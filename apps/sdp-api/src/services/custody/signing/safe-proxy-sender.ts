@@ -10,12 +10,15 @@ import {
   SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
+  SAFE_PROXY_ORGANIZATION_HEADER,
+  SAFE_PROXY_ORGANIZATION_PATTERN,
   type SafeProxyCaller,
   type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
+import { currentDatabaseIdentity } from "@/db/identity";
 import type { Env } from "@/types/env";
 
 /**
@@ -31,8 +34,12 @@ export interface FireblocksGeneratedKeyCredential {
 }
 
 export type SafeProxyTarget =
-  | { provider: SafeProxyProvider; credential: CustodyCredential }
-  | { provider: "fireblocks"; credential: FireblocksGeneratedKeyCredential };
+  | { provider: SafeProxyProvider; credential: CustodyCredential; organizationId?: string }
+  | {
+      provider: "fireblocks";
+      credential: FireblocksGeneratedKeyCredential;
+      organizationId?: string;
+    };
 
 type SafeProxyEnv = Pick<
   Env,
@@ -63,7 +70,15 @@ const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413
  *
  * @throws When a setting the runtime needs is missing or invalid.
  */
-export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
+export function safeProxyRoute(env: SafeProxyEnv, ownerId?: string): SafeProxyRoute {
+  // Bind telemetry to this sender, including jobs that work across tenants. Never copy an
+  // incoming HTTP header.
+  const identity = currentDatabaseIdentity();
+  const organizationId = identity?.kind === "tenant" ? identity.organizationId : ownerId;
+  const attribution: Record<string, string> = {};
+  if (organizationId && SAFE_PROXY_ORGANIZATION_PATTERN.test(organizationId)) {
+    attribution[SAFE_PROXY_ORGANIZATION_HEADER] = organizationId;
+  }
   if (env.K_SERVICE === undefined) {
     const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
     if (!port.success) {
@@ -74,7 +89,7 @@ export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
     const caller: SafeProxyCaller = isCronDisabled(env) ? "api" : "cron";
     return {
       origin: `http://127.0.0.1:${port.data}`,
-      callerHeaders: async () => ({ [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
+      callerHeaders: async () => ({ ...attribution, [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
     };
   }
   const url = env.SAFE_PROXY_URL?.trim();
@@ -89,7 +104,10 @@ export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
   });
   return {
     origin: new URL(url).origin,
-    callerHeaders: async () => ({ Authorization: `Bearer ${await identityToken()}` }),
+    callerHeaders: async () => ({
+      ...attribution,
+      Authorization: `Bearer ${await identityToken()}`,
+    }),
   };
 }
 
@@ -158,7 +176,7 @@ async function refusalCode(response: Response): Promise<SafeProxyErrorCode | nul
  */
 export function createSafeProxySender(env: SafeProxyEnv, target: SafeProxyTarget): Sender {
   const { cluster } = currentClusterScope();
-  const route = safeProxyRoute(env);
+  const route = safeProxyRoute(env, target.organizationId);
   const wire = PROVIDER_WIRE[target.provider];
   const credential = credentialHeaders(target.credential);
   const send = createHttpSender({

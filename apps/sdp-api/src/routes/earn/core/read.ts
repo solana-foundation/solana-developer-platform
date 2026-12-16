@@ -377,6 +377,7 @@ async function loadEarnPositions(
             ...scope,
             projectId,
             ownerAddress: query.ownerAddress,
+            customerDepositRoutesOnly: query.includeCustomerRoutes,
             before: cursor,
             limit,
           })

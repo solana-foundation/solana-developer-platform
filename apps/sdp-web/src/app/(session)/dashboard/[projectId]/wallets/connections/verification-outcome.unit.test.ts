@@ -17,7 +17,7 @@ describe("verification outcomes", () => {
     expect(resolveRotationOutcome({ status: "success" })).toBeNull();
   });
 
-  it("separates a rejected credential from one that opens a different account", () => {
+  it("distinguishes invalid credentials, duplicate installs and rotation mismatches", () => {
     expect(
       resolveCompletionOutcome({
         status: "failed",
@@ -32,9 +32,8 @@ describe("verification outcomes", () => {
         attemptedAt: "2026-09-09T14:20:00.000Z",
         code: "provider_account_already_connected",
       })
-    ).toMatchObject({ kind: "account_mismatch", tone: "danger" });
+    ).toMatchObject({ kind: "already_connected", tone: "danger", retryable: false });
 
-    // The rotation route spells the same situation differently.
     expect(
       resolveRotationOutcome({ status: "failed", code: "provider_account_mismatch" })
     ).toMatchObject({ kind: "account_mismatch", tone: "danger" });

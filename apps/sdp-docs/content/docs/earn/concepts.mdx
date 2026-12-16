@@ -18,8 +18,12 @@ description: Strategies, positions and operations, who signs, and where the fund
 
 For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
-If you set `feePayer`, that wallet must also sign. For `source.walletId`,
-submit without `signedTransaction`. Your [custody provider](/docs/earn/integration-details#async-custody-execution)
+The owner pays the network fee if you omit `feePayer` or set it to the owner's
+address. A separate `feePayer` must also sign. A program the transaction
+invokes cannot pay its fees.
+
+For `source.walletId`, submit without `signedTransaction`. Your
+[custody provider](/docs/earn/integration-details#async-custody-execution)
 may also require approval or broadcast the transaction itself.
 
 Some real-world-asset funds accept only
@@ -106,9 +110,13 @@ a request. A public balance alone doesn't prove control.
 ### Customer balances in the dashboard
 
 When your project prepares a deposit for an owner address, Earn watches that
-wallet in the selected strategy. The Customers tab shows the wallet's full
-balance there, including earlier deposits and funds added outside SDP. An
-existing balance can appear even if the owner never signs.
+wallet in the selected strategy. If the wallet holds two strategies and your
+project prepared a deposit only for the first, Customers shows only the first.
+Withdrawing from the second through SDP doesn't add it to Customers.
+
+The balance includes all funds in the selected strategy, including earlier
+deposits and funds added outside SDP. An existing balance can appear even if
+the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
 frequent over time. After 24 hours, Earn makes one final check and retries

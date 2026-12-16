@@ -40,7 +40,7 @@ import { managedLocalCredential } from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
-type SignerFactory = (env: Env) => Promise<WalletSignerFactory>;
+type SignerFactory = (env: Env, organizationId?: string) => Promise<WalletSignerFactory>;
 
 const providerAdapterFactories = {
   coinbase_cdp: async (env) => {
@@ -104,10 +104,10 @@ const providerAdapterFactories = {
 } satisfies { [K in KeychainCustodyProvider]: AdapterFactory };
 
 const walletSignerFactories = {
-  fireblocks: async (env) => {
+  fireblocks: async (env, organizationId) => {
     return walletSignerFactory({
       env,
-      access: { provider: "fireblocks", credential: { mode: "managed" } },
+      access: { provider: "fireblocks", credential: { mode: "managed" }, organizationId },
       custodyMode: "managed",
       requestDelayMs: 0,
       // A Managed wallet's proposals are waited on without a record.
@@ -135,10 +135,10 @@ const walletSignerFactories = {
       return makeSigner(input);
     };
   },
-  privy: async (env) => {
+  privy: async (env, organizationId) => {
     return walletSignerFactory({
       env,
-      access: { provider: "privy", credential: { mode: "managed" } },
+      access: { provider: "privy", credential: { mode: "managed" }, organizationId },
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,
@@ -156,7 +156,8 @@ const walletSignerFactories = {
  */
 export async function createManagedSigner(
   env: Env,
-  provider: CustodyProvider
+  provider: CustodyProvider,
+  organizationId?: string
 ): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, provider, "managed");
   if (provider === "local") {
@@ -166,7 +167,7 @@ export async function createManagedSigner(
     // `return await`, not bare `return`: factories are async and can reject before
     // their first await. Some runtimes report the adopted, briefly handler-less
     // promise as an unhandled rejection.
-    return await walletSignerFactories[provider](env);
+    return await walletSignerFactories[provider](env, organizationId);
   }
   const factory: AdapterFactory = providerAdapterFactories[provider];
   return keychainSigner(instrumentCustodyPort(provider, "managed", await factory(env)), provider);

@@ -1237,8 +1237,12 @@ Source: https://platform.solana.com/docs/earn/concepts
 
 For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
-If you set `feePayer`, that wallet must also sign. For `source.walletId`,
-submit without `signedTransaction`. Your [custody provider](/docs/earn/integration-details#async-custody-execution)
+The owner pays the network fee if you omit `feePayer` or set it to the owner's
+address. A separate `feePayer` must also sign. A program the transaction
+invokes cannot pay its fees.
+
+For `source.walletId`, submit without `signedTransaction`. Your
+[custody provider](/docs/earn/integration-details#async-custody-execution)
 may also require approval or broadcast the transaction itself.
 
 Some real-world-asset funds accept only
@@ -1321,9 +1325,13 @@ a request. A public balance alone doesn't prove control.
 ### Customer balances in the dashboard
 
 When your project prepares a deposit for an owner address, Earn watches that
-wallet in the selected strategy. The Customers tab shows the wallet's full
-balance there, including earlier deposits and funds added outside SDP. An
-existing balance can appear even if the owner never signs.
+wallet in the selected strategy. If the wallet holds two strategies and your
+project prepared a deposit only for the first, Customers shows only the first.
+Withdrawing from the second through SDP doesn't add it to Customers.
+
+The balance includes all funds in the selected strategy, including earlier
+deposits and funds added outside SDP. An existing balance can appear even if
+the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
 frequent over time. After 24 hours, Earn makes one final check and retries
@@ -1721,6 +1729,11 @@ or the provider refuses it.
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
 to `transaction_too_large`. If you set `feePayer`, retry without it.
+
+If the wallet paying fees is a program the transaction invokes, preparation
+returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
+address, correct `source.ownerAddress` to use the owner's signing wallet.
+For a separate `feePayer`, use a signing wallet or omit the field.
 
 ### Funding swaps
 
@@ -2128,6 +2141,10 @@ lists each reason. If SDP can't check the preferred route, it returns
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
 is signed. If you set `feePayer`, retry without it.
+
+If the fee payer is a program the transaction invokes, preparation returns
+`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
+omit the field to let the position owner pay.
 
 ## Take another route
 
@@ -35608,7 +35625,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-            The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+            The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
         - **object**
 
@@ -36054,7 +36071,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-          The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+          The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
       - **object**
 
@@ -36268,7 +36285,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-      The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+      The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
   - **object**
 
@@ -36292,7 +36309,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
-  Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+  Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
 ## Responses
 
@@ -36332,7 +36349,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -36356,7 +36373,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -36404,7 +36421,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -36622,7 +36639,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -36676,7 +36693,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -37041,7 +37058,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
-  Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+  Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 
@@ -37085,7 +37102,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -37109,7 +37126,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -37157,7 +37174,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37375,7 +37392,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -37429,7 +37446,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -37836,7 +37853,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -37860,7 +37877,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -37908,7 +37925,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38126,7 +38143,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -38514,7 +38531,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -38538,7 +38555,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -38586,7 +38603,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38804,7 +38821,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39135,7 +39152,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39159,7 +39176,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -39207,7 +39224,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -39425,7 +39442,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39766,7 +39783,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39790,7 +39807,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -39838,7 +39855,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40056,7 +40073,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -40410,7 +40427,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -40434,7 +40451,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -40482,7 +40499,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40700,7 +40717,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -44245,6 +44262,21 @@ workspace. A Testnet workspace can't be connected.
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
    and each wallet's address, then lists imported wallets on the connection page
    and under **Wallets**. This does not test signing or transfer policies.
+
+If any selected vault already belongs to an active connection in this project,
+SDP rejects the entire import. Use the existing connection for that vault.
+To import the others, generate a fresh CSR, register a new API user in Fireblocks,
+and select only the remaining vaults.
+
+If the old connection was deactivated, repeat the setup steps above. The vault
+keeps its Solana address, and SDP keeps the old wallet's history. The reconnected
+wallet has a new SDP ID. Update your integration before sending payments again.
+
+1. For each API key scoped to the old wallet, edit its
+   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access)
+   to include the new wallet. Access does not carry over.
+2. Get the new wallet's `id` from `GET /v1/wallets` and use it as
+   `sourceCustodyWalletId` in transfer requests.
 
 ## Transfers
 

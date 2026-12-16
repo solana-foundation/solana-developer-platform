@@ -7,6 +7,7 @@ import type { EndpointResource } from "./endpoints/endpoint";
 
 export interface RequestLogEntry {
   request_id: string;
+  organization_id: string | null;
   caller: SafeProxyCaller | null;
   provider: SafeProxyProvider | null;
   cluster: SolanaCluster | null;

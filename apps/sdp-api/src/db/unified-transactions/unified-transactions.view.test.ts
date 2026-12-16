@@ -11,6 +11,7 @@ import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -46,15 +47,16 @@ async function seedBase(): Promise<void> {
     walletId: "wallet_unified_view",
     publicKey: "UnifiedViewWallet111",
   });
+  const stored = testSecretManagerCredential("pcred_hr_unified_view");
   await db
     .prepare(
       `INSERT INTO provider_credentials
          (id, organization_id, project_id, provider, label, scope, source, secret_ref,
-          status, created_by)
+          secret_version_ref, status, created_by)
        VALUES ('pcred_hr_unified_view', ?, ?, 'helius_rings', 'Unified view', 'project',
-               'stored', 'projects/sdp-test/secrets/pcred_hr_unified_view', 'active', ?)`
+               'stored', ?, ?, 'active', ?)`
     )
-    .bind(TEST_ORG.id, PROJECT, TEST_USER.id)
+    .bind(TEST_ORG.id, PROJECT, stored.secretRef, stored.secretVersionRef, TEST_USER.id)
     .run();
   await db
     .prepare(

@@ -438,6 +438,32 @@ describe("vault execution validation", () => {
     expect(feePayerOf(simulatedWire.at(-1) ?? "")).toBe(ownerAddress);
   });
 
+  it.each(["feePayer", "source.ownerAddress"])(
+    "refuses an invoked %s before any lookup table or simulation RPC",
+    async (field) => {
+      const payer = address("11111111111111111111111111111111");
+      const owner = field === "feePayer" ? ownerAddress : payer;
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: { ...planForOwner(owner), lookupTables: [feePayerAddress] },
+          owner,
+          fee:
+            field === "feePayer"
+              ? { kind: "caller-provided", feePayer: payer }
+              : { kind: "wallet-pays" },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        message: expect.stringContaining(field),
+      });
+      expect(factory.createClusterRpc).not.toHaveBeenCalled();
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
+
   it("simulates a caller-provided plan as the named fee payer", async () => {
     const result = await simulateVaultPlan({
       deadline: createVaultDeadline(),
@@ -718,7 +744,7 @@ describe("vault lookup-table reads", () => {
           const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
             deposit,
             id,
-            payer,
+            ownerAddress,
             fee
           );
           expect(usedCompactMemo).toBe(compact);

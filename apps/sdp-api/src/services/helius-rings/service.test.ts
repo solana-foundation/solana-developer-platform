@@ -42,6 +42,7 @@ import { InMemoryRingsGateway } from "@/test/fixtures/in-memory-rings-gateway";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { gatewayStub } from "@/test/fixtures/rings-gateway";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -274,7 +275,7 @@ describe("HeliusRingsService", () => {
       label: "Service test",
       scope: "project",
       source: "stored",
-      stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
+      stored: testSecretManagerCredential(credentialId),
       credentialFingerprint: null,
       displayMetadata: {},
       version: 1,
