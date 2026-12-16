@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+/** Privy reports intent authorization separately from transfer execution. */
+export const PRIVY_INTENT_STATUSES = [
+  "pending",
+  "processing",
+  "executed",
+  "failed",
+  "expired",
+  "dismissed",
+  "rejected",
+] as const;
+export type PrivyIntentStatus = (typeof PRIVY_INTENT_STATUSES)[number];
+export const PRIVY_ACTION_STATUSES = ["pending", "succeeded", "rejected", "failed"] as const;
+export type PrivyActionStatus = (typeof PRIVY_ACTION_STATUSES)[number];
+
 export const CUSTODY_PROPOSAL_KINDS = ["transfer", "sign_only"] as const;
 export type CustodyProposalKind = (typeof CUSTODY_PROPOSAL_KINDS)[number];
 
