@@ -656,17 +656,9 @@ describe("Earn deposit section", () => {
       },
       expect.any(String)
     );
-    // The route names the swap, then what enters the vault.
-    expect(
-      await screen.findByText("Swap 10 PYUSD for an estimated 9.99 USDC on Jupiter")
-    ).toBeDefined();
-    expect(screen.getByText("Set aside 9.98 USDC for Steakhouse USDC")).toBeDefined();
+    // The swap reads as one row naming both tokens.
+    expect(await screen.findByText("PYUSD → USDC on Jupiter")).toBeDefined();
     expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
-    expect(
-      screen.getByText(
-        "The swap and deposit execute in one transaction. Any extra swap output stays in your wallet."
-      )
-    ).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -941,12 +933,12 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("9.5 shares")).toBeDefined();
   });
 
-  it("reads a swap as its route, with no swap fee row, and deposits under the consent line", async () => {
+  it("reads a swap as one row, with no swap fee row, and deposits under the consent line", async () => {
     const user = userEvent.setup();
     await reviewSwap(user);
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels).toEqual([
-      "Route",
+      "Swap",
       "Estimated shares",
       "Slippage tolerance",
       "Minimum shares received",
@@ -956,11 +948,9 @@ describe("Earn deposit review", () => {
     ]);
     expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
-    const route = [...document.querySelectorAll("ol > li")].map((step) => step.textContent);
-    expect(route).toEqual([
-      "Swap 10 PYUSD for an estimated 9.99 USDC on Jupiter",
-      "Set aside 9.98 USDC for Steakhouse USDC",
-    ]);
+    expect(screen.getByText("PYUSD → USDC on Jupiter")).toBeDefined();
+    // The quoted output, which can exceed what enters the vault, isn't shown.
+    expect(screen.queryByText(/9\.99 USDC/)).toBeNull();
     expect(screen.getByText("9.5 shares")).toBeDefined();
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
     expect(screen.getByText("9.4 shares")).toBeDefined();

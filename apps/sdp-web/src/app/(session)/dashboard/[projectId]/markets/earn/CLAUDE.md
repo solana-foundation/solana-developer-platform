@@ -238,13 +238,14 @@ Questions promises a swap.
   accepts the submission (its status leaves `prepared`), the section hands it
   to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
   a refused submit, or one whose answer was lost, keeps the section open with
-  its error and its retry. A funding swap reads as the Route row:
-  the quoted output, then the encoded deposit amount, both from the current
-  action's `terms.swap`. Pair estimated shares with the deposit amount from the
-  same terms. For swaps use `terms.swap.depositAmount` since the quoted output
-  can include tokens that stay in the wallet. Only show quoted fees. The
-  fields come from `earn-transaction-fields.tsx`, which both sections share, so
-  keep them free of deposit logic.
+  its error and its retry. A funding swap reads as one Swap row naming the
+  token paid and the strategy's token (`EarnSwapRow`), with no amounts. Pair
+  estimated shares with `terms.swap.depositAmount`, never the quoted output,
+  which can include tokens that stay in the wallet. Only show quoted fees, so a
+  swap has no fee row: Jupiter's `/build` quotes no fee and the API refuses a
+  swap instruction that encodes one. The fields come from
+  `earn-transaction-fields.tsx`, which both sections share, so keep them free
+  of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
   strategy, and changing it clears the amount, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so
