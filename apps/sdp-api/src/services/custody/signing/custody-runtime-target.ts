@@ -577,7 +577,7 @@ export class CustodyRuntimeTargets {
       throw internalError("Custody Connection provider is unsupported");
     }
 
-    const access = byokAccess(credential);
+    const access = byokAccess(credential, target.organizationId);
     const custodyWalletId = `cwlt_${crypto.randomUUID()}`;
     const audit = new AuditService(this.db);
     const intent = await audit.beginCritical(params.auditContext, {
@@ -844,7 +844,7 @@ export class CustodyRuntimeTargets {
         if (creates && !isUsableCredentialOwner(loaded))
           throw conflict("Custody Connection is unavailable");
         credential = connectionCredentialBinding(loaded);
-        access = byokAccess(loaded);
+        access = byokAccess(loaded, target.organizationId);
         account = {
           mode: "byok",
           connectionId: target.connectionId,
@@ -859,7 +859,7 @@ export class CustodyRuntimeTargets {
             projectId: wallet.projectId,
             provider: target.provider,
           });
-        access = managedAccess(this.env, target.provider);
+        access = managedAccess(this.env, target.provider, target.organizationId);
         account = { mode: "managed" };
       }
       const current: CustodyAsyncTransactionBinding = {
@@ -1225,6 +1225,7 @@ export class CustodyRuntimeTargets {
         env: this.env,
         provider: row.provider,
         credential: storedCredential(row),
+        organizationId: target.organizationId,
       },
       providerCredentialId: row.provider_credential_id,
       credentialVersion: row.credential_version,
@@ -1401,7 +1402,7 @@ export class CustodyRuntimeTargets {
       throw internalError();
     }
 
-    const access = byokAccess(row);
+    const access = byokAccess(row, target.organizationId);
     const makeSigner = walletSignerFactory({
       env: this.env,
       access,
@@ -1946,10 +1947,11 @@ function isUsableCredentialOwner<
 
 /** The Connection's provider and the stored secret version Safe Proxy authenticates with. */
 function byokAccess(
-  row: ConnectionCredentialRow
+  row: ConnectionCredentialRow,
+  organizationId: string
 ): Extract<CustodyAccess, { provider: SafeProxyProvider }> {
   if (!isByokCustodyProvider(row.provider)) throw internalError();
-  return { provider: row.provider, credential: storedCredential(row) };
+  return { provider: row.provider, credential: storedCredential(row), organizationId };
 }
 
 function storedCredential(row: ConnectionCredentialRow): CustodyCredential {

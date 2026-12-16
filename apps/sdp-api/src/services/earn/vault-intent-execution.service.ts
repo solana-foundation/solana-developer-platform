@@ -10,6 +10,7 @@ import type { Env } from "@/types/env";
 import { mustObserveCustodySignature } from "./async-custody-observation";
 import type { VaultDeadline } from "./vault-deadline";
 import { broadcastVaultTransaction } from "./vault-execution.service";
+import { vaultPreflightDetails } from "./vault-simulation-error";
 
 /**
  * Vault programs' own words for "your floor was too high", as Anchor writes
@@ -80,8 +81,17 @@ export async function broadcastRecordedVaultMovement(
       bytes: input.bytes,
     });
   } catch (error) {
+    const identity = { movementId: input.movement.id, signature: input.signature };
+    const refusal = vaultPreflightDetails(error);
+    if (refusal) {
+      getLogger().warn(
+        { ...identity, ...refusal },
+        `vault ${input.operation}: broadcast rejected at preflight, left reconcilable`
+      );
+      return input.movement;
+    }
     getLogger().error(
-      { movementId: input.movement.id, signature: input.signature, error },
+      { ...identity, error },
       `vault ${input.operation}: broadcast outcome unknown; left reconcilable`
     );
     return input.movement;

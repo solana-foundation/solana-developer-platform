@@ -21,8 +21,8 @@ import type { EarnSectionOutcome } from "./earn-transaction-section";
 import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-terms";
 
 /**
- * How submitted work reads in its section, in the design's words: "Depositing 100 USDC" while it
- * moves, "Deposit confirmed" once it lands, and how it ended otherwise. Where the work stands
+ * How submitted work reads in its toast: "Deposit of 100 USDC requested" while it moves, "Deposit
+ * confirmed" once it lands, and how it ended otherwise. Where the work stands
  * comes from the movement's word (`earnMovementStatus`), the one Activity lists it by, so the two
  * never disagree.
  */

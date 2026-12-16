@@ -21,11 +21,15 @@ export function managedLocalCredential(env: Env): Extract<CustodyAccess, { provi
 }
 
 /** The deployment's own credential for a provider SDP's client serves. Safe Proxy holds Privy's and Fireblocks'. */
-export function managedAccess(env: Env, provider: DefinedCustodyProvider): CustodyAccess {
+export function managedAccess(
+  env: Env,
+  provider: DefinedCustodyProvider,
+  organizationId: string
+): CustodyAccess {
   switch (provider) {
     case "fireblocks":
     case "privy":
-      return { provider, credential: { mode: "managed" } };
+      return { provider, credential: { mode: "managed" }, organizationId };
     case "local":
       return managedLocalCredential(env);
     default: {

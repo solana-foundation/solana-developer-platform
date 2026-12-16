@@ -13,7 +13,7 @@ import {
  * authenticates them with; `local` signs in this process with the deployment's key.
  */
 export type CustodyAccess =
-  | { provider: SafeProxyProvider; credential: CustodyCredential }
+  | { provider: SafeProxyProvider; credential: CustodyCredential; organizationId?: string }
   | { provider: "local"; privateKeyBase58: string };
 
 export type FireblocksGeneratedKeyAccess = {
