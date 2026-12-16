@@ -21,7 +21,7 @@ import {
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
-import { stubMatchMedia } from "@/test/media-queries";
+import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { required } from "@/test/required";
 import {
@@ -191,9 +191,12 @@ beforeEach(() => {
   resetDashboardNavigation();
   stubClerkSession();
   stubMatchMedia();
+  // The balance figure stands at once, so each test reads it whole (`usd-count-up` tests the count).
+  setReducedMotion(true);
 });
 
 afterEach(() => {
+  setReducedMotion(false);
   cleanup();
   restoreWindowLocation();
   vi.unstubAllGlobals();

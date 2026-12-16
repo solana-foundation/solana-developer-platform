@@ -1,9 +1,11 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { assertValidAddress } from "@sdp/solana/address";
+import { formatDecimalAmount } from "@sdp/solana/amount";
 import { isPaymentRequestPayableAt } from "@sdp/types/payments";
 import { getSdpDocsOrigin } from "@sdp/types/site";
 import { encodeURL } from "@solana/pay";
 import type { Context } from "hono";
+import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { badRequest, rateLimited } from "@/lib/errors";
 import {
@@ -11,18 +13,25 @@ import {
   decideMovement,
   readMovementFactsWith,
 } from "@/lib/money-admission";
-import type { ValidatedBodyContext } from "@/middleware/validate";
+import type { ValidatedContext } from "@/middleware/validate";
 import { resolveTokenLabel } from "@/routes/payments/token-accounts";
-import { issuePaymentRequestTransaction } from "@/services/payments/payment-request-sponsorship";
+import {
+  issuePaymentRequestTransaction,
+  readIssuedTransferTerms,
+} from "@/services/payments/payment-request-sponsorship";
 import {
   isPaymentRequestExpired,
   reconcilePaymentRequest,
 } from "@/services/payments/payment-requests";
+import { loadPaymentMint } from "@/services/payments/token-amount";
+import { quotePaymentRequestTransfer } from "@/services/payments/transfer-fee";
 import type { Env } from "@/types/env";
 import { findPaymentRequest } from "./context";
-import type { transactionRequestBodySchema } from "./schemas";
+import type { transactionRequestBodySchema, transactionRequestQuerySchema } from "./schemas";
 
 const REQUEST_LABEL = "Solana Developer Platform";
+/** The Solana Pay link's query parameter naming the total the payment page showed. */
+const PAY_LINK_DEBIT_PARAM = "debit" satisfies keyof z.infer<typeof transactionRequestQuerySchema>;
 const REQUEST_ICON = `${getSdpDocsOrigin()}/icon.svg`;
 
 /**
@@ -73,15 +82,24 @@ export async function getPaymentRequest(c: Context<{ Bindings: Env }, "/:token">
       projectId: request.project_id,
     }));
 
+  // Only an open request quotes what its payer sends; a closed one previews nothing.
+  const terms = payable ? await quotePaymentRequestTransfer(request) : null;
+
   let solanaPayUrl: string | null = null;
-  if (payable) {
+  if (terms !== null) {
     const link = new URL(`/pay/${c.req.param("token")}/tx`, c.req.url);
     link.protocol = "https:";
+    // The link carries the total this page shows; the transaction request refuses a different one.
+    link.searchParams.set(PAY_LINK_DEBIT_PARAM, terms.payerAmount);
     solanaPayUrl = encodeURL({ link }).toString();
   }
 
   return c.json({
     amount: request.amount,
+    // The token's own transfer fee the payer sends on top of `amount` (null when it charges none),
+    // and the payer's total; both null while the request cannot be paid.
+    transferFee: terms?.fee ?? null,
+    payerAmount: terms?.payerAmount ?? null,
     token: request.token,
     tokenSymbol: resolveTokenLabel(request.token),
     recipient: request.destination_address,
@@ -109,10 +127,15 @@ export function getTransactionMetadata(c: Context<{ Bindings: Env }, "/:token/tx
  * @param c - The request context, under `paymentRequestScope` with a validated body.
  * @returns The partially signed transaction and the message the wallet shows.
  * @throws AppError `BAD_REQUEST` when the request is no longer payable.
- * @throws AppError `RATE_LIMITED`, with `Retry-After`, while another payer's claim is live.
+ * @throws AppError `RATE_LIMITED`, with `Retry-After`, while another payer's claim, or a claim
+ *   built under other terms, is live.
+ * @throws AppError `CONFLICT` when the link's `debit` is not the total the payer would now send.
  */
 export async function createSponsoredTransaction(
-  c: ValidatedBodyContext<typeof transactionRequestBodySchema>
+  c: ValidatedContext<{
+    json: typeof transactionRequestBodySchema;
+    query: typeof transactionRequestQuerySchema;
+  }>
 ) {
   const { token } = c.req.param();
   const existing = await findPaymentRequest(c.env, token);
@@ -146,13 +169,33 @@ export async function createSponsoredTransaction(
     payer: assertValidAddress(c.req.valid("json").account, "account"),
     recipient: assertValidAddress(request.destination_address, "destinationAddress"),
     reference: assertValidAddress(request.reference, "reference"),
+    expectedDebit: c.req.valid("query").debit,
   });
   if (sponsored.kind === "held") {
     c.header("Retry-After", String(sponsored.retryAfterSeconds));
-    throw rateLimited("Another payer holds this payment request's sponsored transaction");
+    throw rateLimited(
+      "This payment request's current sponsored transaction is held until it expires; retry"
+    );
   }
   return c.json({
     transaction: sponsored.transaction,
-    message: `Pay ${request.amount} ${resolveTokenLabel(request.token)} to ${REQUEST_LABEL}`,
+    message: await walletMessage(request, sponsored.transaction),
   });
+}
+
+/**
+ * The message a wallet shows with the transaction, read from the transfer that transaction makes,
+ * so a replayed claim is described by its own amounts.
+ */
+async function walletMessage(
+  request: { token: string; amount: string },
+  transactionBase64: string
+): Promise<string> {
+  const symbol = resolveTokenLabel(request.token);
+  const issued = readIssuedTransferTerms(transactionBase64);
+  if (issued.fee === 0n) return `Pay ${request.amount} ${symbol} to ${REQUEST_LABEL}`;
+  const { decimals } = await loadPaymentMint(assertValidAddress(request.token, "token"));
+  const debit = formatDecimalAmount(issued.debit, decimals);
+  const fee = formatDecimalAmount(issued.fee, decimals);
+  return `Pay ${debit} ${symbol} (${request.amount} plus a ${fee} ${symbol} token transfer fee) to ${REQUEST_LABEL}`;
 }

@@ -748,7 +748,7 @@ async function verifySelectedFireblocksVaults(
     const duplicate = await context.db.queryOne<{ id: string }>(
       `SELECT w.id FROM custody_wallets w JOIN custody_connections c ON c.id = w.custody_connection_id
        WHERE c.organization_id = ? AND c.project_id = ? AND c.provider = 'fireblocks'
-         AND c.id <> ? AND w.status = 'active'
+         AND c.id <> ? AND c.status <> 'deactivated' AND w.status = 'active'
          AND w.public_key IN (SELECT jsonb_array_elements_text(CAST(? AS jsonb))) LIMIT 1`,
       [
         context.organizationId,

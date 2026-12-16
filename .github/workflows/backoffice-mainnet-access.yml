@@ -13,9 +13,16 @@ on:
         options: [prod, stage]
         required: true
       action:
-        description: "Mainnet access status, reset or country correction, or payment expiry check or backfill"
+        description: "Mainnet access, payment request expiry, or Earn deposit control"
         type: choice
-        options: [status, reset, set-country, payment-expiry-check, payment-expiry-backfill]
+        options:
+          - status
+          - reset
+          - set-country
+          - payment-expiry-check
+          - payment-expiry-backfill
+          - pause
+          - resume
         required: true
       organization_id:
         description: "Mainnet access only: required organization id"
@@ -24,13 +31,22 @@ on:
         description: "set-country only: the corrected two-letter country code"
         type: string
       reason:
-        description: "reset/set-country only: why, with no personal details (this run is public)"
+        description: "Reason for reset, set-country, pause or resume. This run is public."
         type: string
       ticket:
         description: "reset/set-country only: tracking issue, e.g. HOO-2427"
         type: string
       release_sha:
         description: "Payment expiry only: required reviewed 40-character release SHA currently deployed to the target"
+        type: string
+      earn_environment:
+        description: "Earn only: enter sandbox or production for the catalogue environment"
+        type: string
+      earn_scope:
+        description: "Earn only: one strategy ID or one provider ID"
+        type: string
+      pause_run_id:
+        description: "Resume only: GitHub run ID of the pause being lifted"
         type: string
 
 permissions:
@@ -68,6 +84,9 @@ jobs:
           TICKET: ${{ inputs.ticket }}
           OPERATOR: ${{ github.actor }}
           RELEASE_SHA: ${{ inputs.release_sha }}
+          EARN_ENVIRONMENT: ${{ inputs.earn_environment }}
+          EARN_SCOPE: ${{ inputs.earn_scope }}
+          PAUSE_RUN_ID: ${{ inputs.pause_run_id }}
         run: bash scripts/ci/compose-mainnet-access-control.sh
 
       - name: Require deploy proof for the reviewed release
@@ -205,3 +224,34 @@ jobs:
           ARGS: ${{ needs.validate.outputs.args }}
           RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
         run: bash scripts/ci/run-incident-ops.sh
+
+  notify-earn:
+    name: Post the Earn change to alerts
+    needs: [run-prod, run-stage]
+    if: >-
+      always() && (inputs.action == 'pause' || inputs.action == 'resume') &&
+      (needs.run-prod.result == 'success' || needs.run-stage.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4.0.1
+      - name: Authenticate to Doppler
+        env:
+          IDENTITY: ${{ vars.DOPPLER_CI_IDENTITY_ID }}
+        run: scripts/doppler/oidc-login.sh "${IDENTITY}"
+      - name: Post the audited change
+        env:
+          TARGET: ${{ inputs.target }}
+          CATALOGUE: ${{ inputs.earn_environment }}
+          SCOPE: ${{ inputs.earn_scope }}
+          ACTION: ${{ inputs.action }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          webhook="$(doppler secrets get SLACK_ALERT_WEBHOOK_URL --plain --scope=. --project solana-developer-platform --config dev_ci)"
+          echo "::add-mask::${webhook}"
+          message="Earn deposit control: ${ACTION} ${SCOPE} on ${TARGET}/${CATALOGUE} by ${GITHUB_ACTOR}. ${REASON}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          jq -n --arg text "${message}" --arg url "${run_url}" '{text: ($text + "\n" + $url), mrkdwn: false, unfurl_links: false}' |
+            curl --fail --silent --show-error --max-time 10 -H 'Content-Type: application/json' --data-binary @- "${webhook}"

@@ -20269,7 +20269,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 - **`firstCollectionAt`** · `string` · format `date-time` · example `2099-01-01T00:00:00.000Z`
 
-  Optional first collection timestamp. Defaults to one billing period after activation.
+  Optional first collection timestamp. Defaults to one billing period after activation. If it has passed when activation finishes, the first collection moves to the first whole billing period after activation from this timestamp, keeping its time of day.
 
 - **`metadataUri`** · `string` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -20343,7 +20343,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -20712,7 +20712,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21054,7 +21054,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21424,7 +21424,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21753,7 +21753,7 @@ Optional precondition for activating a recurring payment.
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22101,7 +22101,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22444,7 +22444,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -23199,7 +23199,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -23770,7 +23770,7 @@ Create payment request payload.
 
 - **`amount`** · `string` · required · example `10.00`
 
-  Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has.
+  Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has. The destination wallet receives exactly this amount: for a Token-2022 mint that charges a transfer fee, the payer sends it plus the fee.
 
 - **`expiresAt`** · `string | null` · format `date-time` · default `null` · example `2026-12-01T00:00:00.000Z`
 
@@ -41584,9 +41584,9 @@ Specify the source, destination, token, and amount.
 
 **UI**
 
-Go to **Payments** in the sidebar. The overview shows your **Available balance**, recent **Activity**, and the **Move money** actions.
+Go to **Payments** in the sidebar. The overview shows your **Total balance**, recent **Activity**, and the **Move money** actions.
 
-![Payments overview with the available balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
+![Payments overview with the total balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
 
 Click **Pay**. The **Single** tab opens on the **Details** step, "Who are you paying?". Fill in:
 
@@ -42210,6 +42210,8 @@ To accept a payment, the payer sends tokens to one of your custody wallets and y
 ## Payment requests
 
 In the dashboard, open **Payments** > **Requests**, click **New**, and set the amount, token, destination wallet and when the link expires. You get a link and a Solana Pay QR code that anyone can pay, and SDP pays the network fee for the payer's transaction. Each request gets its own Solana Pay reference, which SDP watches to see when the request is paid.
+
+The destination wallet receives exactly the requested amount. When the token is a Token-2022 mint that charges a transfer fee, the payer sends the amount plus that fee, and the payment page and wallet prompt show both. If the fee changes while the page is open, the page shows the new total, and a wallet that scanned the old QR code is asked to refresh.
 
 When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
@@ -44263,6 +44265,21 @@ workspace. A Testnet workspace can't be connected.
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
    and each wallet's address, then lists imported wallets on the connection page
    and under **Wallets**. This does not test signing or transfer policies.
+
+If any selected vault already belongs to an active connection in this project,
+SDP rejects the entire import. Use the existing connection for that vault.
+To import the others, generate a fresh CSR, register a new API user in Fireblocks,
+and select only the remaining vaults.
+
+If the old connection was deactivated, repeat the setup steps above. The vault
+keeps its Solana address, and SDP keeps the old wallet's history. The reconnected
+wallet has a new SDP ID. Update your integration before sending payments again.
+
+1. For each API key scoped to the old wallet, edit its
+   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access)
+   to include the new wallet. Access does not carry over.
+2. Get the new wallet's `id` from `GET /v1/wallets` and use it as
+   `sourceCustodyWalletId` in transfer requests.
 
 ## Transfers
 

@@ -767,7 +767,7 @@
       "requestPaymentDescription": "Share a sponsored QR or link",
       "schedule": "Schedule",
       "scheduleDescription": "Create a recurring payment",
-      "availableBalance": "Available balance",
+      "totalBalance": "Total balance",
       "availableBalanceDescription": "Across {count} {walletLabel}",
       "balanceUnavailable": "Balance is temporarily unavailable.",
       "activity": "Activity",

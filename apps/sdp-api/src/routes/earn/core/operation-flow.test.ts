@@ -73,6 +73,7 @@ import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
+import { parseBackofficeCommand, runBackofficeCommand } from "@/services/backoffice-ops";
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as depositEligibility from "@/services/earn/deposit-eligibility";
@@ -634,7 +635,7 @@ async function seedMainnetTvl(tvlUsd: number) {
 }
 
 async function seedAdmittedMainnetStrategy() {
-  await seedMainnetTvl(10_000_000);
+  const reference = await seedMainnetTvl(10_000_000);
   // An undeclared jurisdiction would independently block the worker.
   await getDb(env).execute(
     `UPDATE organizations
@@ -646,12 +647,26 @@ async function seedAdmittedMainnetStrategy() {
   vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
   vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
   vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+  return reference;
 }
 
-async function pauseStrategy() {
-  await getDb(env).execute(
-    "UPDATE earn_strategies SET status = 'paused' WHERE id = ? AND status = 'active'",
-    [strategyId]
+function changeStrategyPause(operation: "pause" | "resume") {
+  const command = parseBackofficeCommand([
+    "earn-strategy",
+    operation,
+    "--scope",
+    strategyId,
+    "--environment",
+    "production",
+    "--operator",
+    "github:oncall",
+    "--reason",
+    "Stage drill",
+    "--run-id",
+    ...(operation === "pause" ? ["100"] : ["101", "--pause-run-id", "100"]),
+  ]);
+  return runWithSystemDatabaseIdentity("script:backoffice-ops", () =>
+    runBackofficeCommand(env, command)
   );
 }
 
@@ -1356,12 +1371,16 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
 
+    await expectHoldingCanWithdraw(reference);
+  });
+
+  async function expectHoldingCanWithdraw(reference: string) {
     const positionId = generateEarnPositionId();
     await getDb(env).execute(
       `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
       kind, owner_address, strategy_id, strategy_reference, vault_address, share_mint,
       token_mint, label, activated_at)
-      VALUES (?, ?, ?, 'production', 'kamino', 'vault_direct', ?, ?, ?, ?, ?, ?, 'Small vault holding', sdp_iso_now())`,
+      VALUES (?, ?, ?, 'production', 'kamino', 'vault_direct', ?, ?, ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [
         positionId,
         tenant.org.id,
@@ -1379,15 +1398,15 @@ describe("Earn core operation HTTP flow", () => {
       "earn/withdraw",
       "POST",
       { positionId, amount: { kind: "shares", value: "10" } },
-      "small-vault-withdrawal"
+      "existing-holding-withdrawal"
     );
     expect(withdrawal.status, await withdrawal.clone().text()).toBe(202);
     expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
-  });
+  }
 
   it("hides a paused strategy until the operator resumes deposits", async () => {
-    await seedAdmittedMainnetStrategy();
-    await pauseStrategy();
+    const reference = await seedAdmittedMainnetStrategy();
+    await changeStrategyPause("pause");
     const path = "earn/discovery?provider=kamino&includeCatalogueOnly=true";
     const hidden = await request(path);
     expect(await hidden.json()).toMatchObject({ data: { strategies: [], total: 0 } });
@@ -1398,10 +1417,8 @@ describe("Earn core operation HTTP flow", () => {
     });
     expect(mocks.build).not.toHaveBeenCalled();
 
-    await getDb(env).execute(
-      "UPDATE earn_strategies SET status = 'active' WHERE id = ? AND status = 'paused'",
-      [strategyId]
-    );
+    await expectHoldingCanWithdraw(reference);
+    await changeStrategyPause("resume");
     const visible = await request(path);
     expect(await visible.json()).toMatchObject({
       data: { strategies: [{ id: strategyId, capabilities: { deposit: true } }], total: 1 },
@@ -1418,7 +1435,7 @@ describe("Earn core operation HTTP flow", () => {
     },
     {
       change: "an operator pause",
-      apply: pauseStrategy,
+      apply: () => changeStrategyPause("pause"),
       details: { status: "paused" },
     },
   ];
