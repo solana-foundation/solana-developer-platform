@@ -286,6 +286,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
+  const reviewAllowed = eligibility.reviewAllowed && !(swap && eligibility.checkingSwapMints);
   const tolerance =
     section.operation?.intent.kind === "earn.deposit"
       ? earnSlippageOf(section.operation.intent.slippageBps, undefined)
@@ -318,7 +319,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       document.getElementById(amountId)?.focus();
       return;
     }
-    if (!eligibility.reviewAllowed || overBalance || tolerance.invalid) return;
+    if (!reviewAllowed || overBalance || tolerance.invalid) return;
     if (selectedWallet === undefined || tokenMint === undefined) return;
     // The wallet a deposit was prepared from stays chosen while the list re-reads.
     if (values.walletId === null) form.setField("walletId", selectedWallet);
@@ -354,7 +355,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
     reviewBlocked:
       selectedWallet === undefined ||
       tokenMint === undefined ||
-      !eligibility.reviewAllowed ||
+      !reviewAllowed ||
       amountError !== undefined ||
       overBalance ||
       tolerance.invalid,

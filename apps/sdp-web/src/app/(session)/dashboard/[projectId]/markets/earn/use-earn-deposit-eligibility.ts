@@ -9,6 +9,7 @@ import {
   isEarnDepositReviewAllowed,
   isEarnDepositSwapRefusal,
 } from "@sdp/types/earn-deposit-eligibility";
+import { useState } from "react";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { EarnApiError } from "@/lib/earn-client";
@@ -40,17 +41,12 @@ export function useEarnDepositEligibility(
   candidates: readonly string[] = [],
   reviewing = false
 ) {
-  const workspace = useOptionalDashboardWorkspace();
+  const projectId = useOptionalDashboardWorkspace()?.selectedProjectId;
   const required = !reviewing && strategy.capabilities.depositEligibilityOnboarding != null;
   const requested = candidates.length > 0 ? candidates.join(",") : undefined;
   const { data, error, mutate } = useSWR(
     walletId && (required || requested)
-      ? earnQueryKeys.depositEligibility(
-          workspace?.selectedProjectId,
-          strategy.id,
-          walletId,
-          requested
-        )
+      ? earnQueryKeys.depositEligibility(projectId, strategy.id, walletId, requested)
       : null,
     ([, , strategyId, walletId, swapMints]) =>
       earnDashboardClient.depositEligibility({ strategyId, walletId, swapMints }),
@@ -60,12 +56,28 @@ export function useEarnDepositEligibility(
       // Keep available edits visible without polling over prepared terms.
       isPaused: () => reviewing,
       refreshInterval: EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
-      // A failed poll leaves the key errored, which halts interval polling, so
-      // retry once instead of waiting for the user's next Check again.
-      errorRetryCount: 1,
+      // SWR skips interval polls after an error. Keep its exponential backoff
+      // active so an open picker can recover without a focus event.
+      errorRetryCount: Infinity,
     }
   );
   const status = depositEligibilityStatus(required, walletId, data, Boolean(error));
+  const confirmedMints = !error && data?.eligible ? data.swapMints : undefined;
+  const checkingSwapMints = Boolean(walletId && requested && !data && !error);
+  const [last, setLast] = useState({
+    projectId,
+    strategyId: strategy.id,
+    walletId,
+    swapMints: confirmedMints,
+  });
+  const sameWallet =
+    last.projectId === projectId && last.strategyId === strategy.id && last.walletId === walletId;
+  // A new candidate list has its own SWR key. Keep this wallet's choices on
+  // screen while it loads, but only the current key can authorize Review.
+  const swapMints = checkingSwapMints && sameWallet ? last.swapMints : confirmedMints;
+  if (!sameWallet || swapMints !== last.swapMints) {
+    setLast({ projectId, strategyId: strategy.id, walletId, swapMints });
+  }
 
   async function recheckOnRefusal(caught: EarnApiError, mint?: string): Promise<boolean> {
     // The full transaction can rule out a route that passed the pair check.
@@ -95,7 +107,8 @@ export function useEarnDepositEligibility(
 
   return {
     status,
-    swapMints: !error && data?.eligible ? (data.swapMints ?? []) : [],
+    swapMints: swapMints ?? [],
+    checkingSwapMints,
     reviewAllowed: isEarnDepositReviewAllowed(status),
     recheckOnRefusal,
     // The bound mutate never rejects; SWR owns the error state.

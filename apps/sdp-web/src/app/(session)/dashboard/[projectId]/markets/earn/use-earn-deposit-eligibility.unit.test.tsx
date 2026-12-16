@@ -31,7 +31,9 @@ describe("deposit eligibility polling", () => {
     const fetch = vi
       .spyOn(earnDashboardClient, "depositEligibility")
       .mockResolvedValueOnce({ eligible: true, swapMints: ["usdt"] })
-      .mockRejectedValueOnce(new Error("Unavailable"));
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockRejectedValueOnce(new Error("Still unavailable"))
+      .mockResolvedValue({ eligible: true, swapMints: ["usdt"] });
     const strategy = {
       id: "strategy",
       capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
@@ -51,6 +53,10 @@ describe("deposit eligibility polling", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(result.current.swapMints).toEqual([]);
     expect(result.current.reviewAllowed).toBe(true);
+    // Let both failures back off without a focus event or a manual refresh.
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(result.current.swapMints).toEqual(["usdt"]);
   });
 
   it("retains approval while rechecking the same wallet and blocks the next revoked verdict", async () => {
