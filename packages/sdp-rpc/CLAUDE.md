@@ -30,6 +30,11 @@ sdp-infra seeds every app secret with), is unset. So a deployment can mount
 every slot, and a provider joins the pool when its URL is filled in Doppler. A
 filled slot on the wrong host still fails the pool (`not_configured`).
 
+Managed deployments that serve Earn, including private preview, must configure
+two distinct provider slots with different hostnames per admitted cluster.
+Startup checks configuration before listening. Settlement still requires two
+matching responses at runtime.
+
 ## Outbound pool
 
 `apps/sdp-api/src/runtime/outbound-dispatcher.ts` installs one undici `Agent`

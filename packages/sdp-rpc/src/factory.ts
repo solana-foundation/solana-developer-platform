@@ -697,22 +697,6 @@ function managedPoolEndpoints(cluster: SolanaCluster): PoolEndpoint[] {
   return endpoints;
 }
 
-/**
- * Boot check for managed deployments: each cluster the deployment serves has a managed pool that
- * names at least one endpoint, so `createClusterRpc()` never answers `not_configured` at request
- * time.
- *
- * @param clusters - The clusters this deployment serves; every cluster unless it admits fewer.
- * @throws RpcUnavailableError `not_configured` naming the first cluster with no endpoint.
- */
-export function assertManagedRpcConfigured(
-  clusters: readonly SolanaCluster[] = SOLANA_CLUSTERS
-): void {
-  for (const cluster of clusters) {
-    managedPoolEndpoints(cluster);
-  }
-}
-
 /** Behaviour options for a cluster client: never a cluster or URL, which come from the scope. */
 export type ClusterRpcOptions = Readonly<{
   /** End-to-end deadline for each request, failover hops and genesis probes included. */
@@ -720,6 +704,42 @@ export type ClusterRpcOptions = Readonly<{
   /** Require matching finalized receipts and block headers from independent nodes. */
   corroborateFinalizedReceipts?: boolean;
 }>;
+
+/** Select one receipt source per managed provider and hostname, in pool order. */
+function independentReceiptEndpoints(endpoints: readonly PoolEndpoint[]): PoolEndpoint[] {
+  const providers = new Set<PoolEndpoint["provider"]>();
+  const hosts = new Set<string>();
+  return endpoints.filter(({ provider, endpointUrl }) => {
+    const host = new URL(endpointUrl).hostname;
+    if (providers.has(provider) || hosts.has(host)) return false;
+    providers.add(provider);
+    hosts.add(host);
+    return true;
+  });
+}
+
+/**
+ * Check managed pool configuration before listening. A deployment that serves
+ * Earn needs two independent receipt sources on each served cluster.
+ *
+ * @param clusters - Clusters this deployment serves.
+ * @param options - Whether receipts require independent providers.
+ * @throws RpcUnavailableError for a missing pool or insufficient receipt sources.
+ */
+export function assertManagedRpcConfigured(
+  clusters: readonly SolanaCluster[] = SOLANA_CLUSTERS,
+  options: Pick<ClusterRpcOptions, "corroborateFinalizedReceipts"> = {}
+): void {
+  for (const cluster of clusters) {
+    const endpoints = managedPoolEndpoints(cluster);
+    if (options.corroborateFinalizedReceipts && independentReceiptEndpoints(endpoints).length < 2)
+      throw new RpcUnavailableError(
+        "not_configured",
+        `Earn requires two independent RPC providers for ${cluster}. Configure different provider slots and hostnames.`,
+        { cluster }
+      );
+  }
+}
 
 /**
  * Settlement compares the complete RPC result, including balances and logs.
@@ -731,21 +751,9 @@ function settlementTransport(
   endpoints: readonly PoolEndpoint[],
   pool: RpcTransport
 ): RpcTransport {
-  const sources = endpoints
-    .filter((endpoint, index) => {
-      const host = new URL(endpoint.endpointUrl).hostname;
-      return !endpoints
-        .slice(0, index)
-        .some(
-          (previous) =>
-            previous.provider === endpoint.provider ||
-            new URL(previous.endpointUrl).hostname === host
-        );
-    })
-    .map(
-      (endpoint) =>
-        pooledClusterTransport(cluster, [endpoint], managedPools.transports).poolTransport
-    );
+  const sources = independentReceiptEndpoints(endpoints).map(
+    (endpoint) => pooledClusterTransport(cluster, [endpoint], managedPools.transports).poolTransport
+  );
   return async <T>(request: Parameters<RpcTransport>[0]): Promise<T> => {
     const payload = request.payload;
     if (!isJsonRpcPayload(payload) || !Array.isArray(payload.params)) return pool<T>(request);
