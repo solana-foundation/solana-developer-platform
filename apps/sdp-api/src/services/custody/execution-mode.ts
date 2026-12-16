@@ -1,6 +1,11 @@
 import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
 import type { Action } from "@sdp/types/actions";
-import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
+import {
+  CUSTODY_PROVIDER_CAPABILITIES,
+  type CustodyProvider,
+  canSignSynchronously,
+  type WalletSigningMode,
+} from "@sdp/types/custody";
 import type { MovementId } from "@sdp/types/movements";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -24,22 +29,21 @@ export function asyncExecutionAction(movement: MovementId): Action | undefined {
   return ASYNC_EXECUTION_ACTIONS.get(movement);
 }
 
-/** Synchronous signing is required for SDP sponsorship of the final transaction. */
-export function custodyProviderCanUseSponsorship(provider: CustodyProvider): boolean {
-  return CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning;
-}
-
-/**
- * Async-only providers execute admitted movements themselves. A provider with synchronous
- * signing stays in that lane even if it also offers async execution.
- */
+/** Wallet approval takes precedence over a provider's direct signing capability. */
 export function custodyExecutionMode(
   provider: CustodyProvider,
-  movement: MovementId
+  movement: MovementId,
+  signingMode: WalletSigningMode | null | undefined
 ): "sync" | "async" {
-  return !custodyProviderCanUseSponsorship(provider) && asyncExecutionAction(movement) !== undefined
-    ? "async"
-    : "sync";
+  if (canSignSynchronously(provider, signingMode)) return "sync";
+  if (
+    CUSTODY_PROVIDER_CAPABILITIES[provider].supportsAsyncTransactions &&
+    asyncExecutionAction(movement) !== undefined
+  )
+    return "async";
+  throw badRequest("This wallet cannot sign this transaction synchronously", {
+    reason: "async_custody_required",
+  });
 }
 
 export const custodyExecutionProfileSchema = z.discriminatedUnion("mode", [
@@ -57,21 +61,24 @@ interface WalletScope {
   custodyWalletId: string;
 }
 
-async function walletProvider(env: Env, scope: WalletScope): Promise<CustodyProvider> {
-  const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
-    "SELECT provider FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
+async function walletSigning(env: Env, scope: WalletScope) {
+  const wallet = await getDb(env).queryOne<{
+    provider: CustodyProvider;
+    signing_mode: WalletSigningMode | null;
+  }>(
+    "SELECT provider, signing_mode FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
     [scope.custodyWalletId, scope.organizationId, scope.projectId]
   );
   if (wallet === null) throw walletNotFound();
-  return wallet.provider;
+  return wallet;
 }
 
 export async function custodyWalletExecutionProfile(
   env: Env,
   scope: WalletScope & { movement: MovementId }
 ): Promise<CustodyExecutionProfile> {
-  const provider = await walletProvider(env, scope);
-  return custodyExecutionMode(provider, scope.movement) === "async"
+  const { provider, signing_mode } = await walletSigning(env, scope);
+  return custodyExecutionMode(provider, scope.movement, signing_mode) === "async"
     ? {
         mode: "async",
         additionalTransactionBytes: asyncTransactionAdditionalBytes(provider),
@@ -87,8 +94,8 @@ export async function custodyWalletExecutionMode(
 }
 
 export async function assertSynchronousCustodyWallet(env: Env, scope: WalletScope): Promise<void> {
-  const provider = await walletProvider(env, scope);
-  if (!custodyProviderCanUseSponsorship(provider))
+  const { provider, signing_mode } = await walletSigning(env, scope);
+  if (!canSignSynchronously(provider, signing_mode))
     throw badRequest("This custody provider requires async transaction execution", {
       reason: "async_custody_required",
     });

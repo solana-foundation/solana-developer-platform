@@ -1,16 +1,14 @@
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyProvider } from "@sdp/types/custody";
+import { canSignSynchronously, type WalletSigningMode } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { findEarnProviderId } from "@sdp/types/provider-access";
 import { type Address, isAddress } from "@solana/kit";
 import { z } from "zod";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
-import {
-  custodyProviderCanUseSponsorship,
-  custodyWalletExecutionProfile,
-} from "@/services/custody/execution-mode";
+import { custodyWalletExecutionProfile } from "@/services/custody/execution-mode";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -101,11 +99,11 @@ export interface ResolveVaultSponsorshipInput {
 export function isEarnPositionFeeSponsored(
   env: Env,
   provider: string,
-  custodyWallet: { provider: CustodyProvider } | undefined
+  custodyWallet: { provider: CustodyProvider; signingMode?: WalletSigningMode } | undefined
 ): boolean {
   return (
     custodyWallet !== undefined &&
-    custodyProviderCanUseSponsorship(custodyWallet.provider) &&
+    canSignSynchronously(custodyWallet.provider, custodyWallet.signingMode) &&
     isEarnVaultSponsorshipEnabled(env, {
       cluster: currentClusterScope().cluster,
       provider: findEarnProviderId(provider),

@@ -11,6 +11,7 @@ type ForbiddenName =
   | "cluster_not_allowed"
   | "endpoint_not_allowed"
   | "body_not_allowed"
+  | "signing_policy_unverified"
   | "provider_not_in_release_channel"
   | "caller_not_allowed"
   | "credential_ref_invalid"

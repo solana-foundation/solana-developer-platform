@@ -1,6 +1,11 @@
 "use client";
 
-import { CUSTODY_PROVIDER_CAPABILITIES, isCustodyProvider } from "@sdp/types/custody";
+import {
+  CUSTODY_PROVIDER_CAPABILITIES,
+  canSignSynchronously,
+  isCustodyProvider,
+  WALLET_SIGNING_MODES,
+} from "@sdp/types/custody";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { useCallback, useEffect } from "react";
@@ -43,6 +48,7 @@ const earnFundingWalletSchema = z.object({
    * provider id must still leave the wallet usable.
    */
   provider: z.string().optional(),
+  signingMode: z.enum(WALLET_SIGNING_MODES).optional(),
   label: z.string().nullable(),
   purpose: z.string().nullable(),
   status: z.enum(["active", "inactive"]),
@@ -468,13 +474,13 @@ export function useProviderSetsFee(operation: Operation, position?: EarnVaultPos
     walletId && operation.terms.fees === null ? earnQueryKeys.fundingWallets() : null,
     null
   );
-  const provider =
-    operation.nextAction?.type === "sign_in_provider"
-      ? operation.nextAction.provider
-      : data?.wallets.find(({ id }) => id === walletId)?.provider;
-  if (provider === undefined || !isCustodyProvider(provider)) return false;
-  const capabilities = CUSTODY_PROVIDER_CAPABILITIES[provider];
-  return capabilities.supportsAsyncTransactions && !capabilities.supportsSynchronousSigning;
+  if (operation.nextAction?.type === "sign_in_provider") return true;
+  const wallet = data?.wallets.find(({ id }) => id === walletId);
+  if (!wallet?.provider || !isCustodyProvider(wallet.provider)) return false;
+  return (
+    CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsAsyncTransactions &&
+    !canSignSynchronously(wallet.provider, wallet.signingMode)
+  );
 }
 
 /**

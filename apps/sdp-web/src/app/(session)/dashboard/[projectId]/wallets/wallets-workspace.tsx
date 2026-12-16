@@ -91,6 +91,7 @@ export function WalletsWorkspace({
                 providersError={providersError}
                 wallets={wallets.map((wallet) => ({
                   walletId: wallet.walletId,
+                  signingMode: wallet.signingMode,
                   label: wallet.label,
                   provider: wallet.provider ?? null,
                   publicKey: wallet.publicKey,

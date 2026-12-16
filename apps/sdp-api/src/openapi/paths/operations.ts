@@ -34,7 +34,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       .string()
       .optional()
       .describe(
-        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
+        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored. When nextAction.handoffUrl opens a provider inbox, match nextAction.providerTransactionId before approving."
       ),
   });
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };

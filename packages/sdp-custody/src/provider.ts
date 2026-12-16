@@ -117,6 +117,11 @@ export interface ProposalRef {
   id: string;
 }
 
+export interface AsyncTransactionRef extends ProposalRef {
+  providerId?: string | null;
+  unsignedTransaction?: string;
+}
+
 export interface CreateWalletRequest {
   privyOwnerId?: string;
   organizationId: string;
@@ -202,7 +207,7 @@ export interface CustodyProviderDefinition {
       executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
     ): AsyncExecutionComparison;
     create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
-    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
+    read(send: Send, ref: AsyncTransactionRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
   /** A transfer the provider builds, signs and broadcasts itself. */

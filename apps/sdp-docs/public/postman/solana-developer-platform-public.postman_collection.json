@@ -881,7 +881,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfers/execute",
-            "description": "Sends a custody transfer. Privy approval supports individual SOL or USDC payments. Track a `processing` transfer by ID during [provider approval](https://platform.solana.com/docs/payments/concepts#transfer-execution). A replacement could pay twice.",
+            "description": "Sends a custody transfer. Privy BYOK requires a spending cap for direct signing or approval for individual SOL or USDC payments. Track the same transfer ID during [approval](https://platform.solana.com/docs/payments/concepts#transfer-execution).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"destination\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"100.00\"\n}",

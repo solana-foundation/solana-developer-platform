@@ -14,6 +14,7 @@ import { DetailList, DetailRow } from "@sdp/ui/detail-list";
 import { Modal } from "@sdp/ui/modal";
 import { StatusText } from "@sdp/ui/status-text";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -895,6 +896,16 @@ export function CustodyApprovalPrompt({
   return (
     <Callout variant="info">
       <p>{action.instructions}</p>
+      {action.provider === "privy" && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span>{t("DashboardCustody.privyIntentId")}</span>
+          <code className="break-all">{action.providerTransactionId}</code>
+          <WalletMetadataCopyButton
+            label={t("DashboardCustody.privyIntentId")}
+            value={action.providerTransactionId}
+          />
+        </div>
+      )}
       {deadline && <p>{t("DashboardCustody.approveBy", { deadline })}</p>}
       {action.handoffUrl && new URL(action.handoffUrl).protocol === "https:" ? (
         <a className="underline" href={action.handoffUrl} target="_blank" rel="noopener noreferrer">

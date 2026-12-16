@@ -223,6 +223,24 @@ describe("Overview", () => {
     }
   );
 
+  it("shows the fee warning for a Privy quorum wallet", async () => {
+    serveActivity(feed([], false));
+    await renderView(
+      {
+        ...wallet,
+        provider: "privy",
+        signingMode: "approval_required",
+        supportsSignerCheck: false,
+      },
+      "overview",
+      null,
+      {
+        balances: [{ token: "SOL", mint: SOL_MINT, decimals: 9, amount: "0", uiAmount: "0" }],
+      }
+    );
+    expect(screen.getByText(/Low SOL balance/)).toBeDefined();
+  });
+
   it("does not treat missing native balance data as zero SOL", async () => {
     serveActivity(feed([], false));
     await renderView(wallet, "overview", null);

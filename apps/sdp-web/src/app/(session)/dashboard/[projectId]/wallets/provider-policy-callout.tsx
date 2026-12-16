@@ -81,7 +81,15 @@ export function ProviderPolicyCallout({
       variant={check.status === "present" ? "neutral" : "warning"}
       title={t(`DashboardCustody.${POLICY_TITLE[check.status]}`)}
     >
-      <p>{t(`DashboardCustody.${policyBody(check, scope)}`, { provider: name })}</p>
+      <p>
+        {provider === "privy"
+          ? t(
+              scope === "wallet"
+                ? "DashboardCustody.privyPolicyDirect"
+                : "DashboardCustody.privyPolicyConnection"
+            )
+          : t(`DashboardCustody.${policyBody(check, scope)}`, { provider: name })}
+      </p>
       {checkedAt ? (
         <p className="mt-2 text-caption text-secondary">
           {t("DashboardCustody.providerPolicyCheckedAt", { at: checkedAt })}

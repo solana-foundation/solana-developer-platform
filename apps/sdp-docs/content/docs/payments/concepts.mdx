@@ -29,7 +29,9 @@ fund transfers, payouts or off-ramp sales.
 ## Transfer execution
 
 With synchronous signing, SDP builds the transfer, asks the custody provider
-to sign, and submits it to your project's cluster. An async-only wallet on
+to sign, and submits it to your project's cluster. For Privy BYOK, attach a
+[spending policy](/docs/wallet-operations#direct-signing-in-privy) before requesting
+a direct signature. An unreadable or unsupported policy stops the request. An async-only wallet on
 this path returns `400 BAD_REQUEST` with `details.reason` set to
 `async_custody_required`.
 

@@ -1,5 +1,6 @@
 import * as custodyClient from "@sdp/custody/client";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { type PrivyIntentStatus, privyProgramCallSchema } from "@sdp/types/custody-proposals";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   AccountRole,
@@ -34,6 +35,10 @@ import { createOperationsRepository } from "@/db/repositories/operations.reposit
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { approvalDeadlines } from "@/routes/operations/approval-deadlines";
 import * as auditServices from "@/services/audit.service";
+import {
+  assertSynchronousCustodyWallet,
+  custodyWalletExecutionProfile,
+} from "@/services/custody/execution-mode";
 import * as admittedSigner from "@/services/custody/signing/admitted-signer";
 import { custodyApprovalInstructions } from "@/services/custody/signing/approval-instructions";
 import { advanceAsyncOperation } from "@/services/custody/signing/async-operation-execution";
@@ -55,7 +60,10 @@ import { resolveEarnCustodyExecution } from "@/services/earn/custody-resolution"
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
+import {
+  seedTestFireblocksConnection,
+  seedTestPrivyConnection,
+} from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { fromProvider, safeProxyRequest } from "@/test/helpers/safe-proxy";
@@ -2147,4 +2155,224 @@ describe("finalized async custody evidence", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(providerFetch).not.toHaveBeenCalled();
   });
+});
+
+describe("Privy wallets beside Fireblocks in the shared async lane", () => {
+  const walletId = "cwlt_privy_quorum";
+  const direct = "cwlt_privy_direct";
+  beforeEach(async () => {
+    const db = getDb(env);
+    await seedTestPrivyConnection(db, {
+      ...scope,
+      connectionId: "cconn_privy_earn",
+      credentialId: "pcred_privy_earn",
+      createdBy: principal.userId,
+      providerAccountFingerprint: "sha256:privy-earn",
+      wallets: [
+        { id: walletId, walletId: "privy_quorum", publicKey: WALLET.address, purpose: "transfer" },
+        {
+          id: direct,
+          walletId: "privy_direct",
+          publicKey: (await generateKeyPairSigner()).address,
+          purpose: "transfer",
+        },
+      ],
+      defaultCustodyWalletId: walletId,
+      lastCheckStatus: "success",
+    });
+    await db.execute(
+      "UPDATE custody_wallets SET signing_mode='approval_required',privy_owner_id='reviewers' WHERE id=?",
+      [walletId]
+    );
+    await db.execute("UPDATE custody_wallets SET signing_mode='automated' WHERE id=?", [direct]);
+  });
+  it("routes by wallet on one connection and refuses sponsorship of approval work", async () => {
+    const profile = (custodyWalletId: string) =>
+      custodyWalletExecutionProfile(env, { ...scope, custodyWalletId, movement: "earn.deposit" });
+    expect(await profile(walletId)).toEqual({ mode: "async", additionalTransactionBytes: 0 });
+    expect(await profile(direct)).toEqual({ mode: "sync" });
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
+    expect(
+      await targets.asyncTransactionHandle<"earn">(
+        { ...scope, custodyWalletId: direct },
+        "earn.deposit"
+      )
+    ).toBeNull();
+    await expect(
+      assertSynchronousCustodyWallet(env, { ...scope, custodyWalletId: walletId })
+    ).rejects.toMatchObject({ details: { reason: "async_custody_required" } });
+    await expect(
+      targets.signer<"earn">({ ...scope, custodyWalletId: walletId }, "earn.deposit")
+    ).rejects.toThrow(/approval/);
+    const { handle } = await setup(walletId);
+    const binding = await handle.prepare();
+    expect(binding.privyOwnerId).toBe("reviewers");
+    await getDb(env).execute("UPDATE custody_wallets SET privy_owner_id='replaced' WHERE id=?", [
+      walletId,
+    ]);
+    await expect(
+      handle.create(
+        binding,
+        "catx_00000000-0000-0000-0000-000000000000",
+        transaction(),
+        new Date(Date.now() + 60000),
+        async () => {}
+      )
+    ).rejects.toThrow();
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it("persists the Privy approval inbox and intent on the Earn operation", async () => {
+    const operations = createOperationsRepository(getDb(env));
+    const operationScope = { ...scope, environment: "sandbox" as const };
+    const { record } = await operations.createOrReplay({
+      ...operationScope,
+      source: { walletId },
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      principal,
+      requestKey: "privy-inbox",
+      fingerprint: "action",
+      prepared: {
+        nextAction: { type: "submit" },
+        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        buildRef: { kind: "earn.strategy_transaction", id: "build" },
+      },
+    });
+    const claim = await operations.claimAction(
+      operationScope,
+      record.operation.id,
+      record.operation
+    );
+    await operations.requestExecution(operationScope, claim);
+    const input = await setup(walletId);
+    providerFetch.mockImplementation(async (...args) => {
+      const req = new Request(...args);
+      expect(safeProxyRequest(req)?.path).toBe("/v1/intents/wallets/quorum/rpc");
+      const { sdp_owner_id, sdp_address, ...body } = await req.json();
+      expect(sdp_owner_id).toBe("reviewers");
+      expect(sdp_address).toBe(WALLET.address);
+      return fromProvider({
+        intent_id: "intent_earn",
+        intent_type: "RPC",
+        resource_id: "quorum",
+        status: "pending",
+        request_details: { method: "POST", body },
+      });
+    });
+    await advanceAsyncOperation({
+      env,
+      scope: operationScope,
+      claim,
+      handle: input.handle,
+      unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+      approvalDeadline: () => input.approvalDeadline,
+      recordedRefusal: null,
+      admit: async () => ({ allowed: true }),
+      reserve: async () => {},
+      settle: async () => {
+        throw new Error("Approval is still pending");
+      },
+      finish: (tx, row) => finishAsyncEarnExecution(tx, operationScope, claim, row),
+      refuse: () => null,
+    });
+    expect((await operations.get(operationScope, claim.operation.id))?.operation).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "privy",
+        providerTransactionId: "intent_earn",
+        handoffUrl: "https://dashboard.privy.io/apps?page=approvals",
+      },
+    });
+  });
+
+  it.each(["approved", "lost-response", "rejected", "changed-instruction"])(
+    "recovers one Privy RPC intent through receipt verification (%s)",
+    async (outcome) => {
+      const input = await setup(walletId);
+      const sent: string[] = [];
+      const signed = await signedExecution(
+        outcome === "changed-instruction" ? { nonce: false, memo: "different" } : { nonce: false }
+      );
+      const wire = getBase64EncodedWireTransaction(signed);
+      const hash = getSignatureFromTransaction(signed);
+      let status: PrivyIntentStatus = "pending";
+      let terms: ReturnType<typeof privyProgramCallSchema.parse>;
+      const intent = () => {
+        const request = {
+          intent_id: "intent_earn",
+          intent_type: "RPC",
+          resource_id: "quorum",
+          status,
+          request_details: { method: "POST", body: terms },
+        };
+        if (status !== "executed") return request;
+        return {
+          ...request,
+          action_result: {
+            status_code: 200,
+            response_body: {
+              method: "signAndSendTransaction",
+              data: { caip2: terms.caip2, hash, reference_id: terms.reference_id },
+            },
+          },
+        };
+      };
+      providerFetch.mockImplementation(async (...args) => {
+        const req = new Request(...args);
+        const parsed = safeProxyRequest(req);
+        if (!parsed) return rpcFetch(...args);
+        sent.push(parsed.path);
+        expect(parsed.provider).toBe("privy");
+        if (parsed.path === "/v1/intents/wallets/quorum/rpc") {
+          const { sdp_owner_id, sdp_address, ...body } = await req.json();
+          expect(sdp_address).toBe(WALLET.address);
+          expect(sdp_owner_id).toBe("reviewers");
+          terms = privyProgramCallSchema.parse(body);
+          expect(terms.params.transaction).toBe(getBase64EncodedWireTransaction(input.transaction));
+          if (outcome === "lost-response") throw new Error("response lost");
+          return fromProvider(intent());
+        }
+        if (parsed.path === "/v1/intents?intent_type=RPC&resource_id=quorum")
+          return fromProvider({ data: [intent()] });
+        if (parsed.path === "/v1/intents/intent_earn") return fromProvider(intent());
+        throw new Error("Unexpected provider call");
+      });
+      const advance = () => advanceAsyncCustodyTransaction(input);
+      if (outcome === "lost-response") {
+        await expect(advance()).rejects.toThrow();
+        expect((await input.repository.get(input.externalId))?.status).toBe("dispatching");
+      }
+      const pending = await advance();
+      expect(pending).toMatchObject({ status: "pending", provider_transaction_id: "intent_earn" });
+      status = outcome === "rejected" ? "rejected" : "executed";
+      const end = await advance();
+      expect(sent.filter((path) => path.endsWith("/rpc"))).toHaveLength(1);
+      expect(sent.at(-1)).toBe("/v1/intents/intent_earn");
+      if (outcome === "rejected") {
+        expect(end.status).toBe("cancelled");
+        return;
+      }
+      expect(end).toMatchObject({
+        status: "completed",
+        signature: hash,
+        verification_status: "unverified",
+      });
+      answerFinalizedReceipt(wire, []);
+      rpc.answer("getBlock", {
+        blockHeight: 40,
+        blockTime: 1,
+        parentSlot: 49,
+        blockhash: "11111111111111111111111111111111",
+        previousBlockhash: "11111111111111111111111111111111",
+      });
+      if (outcome === "changed-instruction") {
+        await expect(verifiedAsyncTransactionReceipt(env, end)).rejects.toMatchObject({
+          code: "CUSTODY_EXECUTION_REFUSED",
+        });
+      } else {
+        expect((await verifiedAsyncTransactionReceipt(env, end)).transaction).toBe(wire);
+      }
+    }
+  );
 });

@@ -19,15 +19,39 @@ See the [Wallets API reference](/docs/reference/api/wallets) for request and res
 ## Signing mode
 
 A Privy BYOK wallet can report the signing mode requested when it was created. An
-`approval_required` wallet cannot sign directly or fund a recurring payment.
-An `automated` wallet can request direct signatures, subject to the provider’s
-rules. An omitted mode keeps the existing provider behavior.
+`approval_required` wallet sends supported transactions to the reviewer quorum in Privy Approvals. It cannot sign directly or fund a recurring payment.
+An `automated` wallet signs directly without a reviewer. The spending checks
+below also apply to existing Privy BYOK wallets without a signing mode.
+
+### Direct signing in Privy
+
+Attach one Solana policy to the wallet in Privy. Use the `signTransaction`
+method for direct signing. Choose a positive per-instruction cap in base units
+with `lt`, `lte` or `eq`. For example, to allow at most 1 SOL per transfer,
+use `Transfer.lamports` with `lte` and the string `1000000000`.
+
+| Transfer | Required conditions in the same allow rule |
+| --- | --- |
+| SOL | Cap `Transfer.lamports` under `solana_system_program_instruction`. |
+| SPL token | Under `solana_token_program_instruction`, set `TransferChecked.mint` to the exact mint with `eq` and cap `TransferChecked.amount`. |
+
+Every allow rule for direct signing must have a cap, except rules that only
+allow the Memo, Compute Budget or Associated Token Account programs. Avoid
+wildcard rules. See [Privy’s Solana examples](https://docs.privy.io/controls/policies/example-policies/solana)
+for the condition syntax. Select `signTransaction` for SDP even when the
+example uses a different method.
+
+SDP reads the wallet and its policy before each signature. Missing, unreadable
+or unsupported rules stop the request. Keep the direct wallet free of owners
+and additional signers. For Earn program calls, use a wallet with reviewer
+approval. These transfer caps apply to each instruction. They do not limit
+total spending across instructions or transactions, network fees or account rent.
 
 ## Provider policy checks
 
 For supported BYOK wallets, the connection and wallet detail pages show
 an advisory policy state. SDP checks within about a minute, then hourly.
-A missing policy warns without blocking signing. A failed or
+The periodic check does not authorize signing. A failed or
 denied read shows **Provider policy not verified**. Review the policy in the
 provider before sending funds.
 

@@ -76,7 +76,8 @@ function pendingAction(
     type: "sign_in_provider",
     provider: row.binding.provider,
     providerTransactionId: row.provider_transaction_id,
-    handoffUrl: null,
+    handoffUrl:
+      row.binding.provider === "privy" ? "https://dashboard.privy.io/apps?page=approvals" : null,
     // GET decorates this action for clients that negotiate custody-deadline support.
     // Persisted JSON remains readable by the previous strict reader.
     instructions: custodyApprovalInstructions(row.approval_deadline),

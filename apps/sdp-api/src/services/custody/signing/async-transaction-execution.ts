@@ -63,7 +63,8 @@ export interface CustodyAsyncTransactionHandle {
   ): Promise<AsyncTransaction>;
   read(
     binding: CustodyAsyncTransactionBinding,
-    externalId: string
+    externalId: string,
+    expected: { providerId: string | null; unsignedTransaction: string }
   ): Promise<AsyncTransaction | null>;
   cancel(binding: CustodyAsyncTransactionBinding, providerId: string): Promise<boolean>;
 }
@@ -235,7 +236,10 @@ async function observeAsyncTransaction(
   row: CustodyAsyncTransactionRow,
   cancelRequested: boolean
 ) {
-  const observation = await handle.read(row.binding, row.id);
+  const observation = await handle.read(row.binding, row.id, {
+    providerId: row.provider_transaction_id,
+    unsignedTransaction: row.unsigned_transaction,
+  });
   if (observation === null) {
     // A missing lookup never establishes that the original POST was refused.
     if (isStoredDeadlineReached(row.approval_deadline, Date.now()))

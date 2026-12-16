@@ -155,7 +155,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Execute a provider-signed transfer",
     operationId: "executePaymentTransfer",
     description:
-      "Sends a custody transfer. Privy approval supports individual SOL or USDC payments. Track a `processing` transfer by ID during [provider approval](/docs/payments/concepts#transfer-execution). A replacement could pay twice.",
+      "Sends a custody transfer. Privy BYOK requires a spending cap for direct signing or approval for individual SOL or USDC payments. Track the same transfer ID during [approval](/docs/payments/concepts#transfer-execution).",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
