@@ -18,11 +18,11 @@ import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-co
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { formatDateTimeWithZone } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
 import { useModalFocus } from "@/lib/use-modal-focus";
+import { custodyApprovalView, useCustodyApprovalWindow } from "./earn-custody-approval";
 import {
   EARN_OPERATION_STATUS_TONE,
   earnProviderLabel,
@@ -882,27 +882,36 @@ export function CustodyApprovalPrompt({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const zone = useTimeZone();
-  const now = useClientNow(1_000);
-  const { expiresAt } = action;
-  // Wait for the browser clock before exposing a time-limited approval link.
-  if (expiresAt !== undefined) {
-    if (now === null) return null;
-    if (isStoredDeadlineReached(expiresAt, now))
-      return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
+  const timeZone = useTimeZone();
+  const windowState = useCustodyApprovalWindow(action.expiresAt);
+  const view = custodyApprovalView(action, windowState, { t, locale, timeZone });
+  switch (view.stage) {
+    case "checking":
+      return null;
+    case "closed":
+      return <Callout variant="warning">{view.note}</Callout>;
+    case "open":
+      return (
+        <Callout variant="info">
+          <p>{view.note}</p>
+          {view.detail && <p>{view.detail}</p>}
+          {view.action && (
+            <a
+              className="underline"
+              href={view.action.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {view.action.label}
+            </a>
+          )}
+        </Callout>
+      );
+    default: {
+      const exhaustive: never = view;
+      return exhaustive;
+    }
   }
-  const deadline = formatDateTimeWithZone(locale, zone, expiresAt);
-  return (
-    <Callout variant="info">
-      <p>{action.instructions}</p>
-      {deadline && <p>{t("DashboardCustody.approveBy", { deadline })}</p>}
-      {action.handoffUrl && new URL(action.handoffUrl).protocol === "https:" ? (
-        <a className="underline" href={action.handoffUrl} target="_blank" rel="noopener noreferrer">
-          {t("DashboardEarn.core.openProvider", { provider: action.provider })}
-        </a>
-      ) : null}
-    </Callout>
-  );
 }
 
 export function EarnOperationStatus({
