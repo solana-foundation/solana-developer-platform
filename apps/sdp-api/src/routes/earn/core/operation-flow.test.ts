@@ -109,7 +109,7 @@ import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
@@ -752,6 +752,8 @@ describe("Earn customer balances", () => {
     balance = "1100";
     shares = undefined;
     slot = 150;
+    // Owner receipts settle money, so two providers must agree on each one.
+    enableCorroboratingTestRpc();
     clusterRpc.answer("getEpochInfo", { blockHeight: 101, absoluteSlot: 150 });
     clusterRpc.answer("getBlockTime", Math.floor(Date.now() / 1000));
     vi.mocked(vi.spyOn(executionRegistry, "resolveVaultDirectClient"), {
@@ -829,6 +831,9 @@ describe("Earn customer balances", () => {
       slot: entry.slot,
       meta: {
         err: null,
+        fee: 5_000,
+        preBalances: [1_000_000_000, 2_039_280],
+        postBalances: [999_995_000, 2_039_280],
         preTokenBalances: [shares("0")],
         postTokenBalances: [shares("9000000000")],
         innerInstructions: [],
@@ -838,8 +843,8 @@ describe("Earn customer balances", () => {
         message: {
           recentBlockhash: compact ? VAULT : "11111111111111111111111111111111",
           accountKeys: [
-            { pubkey: owner, signer: true },
-            { pubkey: SHARE, signer: false },
+            { pubkey: owner, signer: true, writable: true },
+            { pubkey: SHARE, signer: false, writable: true },
           ],
           instructions: [{ programId: MEMO_PROGRAM_ADDRESS, parsed: memo }],
         },
@@ -865,7 +870,8 @@ describe("Earn customer balances", () => {
       expect(
         clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
       ).toHaveLength(1);
-      expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(1);
+      // One receipt read, sent to both independent providers.
+      expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
       expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
       expect(
         await getDb(env).queryOne(
@@ -973,6 +979,9 @@ describe("Earn customer balances", () => {
       blockTime: entry.blockTime,
       meta: {
         err: null,
+        fee: 5_000,
+        preBalances: [1_000_000_000, 2_039_280, 2_039_280],
+        postBalances: [999_995_000, 2_039_280, 2_039_280],
         preTokenBalances: [
           tokenBalance(1, SHARE, "9000000000", 9),
           tokenBalance(2, TOKEN, "10000000", 6),
@@ -988,9 +997,9 @@ describe("Earn customer balances", () => {
         message: {
           recentBlockhash: VAULT,
           accountKeys: [
-            { pubkey: owner, signer: true },
-            { pubkey: SHARE, signer: false },
-            { pubkey: TOKEN, signer: false },
+            { pubkey: owner, signer: true, writable: true },
+            { pubkey: SHARE, signer: false, writable: true },
+            { pubkey: TOKEN, signer: false, writable: true },
           ],
           instructions: [{ programId: MEMO_PROGRAM_ADDRESS, parsed: memo }],
         },

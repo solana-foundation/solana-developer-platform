@@ -71,7 +71,7 @@ export async function observeOwnerTransactions(env: Env) {
     !isEarnEnabled(env)
   );
   if (!scans.length) return;
-  const rpc = createClusterRpc({ timeoutMs: 2_000 });
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2_000 });
   const pages = oncePerBatch<SignatureInfo[]>();
   const receipts = oncePerBatch<TransactionReceipt | null>();
   const finalBanks = oncePerBatch<{ slot: Slot; blockTime: bigint | null }>();

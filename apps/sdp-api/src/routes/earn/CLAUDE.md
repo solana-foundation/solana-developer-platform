@@ -361,7 +361,8 @@ The dashboard reads amounts live. A tracked holding wins over a watch.
 instant withdrawals that land within 24 hours of preparation. Start the last
 history pass only after the finalized bank has passed the deadline. Share that
 bank read in the batch and use its slot as the history read's minimum context.
-Pin and complete the receipt against the exposed signing action.
+Pin and complete the receipt against the exposed signing action. Read it with
+`corroborateFinalizedReceipts`, so two independent providers must agree on it.
 An RPC memo selects a candidate. Verify signatures over the prepared
 message with the landed blockhash. Require finalized share delivery for a
 deposit, or both the expected share debit and the owner's actual payout for a
