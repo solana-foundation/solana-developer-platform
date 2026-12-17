@@ -1481,7 +1481,7 @@
       "withdrawalExpired": "Withdrawal expired",
       "withdrawalCancelled": "Withdrawal cancelled",
       "nothingMoved": "Nothing moved.",
-      "payoutSwapFailedRetry": "The withdrawal and its swap failed together, so nothing moved. Try again and receive {token} instead."
+      "payoutSwapFailedRetry": "The transaction didn't meet the swap terms. Try again and receive {token} instead."
     }
   }
 }
