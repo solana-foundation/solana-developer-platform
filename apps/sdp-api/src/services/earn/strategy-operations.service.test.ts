@@ -5,16 +5,18 @@ import {
 import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import {
+  buildTransactionMessage,
+  type SdpTransactionVersion,
+} from "@sdp/solana/transaction-message";
 import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import {
   address,
-  appendTransactionMessageInstruction,
   blockhash,
   compileTransaction,
-  createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
   getBase64Encoder,
@@ -22,9 +24,6 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,26 +231,23 @@ function operation(): Operation {
   };
 }
 
-async function transaction(message: string) {
+async function transaction(message: string, version: SdpTransactionVersion = 0) {
   const compiled = compileTransaction(
-    pipe(
-      createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
-      (value) =>
-        setTransactionMessageLifetimeUsingBlockhash(
-          { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 100n },
-          value
-        ),
-      (value) =>
-        appendTransactionMessageInstruction(
-          {
-            programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
-            data: new TextEncoder().encode(message),
-          },
-          value
-        )
-    )
+    buildTransactionMessage({
+      feePayer: address(owner),
+      lifetime: {
+        blockhash: blockhash("11111111111111111111111111111111"),
+        lastValidBlockHeight: 100n,
+      },
+      instructions: [
+        {
+          programAddress: MEMO_PROGRAM_ADDRESS,
+          accounts: [],
+          data: new TextEncoder().encode(message),
+        },
+      ],
+      version,
+    })
   );
   const authorized = await partiallySignTransaction([keyPair], compiled);
   return {
@@ -1160,6 +1156,26 @@ describe("asynchronous operation execution", () => {
       mocks.submit.mock.invocationCallOrder[0] ?? 0
     );
     expect(mocks.submit).toHaveBeenCalledWith(signed, true);
+  });
+
+  it("persists a signed v1 transaction larger than any v0 one before submission", async () => {
+    const large = await transaction("x".repeat(3_000), 1);
+    expect(large.signed.length).toBeGreaterThan(1_700);
+    target.unsigned_transaction = large.unsigned;
+    mocks.sign.mockResolvedValue(large.signed);
+    // The service's own input check runs; only the database write is stubbed.
+    mocks.recordSigned.mockRestore();
+    const persisted = vi
+      .spyOn(operationServices.createOperationsService(env).repository, "recordSignedAttempt")
+      .mockImplementation(async (_scope, current, record) => ({ ...current.attempt, ...record }));
+
+    expect(await advance()).toMatchObject({ status: "submitted" });
+    expect(persisted).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ signedTransaction: large.signed })
+    );
+    expect(mocks.submit).toHaveBeenCalledWith(large.signed, true);
   });
 });
 

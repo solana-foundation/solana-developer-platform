@@ -207,6 +207,10 @@ const operationSlippage = z
     "Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing."
   );
 
+const operationWithdrawSlippage = operationSlippage.describe(
+  "Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value."
+);
+
 /** Immutable caller-authorized economic input; arbitrary JSON is never executable intent. */
 export const operationIntentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -234,7 +238,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema.describe(
       "Withdraw all, a number of shares, a value in the deposit token or a held intermediate token."
     ),
-    slippageBps: operationSlippage,
+    slippageBps: operationWithdrawSlippage,
     feePayer: operationFeePayer,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.

@@ -6,6 +6,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, earnSwapSourceTokens } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
@@ -70,6 +71,7 @@ import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
+import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { requireEarnSwapMintMetadata } from "@/services/earn/jupiter-swap.service";
 import { earnRuntime } from "@/services/earn/runtime";
@@ -353,9 +355,17 @@ async function strategySigning(
   movement: MovementOf<"earn">,
   provider: EarnProviderId | undefined,
   swapLeg = false
-): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
-  if (source.wallet === null) return { feePayer: intent.feePayer };
+): Promise<{
+  custodyWalletId?: string;
+  fee?: VaultFeeMode;
+  feePayer?: string;
+  allowedTransactionVersion: SdpTransactionVersion;
+}> {
+  // The caller's own wallets sign v0: no request can yet say they take v1. A custody wallet signs
+  // through its provider, so SDP knows; the sponsor signs either.
+  if (source.wallet === null) return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
   const custodyWalletId = source.wallet.id;
+  const allowedTransactionVersion = custodyProviderTransactionVersion(source.wallet.provider);
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
@@ -364,7 +374,7 @@ async function strategySigning(
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),
   });
-  return { custodyWalletId, fee };
+  return { custodyWalletId, fee, allowedTransactionVersion };
 }
 
 async function prepareDepositAction(

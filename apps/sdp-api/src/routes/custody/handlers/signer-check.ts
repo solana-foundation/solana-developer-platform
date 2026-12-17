@@ -3,7 +3,10 @@ import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, simulateTransaction } from "@sdp/rpc/solana";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import type { SignerCheckResponse } from "@sdp/types/custody";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -86,6 +89,7 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
         feePayer,
         lifetime: { blockhash, lastValidBlockHeight },
         instructions: [memoInstruction],
+        version: transactionVersionForSigners([signer]),
       }),
       (transaction) => addSignersToTransactionMessage([signer], transaction)
     );

@@ -1,4 +1,7 @@
-import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
+import {
+  buildMeasuredTransactionMessageWithFeePayerSigner,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   getMintDetails,
   getRemoveAuthorityTransaction,
@@ -32,10 +35,11 @@ export async function buildAuthorityTransaction(
         { programAddress: TOKEN_ACL_PROGRAM_ID }
       );
       const { value: blockhash } = await input.rpc.getLatestBlockhash().send();
-      return buildTransactionMessageWithFeePayerSigner({
+      return buildMeasuredTransactionMessageWithFeePayerSigner(input.rpc, {
         feePayer: input.payer,
         lifetime: blockhash,
         instructions: [instruction],
+        version: transactionVersionForSigners([input.payer, input.currentAuthority]),
       });
     }
   }
