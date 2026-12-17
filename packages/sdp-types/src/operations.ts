@@ -284,7 +284,7 @@ export const operationSwapTermsSchema = z.strictObject({
 /** Reviewed amounts for the swap that pays an Earn withdrawal out in another stablecoin. */
 export const operationPayoutTermsSchema = z.strictObject({
   swapInput: operationAmountSchema.describe(
-    "Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token."
+    "Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token."
   ),
   quotedOutput: operationAmountSchema.describe("Quoted swap output in the payout token."),
   minimumOutput: operationAmountSchema.describe(

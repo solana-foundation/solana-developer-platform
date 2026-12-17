@@ -2183,7 +2183,8 @@ Withdraw in the deposit token instead.
 
 A position read returns `suggestedPayoutMint` when every recorded deposit was
 swapped from one stablecoin. It's `null` when deposits used the deposit token,
-more than one token, or a token SDP has no record of. The field is absent where
+more than one token, or a token SDP has no record of, and when the position has
+more than 50 recorded deposits. The field is absent where
 payout swaps aren't offered, including a strategy whose exits all settle later.
 
 ## How SDP picks the route
@@ -36161,7 +36162,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`suggestedPayoutMint`** · `string | null`
 
-      The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of. Absent where payout swaps aren't available, including a strategy with no instant exit.
+      The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of, or when the position has more than 50 recorded deposits. Absent where payout swaps aren't available, including a strategy with no instant exit.
 
   - **`meta`** · `object` · required
 
@@ -36611,7 +36612,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37416,7 +37417,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38211,7 +38212,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38933,7 +38934,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39598,7 +39599,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40273,7 +40274,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40961,7 +40962,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`swapInput`** · `object` · required
 
-            Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token.
+            Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 

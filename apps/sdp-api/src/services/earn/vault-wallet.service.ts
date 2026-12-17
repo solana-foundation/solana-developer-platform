@@ -915,6 +915,22 @@ export async function buildWalletWithdrawalTransaction(
     throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
   };
 
+  // The sponsored-route check refuses with a deposit's reason and copy; a payout withdrawal's
+  // caller gets the withdrawal's refusal instead, from either simulation.
+  const simulate = async (args: Parameters<typeof simulateVaultPlan>[0]) => {
+    try {
+      return await simulateVaultPlan(args);
+    } catch (error) {
+      if (
+        payoutSwap !== undefined &&
+        error instanceof AppError &&
+        error.details?.reason === EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute
+      )
+        throw payoutSwapUnavailable("no_route", payoutSwap.mint, input.tokenMint);
+      throw error;
+    }
+  };
+
   const simulateAndCompile = async (built: EarnVaultTransactionPlan) => {
     let plan = built;
     const sponsoredSwapPrograms =
@@ -924,7 +940,7 @@ export async function buildWalletWithdrawalTransaction(
     let swapProbe: VaultSimulationReads | undefined;
     let measuredV1: PreparedVaultPlanExecution | undefined;
     if (swapLeg !== undefined) {
-      const probe = await simulateVaultPlan({
+      const probe = await simulate({
         deadline,
         expectedAssetIdentity,
         plan: withComputeUnitLimit(plan, MAX_COMPUTE_UNIT_LIMIT),
@@ -947,7 +963,7 @@ export async function buildWalletWithdrawalTransaction(
     }
     const simulation = measuredV1
       ? { ok: true as const, prepared: measuredV1 }
-      : await simulateVaultPlan({
+      : await simulate({
           deadline,
           expectedAssetIdentity,
           plan,

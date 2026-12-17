@@ -2465,6 +2465,40 @@ describe("wallet withdrawals", () => {
       ).rejects.toBeInstanceOf(service.WithdrawalTokenShortfall);
     });
 
+    it.each([
+      { simulation: "probe", resolvedFirst: 0 },
+      { simulation: "final", resolvedFirst: 1 },
+    ])(
+      "answers a sponsored route the $simulation simulation rejects with the withdrawal's refusal",
+      async ({ resolvedFirst }) => {
+        const positionId = await seedWalletPosition();
+        fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+        const refusal = badRequest("No supported sponsored swap route", {
+          reason: "atomic_swap_route_unavailable",
+          depositTokenMint: TOKEN_MINT,
+        });
+        for (let call = 0; call < resolvedFirst; call += 1)
+          simulateVaultPlan.mockImplementationOnce(async ({ plan }) =>
+            simulatedPlan(plan, 300_000n)
+          );
+        simulateVaultPlan.mockRejectedValueOnce(refusal);
+
+        await expect(
+          buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          details: {
+            reason: "payout_swap_unavailable",
+            cause: "no_route",
+            payoutMint: PAYOUT_MINT,
+            depositTokenMint: TOKEN_MINT,
+          },
+        });
+        expect(simulateVaultPlan).toHaveBeenCalledTimes(resolvedFirst + 1);
+        expect(await countRows("earn_wallet_transactions")).toBe(0);
+      }
+    );
+
     it("refuses a swap Jupiter can't route, persisting nothing", async () => {
       const positionId = await seedWalletPosition();
       fetchJupiterSwapLeg.mockRejectedValue(

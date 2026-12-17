@@ -19,7 +19,7 @@ import {
   type SolanaRpc,
   tokenBalanceEvidence,
 } from "@sdp/rpc/solana";
-import { formatDecimalAmount, isDecimalString, parseTokenAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_TERMINAL_MOVEMENT_STATUSES, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import {
@@ -61,6 +61,7 @@ import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
 } from "./vault-recovery-observation";
+import { type WithdrawalCredit, withdrawalCredit } from "./withdrawal-credit";
 
 type EarnMovementsLedger = ReturnType<typeof createPostgresEarnMovementsRepository>;
 
@@ -828,10 +829,7 @@ export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  delivery?:
-    | { depositReceipt: KaminoDepositReceipt }
-    | { sharesOut: string }
-    | { tokenAmountSettled: string }
+  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string } | WithdrawalCredit
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -1061,6 +1059,11 @@ interface MovementCredit {
   payoutSwapSettled?: string | null;
 }
 
+/** A leg's change, or null when the receipt can't show it. */
+function deliveredDelta(evidence: ReturnType<typeof tokenBalanceEvidence>) {
+  return "reason" in evidence ? null : evidence.delta;
+}
+
 async function observeMovementCredit(
   {
     rpc,
@@ -1094,28 +1097,26 @@ async function observeMovementCredit(
       return null;
     }
     const { delta } = evidence;
-    if (!delta) return null;
-    if (movement.payout_swap_mint == null || movement.payout_swap_input == null) {
-      if (delta.baseUnits <= 0n) return null;
+    if (deposit) {
+      if (!delta || delta.baseUnits <= 0n) return null;
       return { amount: formatDecimalAmount(delta.baseUnits, delta.decimals) };
     }
-    // The payout swap spent its fixed input inside this transaction, so the receiver's
-    // deposit-token change is only what the exit paid above it (0318).
-    const withdrawn =
-      delta.baseUnits + parseTokenAmount(movement.payout_swap_input, delta.decimals);
-    if (delta.baseUnits < 0n || withdrawn <= 0n) return null;
-    const payout = tokenBalanceEvidence(transaction, {
-      mint: movement.payout_swap_mint,
-      owner: receiver,
-    });
-    const delivered = "reason" in payout ? null : payout.delta;
-    // Both amounts or neither: the repair sweep retries only rows whose exit amount is
-    // unknown, so recording the exit alone would leave the payout unknown for good.
-    if (!delivered || delivered.baseUnits <= 0n) return null;
-    return {
-      amount: formatDecimalAmount(withdrawn, delta.decimals),
-      payoutSwapSettled: formatDecimalAmount(delivered.baseUnits, delivered.decimals),
-    };
+    const payoutSwap =
+      movement.payout_swap_mint == null || movement.payout_swap_input == null
+        ? null
+        : {
+            input: movement.payout_swap_input,
+            delivered: deliveredDelta(
+              tokenBalanceEvidence(transaction, {
+                mint: movement.payout_swap_mint,
+                owner: receiver,
+              })
+            ),
+          };
+    const credit = withdrawalCredit(delta, payoutSwap);
+    return (
+      credit && { amount: credit.tokenAmountSettled, payoutSwapSettled: credit.payoutSwapSettled }
+    );
   } catch (error) {
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, error: errorMessage(error) },

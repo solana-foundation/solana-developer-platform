@@ -1070,6 +1070,72 @@ describe("Earn customer balances", () => {
     await expectFigures("5.25", "0.5");
   });
 
+  it.each([
+    { scenario: "change left over", input: "4.49999", left: "10000010" },
+    { scenario: "the whole exit swapped", input: "4.5", left: "10000000" },
+  ])(
+    "settles an owner-broadcast payout withdrawal from both sides of its swap ($scenario)",
+    async ({ input, left }) => {
+      const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+      const { operation, entry, receipt } = await externalWithdrawal();
+      const db = getDb(env);
+      // As a payout-swap build records it; the swap spends `input` of the 4.5 exit.
+      await db.execute(
+        "UPDATE earn_wallet_transactions SET payout_swap_mint = ?, payout_swap_input = ? WHERE direction = 'withdrawal'",
+        [usdt, input]
+      );
+      const payoutBalance = (amount: string) => ({
+        accountIndex: 3,
+        mint: usdt,
+        owner,
+        uiTokenAmount: { amount, decimals: 6 },
+      });
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: {
+          ...receipt.meta,
+          preBalances: [...receipt.meta.preBalances, 0],
+          postBalances: [...receipt.meta.postBalances, 2_039_280],
+          preTokenBalances: [...receipt.meta.preTokenBalances, payoutBalance("0")],
+          postTokenBalances: [
+            receipt.meta.postTokenBalances[0],
+            { ...receipt.meta.postTokenBalances[1], uiTokenAmount: { amount: left, decimals: 6 } },
+            payoutBalance("4490000"),
+          ],
+        },
+        transaction: {
+          ...receipt.transaction,
+          message: {
+            ...receipt.transaction.message,
+            accountKeys: [
+              ...receipt.transaction.message.accountKeys,
+              { pubkey: usdt, signer: false, writable: true },
+            ],
+          },
+        },
+      });
+
+      await observe();
+
+      expect(
+        await db.queryOne(
+          `SELECT status, signature, token_amount_settled, payout_swap_mint, payout_swap_settled
+             FROM earn_movements WHERE direction = 'withdrawal'`
+        )
+      ).toEqual({
+        status: "finalized",
+        signature: entry.signature,
+        token_amount_settled: "4.5",
+        payout_swap_mint: usdt,
+        payout_swap_settled: "4.49",
+      });
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        status: "completed",
+        result: { signature: entry.signature, settledAmount: { mint: TOKEN, value: "4.5" } },
+      });
+    }
+  );
+
   it("leaves a concurrently submitted owner withdrawal to the execution worker", async () => {
     const { operation } = await externalWithdrawal();
     const verify = ownerReceipts.verifyOwnerTransactionReceipt;
