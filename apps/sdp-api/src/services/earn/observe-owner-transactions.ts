@@ -22,6 +22,7 @@ import {
   pinOwnerCandidate,
 } from "@/db/repositories/earn-owner-transaction-scans";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
+import { internalError } from "@/lib/errors";
 import { isEarnEnabled } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
@@ -145,7 +146,7 @@ export async function observeOwnerTransactions(env: Env) {
       case "awaiting_time":
       case "final_receipt": {
         if (!scan.owner_scan_candidate_signature || scan.owner_scan_candidate_slot === null)
-          throw new Error("Missing pinned Earn owner transaction signature or slot");
+          throw internalError("Missing pinned Earn owner transaction signature or slot");
         return check(stage, {
           signature: signature(scan.owner_scan_candidate_signature),
           slot: BigInt(scan.owner_scan_candidate_slot),
@@ -171,7 +172,7 @@ export async function observeOwnerTransactions(env: Env) {
         return pinned ? check(status, match) : null;
       }
       default:
-        throw new Error(`Unknown Earn owner transaction scan status: ${stage satisfies never}`);
+        throw internalError(`Unknown Earn owner transaction scan status: ${stage satisfies never}`);
     }
   }
 
