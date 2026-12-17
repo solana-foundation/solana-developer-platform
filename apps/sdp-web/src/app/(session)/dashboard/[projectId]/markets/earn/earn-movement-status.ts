@@ -7,7 +7,6 @@ import {
   isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
-  operationPayoutMint,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
@@ -372,12 +371,20 @@ export function movementSettlement(operation: Operation) {
  * withdrawal that swapped its payout delivered the swap's output, not the exit's deposit
  * token; while that output is unknown, so is the delivery.
  */
-export function deliveredAmount(operation: Pick<Operation, "status" | "result" | "intent">) {
+export function deliveredAmount(operation: Pick<Operation, "status" | "result" | "terms">) {
   const { result } = operation;
   if (operation.status !== "completed" || result?.settlementOutcome !== "delivered")
     return undefined;
-  if (operationPayoutMint(operation) !== undefined) return result.settledPayout ?? undefined;
+  if (swapsPayout(operation)) return result.settledPayout ?? undefined;
   return result.settledAmount ?? undefined;
+}
+
+/**
+ * Whether the withdrawal's transaction swaps its payout. Its prepared terms carry the swap; a
+ * `payoutMint` naming the deposit token itself prepares a plain withdrawal with no swap.
+ */
+export function swapsPayout(operation: Pick<Operation, "terms">): boolean {
+  return operation.terms.payout !== undefined;
 }
 
 /** A release makes the intermediate token available. It never returns shares. */

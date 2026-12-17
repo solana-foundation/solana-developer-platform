@@ -334,6 +334,18 @@ describe("earnWithdrawOutcome", () => {
     return { ...NO_TERMS, estimate, options: [option], selectedOptionId: option.id };
   }
 
+  /** Terms whose transaction swaps the payout from USDC into USDT. */
+  function swapped(terms: Operation["terms"]): Operation["terms"] {
+    return {
+      ...terms,
+      payout: {
+        swapInput: { mint: USDC, value: "24.49999" },
+        quotedOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.48" },
+        minimumOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.47" },
+      },
+    };
+  }
+
   function withdrawal(
     terms: Operation["terms"],
     changes: Partial<Operation> = {},
@@ -498,7 +510,7 @@ describe("earnWithdrawOutcome", () => {
     },
     {
       name: "a payout withdrawal names what the swap delivered, not the deposit token",
-      operation: withdrawal(routed(DIRECT), {
+      operation: withdrawal(swapped(routed(DIRECT)), {
         status: "completed",
         intent: {
           kind: "earn.withdraw",
@@ -515,8 +527,22 @@ describe("earnWithdrawOutcome", () => {
       expected: confirmed("24.88 USDT"),
     },
     {
-      name: "a payout withdrawal whose swap delivery is unknown claims no amount",
+      name: "a payoutMint naming the deposit token is a plain withdrawal, its amount known",
       operation: withdrawal(routed(DIRECT), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: USDC,
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: confirmed("24.9 USDC"),
+    },
+    {
+      name: "a payout withdrawal whose swap delivery is unknown claims no amount",
+      operation: withdrawal(swapped(routed(DIRECT)), {
         status: "completed",
         intent: {
           kind: "earn.withdraw",
@@ -793,7 +819,7 @@ describe("earnWithdrawOutcome", () => {
     },
     {
       name: "a failed payout swap points to the deposit token",
-      operation: withdrawal(routed(DIRECT, ESTIMATE), {
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
         status: "failed",
         intent: {
           kind: "earn.withdraw",
@@ -807,24 +833,6 @@ describe("earnWithdrawOutcome", () => {
         tone: "failed",
         title: t("DashboardEarn.outcome.withdrawalFailed"),
         note: t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" }),
-      },
-    },
-    {
-      name: "a failed payout swap with no quote names the deposit token generically",
-      operation: withdrawal(routed(DIRECT, null), {
-        status: "failed",
-        intent: {
-          kind: "earn.withdraw",
-          positionId: "position-1",
-          amount: ASKED,
-          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
-        },
-        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
-      }),
-      expected: {
-        tone: "failed",
-        title: t("DashboardEarn.outcome.withdrawalFailed"),
-        note: t("DashboardEarn.outcome.payoutSwapFailedRetryDepositToken"),
       },
     },
     {

@@ -22,7 +22,11 @@ const STORED = JSON.stringify({
 });
 
 /** Replay `STORED` for a dashboard session or an API key, with the given features header. */
-async function replayed(auth: "clerk" | "api_key", features?: string): Promise<unknown> {
+async function replayed(
+  auth: "clerk" | "api_key",
+  features?: string,
+  stored: string = STORED
+): Promise<unknown> {
   const app = new Hono<{ Bindings: Env }>();
   app.get("/", (c) => {
     if (auth === "clerk")
@@ -44,7 +48,7 @@ async function replayed(auth: "clerk" | "api_key", features?: string): Promise<u
         walletAccess: { scope: "all" },
         grants: [],
       });
-    return c.text(operationReplayBody(c, STORED));
+    return c.text(operationReplayBody(c, stored));
   });
   const response = await app.request(
     "/",
@@ -73,5 +77,18 @@ describe("operationReplayBody", () => {
     const stored = JSON.parse(STORED);
     expect(await replayed("clerk", "custody-deadline, payout-terms")).toEqual(stored);
     expect(await replayed("api_key")).toEqual(stored);
+  });
+
+  it("drops them from every operation in a stored page", async () => {
+    const one = JSON.parse(STORED).data.operation;
+    const page = JSON.stringify({ data: { operations: [one, one], nextCursor: null } });
+    const body = await replayed("clerk", undefined, page);
+    expect(body).toMatchObject({ data: { nextCursor: null } });
+    expect(JSON.stringify(body)).not.toMatch(/payout|settledPayout/i);
+  });
+
+  it("replays a body that isn't a stored operation response as it was", async () => {
+    const error = JSON.stringify({ error: { code: "BAD_REQUEST", message: "nope" } });
+    expect(await replayed("clerk", undefined, error)).toEqual(JSON.parse(error));
   });
 });

@@ -9,7 +9,7 @@ import {
   withoutOperationPayout,
 } from "@sdp/types/operations";
 import type { Context } from "hono";
-import type { z } from "zod";
+import { z } from "zod";
 import { getAuth } from "@/lib/auth";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
@@ -49,23 +49,38 @@ export function operationSuccess(
   return success(c, dashboard, status);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+/**
+ * A stored operation, read only as far as the payout swap's fields: everything else passes
+ * through untouched, so a body stored by an older or newer revision still replays.
+ */
+const storedOperationSchema = z.looseObject({
+  intent: z.looseObject({
+    payoutMint: z.string().optional(),
+    payoutSlippageBps: z.number().optional(),
+  }),
+  terms: z.looseObject({ payout: z.unknown().optional() }),
+  result: z.looseObject({ settledPayout: z.unknown().optional() }).nullable(),
+});
+
+/** A stored success envelope holding one operation. */
+const storedOperationAnswerSchema = z.looseObject({
+  data: z.looseObject({ operation: storedOperationSchema }),
+});
+
+/** A stored success envelope holding a page of operations. */
+const storedOperationsPageSchema = z.looseObject({
+  data: z.looseObject({ operations: z.array(storedOperationSchema) }),
+});
 
 /** A stored operation's JSON, without the payout swap's fields. */
-function withoutStoredPayout(operation: unknown): unknown {
-  if (!isRecord(operation)) return operation;
-  const strip = (part: unknown, keys: readonly string[]) =>
-    isRecord(part)
-      ? Object.fromEntries(Object.entries(part).filter(([k]) => !keys.includes(k)))
-      : part;
-  return {
-    ...operation,
-    intent: strip(operation.intent, ["payoutMint", "payoutSlippageBps"]),
-    terms: strip(operation.terms, ["payout"]),
-    result: strip(operation.result, ["settledPayout"]),
-  };
+function withoutStoredPayout(operation: z.infer<typeof storedOperationSchema>) {
+  const { payoutMint: _mint, payoutSlippageBps: _bps, ...intent } = operation.intent;
+  const { payout: _payout, ...terms } = operation.terms;
+  const result =
+    operation.result === null
+      ? null
+      : (({ settledPayout: _settled, ...rest }) => rest)(operation.result);
+  return { ...operation, intent, terms, result };
 }
 
 /**
@@ -73,22 +88,31 @@ function withoutStoredPayout(operation: unknown): unknown {
  * stored for a tab that advertised `payout-terms` keeps those fields; a retry from a tab that
  * no longer does (a rollback, a reload into older code) gets them removed, as
  * {@link operationSuccess} would. The idempotency key and its stored outcome are unchanged.
+ * A body that isn't a stored operation response replays as it was.
  */
 export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string): string {
   if (getAuth(c).authType !== "clerk" || wantsPayout(c)) return body;
-  let parsed: unknown;
+  let json: unknown;
   try {
-    parsed = JSON.parse(body);
+    json = JSON.parse(body);
   } catch {
     return body;
   }
-  if (!isRecord(parsed) || !isRecord(parsed.data)) return body;
-  const { data } = parsed;
-  const shown =
-    "operation" in data
-      ? { ...data, operation: withoutStoredPayout(data.operation) }
-      : Array.isArray(data.operations)
-        ? { ...data, operations: data.operations.map(withoutStoredPayout) }
-        : data;
-  return JSON.stringify({ ...parsed, data: shown });
+  const answer = storedOperationAnswerSchema.safeParse(json);
+  if (answer.success) {
+    const { data } = answer.data;
+    return JSON.stringify({
+      ...answer.data,
+      data: { ...data, operation: withoutStoredPayout(data.operation) },
+    });
+  }
+  const page = storedOperationsPageSchema.safeParse(json);
+  if (page.success) {
+    const { data } = page.data;
+    return JSON.stringify({
+      ...page.data,
+      data: { ...data, operations: data.operations.map(withoutStoredPayout) },
+    });
+  }
+  return body;
 }

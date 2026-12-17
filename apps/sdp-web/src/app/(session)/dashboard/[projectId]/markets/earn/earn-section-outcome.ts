@@ -1,9 +1,5 @@
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
-import {
-  type Operation,
-  operationPayoutMint,
-  preparedWithdrawalOption,
-} from "@sdp/types/operations";
+import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import {
@@ -58,11 +54,11 @@ function providerName({ provider, t }: EarnOutcomeContext): string {
  * than the swap needs, so it points to the same withdrawal without the swap.
  */
 function withdrawalFailedNote(operation: Operation, t: Translate): string | undefined {
-  if (operationPayoutMint(operation) === undefined) return operation.error?.message;
-  const mint = operation.terms.payout?.swapInput.mint ?? operation.terms.estimate?.mint;
-  return mint === undefined
-    ? t("DashboardEarn.outcome.payoutSwapFailedRetryDepositToken")
-    : t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: tokenSymbol(mint) });
+  const { payout } = operation.terms;
+  if (payout === undefined) return operation.error?.message;
+  return t("DashboardEarn.outcome.payoutSwapFailedRetry", {
+    token: tokenSymbol(payout.swapInput.mint),
+  });
 }
 
 /** A movement that ended without landing: failed, expired or cancelled before it moved. */
