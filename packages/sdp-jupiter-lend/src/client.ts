@@ -52,6 +52,11 @@ import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
 // biome-ignore lint/security/noSecrets: public Solana program address
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+// Mainnet market accounts used in Jupiter routes, observed at slot 482708958.
+// Compression only. The transaction compiler matches the builder's account
+// addresses against the live table and simulation checks the final message.
+// biome-ignore lint/security/noSecrets: Public Solana address lookup table.
+const USDC_LOOKUP_TABLE = "Ag56uL6LntjXXD4s4MNLtknHh6em95Ge2GThYjTLHCYc";
 const U64_MAX = new BN(1).ushln(64).subn(1);
 // Jupiter liquidity constants.rs. The per-operation limits apply to underlying
 // atoms. A deposit must also fit the reserve's smaller total supply cap.
@@ -511,6 +516,9 @@ export class JupiterLendVaultDirectClient
               .map((ix) => rewriteAtaPayer(ix, owner, rentPayer))
               .map(toEarnInstruction),
             lookupTables: [],
+            // A separate payer costs 96 bytes on top of the swap and deposit.
+            lookupTableIfOversized:
+              market.symbol === "USDC" && !rentPayer.equals(owner) ? USDC_LOOKUP_TABLE : undefined,
             assetIdentity: {
               depositTokenMint: asset.toBase58(),
               shareMint: context.fTokenMint.toBase58(),

@@ -457,7 +457,6 @@ export async function buildWalletDepositTransaction(
     createDepositSwapBuilder(
       env,
       deadline,
-      input.provider,
       {
         inputMint: input.swap.sourceTokenMint,
         outputMint: input.tokenMint,

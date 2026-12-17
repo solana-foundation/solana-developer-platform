@@ -79,7 +79,6 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
           const build = createDepositSwapBuilder(
             env,
             deadline,
-            provider,
             {
               inputMint: mint,
               outputMint: depositMint,

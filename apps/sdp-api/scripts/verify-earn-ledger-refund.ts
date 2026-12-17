@@ -1,8 +1,9 @@
 // Opt-in mainnet fork proof. Only unsigned simulation, never submit a transaction.
 import assert from "node:assert/strict";
-import { KaminoVaultDirectClient } from "@sdp/kamino/client";
+import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
@@ -20,6 +21,7 @@ import {
 } from "@solana-program/token";
 import { z } from "zod";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import { resolveVaultDirectClient } from "@/services/earn/execution-registry";
 import { createDepositSwapBuilder, LIGHTHOUSE } from "@/services/earn/jupiter-ledger-refund";
 import {
   bufferedComputeUnitLimit,
@@ -55,8 +57,6 @@ const env: Env = {
   JUPITER_SWAP_API_KEY: process.env.JUPITER_SWAP_API_KEY,
 };
 assert(env.JUPITER_SWAP_API_KEY, "Missing JUPITER_SWAP_API_KEY");
-// biome-ignore lint/security/noSecrets: Public Steakhouse USDC vault on the Earn shelf.
-const providerReference = "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E";
 const usdt = address(WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address);
 const usdc = address(WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address);
 
@@ -75,16 +75,15 @@ async function cheat(method: string, params: unknown[]) {
   if (body.error) throw new Error(body.error.message);
 }
 
-await runInEnvironmentClusterScope("production", async () => {
+async function verify(provider: string, providerReference: string) {
+  process.stdout.write(`Checking ${provider} ${providerReference}\n`);
   const rpc = createClusterRpc();
   const owner = await getAddressFromPublicKey((await generateKeyPair()).publicKey);
-  const ata = async (mint: Address) =>
-    (await findAssociatedTokenPda({ owner, mint, tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0];
+  const ata = async (mint: Address, tokenProgram: Address = TOKEN_PROGRAM_ADDRESS) =>
+    (await findAssociatedTokenPda({ owner, mint, tokenProgram }))[0];
   const deadline = createVaultDeadline(120000);
-  const client = new KaminoVaultDirectClient(
-    async () => fork.toString(),
-    (label, fn) => deadline.run(label, () => fn(() => deadline.assertActive(label)))
-  );
+  const client = resolveVaultDirectClient(env, provider, deadline);
+  assert(client && supportsVaultDepositQuote(client));
   const runtime = earnRuntime(env);
   await cheat("surfnet_setAccount", [owner, { lamports: 1_000_000_000 }]);
   await cheat("surfnet_setTokenAccount", [
@@ -93,13 +92,18 @@ await runInEnvironmentClusterScope("production", async () => {
     { amount: 1_000_000_000 },
     TOKEN_PROGRAM_ADDRESS,
   ]);
-  for (const opening of [0n, 7_000_000n]) {
-    const feePayer =
-      opening === 0n
-        ? undefined
-        : await getAddressFromPublicKey((await generateKeyPair()).publicKey);
+  for (const [opening, separate] of [
+    [0n, false],
+    [7_000_000n, false],
+    [7_000_000n, true],
+  ] as const) {
+    const feePayer = !separate
+      ? undefined
+      : await getAddressFromPublicKey((await generateKeyPair()).publicKey);
     if (feePayer) {
       await cheat("surfnet_setAccount", [feePayer, { lamports: 1_000_000_000 }]);
+    }
+    if (opening > 0n) {
       await cheat("surfnet_setTokenAccount", [
         owner,
         usdc,
@@ -110,7 +114,6 @@ await runInEnvironmentClusterScope("production", async () => {
     const build = createDepositSwapBuilder(
       env,
       deadline,
-      "kamino",
       {
         inputMint: usdt,
         outputMint: usdc,
@@ -118,7 +121,7 @@ await runInEnvironmentClusterScope("production", async () => {
         payer: feePayer,
         amount: "1000",
         slippageBps: 2,
-        sponsored: !!feePayer,
+        sponsored: !!feePayer && provider !== "veda",
       },
       "prepare"
     );
@@ -136,11 +139,10 @@ await runInEnvironmentClusterScope("production", async () => {
       rentPayer: feePayer,
     });
     assert.equal(deposit.assetIdentity.depositTokenMint, usdc);
-    const addresses = await Promise.all([
-      ata(usdt),
-      ata(usdc),
-      ata(address(deposit.assetIdentity.shareMint)),
-    ]);
+    const share = address(deposit.assetIdentity.shareMint);
+    const mintAccount = (await rpc.getAccountInfo(share, { encoding: "base64" }).send()).value;
+    assert(mintAccount);
+    const addresses = await Promise.all([ata(usdt), ata(usdc), ata(share, mintAccount.owner)]);
     const scope = { deadline, owner, expectedAssetIdentity: deposit.assetIdentity };
     const bound = bindSwapDeposit(deposit, swap, "ledger-refund-proof", true);
     const fee = feePayer
@@ -158,7 +160,8 @@ await runInEnvironmentClusterScope("production", async () => {
       plan,
       fee,
       swapProbe: probe.prepared,
-      sponsoredSwapPrograms: feePayer ? client.sponsoredPrograms("mainnet-beta") : undefined,
+      sponsoredSwapPrograms:
+        feePayer && provider !== "veda" ? client.sponsoredPrograms("mainnet-beta") : undefined,
     });
     if (!sim.ok) throw new Error(sim.logs?.join("\n") || sim.error);
     const { bytes } = compileUnsignedVaultTransaction({
@@ -195,6 +198,25 @@ await runInEnvironmentClusterScope("production", async () => {
     process.stdout.write(
       `1000 USDT | ${amount} USDC deposit maximum | ${formatDecimalAmount(refund, 6)} USDT returned | USDC ${formatDecimalAmount(opening, 6)} -> ${formatDecimalAmount(final, 6)} | ${formatDecimalAmount(shares, quote.shareDecimals)} shares | ${bytes.length} bytes | ${result.unitsConsumed} CU\n`
     );
+    // Force a zero refund allowance in a copy. The deposit must roll back.
+    const guard = swap.refund.instructions[0];
+    const guardBytes = Buffer.from(guard.data, "base64");
+    guardBytes.writeBigUInt64LE(opening, 3);
+    const capped = await simulateVaultPlan({
+      ...scope,
+      plan: {
+        ...plan,
+        instructions: plan.instructions.map((ix) =>
+          ix === guard ? { ...ix, data: guardBytes.toString("base64") } : ix
+        ),
+      },
+      fee,
+      swapProbe: probe.prepared,
+    });
+    assert(
+      !capped.ok && capped.logs.some((line) => line.includes(`${LIGHTHOUSE} failed`)),
+      "Expected the refund cap to reject the simulation"
+    );
     // A stale prepared balance must fail before the swap.
     await cheat("surfnet_setTokenAccount", [
       owner,
@@ -205,4 +227,16 @@ await runInEnvironmentClusterScope("production", async () => {
     const stale = await simulate();
     assert(stale.err && stale.logs?.some((line) => line.includes(`${LIGHTHOUSE} failed`)));
   }
+}
+await runInEnvironmentClusterScope("production", async () => {
+  await verify("jupiter_lend", usdc);
+  const veda = VEDA_MAINNET_VAULTS.find((v) => v.assetMint === usdc);
+  assert(veda);
+  await verify("veda", veda.vaultStateAddress);
+  // biome-ignore lint/security/noSecrets: Public Steakhouse USDC vault on the Earn shelf.
+  await verify("kamino", "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E");
+  // biome-ignore lint/security/noSecrets: Public Commodity Yield USDC vault.
+  await verify("kamino", "B5pjfZAiKjyUEuqB2694NHrsjcaM67uuJaWqjzTVtzR6");
+  // biome-ignore lint/security/noSecrets: Public RockawayX USDC vault.
+  await verify("kamino", "DWSXb18xZApz29vnQpgR2m6MynCT7PznaXt7Ut7M7KaP");
 });

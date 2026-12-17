@@ -6,7 +6,19 @@ the USDC received from Jupiter and use that amount in a Kamino KVault deposit
 in the same transaction, while preserving existing USDC and enforcing minimum
 shares. **I found no ready-to-use Foundation program for that flow.**
 
-[SDP sizes the deposit to Jupiter's minimum output](../../apps/sdp-api/src/services/earn/vault-wallet.service.ts#L468-L496).
+[SDP sizes the deposit from Jupiter's minimum output](../../apps/sdp-api/src/services/earn/vault-wallet.service.ts).
+For USDT-funded USDC deposits the [refund builder](../../apps/sdp-api/src/services/earn/jupiter-ledger-refund.ts)
+reserves two USDC base units below that minimum. After the vault deposit,
+Jupiter swaps the remaining increase in USDC back to USDT. Lighthouse checks
+the opening balance, caps the amount exposed to the return swap and verifies
+the original balance at the end. A balance change before execution invalidates
+the prepared transaction.
+
+Run `pnpm --filter @sdp/api verify:earn-swap:refund` with `JUPITER_SWAP_API_KEY`
+and `EARN_SWAP_FORK_RPC_URL` set to a local Surfpool mainnet fork. The script
+simulates unsigned transactions and verifies both the cap and stale balance
+refusals. It never broadcasts.
+
 The [Kamino builder](../../packages/sdp-kamino/src/sdk.ts#L608-L633) encodes the
 amount and optional share floor before the swap executes. KVault can debit less
 than its maximum. The [receipt reader](../../packages/sdp-kamino/src/deposit-receipt.ts#L267-L283)

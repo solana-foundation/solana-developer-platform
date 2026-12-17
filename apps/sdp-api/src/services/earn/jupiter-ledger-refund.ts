@@ -39,7 +39,8 @@ const VAULT_A = "4oY1eVHJrt7ywuFoQnAZwto4qcQip1QhYMAhD11PU4QL";
 const VAULT_B = "4dSG9tKHZR4CAictyEnH9XuGZyKapodWXq5xyg7uFwE9";
 // biome-ignore lint/security/noSecrets: Whirlpool oracle.
 const ORACLE = "3NxDBWt55DZnEwwQ2bhQ3xWG8Jd18TdUXAG4Zdr7jDai";
-// https://github.com/jup-ag/jupiter-cpi/blob/main/src/lib.rs#L36-L46
+// Jupiter's public ledger pool, sampled the same way as its CPI client.
+// https://github.com/jup-ag/jupiter-cpi/blob/12bc5f67b94a2c3edc74d6e721a19442124a0bad/src/lib.rs#L36-L46
 const LEDGERS: readonly Address[] = [
   // biome-ignore lint/security/noSecrets: Shared Jupiter ledger address.
   address("HtncvpUBGhSrs48KtC58ntJcTDw53sn78Lpq71zVwiez"),
@@ -53,6 +54,15 @@ const LEDGERS: readonly Address[] = [
 
 // A zero-input Whirlpool swap fails and one USDC atom can buy zero USDT.
 const RESERVE = 2n;
+
+// Jupiter v6 IDL, routeWithTokenLedger and setTokenLedger (lines 86 and 482)
+// https://github.com/jup-ag/jupiter-cpi/blob/12bc5f67b94a2c3edc74d6e721a19442124a0bad/idl.json#L86
+// Both variants must describe the same single Whirlpool A-to-B step. V2
+// represents 100% as a u16 in bps. The ledger variant uses a u8 percentage.
+const ONE_WHIRLPOOL_A_TO_B = [1, 0, 0, 0, 17, 1];
+const V2_ROUTE = Buffer.from([...ONE_WHIRLPOOL_A_TO_B, 0x10, 0x27, 0, 1]);
+const LEDGER_ROUTE = Buffer.from([...ONE_WHIRLPOOL_A_TO_B, 100, 0, 1]);
+
 const u64 = (amount: bigint) => Buffer.from(getU64Encoder().encode(amount));
 const discriminator = (name: string) =>
   createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
@@ -77,10 +87,7 @@ function refundRoute(leg: EarnSwapLeg) {
   if (!ix || ix.programAddress !== JUPITER || ix.accounts.length !== 22) noRoute();
   const data = Buffer.from(ix.data, "base64");
   // One Whirlpool step (17), all 10,000 bps from token index 0 to 1.
-  if (
-    !data.subarray(0, 8).equals(discriminator("route_v2")) ||
-    !data.subarray(30).equals(Buffer.from([1, 0, 0, 0, 17, 1, 0x10, 0x27, 0, 1]))
-  )
+  if (!data.subarray(0, 8).equals(discriminator("route_v2")) || !data.subarray(30).equals(V2_ROUTE))
     noRoute();
   const a = ix.accounts;
   const usdc = a[1].address;
@@ -141,17 +148,16 @@ async function openingBalance(deadline: VaultDeadline, owner: string, usdc: stri
 export function createDepositSwapBuilder(
   env: Env,
   deadline: VaultDeadline,
-  provider: string,
   request: JupiterSwapRequest,
   mode: "prepare" | "size"
 ): (compact: boolean) => Promise<DepositSwapLeg> {
-  if (provider !== "kamino" || request.inputMint !== USDT || request.outputMint !== USDC) {
+  if (request.inputMint !== USDT || request.outputMint !== USDC) {
     return (compact) =>
       fetchJupiterSwapLeg(env, deadline, compact ? { ...request, ...COMPACT_SWAP_ROUTE } : request);
   }
   const loadRefund = async () => {
     // For 1,000 USDT at 2 bps, bound the refund to 0.20 USDC plus the
-    // reserve and one USDC atom for KVault's rounding. Reject larger windfalls.
+    // reserve and one USDC atom for vault rounding. Reject larger windfalls.
     const input = parseSwapInputAtoms(request.amount, 6);
     const cap = (input * BigInt(request.slippageBps) + 9999n) / 10000n + RESERVE + 1n;
     const probe = await fetchJupiterSwapLeg(env, deadline, {
@@ -168,9 +174,10 @@ export function createDepositSwapBuilder(
   };
   let refundRoutePromise: ReturnType<typeof loadRefund> | undefined;
   return async (compact) => {
+    refundRoutePromise ??= loadRefund();
     const [funding, { reverse, usdc, opening, cap, tables }] = await Promise.all([
       fetchJupiterSwapLeg(env, deadline, compact ? { ...request, directWhirlpool: true } : request),
-      (refundRoutePromise ??= loadRefund()),
+      refundRoutePromise,
     ]);
     const ix = funding.instructions.at(-1);
     if (!ix || ix.programAddress !== JUPITER) noRoute();
@@ -204,9 +211,9 @@ export function createDepositSwapBuilder(
       ],
       data: Buffer.concat([
         discriminator("route_with_token_ledger"),
-        Buffer.from([1, 0, 0, 0, 17, 1, 100, 0, 1]),
+        LEDGER_ROUTE,
         u64(1n),
-        Buffer.alloc(3),
+        Buffer.alloc(3), // slippageBps (u16) and platformFeeBps (u8)
       ]).toString("base64"),
     };
     return {

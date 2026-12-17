@@ -90,7 +90,7 @@ describe("deposit swap availability", () => {
         unavailable: [],
       });
       expect(fetch).toHaveBeenCalledTimes(3);
-      expect(fetch.build.mock.lastCall?.[3].inputMint).toBe(usdg);
+      expect(fetch.build.mock.lastCall?.[2].inputMint).toBe(usdg);
     });
   });
 
@@ -155,7 +155,7 @@ describe("deposit swap availability", () => {
       expect(check.client.buildVaultDeposit).not.toHaveBeenCalled();
       expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([usdt]);
     });
-    const [first, wallet] = fetch.build.mock.calls.map(([, , , request]) => request);
+    const [first, wallet] = fetch.build.mock.calls.map(([, , request]) => request);
     expect(first).toMatchObject({
       inputMint: usdt,
       outputMint: usdc,
@@ -189,7 +189,7 @@ describe("deposit swap availability", () => {
         unavailable: [],
       });
       expect(fetch).toHaveBeenCalledTimes(2);
-      expect(fetch.build.mock.calls[1]?.[3]).toMatchObject({ sponsored: false, payer: undefined });
+      expect(fetch.build.mock.calls[1]?.[2]).toMatchObject({ sponsored: false, payer: undefined });
     });
   });
 
