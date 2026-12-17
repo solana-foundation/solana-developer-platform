@@ -7,7 +7,6 @@ import { sendResultKind } from "./components/onchain-send-result-kind";
 import {
   type OnchainSendContactControls,
   OnchainSendStepContent,
-  type PrivateSendStatus,
 } from "./components/onchain-send-step-content";
 import { PayEmptyState } from "./components/pay-empty-state";
 import { hasFundedWallet, payEmptyReason } from "./components/pay-readiness";
@@ -66,7 +65,6 @@ function sendCompletionTitle(
 export interface OnchainSendRailProps extends RailProps {
   /** The contact picker at the top of the details step; the contact is fixed without it. */
   contact?: OnchainSendContactControls;
-  privateSend?: PrivateSendStatus | null;
   /** Switches to a bank payout through a provider, offered once a contact is picked. */
   onPayByBank?: () => void;
   /** Leaves the flow entirely (the footer's Cancel). */
@@ -84,7 +82,6 @@ export function OnchainSendRail({
   preSteps,
   onExit,
   contact,
-  privateSend,
   onPayByBank,
   onCancel,
 }: OnchainSendRailProps) {
@@ -144,7 +141,6 @@ export function OnchainSendRail({
         wizard={wizard}
         counterpartyName={counterpartyName}
         contact={contact}
-        privateSend={privateSend}
         onPayByBank={onPayByBank}
       />
     </RampWizardShell>

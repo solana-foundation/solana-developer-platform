@@ -23,7 +23,7 @@ import {
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
-import { EarnOperationReviewModal } from "./earn-operation-review";
+import { EarnEstimateRow, EarnOperationReviewModal } from "./earn-operation-review";
 import {
   type EarnSubmission,
   earnSubmissionsForTest,
@@ -799,21 +799,15 @@ describe("Earn deposit section", () => {
       },
       expect.any(String)
     );
-    // Both the in-place review and reopening the operation from Activity
-    // must match the worked example in Earn's Fees and rates guide.
+    // Both the in-place review and reopening the operation from Activity show the worked
+    // example in Earn's Fees and rates guide: its rate and the amount set aside, never the
+    // quoted output, which can exceed what enters the vault.
     async function expectQuote() {
-      expect(
-        await screen.findByText("Swap 100 USDT for an estimated 99.9097 USDC on Jupiter")
-      ).toBeDefined();
+      expect(await screen.findByText("USDT → USDC on Jupiter")).toBeDefined();
       expect(screen.getByText("1 USDT ≈ 0.999097 USDC")).toBeDefined();
-      expect(screen.getByText("Set aside 99.889719 USDC for Steakhouse USDC")).toBeDefined();
       expect(screen.getByText("For 99.889719 USDC")).toBeDefined();
+      expect(screen.queryByText(/99\.9097 USDC/)).toBeNull();
       expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
-      expect(
-        screen.getByText(
-          "The swap and deposit execute in one transaction. Any extra swap output stays in your wallet."
-        )
-      ).toBeDefined();
     }
     await expectQuote();
     view.unmount();
@@ -1102,12 +1096,27 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("9.5 shares")).toBeDefined();
   });
 
-  it("reads a swap as its route, with no swap fee row, and deposits under the consent line", async () => {
+  it.each([
+    { reading: "with an unknown share mint", shareMint: undefined, quoted: true },
+    { reading: "without a quote", shareMint: steakhouse.shareMint, quoted: false },
+  ])("keeps what a swap sets aside beside its estimate $reading", ({ shareMint, quoted }) => {
+    const operation = swapDeposit();
+    if (!quoted) operation.terms.estimate = null;
+    render(
+      <EnglishTestI18n>
+        <EarnEstimateRow operation={operation} shareMint={shareMint} />
+      </EnglishTestI18n>
+    );
+    // The Swap row names only tokens, so the amount entering the vault shows here.
+    expect(screen.getByText("For 9.98 USDC")).toBeDefined();
+  });
+
+  it("reads a swap as one row, with no swap fee row, and deposits under the consent line", async () => {
     const user = userEvent.setup();
     await reviewSwap(user);
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels).toEqual([
-      "Route",
+      "Swap",
       "Quoted rate",
       "Estimated shares",
       "Slippage tolerance",
@@ -1118,11 +1127,9 @@ describe("Earn deposit review", () => {
     ]);
     expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
-    const route = [...document.querySelectorAll("ol > li")].map((step) => step.textContent);
-    expect(route).toEqual([
-      "Swap 10 PYUSD for an estimated 9.99 USDC on Jupiter",
-      "Set aside 9.98 USDC for Steakhouse USDC",
-    ]);
+    expect(screen.getByText("PYUSD → USDC on Jupiter")).toBeDefined();
+    // The quoted output, which can exceed what enters the vault, isn't shown.
+    expect(screen.queryByText(/9\.99 USDC/)).toBeNull();
     expect(screen.getByText("9.5 shares")).toBeDefined();
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
     expect(screen.getByText("9.4 shares")).toBeDefined();

@@ -3,10 +3,6 @@ import {
   PROVIDER_CREDENTIAL_UNENDED_STATUSES,
 } from "@sdp/types/custody";
 import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
-import {
-  HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
-  HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
-} from "@sdp/types/helius-rings";
 import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
@@ -21,13 +17,11 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  * - Privy and Fireblocks Credentials in Secret Manager: deactivated (or a
  *   retired one made due) with their Connections, so the container scan in
  *   `cleanup-provider-credential-secrets` destroys every version.
- * - Other Secret Manager Credentials (Helius Rings): no container scan owns
+ * - Other Secret Manager Credentials: no container scan owns
  *   them, so each version moves into `secret_retirements` for
  *   `retire-secrets`, and the row stops naming it.
  * - Fireblocks CSR keys in Safe Proxy: expired, so `retire-secrets` destroys
  *   every version of a CSR no Credential took over.
- * - Private channel SPC credential ciphertext held in Postgres: erased in
- *   place, which is how that store already ends.
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
@@ -36,13 +30,7 @@ const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUS
 const LIVE_CSR_KEY = `${OPEN_CSR_KEY} AND sdp_try_parse_timestamp(csr.expires_at) > clock_timestamp()`;
 const CONTAINER_CREDENTIAL = `pc.secret_ref IS NOT NULL
   AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}`;
-const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
-const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
-
-// How long an unsigned Rings operation may go untouched before it is treated as
-// abandoned: well past any request that builds, proves and signs one.
-const RINGS_PREPARATION_WINDOW = "interval '30 minutes'";
 
 // Each clause is a secret the retirement below still has to move. A row it has
 // moved matches none of them, so the sweep stops selecting the organization.
@@ -56,12 +44,8 @@ const HOLDS_SECRETS = `(
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
     WHERE c.organization_id = o.id AND c.status <> 'deactivated')
-  OR EXISTS (SELECT 1 FROM helius_rings_connections h
-    WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
     WHERE csr.organization_id = o.id AND ${LIVE_CSR_KEY})
-  OR EXISTS (SELECT 1 FROM private_channel_users pcu
-    WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
 
 // These deadlines hold their secrets without taking a slot from actionable
@@ -78,17 +62,7 @@ const HAS_UNREADABLE_SECRET_DEADLINE = `(
 
 // Retirement waits for every piece of work that still needs the org's
 // Credentials or Connections: cancelling or observing a provider proposal,
-// an unfinished Earn operation
-// bound to a provider proposal, an execution the custody provider may still
-// settle on its own schedule, and reconciling a Helius Rings
-// operation through its pinned connection. A Rings operation with signed bytes
-// or a started submission may be on chain, so it waits until it settles; a
-// signed failure is voided by the Rings poll once its blockhash expires with no
-// record on chain or in Photon. One without either can reach no chain: it waits
-// only while the request preparing it may still be running, since nothing
-// advances a `draft`, `preparing` or retired `approval_required` row a crash
-// left behind. It waits for a terminal result, however long that takes; the
-// sweep logs each org it keeps waiting on.
+// an Earn operation bound to one, or an async execution still awaiting settlement.
 const AWAITS_CUSTODY_WORK = `(
   EXISTS (SELECT 1 FROM custody_proposals cp
     WHERE cp.organization_id = o.id AND cp.status = 'active'
@@ -100,12 +74,6 @@ const AWAITS_CUSTODY_WORK = `(
   OR EXISTS (SELECT 1 FROM custody_async_transactions cat
     WHERE cat.organization_id = o.id
       AND cat.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)}))
-  OR EXISTS (SELECT 1 FROM helius_rings_operations op
-    WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
-      AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL
-        OR op.submission_started_at IS NOT NULL
-        OR (op.state IN ${RINGS_IN_PROGRESS}
-          AND (sdp_try_parse_timestamp(op.updated_at) <= clock_timestamp() - ${RINGS_PREPARATION_WINDOW}) IS NOT TRUE)))
 )`;
 
 // When the soft delete happened. 0259 backfilled deleted_at; only an
@@ -125,7 +93,6 @@ export interface RetiredOrganizationSecrets {
   queuedVersions: number;
   connections: number;
   csrKeys: number;
-  privateChannelCredentials: number;
 }
 
 export type OrganizationSecretRetirement =
@@ -191,7 +158,7 @@ export class DeletedOrganizationSecretsStore {
    */
   retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
-      // Sign-only proposal inserts and Rings operations share-lock the Connection
+      // Sign-only proposal inserts share-lock the Connection
       // they pin, so holding every Connection first makes the wait check below
       // final: work that started on a Connection has committed by the time the
       // check's statement reads, and none can start before its deactivation. (A
@@ -199,11 +166,6 @@ export class DeletedOrganizationSecretsStore {
       const deleted = "(SELECT id FROM organizations WHERE id = ? AND status = 'deleted')";
       await tx.queryMany(
         `SELECT id FROM custody_connections WHERE organization_id IN ${deleted}
-         ORDER BY project_id, id FOR UPDATE`,
-        [organizationId]
-      );
-      await tx.queryMany(
-        `SELECT id FROM helius_rings_connections WHERE organization_id IN ${deleted}
          ORDER BY project_id, id FOR UPDATE`,
         [organizationId]
       );
@@ -279,12 +241,6 @@ async function retireWithin(
      WHERE organization_id = ? AND status <> 'deactivated'`,
     [organizationId]
   );
-  const ringsConnections = await tx.execute(
-    `UPDATE helius_rings_connections SET status = 'deactivated', is_default = FALSE,
-       deactivated_at = COALESCE(deactivated_at, sdp_iso_now()), updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND status <> 'deactivated'`,
-    [organizationId]
-  );
 
   // Container-scanned Credentials: deactivated with a due retention marker, the
   // state a Credential deactivation leaves. A `creating` row is left to the
@@ -351,18 +307,11 @@ async function retireWithin(
      WHERE csr.organization_id = ? AND ${LIVE_CSR_KEY}`,
     [organizationId]
   );
-  const privateChannelCredentials = await tx.execute(
-    `UPDATE private_channel_users SET spc_credential_ciphertext = NULL,
-       disabled_at = COALESCE(disabled_at, sdp_iso_now()), updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND spc_credential_ciphertext IS NOT NULL`,
-    [organizationId]
-  );
 
   return {
     credentials: contained + retiredDue + uncontained.length,
     queuedVersions: uncontained.length,
-    connections: custodyConnections + ringsConnections,
+    connections: custodyConnections,
     csrKeys,
-    privateChannelCredentials,
   };
 }

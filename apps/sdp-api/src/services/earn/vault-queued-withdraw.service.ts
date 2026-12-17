@@ -60,7 +60,10 @@ import {
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { readConfirmedBlockHeight } from "./vault-intent-execution.service";
-import { findClosingParEventInHistoryPage } from "./vault-queued-withdrawal-reconciliation.service";
+import {
+  currentRedemptionCycle,
+  findClosingParEventInHistoryPage,
+} from "./vault-queued-withdrawal-reconciliation.service";
 import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
@@ -687,9 +690,9 @@ export async function buildWalletQueuedWithdrawalRecovery(
 }
 
 /**
- * Release the current owner-scoped request, including one replaced after review.
- * No historical request or amount is bound to these bytes. The accepted
- * operation attempt supplies the durable receipt and PDA fence at submission.
+ * Snapshot the current request before exposing its cancellation transaction.
+ * The provider instruction has no amount or creation identifier. The worker
+ * checks the stored snapshot again before an SDP-controlled effect.
  */
 export async function buildCurrentRedemptionRelease(
   env: Env,
@@ -698,13 +701,13 @@ export async function buildCurrentRedemptionRelease(
     position: QueuedWithdrawalPosition;
     request: EarnVaultWithdrawalRequestRow;
     /** Live builder output from this same planning call only. */
-    plan: EarnVaultTransactionPlan;
+    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
     allowedTransactionVersion?: SdpTransactionVersion;
   }
-): Promise<WalletQueuedWithdrawalBuiltTransaction> {
+): Promise<EarnWalletWithdrawalRequestTransactionRow> {
   const { position, request } = input;
   const { environment, cluster } = currentClusterScope();
   if (
@@ -724,6 +727,17 @@ export async function buildCurrentRedemptionRelease(
     input.plan.assetIdentity.shareMint !== position.shareMint
   )
     throw conflict("Redemption release does not match the authorized position and source");
+  const client = resolveVaultParRedemptionClient(env, request.provider, createVaultDeadline());
+  if (!client) throw conflict("The redemption provider is unavailable");
+  const cycle = await currentRedemptionCycle(
+    env,
+    client,
+    request,
+    position.ownerAddress,
+    input.plan.redemptionAmount
+  );
+  if (!cycle || cycle.mint !== request.intermediate_mint)
+    throw conflict("The pending redemption changed. Review the current request again.");
   const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
   const feePayer = queuedActionFeePayer(input, position.ownerAddress);
   const unsigned = await compileWalletPlan({
@@ -754,7 +768,10 @@ export async function buildCurrentRedemptionRelease(
     requestAddress: request.request_address,
     shareDecimals: request.share_decimals,
     assetDecimals: request.asset_decimals,
-    intermediateMint: request.intermediate_mint,
+    intermediateMint: cycle.mint,
+    releaseAmount: cycle.amount,
+    releaseCreationSignature: cycle.signature,
+    releaseCreatedAt: cycle.createdAt,
     feePayer: feePayer ?? null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
@@ -1037,7 +1054,7 @@ async function readQueuedCreation(
   try {
     // SAFETY: submit verified the signature against the retained unsigned build.
     transaction = await getTransaction(
-      createClusterRpc(),
+      createClusterRpc({ corroborateFinalizedReceipts: true }),
       input.signature as Signature,
       "finalized"
     );
@@ -1127,7 +1144,7 @@ async function assertParCreationNotClosed(
   input: CreateSignedQueuedWithdrawalRequestInput,
   transaction: Pick<QueuedCreationEvidence, "blockTime">
 ): Promise<void> {
-  const rpc = createClusterRpc();
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   const client = resolveVaultParRedemptionClient(env, input.provider, createVaultDeadline());
   if (!client) throw notImplemented(input.provider, "par redemptions");
   if (transaction.blockTime === null || transaction.blockTime === undefined) {

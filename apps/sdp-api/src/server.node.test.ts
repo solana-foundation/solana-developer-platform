@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SDP_DEPLOYMENT_MODES } from "@/lib/runtime-env";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import type { Env } from "@/types/env";
 import { assertRequiredEnv } from "./server";
 
@@ -20,7 +20,8 @@ function makeEnv(overrides: Partial<Env>): Env {
 }
 
 describe("server boot checks", () => {
-  installClusterRpcStub();
+  const rpc = installClusterRpcStub();
+  beforeEach(enableCorroboratingTestRpc);
 
   it.each(SDP_DEPLOYMENT_MODES)(
     "refuses to boot a %s deployment off Cloud Run without a Safe Proxy port",
@@ -102,8 +103,42 @@ describe("server boot checks", () => {
   });
 
   describe("managed RPC pools", () => {
+    function clearPool(network: "DEVNET" | "MAINNET") {
+      vi.stubEnv(`SOLANA_RPC_DEFAULT_${network}_API_KEY_URL`, "");
+      vi.stubEnv(`SOLANA_RPC_HELIUS_${network}_API_KEY_URL`, "");
+    }
+
+    it.each(["stable", "beta"] as const)(
+      "requires two independent providers per served Earn cluster on %s",
+      (channel) => {
+        vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", "");
+        expect(() => assertRequiredEnv(makeEnv({ SDP_RELEASE_CHANNEL: channel }))).toThrow(
+          /two independent RPC providers for mainnet-beta/
+        );
+        enableCorroboratingTestRpc();
+        expect(() => assertRequiredEnv(makeEnv({ SDP_RELEASE_CHANNEL: channel }))).not.toThrow();
+        expect(rpc.calls).toEqual([]);
+      }
+    );
+
+    it("refuses two slots on the same host even with different paths", () => {
+      vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", "https://alias.sdp.test/a");
+      vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", "https://alias.sdp.test/b");
+      expect(() => assertRequiredEnv(makeEnv({}))).toThrow(
+        /two independent RPC providers for devnet/
+      );
+      expect(rpc.calls).toEqual([]);
+    });
+
+    it("boots a mainnet-only deployment with no devnet pool", () => {
+      clearPool("DEVNET");
+      expect(() =>
+        assertRequiredEnv(makeEnv({ SDP_ALLOW_SANDBOX_PROJECTS: "false" }))
+      ).not.toThrow();
+    });
+
     it("refuses stage and prod without a mainnet pool", () => {
-      vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", "");
+      clearPool("MAINNET");
 
       expect(() => assertRequiredEnv(makeEnv({}))).toThrow(/mainnet-beta/);
       expect(() => assertRequiredEnv(makeEnv({ SDP_ALLOW_PRODUCTION_PROJECTS: "true" }))).toThrow(
@@ -112,7 +147,7 @@ describe("server boot checks", () => {
     });
 
     it("boots a devnet-only deployment with no mainnet pool", () => {
-      vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", "");
+      clearPool("MAINNET");
 
       expect(() =>
         assertRequiredEnv(makeEnv({ SDP_ALLOW_PRODUCTION_PROJECTS: "false" }))
@@ -120,14 +155,14 @@ describe("server boot checks", () => {
     });
 
     it("boots a local deployment with no pool", () => {
-      vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", "");
-      vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", "");
+      clearPool("MAINNET");
+      clearPool("DEVNET");
 
       expect(() => assertRequiredEnv(makeEnv({ SDP_DEPLOYMENT_MODE: "local" }))).not.toThrow();
     });
 
     it("still refuses a devnet-only deployment without a devnet pool", () => {
-      vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", "");
+      clearPool("DEVNET");
 
       expect(() => assertRequiredEnv(makeEnv({ SDP_ALLOW_PRODUCTION_PROJECTS: "false" }))).toThrow(
         /devnet/

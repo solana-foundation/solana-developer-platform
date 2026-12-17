@@ -8,7 +8,6 @@ import {
 import { isTransientRpcError } from "@sdp/rpc/transient";
 import { getBase64Codec, type Signature } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { signedRingsTransaction } from "@/test/fixtures/rings-transactions";
 
 const TEST_SIGNATURE = "5confirmTimeoutSig" as Signature;
 
@@ -113,7 +112,7 @@ describe("confirmTransaction", () => {
 describe("sendAndConfirmTransaction", () => {
   it("throws a typed SOLANA_RPC_ERROR when the sent transaction never confirms", async () => {
     const { rpc, sendTransaction } = makePendingRpc(TEST_SIGNATURE);
-    const { signedTxBase64 } = signedRingsTransaction(1);
+    const signedTxBase64 = "AQID";
     const signedTransaction = new Uint8Array(getBase64Codec().encode(signedTxBase64));
 
     const error = await captureRejection(

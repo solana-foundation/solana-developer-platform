@@ -47,7 +47,7 @@
           "  const code = body && body.error ? body.error.code : undefined;",
           "  const rejected = status === 422 && code !== \"IDEMPOTENCY_KEY_REUSED\";",
           "  const data = body && typeof body.data === 'object' ? body.data : null;",
-          "  const moving = new Set([\"pending\",\"processing\",\"awaiting_payment\",\"settling\",\"activating\",\"canceling\",\"updating\",\"submitted\"]);",
+          "  const moving = new Set([\"pending\",\"processing\",\"awaiting_payment\",\"settling\",\"activating\",\"canceling\",\"updating\"]);",
           "  const inFlight = data !== null && [data.transfer, data.batch, data.recurringPayment, data.collectionAttempt]",
           "    .some((record) => record && moving.has(record.status));",
           "  // A 2xx whose body is unreadable or names no data says nothing final: keep the key.",
@@ -1877,7 +1877,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/withdraw",
-            "description": "Prepares a withdrawal. The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](https://platform.solana.com/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.",
+            "description": "Estimates withdrawals net of fees and queue discounts. For `select_option`, pick a [route](https://platform.solana.com/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"amount\": {\n    \"kind\": \"all\"\n  }\n}",

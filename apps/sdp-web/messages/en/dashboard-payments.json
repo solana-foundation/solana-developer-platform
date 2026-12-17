@@ -1233,9 +1233,7 @@
         "payments": "Payments",
         "earn": "Earn",
         "dvp": "Delivery vs Payments",
-        "private_channels": "Private channels",
-        "issuance": "Issuance",
-        "rings": "Rings"
+        "issuance": "Issuance"
       },
       "kinds": {
         "payments": {
@@ -1256,11 +1254,6 @@
           "fund": "Fund leg",
           "close": "Close leg"
         },
-        "private_channels": {
-          "transfer": "Transfer",
-          "deposit": "Deposit",
-          "withdraw": "Withdraw"
-        },
         "issuance": {
           "mint": "Mint",
           "burn": "Burn",
@@ -1272,18 +1265,6 @@
           "pause": "Pause",
           "unpause": "Unpause",
           "deploy": "Deploy"
-        },
-        "rings": {
-          "shield": "Shield",
-          "transfer_registered": "Transfer registered",
-          "transfer_anonymous": "Transfer anonymous",
-          "withdraw": "Withdraw",
-          "merge": "Merge",
-          "timelock_create": "Timelock create",
-          "timelock_settle": "Timelock settle",
-          "zone_create": "Zone create",
-          "ring_exit": "Ring exit",
-          "ring_entry": "Ring entry"
         }
       },
       "statuses": {
@@ -1412,10 +1393,6 @@
       "memoPlaceholder": "A note for this payment",
       "continueToReview": "Continue to review",
       "sent": "Sent",
-      "sendPrivately": "Send privately",
-      "noPrivateChannel": "No private channel is connected for this project, so nothing can be sent privately yet.",
-      "privateChannelConnected": "Private sends go member to member through your private channel, not from this form.",
-      "openPrivateChannels": "Open Private Channels",
       "nobodyToPayTitle": "There is nobody to pay yet",
       "nobodyToPayNeither": "A payment needs a contact with an address and a wallet with a balance. This project has neither.",
       "nobodyToPayNoContact": "A payment needs a contact with an address. This project has none yet.",

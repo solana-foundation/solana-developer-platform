@@ -350,8 +350,6 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `issuance` | `issuance.read`, `issuance.manage`, `issuance.execute`, `issuance.enforce`, `issuance.authority` | Tokens, templates, asset profiles, and their on-chain actions |
 | `dvp` | `dvp.read`, `dvp.manage`, `dvp.execute` | Delivery-versus-payment trades |
 | `earn` | `earn.read`, `earn.manage`, `earn.execute` | Earn strategies, deposits, withdrawals and programs |
-| `private_channels` | `private_channels.read`, `private_channels.manage`, `private_channels.execute` | Private channel instances, channels and movements |
-| `helius_rings` | `helius_rings.read`, `helius_rings.manage`, `helius_rings.execute` | Helius Rings wallets, rings and operations |
 
 Some actions are never granted to a key, because keys are credentials, not administrators: key, member, organization, and project administration, and every provider, credential, or connection setup (`configure`). A create or update naming one is refused with `400`. So is a grant on a module this deployment doesn't run; a key that already holds one keeps it when an update sends it back.
 
@@ -2577,10 +2575,13 @@ and select **Release current pending redemption** (`release_current_redemption`)
 with `/refresh`. This option can appear even with no free shares or
 intermediate tokens. An issuer freeze can still block it.
 
-**The release closes the request current at execution.** That includes a
-replacement created after review. You can't target an earlier request or
-guarantee an unlocked amount. The transaction removes the provider's burn
-delegation if present and leaves other delegates unchanged.
+Review the pending redemption's amount and creation time in `terms.description`.
+SDP checks the request again before signing or broadcasting. If the operation
+says the release needs a fresh review, prepare a new withdrawal and select the
+release again. The onchain instruction closes the request at the owner's
+reusable address. If you hold signed bytes, discard them when the request
+changes. The release revokes the provider's burn delegation if present and
+pays no USDC.
 
 | Operation | Verified result |
 | --- | --- |
@@ -15927,7 +15928,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Query parameters
 
-- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `private_channels`, `issuance`, `rings`
+- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
 
 - **`kind`** · `string`
 
@@ -16065,38 +16066,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`moduleStatus`** · `string` · required · one of `creating`, `create_failed`, `created`, `partially_funded`, `funded`, `settled`, `cancelled`, `rejected`, `expired`, `closed_unknown`
 
-      - **module: "private_channels"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `private_channels`
-
-        - **`kind`** · `string` · required · one of `transfer`, `deposit`, `withdraw`
-
-        - **`moduleStatus`** · `string` · required · one of `pending`, `submitted`, `confirmed`, `settled`, `failed`
-
       - **module: "issuance"**
 
         - **`id`** · `string` · required
@@ -16128,38 +16097,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
         - **`kind`** · `string` · required · one of `mint`, `burn`, `freeze`, `unfreeze`, `seize`, `force_burn`, `update_authority`, `pause`, `unpause`, `deploy`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`
-
-      - **module: "rings"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `rings`
-
-        - **`kind`** · `string` · required · one of `shield`, `transfer_registered`, `transfer_anonymous`, `withdraw`, `merge`, `timelock_create`, `timelock_settle`, `zone_create`, `ring_exit`, `ring_entry`
-
-        - **`moduleStatus`** · `string` · required · one of `draft`, `preparing`, `approval_required`, `proving`, `ready_to_sign`, `submitted`, `indexing`, `completed`, `failed`, `voided`
 
     - **`nextCursor`** · `string | null` · required
 
@@ -37011,13 +36948,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal.
+> Estimates withdrawals net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.
+For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

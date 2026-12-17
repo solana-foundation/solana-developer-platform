@@ -53,7 +53,11 @@ import {
 } from "@/services/earn/async-custody";
 import { resolveEarnCustodyExecution } from "@/services/earn/custody-resolution";
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
-import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import {
+  enableCorroboratingTestRpc,
+  inSandboxScope,
+  installClusterRpcStub,
+} from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
@@ -74,6 +78,7 @@ let providerId: string;
 let rpcFetch: typeof fetch;
 let chainSignature = CHAIN_SIGNATURE;
 const rpc = installClusterRpcStub();
+beforeEach(enableCorroboratingTestRpc);
 
 const principal = { kind: "member", userId: "usr_async" } as const;
 aroundEach((run) => inSandboxScope(() => runAsMoneyPrincipal(principal, run)));
@@ -1569,7 +1574,7 @@ describe("audited custody resolution", () => {
       if (changedPayer)
         expect(entry).toMatchObject({ metadata: { acknowledgedFeePayer: payer.address } });
       if (!nonce) expect(entry).toMatchObject({ metadata: { acknowledgedLifetime: "blockhash" } });
-      expect(rpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(1);
+      expect(rpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(2);
     }
   );
 
@@ -1810,6 +1815,24 @@ describe("finalized async custody evidence", () => {
     }
   );
 
+  it("requires independent evidence before reusing a legacy Earn receipt", async () => {
+    const { input, row, wire } = await completedExecution();
+    await verifiedAsyncTransactionReceipt(env, row);
+    await getDb(env).execute(
+      "UPDATE custody_async_transactions SET finalized_context = finalized_context - 'corroborated' WHERE id = ?",
+      [row.id]
+    );
+    const old = await input.repository.get(input.externalId);
+    assert.isNotNull(old);
+    vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", "");
+    await expect(verifiedAsyncTransactionReceipt(env, old)).rejects.toThrow();
+    enableCorroboratingTestRpc();
+    expect(await verifiedAsyncTransactionReceipt(env, old)).toMatchObject({
+      transaction: wire,
+      finalizedContext: { corroborated: true },
+    });
+  });
+
   it("can fill a missing timestamp without losing previously recorded events", async () => {
     const { input, row, answerReceipt } = await completedExecution();
     const logs = ["Program log: release"];
@@ -1825,6 +1848,7 @@ describe("finalized async custody evidence", () => {
       original
     );
     expect((await input.repository.get(input.externalId))?.finalized_context).toEqual({
+      corroborated: true,
       slot: "50",
       blockTime: "1",
       logs,
@@ -1849,7 +1873,12 @@ describe("finalized async custody evidence", () => {
     const logs = ["Program log: release"];
     answerReceipt(logs);
     const repaired = await verifiedAsyncTransactionReceipt(env, incomplete, "events");
-    expect(repaired.finalizedContext).toEqual({ slot: "50", blockTime: "1", logs });
+    expect(repaired.finalizedContext).toEqual({
+      corroborated: true,
+      slot: "50",
+      blockTime: "1",
+      logs,
+    });
     const concurrent = await input.repository.verified(
       incomplete,
       repaired.transaction,
@@ -1872,7 +1901,7 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { slot: "50", blockTime: "1" },
+      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
     });
     const verified = await input.repository.get(input.externalId);
     assert.isNotNull(verified);
@@ -1886,13 +1915,13 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, verified)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { slot: "50", blockTime: "1" },
+      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
     });
     expect(rpc.calls).toHaveLength(reads);
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
     expect(
       rpc.calls.filter((call) => call.method !== "getGenesisHash").map((call) => call.method)
-    ).toEqual(["getTransaction", "getBlock"]);
+    ).toEqual(["getTransaction", "getTransaction", "getBlock", "getBlock"]);
   });
 
   it("verifies closed lookup tables from saved accounts and landed metadata", async () => {
@@ -1984,7 +2013,7 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { slot: "50", blockTime: "1" },
+      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
     });
     expect(rpc.calls.map((call) => call.method)).not.toContain("getMultipleAccounts");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");

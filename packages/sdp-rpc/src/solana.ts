@@ -117,8 +117,7 @@ export function withRequestTimeout(transport: RpcTransport, timeoutMs: number): 
 }
 
 /**
- * A client for one explicit endpoint outside the managed pool: a Private Channels gateway or a
- * Rings tenant connection. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
+ * A client for an explicit endpoint in integration tests. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
  *
  * @param endpointUrl - The complete endpoint URL.
  * @param options - Transport behaviour for the endpoint.
@@ -1016,6 +1015,16 @@ export async function getTransaction(
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
+  const receipt = await getTransactionWithReceipt(rpc, signature, commitment);
+  return receipt?.parsed ?? null;
+}
+
+/** Preserve the RPC instruction groups when a provider needs its receipt too. */
+export async function getTransactionWithReceipt(
+  rpc: SolanaRpc,
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
+) {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
@@ -1033,7 +1042,7 @@ export async function getTransaction(
     (group) => group.instructions ?? []
   );
 
-  return {
+  const parsed: FetchedTransaction = {
     slot: response.slot,
     blockTime: response.blockTime,
     signature,
@@ -1051,4 +1060,5 @@ export async function getTransaction(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
+  return { parsed, response };
 }

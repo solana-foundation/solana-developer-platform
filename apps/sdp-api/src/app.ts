@@ -56,12 +56,10 @@ import { dvp } from "@/routes/dvp";
 import { earnRoutes as earn } from "@/routes/earn";
 import { EARN_ONBOARDING_MAX_BODY_BYTES } from "@/routes/earn-onboarding/schemas";
 import { health } from "@/routes/health";
-import { heliusRings } from "@/routes/helius-rings";
 import { integrations } from "@/routes/integrations";
 import { internalChanges } from "@/routes/internal-changes";
 import { internalCustody } from "@/routes/internal-custody";
 import { internalFireblocks } from "@/routes/internal-fireblocks";
-import { internalHeliusRings } from "@/routes/internal-helius-rings";
 import { internalNetwork } from "@/routes/internal-network";
 import { issuance } from "@/routes/issuance";
 import { llms } from "@/routes/llms";
@@ -73,7 +71,6 @@ import { organizations } from "@/routes/organizations";
 import { pay } from "@/routes/pay";
 import { payments } from "@/routes/payments";
 import { places } from "@/routes/places";
-import { privateChannels } from "@/routes/private-channels";
 import { projects } from "@/routes/projects";
 import { transactions } from "@/routes/transactions";
 import { webhooks } from "@/routes/webhooks";
@@ -390,10 +387,6 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/dvp", dvp);
   v1.route("/places", places);
   v1.route("/integrations", integrations);
-  v1.use("/private-channels/*", requireModule("private_channels"));
-  v1.route("/private-channels", privateChannels);
-  v1.use("/helius-rings/*", requireModule("helius_rings"));
-  v1.route("/helius-rings", heliusRings);
 
   const registeredPluginNames = new Set<string>();
   for (const plugin of deps.plugins ?? []) {
@@ -414,8 +407,6 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   app.route("/internal/dashboard/wallets", internalWallets);
   app.use("/internal/dashboard/fireblocks/*", requireModule("custody"));
   app.route("/internal/dashboard/fireblocks", internalFireblocks);
-  app.use("/internal/dashboard/helius-rings/*", requireModule("helius_rings"));
-  app.route("/internal/dashboard/helius-rings", internalHeliusRings);
   app.route("/internal/dashboard/network", internalNetwork);
   app.route("/internal/dashboard/changes", internalChanges);
 

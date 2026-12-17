@@ -110,7 +110,7 @@ describe("API playground release channel", () => {
     ).find((endpoint) => endpoint.id === "list-unified-transactions");
     const modulePicker = transactions?.pathFields.find((field) => field.key === "module");
     expect(modulePicker?.options?.map((option) => option.value)).toEqual(["payments"]);
-    expect(JSON.stringify(transactions?.expectedResponse)).not.toMatch(/"(issuance|dvp|rings)"/);
+    expect(JSON.stringify(transactions?.expectedResponse)).not.toMatch(/"(issuance|dvp)"/);
   });
 
   it("prunes values, not the objects that hold them, and drops selects left empty", () => {

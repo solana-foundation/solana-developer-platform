@@ -49,7 +49,6 @@ import { registerOnboardingPaths } from "./paths/onboarding";
 import { registerOperationsPaths } from "./paths/operations";
 import { registerOrganizationPaths } from "./paths/organizations";
 import { registerPaymentsPaths } from "./paths/payments";
-import { registerPrivateChannelsPaths } from "./paths/private-channels";
 import { registerProjectAdministrationPaths, registerProjectPaths } from "./paths/projects";
 import { registerTransactionsPaths } from "./paths/transactions";
 import {
@@ -86,10 +85,6 @@ const OPENAPI_TAG = {
   PAYMENTS: {
     name: "Payments",
     description: "Wallet balances, transfers, and payment flows.",
-  },
-  PRIVATE_CHANNELS: {
-    name: "Private Channels",
-    description: "Connected Solana Private Channels instance and gateway health.",
   },
   COUNTERPARTIES: {
     name: "Counterparties",
@@ -187,7 +182,6 @@ const OPENAPI_TAGS = [
   OPENAPI_TAG.INTEGRATIONS,
   OPENAPI_TAG.ISSUANCE,
   OPENAPI_TAG.PAYMENTS,
-  OPENAPI_TAG.PRIVATE_CHANNELS,
   OPENAPI_TAG.COUNTERPARTIES,
   OPENAPI_TAG.ASSET_PROFILES,
   OPENAPI_TAG.EARN,
@@ -252,7 +246,6 @@ function registerAllPaths(registry: OpenAPIRegistry) {
   registerIssuancePaths(registry);
   registerPaymentsPaths(registry);
   registerTransactionsPaths(registry);
-  registerPrivateChannelsPaths(registry);
   registerCounterpartyPaths(registry);
   registerAssetProfilePaths(registry);
   registerAdminPaths(registry);

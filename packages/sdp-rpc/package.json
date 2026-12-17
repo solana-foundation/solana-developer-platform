@@ -4,11 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./blocked-address": {
-      "types": "./src/blocked-address.ts",
-      "import": "./src/blocked-address.ts",
-      "default": "./src/blocked-address.ts"
-    },
     "./errors": {
       "types": "./src/errors.ts",
       "import": "./src/errors.ts",
