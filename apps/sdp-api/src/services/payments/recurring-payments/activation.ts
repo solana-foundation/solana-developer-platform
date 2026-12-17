@@ -1,5 +1,6 @@
 import {
   decideRecurringPaymentActivationTransition,
+  firstRecurringPaymentDueAfter,
   generateProgramPlanId,
   getRecurringPaymentOperationStaleBefore,
   nextRecurringPaymentCollectionDueAt,
@@ -12,6 +13,7 @@ import {
   isActivatingRecurringPaymentStatus,
   type PaymentRecurringPaymentActivationAttemptStage,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   type Address,
   createNoopSigner,
@@ -1237,7 +1239,18 @@ export async function activateRecurringPayment(input: {
         );
         break;
       case "requested":
-        nextCollectionDueAt = scheduleRequest.dueAt;
+        // A first collection date that passed before activation finished moves
+        // to its first boundary after activation. Collecting at the elapsed
+        // date would spend the new subscription's period early and leave the
+        // next date inside that same period, where the program refuses it.
+        nextCollectionDueAt =
+          parseStoredTimestamp(scheduleRequest.dueAt) > Date.parse(activatedAt)
+            ? scheduleRequest.dueAt
+            : firstRecurringPaymentDueAfter(
+                scheduleRequest.dueAt,
+                claimed.period_hours,
+                new Date(activatedAt)
+              );
         break;
       default: {
         const exhaustive: never = scheduleRequest;

@@ -12,7 +12,7 @@ import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 
 export type TransactionModuleFlags = Pick<
   DashboardFlags,
-  "dvp" | "earn" | "heliusRings" | "issuance" | "markets" | "payments" | "privateChannels"
+  "dvp" | "earn" | "issuance" | "markets" | "payments"
 >;
 
 /** Whether each transaction module's dashboard area is on, mirroring the sidebar. */
@@ -20,9 +20,7 @@ const TRANSACTION_MODULE_ENABLED = {
   payments: (flags) => flags.payments,
   earn: (flags) => flags.markets && flags.earn,
   dvp: (flags) => flags.markets && flags.dvp,
-  private_channels: (flags) => flags.privateChannels,
   issuance: (flags) => flags.issuance,
-  rings: (flags) => flags.heliusRings,
 } as const satisfies Record<UnifiedTransactionModule, (flags: TransactionModuleFlags) => boolean>;
 
 /**

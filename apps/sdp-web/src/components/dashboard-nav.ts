@@ -3,7 +3,6 @@ import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeftRightIcon,
   BlocksIcon,
-  CircleDotDashedIcon,
   CoinsIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
@@ -205,11 +204,9 @@ export function getNavSections(
     custodyEnabled: boolean;
     dvpEnabled: boolean;
     earnEnabled: boolean;
-    heliusRingsEnabled: boolean;
     issuanceEnabled: boolean;
     marketsEnabled: boolean;
     paymentsEnabled: boolean;
-    privateChannelsEnabled: boolean;
     /** False for a read-only member: sub-destinations that only write are left out. */
     canWrite: boolean;
     /** Wallets pinned from the Wallets page, listed under Wallets in the order they were pinned. */
@@ -278,15 +275,6 @@ export function getNavSections(
                 icon: TrendingUpIcon,
                 children: marketsActions,
                 subnavKey: "markets" as const,
-              },
-            ]
-          : []),
-        ...(options.heliusRingsEnabled
-          ? [
-              {
-                label: t("Shared.dashboardShell.heliusRings"),
-                href: DASHBOARD_SIDE_NAV_HREFS.heliusRings,
-                icon: CircleDotDashedIcon,
               },
             ]
           : []),

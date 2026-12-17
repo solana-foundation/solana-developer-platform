@@ -5,12 +5,10 @@ import DashboardLoading from "@/app/(session)/dashboard/[projectId]/(home)/loadi
 import AllowlistLoading from "@/app/(session)/dashboard/[projectId]/allowlist/loading";
 import { ApiKeysListSkeleton } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-page-skeletons";
 import ApiKeyNewLoading from "@/app/(session)/dashboard/[projectId]/api-keys/new/loading";
-import { HeliusRingsSkeleton } from "@/app/(session)/dashboard/[projectId]/helius-rings/helius-rings-skeleton";
 import {
   IntegrationDetailSkeleton,
   IntegrationsFlagsSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/integrations/integrations-skeleton";
-import { PrivateChannelsSetupSkeleton } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-route-skeletons";
 import {
   CurrentIssuanceCreateSkeleton,
   CurrentIssuanceDetailSkeleton,
@@ -80,8 +78,6 @@ function resolveCurrentPageLoadingComponent(
       return IntegrationsFlagsSkeleton;
     case "integration-detail":
       return IntegrationDetailSkeleton;
-    case "private-channels-setup":
-      return PrivateChannelsSetupSkeleton;
     case "token-holdings":
       return TokenHoldingsLoading;
     case "wallets-overview":
@@ -151,8 +147,6 @@ function resolveCurrentPageLoadingComponent(
       return AccountPageSkeleton;
     case "feedback":
       return FeedbackPageSkeleton;
-    case "helius-rings":
-      return HeliusRingsSkeleton;
     case "allowlist":
       return AllowlistLoading;
   }

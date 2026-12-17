@@ -43,6 +43,7 @@ const WORD_READS = {
   depositFailed: { kind: "earn.deposit", status: "failed" },
   expired: { status: "failed" },
   withdrawing: { kind: "earn.withdraw", status: "active" },
+  recovering: { kind: "earn.withdraw", status: "active" },
   withdrawn: { kind: "earn.withdraw", status: "completed" },
   withdrawalFailed: { kind: "earn.withdraw", status: "failed" },
   sharesReturned: { kind: "earn.withdraw", status: "cancelled" },

@@ -48,6 +48,12 @@ interface VersionRef {
   version: string;
 }
 
+/** Cleanup jobs run across tenants. The row owner is used only for request telemetry. */
+export interface CredentialCleanupContext {
+  organizationId: string;
+  signal?: AbortSignal;
+}
+
 type CredentialRequest =
   | { kind: "read" }
   | { kind: "action" }
@@ -129,9 +135,10 @@ async function send(
   env: Env,
   path: string,
   request: CredentialRequest,
-  signal?: AbortSignal
+  cleanup?: CredentialCleanupContext
 ): Promise<Response> {
-  const route = safeProxyRoute(env);
+  const route = safeProxyRoute(env, cleanup?.organizationId);
+  const signal = cleanup?.signal;
   const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const url = `${route.origin}/credentials/${path}`;
   const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -257,13 +264,13 @@ export async function joinFireblocksApiKey(
 export async function listCredentialVersions(
   env: Env,
   secretRef: string,
-  signal?: AbortSignal
+  cleanup?: CredentialCleanupContext
 ): Promise<CredentialVersion[]> {
   const credentialId = credentialIdOf(env, secretRef);
   let listed: z.infer<typeof versionsAnswer>;
   try {
     listed = await answer(
-      await send(env, `${credentialId}/versions?live=true`, { kind: "read" }, signal),
+      await send(env, `${credentialId}/versions?live=true`, { kind: "read" }, cleanup),
       200,
       versionsAnswer
     );
@@ -282,11 +289,11 @@ export async function listCredentialVersions(
 export async function destroyCredentialVersion(
   env: Env,
   versionRef: string,
-  signal?: AbortSignal
+  cleanup?: CredentialCleanupContext
 ): Promise<void> {
   const { credentialId, version } = versionRefOf(env, versionRef);
   const destroyed = await answer(
-    await send(env, `${credentialId}/versions/${version}/destroy`, { kind: "action" }, signal),
+    await send(env, `${credentialId}/versions/${version}/destroy`, { kind: "action" }, cleanup),
     200,
     versionAnswer
   );

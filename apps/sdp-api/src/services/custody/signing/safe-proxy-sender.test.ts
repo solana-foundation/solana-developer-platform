@@ -4,6 +4,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { SafeProxyErrorCode, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { describe, expect, it } from "vitest";
+import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
@@ -86,6 +87,29 @@ describe("custody provider requests through Safe Proxy", () => {
     expect(sent.headers.has("sdp-credential-ref")).toBe(false);
   });
 
+  it("binds each sender to the tenant or the background job's wallet owner", async () => {
+    const fetch = stubProviderFetch().mockImplementation(async () =>
+      fromProvider({ id: "wallet-1" })
+    );
+    const sender = (organizationId?: string) =>
+      inSandboxScope(() =>
+        createCustodySender(env, {
+          provider: "privy",
+          credential: { mode: "managed" },
+          organizationId,
+        })
+      );
+    const senders = await Promise.all([
+      runWithTenantDatabaseIdentity({ organizationId: "org_request" }, () => sender()),
+      runWithSystemDatabaseIdentity("cron:policy", () => sender("org_wallet")),
+      runWithSystemDatabaseIdentity("cron:platform", () => sender()),
+    ]);
+    for (const send of senders) await send(WALLET_READ, new AbortController().signal);
+    expect(
+      fetch.mock.calls.map((args) => new Request(...args).headers.get("sdp-organization-id"))
+    ).toEqual(["org_request", "org_wallet", null]);
+  });
+
   it("passes on the provider's own refusal as its answer", async () => {
     const { sending } = await sendByok(fromProvider({ error: "unauthorized" }, { status: 401 }));
 
@@ -148,7 +172,18 @@ describe("custody provider requests through Safe Proxy", () => {
     await expect(sending).rejects.toThrow("connection reset");
   });
 
-  it.each([200, 502, 504])(
+  it("distinguishes a catalogue failure before submission from a provider 503", async () => {
+    const error = "sdp_safe_proxy_asset_catalogue_unavailable";
+    const refused = await sendByok(Response.json({ error }, { status: 503 }));
+    await expect(refused.sending).rejects.toMatchObject({
+      fault: { kind: "refused_by_proxy", proxyCode: error },
+      httpStatus: 503,
+    });
+    const provider = await sendByok(fromProvider({ error }, { status: 503 }));
+    await expect(provider.sending).resolves.toEqual({ status: 503, body: { error } });
+  });
+
+  it.each([200, 502, 503, 504])(
     "reads any other answer of Safe Proxy's own, %i, as none",
     async (status) => {
       const { sending } = await sendByok(Response.json({ ok: true }, { status }));

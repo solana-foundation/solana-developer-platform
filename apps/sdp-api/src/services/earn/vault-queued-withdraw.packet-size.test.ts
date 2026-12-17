@@ -28,6 +28,7 @@ import {
   buildCurrentRedemptionRelease,
   buildWalletQueuedWithdrawalRequest,
 } from "./vault-queued-withdraw.service";
+import * as reconciliation from "./vault-queued-withdrawal-reconciliation.service";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
 const clusterRpc = installClusterRpcResponder();
@@ -67,7 +68,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   organization_id: ACTOR.organizationId,
   project_id: ACTOR.projectId,
   environment: "sandbox",
-  provider: POSITION.provider,
+  provider: "hastra",
   position_id: POSITION.id,
   custody_wallet_id: CUSTODY_WALLET,
   owner_address: OWNER,
@@ -81,7 +82,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   quoted_assets: "0.000001",
   share_decimals: 6,
   asset_decimals: 6,
-  intermediate_mint: null,
+  intermediate_mint: "wylds",
   intermediate_amount: null,
   discount_bps: null,
   nonce: null,
@@ -332,14 +333,20 @@ describe("sponsored queued withdrawal packet size", () => {
   );
 
   it("binds a redemption release the same way, compact when the full binding doesn't fit", async () => {
+    vi.spyOn(reconciliation, "currentRedemptionCycle").mockResolvedValue({
+      signature: "creation",
+      amount: "1",
+      mint: "wylds",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    });
     // The release binds whatever plan its provider built, so the request plan
     // stands in for one past the limit with the full cancel binding.
     await inScope(() =>
       buildCurrentRedemptionRelease(env, {
         actor: ACTOR,
-        position: { ...POSITION, custodyWalletId: CUSTODY_WALLET },
+        position: { ...POSITION, provider: "hastra", custodyWalletId: CUSTODY_WALLET },
         request: REDEMPTION_REQUEST,
-        plan: PLAN,
+        plan: { ...PLAN, redemptionAmount: "1" },
         custodyWalletId: CUSTODY_WALLET,
         fee: SPONSORED,
       })

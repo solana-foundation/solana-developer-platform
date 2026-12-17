@@ -4,8 +4,9 @@ import {
   supportsVaultDepositQuote,
 } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
-import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -23,7 +24,6 @@ import {
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
-import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -39,7 +39,6 @@ import {
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
-  type JupiterSwapLeg,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
   withComputeUnitLimit,
@@ -58,7 +57,7 @@ import {
   type VaultSimulationReads,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
-import { assertVaultExposureWithinCap } from "./vault-exposure";
+import { assertVaultExposureWithinCap, type ExposureFigures } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import {
   rethrowVaultProviderFailure,
@@ -142,11 +141,6 @@ function preparedStrategyFee(
     : { kind: "caller-provided", feePayer: address(feePayer) };
 }
 
-function preparedFeePayer(fee: VaultFeeMode): ReturnType<typeof address> | undefined {
-  const payer = vaultRentPayer(fee);
-  return payer === undefined ? undefined : address(payer);
-}
-
 function storedFeeMode(fee: VaultFeeMode): "wallet" | "partner" | "sponsored" {
   switch (fee.kind) {
     case "provider-executed":
@@ -196,7 +190,7 @@ export type WalletDepositBuildInput = WalletBuildContext & {
   /** Vault address — the strategy's providerReference. */
   providerReference: string;
   /** Catalogue TVL used with the vault's exposure cap. */
-  riskMetadata: EarnStrategyRow["risk_metadata"];
+  exposureFigures: ExposureFigures;
   /** The wallet that will sign and own the shares. */
   ownerAddress: string;
   /**
@@ -247,6 +241,7 @@ export class WithdrawalTokenShortfall extends AppError {
  * amount is the CALLER's 400; anything else stays the provider's own error.
  */
 function rethrowProviderBuildFailure(error: unknown, operation: string): never {
+  if (error instanceof AppError && error.code === "BAD_REQUEST") throw error;
   getLogger().error({ error }, `${operation}: build failed`);
   rethrowVaultProviderFailure(error);
 }
@@ -303,7 +298,7 @@ export interface WalletDepositBuildResult {
   kind: "built";
   built: WalletBuiltTransaction;
   /** The swap leg composed into the transaction, when the build was swap-funded. */
-  swap?: JupiterSwapLeg;
+  swap?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -312,7 +307,7 @@ interface WalletDepositAttempt {
   plan: EarnVaultTransactionPlan;
   depositAmount: string;
   minSharesOut: string | null;
-  swapLeg?: JupiterSwapLeg;
+  swapLeg?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -353,7 +348,7 @@ async function buildDepositWithCompactRetry(
     if (swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError) {
       throw badRequest(
         "No supported swap route can fund this deposit. Choose a different funding token or use the strategy's deposit token.",
-        { reason: "atomic_swap_route_unavailable", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute, depositTokenMint: swapDepositMint }
       );
     }
     if (!tooLarge(error)) throw error;
@@ -361,11 +356,26 @@ async function buildDepositWithCompactRetry(
       throw badRequest(
         "This swap and strategy deposit cannot fit in one Solana transaction. " +
           "Fund the wallet with the strategy's deposit token and retry.",
-        { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.tooLarge, depositTokenMint: swapDepositMint }
       );
     }
     throw directDepositTooLarge(fee);
   }
+}
+
+/** The picker sizes the same compact binding that preparation retries. */
+export function bindSwapDeposit(
+  built: EarnVaultTransactionPlan,
+  swap: EarnSwapLeg,
+  transactionId: string,
+  compact: boolean
+): EarnVaultTransactionPlan {
+  return appendVaultRequestMemo(
+    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    "strategy-deposit",
+    transactionId,
+    { compact }
+  );
 }
 
 export async function buildWalletDepositTransaction(
@@ -428,7 +438,7 @@ export async function buildWalletDepositTransaction(
       return await fetchJupiterSwapLeg(env, deadline, {
         inputMint: input.swap.sourceTokenMint,
         outputMint: input.tokenMint,
-        sourceAmount: input.amount,
+        amount: input.amount,
         owner: input.ownerAddress,
         payer: rentPayer,
         sponsored,
@@ -436,7 +446,10 @@ export async function buildWalletDepositTransaction(
         ...(compact ? COMPACT_SWAP_ROUTE : undefined),
       });
     } catch (error) {
-      if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === EARN_DEPOSIT_SWAP_REFUSAL.noRoute
+      ) {
         throw badRequest(
           `${error.message} You can also fund the wallet with the strategy's deposit token.`,
           error.details
@@ -460,9 +473,8 @@ export async function buildWalletDepositTransaction(
     await assertVaultExposureWithinCap(
       env,
       {
-        provider: input.provider,
+        ...input.exposureFigures,
         provider_reference: input.providerReference,
-        risk_metadata: input.riskMetadata,
       },
       depositAmount
     );
@@ -485,25 +497,13 @@ export async function buildWalletDepositTransaction(
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
       if (swapLeg === undefined && !compact) {
-        const binding = bindDirectDeposit(
-          built,
-          transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress),
-          fee
-        );
+        const binding = bindDirectDeposit(built, transactionId, address(input.ownerAddress), fee);
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
-        plan = appendVaultRequestMemo(
-          swapLeg
-            ? prependSwapLegToVaultPlan(built, swapLeg, {
-                includeFallbackTable: compact && fee.kind !== "wallet-pays",
-              })
-            : built,
-          "strategy-deposit",
-          transactionId,
-          { compact }
-        );
+        plan = swapLeg
+          ? bindSwapDeposit(built, swapLeg, transactionId, compact)
+          : appendVaultRequestMemo(built, "strategy-deposit", transactionId, { compact });
       }
     } catch (error) {
       if (
@@ -576,7 +576,7 @@ export async function buildWalletDepositTransaction(
       expectedAssetIdentity,
       plan,
       owner: address(input.ownerAddress),
-      feePayer: preparedFeePayer(fee),
+      feePayer: rentPayer,
       prepared: simulation.prepared,
     });
     return {
@@ -618,10 +618,10 @@ export async function buildWalletDepositTransaction(
     amountRequested: depositAmount,
     minSharesOut,
     createsShareAccount: plan.createsShareAccount === true,
-    feePayer: vaultRentPayer(fee) ?? null,
+    feePayer: rentPayer ?? null,
     // Carry the planned rent payer onto the movement at submit. An idempotent
     // create can be a no-op; Kamino never uses this claim to authorize a refund.
-    shareAtaRentFunder: plan.createsShareAccount === true ? (vaultRentPayer(fee) ?? null) : null,
+    shareAtaRentFunder: plan.createsShareAccount === true ? (rentPayer ?? null) : null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
     createdBy: input.userId ?? null,
@@ -784,7 +784,7 @@ export async function buildWalletWithdrawalTransaction(
       expectedAssetIdentity,
       plan,
       owner: address(input.ownerAddress),
-      feePayer: preparedFeePayer(fee),
+      feePayer: rentPayer,
       prepared: simulation.prepared,
     });
   };
@@ -831,9 +831,9 @@ export async function buildWalletWithdrawalTransaction(
     // protection column `min_shares_out`; direction disambiguates the unit.
     minSharesOut: input.minAmountOut ?? null,
     createsShareAccount: plan.createsShareAccount === true,
-    feePayer: vaultRentPayer(fee) ?? null,
+    feePayer: rentPayer ?? null,
     // Same planning claim as the deposit build; this is not execution evidence.
-    shareAtaRentFunder: plan.createsShareAccount === true ? (vaultRentPayer(fee) ?? null) : null,
+    shareAtaRentFunder: plan.createsShareAccount === true ? (rentPayer ?? null) : null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
     createdBy: input.userId ?? null,

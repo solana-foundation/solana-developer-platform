@@ -17,7 +17,6 @@ import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
 } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
-import { privateChannelsInstancePath } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-routes";
 import { SETTINGS_TABS } from "@/app/(session)/dashboard/[projectId]/settings/settings-tabs";
 import {
   formatCustodyProviderName,
@@ -667,116 +666,6 @@ function actionPageConfig(config: {
   };
 }
 
-/** Title for a Private Channels sub-view, from its route segment. */
-function privateChannelsSubPageTitle(
-  t: ReturnType<typeof useTranslations>,
-  segment: string
-): string {
-  switch (segment) {
-    case "setup":
-      return t("DashboardPrivateChannels.tabs.instance");
-    case "channels":
-      return t("DashboardPrivateChannels.tabs.channels");
-    case "deposit":
-      return t("DashboardPrivateChannels.tabs.deposit");
-    case "transfer":
-      return t("DashboardPrivateChannels.tabs.transfer");
-    case "withdraw":
-      return t("DashboardPrivateChannels.tabs.withdraw");
-    case "members":
-      return t("DashboardPrivateChannels.tabs.members");
-    case "wallets":
-      return t("DashboardPrivateChannels.overview.walletsTitle");
-    case "events":
-      return t("DashboardPrivateChannels.tabs.events");
-    default:
-      return t("Shared.dashboardShell.privateChannels");
-  }
-}
-
-/** The Privacy connect form: a left title over the form's column. */
-function privacySetupPageConfig(t: ReturnType<typeof useTranslations>): DashboardPageConfig {
-  return {
-    title: t("Shared.dashboardShell.privacy"),
-    titlePosition: "left",
-    contentWidthClass: "max-w-none",
-    headerWidthClass: "max-w-flow",
-  };
-}
-
-/**
- * Header config for the Private Channels segment. The Overview hub is a plain
- * section title; every other view is entered from the Overview and so carries a
- * "Back to private channels" action. Returns null for non-PC routes.
- */
-function getPrivateChannelsRoutePageConfig(
-  pathname: string,
-  t: ReturnType<typeof useTranslations>
-): DashboardPageConfig | null {
-  if (!pathname.startsWith("/dashboard/integrations/private-channels")) {
-    return null;
-  }
-  if (pathname === "/dashboard/integrations/private-channels/setup") {
-    return privacySetupPageConfig(t);
-  }
-  const privateChannelsSegments = pathname.split("/");
-  const instanceId = privateChannelsSegments[4];
-  const instanceRoute =
-    instanceId && !["overview", "setup", "channels", "members", "wallets"].includes(instanceId);
-  const instanceSubpage = privateChannelsSegments[5];
-  const instanceNestedPage = privateChannelsSegments[6];
-  if (instanceRoute && instanceSubpage === "setup") {
-    return privacySetupPageConfig(t);
-  }
-  if (instanceRoute && instanceSubpage === "channels" && instanceNestedPage === "new") {
-    return actionPageConfig({
-      title: t("DashboardPrivateChannels.directory.setupChannel"),
-      backHref: privateChannelsInstancePath(instanceId),
-      backLabel: t("Shared.dashboardShell.backToPrivateChannels"),
-      contentWidthClass: "max-w-none",
-    });
-  }
-  if (instanceRoute && instanceSubpage === "channels") {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: privateChannelsInstancePath(instanceId),
-        label: t("Shared.dashboardShell.backToPrivateChannels"),
-      },
-    };
-  }
-  if (instanceRoute && !instanceSubpage) {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: "/dashboard/integrations",
-        label: t("Shared.integrations.backToIntegrations"),
-      },
-    };
-  }
-  const isHub = pathname.startsWith("/dashboard/integrations/private-channels/overview");
-  if (isHub) {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: "/dashboard/integrations",
-        label: t("Shared.integrations.backToIntegrations"),
-      },
-    };
-  }
-  return {
-    title: privateChannelsSubPageTitle(t, pathname.split("/")[4] ?? ""),
-    contentWidthClass: "max-w-none",
-    backAction: {
-      href: "/dashboard/integrations/private-channels/overview",
-      label: t("Shared.dashboardShell.backToPrivateChannels"),
-    },
-  };
-}
-
 function getCounterpartyRoutePageConfig(
   pathname: string,
   t: ReturnType<typeof useTranslations>
@@ -1327,7 +1216,9 @@ function getHomePageConfig(
     // relying on the sidebar, which does not list it.
     return {
       title: t("Shared.dashboardShell.holdings"),
-      contentWidthClass: "max-w-none",
+      titlePosition: "left",
+      // The list pages' 900px column, so the table shares the title's edges as Transactions does.
+      contentWidthClass: PAGE_WIDTH,
       backAction: {
         href: "/dashboard",
         label: t("Shared.dashboardShell.newDesign.backToHome"),
@@ -1391,10 +1282,6 @@ export function getDashboardPageConfig(
       },
     };
   }
-  const privateChannelsConfig = getPrivateChannelsRoutePageConfig(pathname, t);
-  if (privateChannelsConfig) {
-    return privateChannelsConfig;
-  }
   if (pathname.startsWith("/dashboard/payments/")) {
     // Every action is listed: this only names the page the pathname is already on.
     const action = getPaymentsActions(t, true, true).find((item) => pathname.startsWith(item.href));
@@ -1417,9 +1304,6 @@ export function getDashboardPageConfig(
   const integrationsConfig = getIntegrationsPageConfig(pathname, t, integrationFamilies);
   if (integrationsConfig) {
     return integrationsConfig;
-  }
-  if (pathname === "/dashboard/helius-rings") {
-    return { title: t("Shared.dashboardShell.heliusRings") };
   }
   if (pathname.startsWith("/dashboard/settings")) {
     return {

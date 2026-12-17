@@ -235,7 +235,8 @@ function WalletCard({
       <p className="px-4 pt-5 pb-6 text-quote">
         <WalletCardBalanceValue
           walletId={wallet.walletId}
-          initialBalances={wallet.balances ?? []}
+          custodyWalletId={wallet.id}
+          initialBalances={wallet.balances}
         />
       </p>
       <dl className="grid grid-cols-2 gap-x-6 border-t border-border-subtle px-4 pt-3 pb-3">
@@ -296,7 +297,8 @@ function WalletsList({
             <TableCell className="text-right">
               <WalletCardBalanceValue
                 walletId={item.wallet.walletId}
-                initialBalances={item.wallet.balances ?? []}
+                custodyWalletId={item.wallet.id}
+                initialBalances={item.wallet.balances}
               />
             </TableCell>
             <TableCell className="pl-6">

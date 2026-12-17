@@ -13,7 +13,7 @@ import {
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
 } from "@solana/kit";
 import { z } from "zod";
-import { RpcHttpStatusError, RpcTimeoutError, SdpRpcError } from "./errors";
+import { RpcTimeoutError, SdpRpcError } from "./errors";
 
 // Overloaded-gateway / timeout HTTP statuses worth retrying.
 const TRANSIENT_HTTP_STATUS_CODES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
@@ -104,53 +104,18 @@ export function isTransientRpcError(error: unknown): boolean {
   if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
     return TRANSIENT_HTTP_STATUS_CODES.has(error.context.statusCode);
   }
-  if (error instanceof RpcHttpStatusError) return TRANSIENT_HTTP_STATUS_CODES.has(error.httpStatus);
   if (isTransientJsonRpcError(error)) return true;
   return isTransientNetworkError(error);
 }
 
 /**
  * Returns `true` when a transient failure came from Solana RPC itself: a kit `SolanaError`, an SDP
- * RPC error (the attempt deadline) or an SDP guarded transport's HTTP status. The API answers these
+ * RPC error (the attempt deadline). The API answers these
  * `503 RPC_UNAVAILABLE` with reason `upstream_unavailable`. A bare network error is excluded,
  * since nothing tells an RPC fetch apart from any other `fetch` once it reaches the boundary.
  */
 export function isRpcUpstreamUnavailable(error: unknown): boolean {
-  return (
-    (isSolanaError(error) || error instanceof SdpRpcError || error instanceof RpcHttpStatusError) &&
-    isTransientRpcError(error)
-  );
-}
-
-/**
- * Returns `true` when an RPC failure is a gateway HTTP 401. `@solana/kit`'s HTTP
- * transport puts that on `error.context.statusCode`, and SDP's own guarded
- * transports (`createCustomerRpcTransport`, the Private Channels gateway
- * transport) throw the same status as an `RpcHttpStatusError`. Do not widen
- * past 401 (see `withGatewayRpc` for the one-shot refresh retry that depends on this).
- */
-export function isUnauthorizedRpcError(error: unknown): boolean {
-  return (
-    (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) &&
-      error.context.statusCode === 401) ||
-    (error instanceof RpcHttpStatusError && error.httpStatus === 401)
-  );
-}
-
-/**
- * Returns `true` when an RPC failure is a gateway HTTP 403. `@solana/kit`'s HTTP
- * transport puts that on `error.context.statusCode`, and SDP's own guarded
- * transports throw the same status as an `RpcHttpStatusError`. The SPC gateway
- * answers 403 (`-32002 "account not owned by caller"`) for a token account that
- * does not exist yet, so a channel read treats a never-credited owner as an
- * empty balance rather than an error — see `getChannelTokenBalance`.
- */
-export function isForbiddenRpcError(error: unknown): boolean {
-  return (
-    (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) &&
-      error.context.statusCode === 403) ||
-    (error instanceof RpcHttpStatusError && error.httpStatus === 403)
-  );
+  return (isSolanaError(error) || error instanceof SdpRpcError) && isTransientRpcError(error);
 }
 
 const TRANSIENT_RPC_RETRY_DELAYS_MS = [250, 750, 1500];

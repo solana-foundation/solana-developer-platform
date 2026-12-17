@@ -77,7 +77,10 @@ export async function scanGcpCredentialContainers(
   ): Promise<void> {
     let outcome: "confirmed_destroyed" | "already_absent" = "confirmed_destroyed";
     try {
-      await destroyCredentialVersion(env, versionRef, signal);
+      await destroyCredentialVersion(env, versionRef, {
+        signal,
+        organizationId: owner.organization_id,
+      });
     } catch (error) {
       if (error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET") {
         outcome = "already_absent";
@@ -220,7 +223,10 @@ export async function scanGcpCredentialContainers(
     owner: CredentialSecretContainerRow,
     handled: Set<string>
   ): Promise<boolean> {
-    const versions = await listCredentialVersions(env, owner.secret_ref, signal);
+    const versions = await listCredentialVersions(env, owner.secret_ref, {
+      signal,
+      organizationId: owner.organization_id,
+    });
     checkDeadline();
     // Decisions use a fresh primary-DB snapshot AFTER the inventory.
     const credentials = await store.listContainerCredentials(owner.secret_ref);

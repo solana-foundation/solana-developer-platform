@@ -49,7 +49,7 @@ export type ActionOwner = SdpModule | "core";
  * the order the dashboard shows.
  *
  * Modules outside the Mainnet V1 release (issuance, dvp, earn,
- * private_channels, helius_rings, onramp, offramp, ramp_transfers) carry
+ * onramp, offramp, ramp_transfers) carry
  * a coarse mapping: GET is `read`, a mutation is `manage`, `execute` or
  * `configure` by the rule above. Review each before its module is promoted.
  */
@@ -86,11 +86,6 @@ export const ACTION_MODULES = {
   },
   dvp: { owner: "dvp", verbs: ["read", "manage", "execute"] },
   earn: { owner: "earn", verbs: ["read", "manage", "execute"] },
-  private_channels: {
-    owner: "private_channels",
-    verbs: ["read", "manage", "execute", "configure"],
-  },
-  helius_rings: { owner: "helius_rings", verbs: ["read", "manage", "execute", "configure"] },
 } as const satisfies Record<string, { owner: ActionOwner; verbs: readonly ActionVerb[] }>;
 
 export type ActionModule = keyof typeof ACTION_MODULES;
@@ -114,8 +109,6 @@ export const COARSE_ACTION_MODULES = [
   "issuance",
   "dvp",
   "earn",
-  "private_channels",
-  "helius_rings",
 ] as const satisfies readonly ActionModule[];
 
 function actionsOfModule<M extends ActionModule>(module: M): ActionOfModule<M>[] {

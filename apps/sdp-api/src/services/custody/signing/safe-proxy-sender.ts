@@ -10,12 +10,15 @@ import {
   SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
+  SAFE_PROXY_ORGANIZATION_HEADER,
+  SAFE_PROXY_ORGANIZATION_PATTERN,
   type SafeProxyCaller,
   type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
+import { currentDatabaseIdentity } from "@/db/identity";
 import type { Env } from "@/types/env";
 
 /**
@@ -31,8 +34,12 @@ export interface FireblocksGeneratedKeyCredential {
 }
 
 export type SafeProxyTarget =
-  | { provider: SafeProxyProvider; credential: CustodyCredential }
-  | { provider: "fireblocks"; credential: FireblocksGeneratedKeyCredential };
+  | { provider: SafeProxyProvider; credential: CustodyCredential; organizationId?: string }
+  | {
+      provider: "fireblocks";
+      credential: FireblocksGeneratedKeyCredential;
+      organizationId?: string;
+    };
 
 type SafeProxyEnv = Pick<
   Env,
@@ -53,7 +60,7 @@ export const SAFE_PROXY_ANSWER_MAX_BYTES = 64 * 1024;
 
 const localPortSchema = z.coerce.number().int().min(1).max(65_535);
 
-/** Safe Proxy's own refusals: nothing reached the provider. */
+/** These statuses prove the requested operation was never forwarded. */
 const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
 
 /**
@@ -63,7 +70,15 @@ const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413
  *
  * @throws When a setting the runtime needs is missing or invalid.
  */
-export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
+export function safeProxyRoute(env: SafeProxyEnv, ownerId?: string): SafeProxyRoute {
+  // Bind telemetry to this sender, including jobs that work across tenants. Never copy an
+  // incoming HTTP header.
+  const identity = currentDatabaseIdentity();
+  const organizationId = identity?.kind === "tenant" ? identity.organizationId : ownerId;
+  const attribution: Record<string, string> = {};
+  if (organizationId && SAFE_PROXY_ORGANIZATION_PATTERN.test(organizationId)) {
+    attribution[SAFE_PROXY_ORGANIZATION_HEADER] = organizationId;
+  }
   if (env.K_SERVICE === undefined) {
     const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
     if (!port.success) {
@@ -74,7 +89,7 @@ export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
     const caller: SafeProxyCaller = isCronDisabled(env) ? "api" : "cron";
     return {
       origin: `http://127.0.0.1:${port.data}`,
-      callerHeaders: async () => ({ [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
+      callerHeaders: async () => ({ ...attribution, [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
     };
   }
   const url = env.SAFE_PROXY_URL?.trim();
@@ -89,7 +104,10 @@ export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
   });
   return {
     origin: new URL(url).origin,
-    callerHeaders: async () => ({ Authorization: `Bearer ${await identityToken()}` }),
+    callerHeaders: async () => ({
+      ...attribution,
+      Authorization: `Bearer ${await identityToken()}`,
+    }),
   };
 }
 
@@ -127,17 +145,19 @@ function credentialHeaders(
 export const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
 
 /**
- * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
- * before forwarding (401, 403, 404, 413) proves the provider was never sent the request, and names
- * Safe Proxy's error code when its body carries one; any other answer of its own leaves that
- * unknown.
+ * A catalogue failure precedes a transfer POST. Other 503s, including responses from
+ * infrastructure, give no evidence about whether a mutation reached the provider.
  */
 async function proxyAnswer(response: Response): Promise<UnattributedCallError | null> {
   if (response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER) === "1") return null;
-  if (!REFUSED_BEFORE_PROVIDER.has(response.status)) {
+  const refused = REFUSED_BEFORE_PROVIDER.has(response.status);
+  if (!refused && response.status !== 503) {
     return new UnattributedCallError({ kind: "no_answer" }, response.status);
   }
   const proxyCode = await refusalCode(response);
+  if (!refused && proxyCode !== "sdp_safe_proxy_asset_catalogue_unavailable") {
+    return new UnattributedCallError({ kind: "no_answer" }, response.status);
+  }
   return new UnattributedCallError(
     proxyCode === null ? { kind: "refused_by_proxy" } : { kind: "refused_by_proxy", proxyCode },
     response.status
@@ -158,7 +178,7 @@ async function refusalCode(response: Response): Promise<SafeProxyErrorCode | nul
  */
 export function createSafeProxySender(env: SafeProxyEnv, target: SafeProxyTarget): Sender {
   const { cluster } = currentClusterScope();
-  const route = safeProxyRoute(env);
+  const route = safeProxyRoute(env, target.organizationId);
   const wire = PROVIDER_WIRE[target.provider];
   const credential = credentialHeaders(target.credential);
   const send = createHttpSender({

@@ -1,4 +1,10 @@
-import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
+import {
+  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+  FIREBLOCKS_SUPPORTED_ASSETS_PATH,
+  type FireblocksAddressStatus,
+  fireblocksSupportedAssetsSchema,
+  fireblocksTransferAssets,
+} from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
@@ -21,19 +27,15 @@ import type {
 import { SigningError } from "#/signing";
 import {
   FIREBLOCKS_ADDRESS_BOOK_PATHS,
-  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
   FIREBLOCKS_SIGN_ONLY_OPERATION,
-  FIREBLOCKS_SUPPORTED_ASSETS_PATH,
   FIREBLOCKS_TRANSACTIONS_PATH,
   FIREBLOCKS_TRANSFER_OPERATION,
-  type FireblocksSupportedAsset,
   type FireblocksTransaction,
   fireblocksAddressBookSchema,
   fireblocksApiError,
   fireblocksCancelAnswerSchema,
   fireblocksCancelPath,
   fireblocksProgramCallBody,
-  fireblocksSupportedAssetsSchema,
   fireblocksTransactionPath,
   fireblocksTransactionSchema,
   fireblocksTransferBody,
@@ -179,7 +181,7 @@ export const fireblocksProvider = {
           maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
         })
       );
-      return uniqueMintAsset(assets, nativeAsset, mint);
+      return fireblocksTransferAssets(assets, nativeAsset).get(mint) ?? null;
     },
     async destination(send, { assetId, address }): Promise<DestinationState> {
       const books = await Promise.all(
@@ -256,22 +258,6 @@ function isRequestOf(
     transaction.source?.type === "VAULT_ACCOUNT" &&
     transaction.source.id === wallet.walletId
   );
-}
-
-/** The one Solana asset on this cluster issued under `mint`, or null for none or several. */
-function uniqueMintAsset(
-  assets: FireblocksSupportedAsset[],
-  nativeAsset: string,
-  mint: Address
-): TransferAsset | null {
-  const [match, ...others] = assets.filter(
-    (asset) =>
-      asset.type === "SOL_ASSET" &&
-      asset.nativeAsset === nativeAsset &&
-      asset.issuerAddress === mint
-  );
-  if (match?.decimals === undefined || others.length > 0 || match.decimals > 18) return null;
-  return { assetId: match.id, decimals: match.decimals };
 }
 
 /**

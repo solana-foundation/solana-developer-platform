@@ -131,7 +131,6 @@ const MODULE_LINKS: readonly (readonly [SdpModule, string])[] = [
   ["markets", `${PROJECT}/markets`],
   ["earn", `${PROJECT}/markets/earn`],
   ["dvp", `${PROJECT}/markets/dvp`],
-  ["helius_rings", `${PROJECT}/helius-rings`],
   ["subscriptions", `${PROJECT}/payments/subscriptions`],
 ];
 

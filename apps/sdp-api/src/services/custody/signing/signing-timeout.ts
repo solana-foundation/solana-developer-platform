@@ -19,11 +19,8 @@ const SIGNING_POLL_MARGIN_MS = 15_000;
 /**
  * The longest any signing call may take, whatever the configured budget. A
  * recovery job treats a row still unsigned past its own window as dead and
- * fails it, after which a late signature can no longer be recorded. The
- * shortest such window is the Rings sweep's 2-minute grace for
- * `ready_to_sign` (`RINGS_UNSIGNED_GRACE_MS`); transfers wait 5 minutes. The
- * cap leaves 30 seconds of that window for the work before and after signing.
- * `signing-timeout.test.ts` pins it below both.
+ * fails it, after which a late signature can no longer be recorded. Keep this cap below
+ * the transfer recovery window, including time spent outside the signer.
  */
 export const MAX_CUSTODY_SIGNING_TIMEOUT_MS = 90_000;
 

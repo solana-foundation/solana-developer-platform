@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { integrationTabFamilies } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
+import { EarnSubmissionToasts } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submission-toasts";
 import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
 import {
@@ -386,13 +387,12 @@ function usesWorkspaceViewport(pathname: string): boolean {
     pathname.startsWith("/dashboard/markets") ||
     pathname === "/dashboard/wallets" ||
     isWalletSetupRoute ||
-    pathname.startsWith("/dashboard/integrations/private-channels") ||
     /^\/dashboard\/integrations\/[^/]+\/connections\/new$/.test(pathname) ||
     isWalletDetailRoute
   );
 }
 
-/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */ /* react-doctor-disable-next-line no-high-complexity-react-function -- this change only supplies Private Channels route configuration */
+/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */
 export function DashboardShell({
   children,
   flags,
@@ -404,11 +404,9 @@ export function DashboardShell({
     custody: custodyEnabled,
     dvp: dvpEnabled,
     earn: earnEnabled,
-    heliusRings: heliusRingsEnabled,
     issuance: issuanceEnabled,
     markets: marketsEnabled,
     payments: paymentsEnabled,
-    privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
     subscriptions: subscriptionsEnabled,
   } = flags;
@@ -482,11 +480,9 @@ export function DashboardShell({
     custodyEnabled,
     dvpEnabled,
     earnEnabled,
-    heliusRingsEnabled,
     issuanceEnabled,
     marketsEnabled,
     paymentsEnabled,
-    privateChannelsEnabled,
     canWrite: dashboardAccess.capabilities.canWrite,
     walletFavorites: walletFavoriteItems,
     rampsEnabled,
@@ -680,6 +676,7 @@ export function DashboardShell({
         setHeaderTabCount={setHeaderTabCount}
       >
         <SentryUserContext />
+        {earnEnabled ? <EarnSubmissionToasts /> : null}
         <NetworkDebugPanel />
         <div
           className={[

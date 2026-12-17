@@ -1,9 +1,7 @@
 import { apiTestSupport } from "@sdp/api/test-support";
-import { probeGatewayHealth } from "@sdp/private-channels/health";
 import { env } from "#env-impl";
 import { getIntegrationCustodyProvider } from "./custody-provider";
 import { KORA_URL_ENV_KEY, koraEndpoint } from "./kora";
-import { privateChannelProbeTransport } from "./private-channels";
 
 const { DVP_SWAP_PROGRAM_PROGRAM_ADDRESS, KoraClient } = apiTestSupport;
 
@@ -42,35 +40,19 @@ export async function ensureIntegrationPreflight(): Promise<void> {
 }
 
 async function runPreflight(): Promise<void> {
-  // Suite scope is explicit when SDP_INTEGRATION_SUITE is set (e.g. `kora`, `spc`,
-  // `kora,spc`); otherwise it is inferred from configured env for back-compat, so
-  // existing Kora/on-chain shards keep working unchanged.
   const requested = getRequestedSuites();
   const koraInScope = requested ? requested.has("kora") : koraEndpoint !== null;
-  // DvP needs a cluster, custody signer, and Kora sponsorship. Private Channels
-  // remains independent because the DvP lane never calls its gateway.
   const dvpInScope = requested === null ? false : requested.has("dvp");
-  const spcInScope = requested
-    ? requested.has("spc")
-    : koraEndpoint === null && !!readEnv("PRIVATE_CHANNEL_GATEWAY_URL");
 
-  if (!koraInScope && !spcInScope && !dvpInScope) {
+  if (!koraInScope && !dvpInScope) {
     // biome-ignore lint/security/noSecrets: environment variable names in a help message, not a secret.
-    const suites = "SDP_INTEGRATION_SUITE=kora|spc|dvp";
+    const suites = "SDP_INTEGRATION_SUITE=kora|dvp";
     throw new Error(
-      `Integration preflight: no suite in scope. Set ${KORA_URL_ENV_KEY} or PRIVATE_CHANNEL_GATEWAY_URL, or select explicitly with ${suites}.`
+      `Integration preflight: no suite in scope. Set ${KORA_URL_ENV_KEY}, or select explicitly with ${suites}.`
     );
   }
 
-  // Each scope validates only its own dependencies: an SPC-only run must not
-  // require Kora, or the Private Channels suites are unreachable without standing
-  // up a Kora harness they never call.
-  if (koraInScope || dvpInScope) {
-    await preflightKoraSuite();
-  }
-  if (spcInScope) {
-    await preflightSpcSuite();
-  }
+  await preflightKoraSuite();
   if (dvpInScope) {
     await preflightDvpSuite();
   }
@@ -95,47 +77,6 @@ async function preflightDvpSuite(): Promise<void> {
   }
   if (missing.length > 0) {
     throw new Error(`Integration preflight (dvp): missing ${missing.join(", ")}.`);
-  }
-}
-
-function readEnv(key: string): string {
-  const value = (env as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
-}
-
-async function preflightSpcSuite(): Promise<void> {
-  const missing: string[] = [];
-  const gatewayUrl = readEnv("PRIVATE_CHANNEL_GATEWAY_URL");
-  if (!gatewayUrl) missing.push("PRIVATE_CHANNEL_GATEWAY_URL");
-  // The gateway client is built through @sdp/rpc, which resolves a configured Solana
-  // endpoint even though the requests go to the gateway. Without it the suite fails
-  // per-test with "No Solana RPC endpoint is configured", which reads like a gateway
-  // outage; name it here instead.
-  if (!env.SOLANA_RPC_URL) missing.push("SOLANA_RPC_URL");
-
-  if (missing.length > 0) {
-    throw new Error(
-      `Private Channels integration tests require the following env vars to be set: ${missing.join(", ")}`
-    );
-  }
-
-  // Fail with "the gateway is down" rather than letting each test time out.
-  const health = await withLabel("PrivateChannels.probeGatewayHealth", () =>
-    probeGatewayHealth(gatewayUrl, privateChannelProbeTransport)
-  );
-  if (health.status === "unreachable") {
-    throw new Error(
-      `Private Channels preflight failed: gateway ${safeHost(gatewayUrl)} is unreachable (${health.error ?? "no error reported"}).`
-    );
-  }
-}
-
-/** Host and port only — the gateway URL may carry a provider key. */
-function safeHost(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).host;
-  } catch {
-    return "<invalid url>";
   }
 }
 

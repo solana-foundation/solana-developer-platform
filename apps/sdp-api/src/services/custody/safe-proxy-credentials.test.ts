@@ -70,6 +70,18 @@ async function refusalCode(operation: Promise<unknown>) {
 }
 
 describe("Safe Proxy credential client", () => {
+  it("attributes background version listings and destruction to the credential owner", async () => {
+    const cleanup = { organizationId: "org_cleanup", signal: new AbortController().signal };
+    const ref = `${SECRET_REF}/versions/1`;
+    const fetch = answering(200, { versions: [{ ref, state: "disabled" }] });
+    fetch.mockResolvedValueOnce(Response.json({ ref, state: "destroyed" }));
+    await listCredentialVersions(env, SECRET_REF, cleanup);
+    await destroyCredentialVersion(env, ref, cleanup);
+    expect(
+      fetch.mock.calls.map((args) => new Request(...args).headers.get("sdp-organization-id"))
+    ).toEqual(["org_cleanup", "org_cleanup"]);
+  });
+
   it("sends each operation to its credential path under the process's caller, and accepts refs spelled with the project number", async () => {
     await expectSent(
       () => createCredential(env, SECRET_REF, PRIVY_WRITE),

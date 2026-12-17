@@ -463,7 +463,21 @@ describe.each(JUPITER_LEND_MARKETS)("$symbol lending", (admitted) => {
         providerReference: admitted.assetMint,
         amount: "0.00001",
       })
-    ).resolves.toEqual({ sharesOut: "0.000008", shareDecimals: 6, blockingIssues: [] });
+    ).resolves.toEqual({
+      sharesOut: "0.000008",
+      shareDecimals: 6,
+      providerFee: "0",
+      blockingIssues: [],
+    });
+  });
+
+  it("quotes no provider fee on a direct redemption", async () => {
+    await expect(
+      client().quoteVaultWithdrawal(runtime, {
+        providerReference: admitted.assetMint,
+        shares: "0.5",
+      })
+    ).resolves.toMatchObject({ providerFee: "0", blockingIssues: [] });
   });
 
   it("looks the lending account up with exactly the query the PDA shim answers", async () => {

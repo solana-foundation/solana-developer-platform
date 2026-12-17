@@ -92,6 +92,7 @@ function CustomerReadings({
       id: "wallets",
       label: t("DashboardMarkets.customers.customerWallets"),
       value: count.format(summary.walletCount),
+      hint: t("DashboardMarkets.customers.customerWalletsHint"),
     },
     {
       id: "positions",

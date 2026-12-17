@@ -26,6 +26,15 @@ const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const SOURCE = getBase58Decoder().decode(new Uint8Array(64).fill(1));
 const DESTINATION = getBase58Decoder().decode(new Uint8Array(64).fill(2));
 const INITIAL = getBase58Decoder().decode(new Uint8Array(64).fill(3));
+const RECEIPT_MISMATCHES = [
+  "recipient",
+  "program",
+  "balance_index",
+  "zero_credit",
+  "no_credit",
+  "older",
+  "same_slot",
+] as const;
 
 let sequence = 0;
 
@@ -144,6 +153,8 @@ async function scenario(direction: EarnMovementDirection) {
   sequence += 1;
   const rpcUrl = `https://wt-settlement-${sequence}.rpc.test`;
   vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", rpcUrl);
+  const corroboratingUrl = `https://wt-second-${sequence}.rpc.test`;
+  vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", corroboratingUrl);
   const tokenMint = purchase ? fund.mint : usdc;
   const tokenProgram = purchase
     ? SPL_TOKEN_PROGRAMS["token-2022"]
@@ -152,8 +163,10 @@ async function scenario(direction: EarnMovementDirection) {
   const amount = purchase ? "2500000000" : "2490000";
   const decimals = purchase ? fund.decimals : 6;
   let destinationVisible = false;
+  let destinationSignature = DESTINATION;
   let destinationAtoms = amount;
   let destinationSlot = 42;
+  let balanceAccountIndex = 0;
   let hasRecipient = true;
   let hasProgram = true;
   let sourceVisible = true;
@@ -187,7 +200,7 @@ async function scenario(direction: EarnMovementDirection) {
         token_amount: providerAmount,
         net_value: "2.49",
       });
-    if (url.toString() === `${rpcUrl}/`) {
+    if ([rpcUrl, corroboratingUrl].includes(url.origin)) {
       const request = parseJsonRpcRequest(init);
       if (request.method === "getGenesisHash")
         return Response.json({
@@ -195,24 +208,21 @@ async function scenario(direction: EarnMovementDirection) {
           id: request.id,
           result: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
         });
-      if (request.method === "getSignatureStatuses") {
+      if (request.method === "getTransaction" && request.params[0] === SOURCE) {
         rpcReads.push("source");
         return Response.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: {
-            context: { slot: 50 },
-            value: [
-              sourceVisible
-                ? {
-                    slot: 41,
-                    confirmations: null,
-                    err: null,
-                    confirmationStatus: "finalized",
-                  }
-                : null,
-            ],
-          },
+          result: sourceVisible
+            ? {
+                slot: 41,
+                transaction: {
+                  signatures: [SOURCE],
+                  message: { accountKeys: [], instructions: [], recentBlockhash: OWNER },
+                },
+                meta: { err: null, fee: 5000, preBalances: [], postBalances: [] },
+              }
+            : null,
         });
       }
       if (request.method === "getTransaction") {
@@ -225,8 +235,9 @@ async function scenario(direction: EarnMovementDirection) {
                 slot: destinationSlot,
                 blockTime: 1790000000,
                 transaction: {
-                  signatures: [DESTINATION],
+                  signatures: [destinationSignature],
                   message: {
+                    recentBlockhash: OWNER,
                     accountKeys: [
                       { pubkey: hasRecipient ? recipient : OWNER, signer: false, writable: true },
                     ],
@@ -248,7 +259,7 @@ async function scenario(direction: EarnMovementDirection) {
                     ? creditVisible
                       ? [
                           {
-                            accountIndex: 0,
+                            accountIndex: balanceAccountIndex,
                             mint: tokenMint,
                             owner: ownerVisible ? OWNER : undefined,
                             uiTokenAmount: {
@@ -295,12 +306,11 @@ async function scenario(direction: EarnMovementDirection) {
     allowRetry,
     calls,
     rpcReads,
-    invalidate: (
-      mode: "recipient" | "program" | "zero_credit" | "no_credit" | "older" | "same_slot"
-    ) => {
+    invalidate: (mode: (typeof RECEIPT_MISMATCHES)[number]) => {
       destinationVisible = true;
       if (mode === "recipient") hasRecipient = false;
       if (mode === "program") hasProgram = false;
+      if (mode === "balance_index") balanceAccountIndex = 1;
       if (mode === "zero_credit") destinationAtoms = "0";
       if (mode === "no_credit") creditVisible = false;
       if (mode === "older") destinationSlot = 40;
@@ -329,8 +339,9 @@ async function scenario(direction: EarnMovementDirection) {
       destinationVisible = true;
       ownerVisible = false;
     },
-    deliver: () => {
+    deliver: (signature = DESTINATION) => {
       destinationVisible = true;
+      destinationSignature = signature;
       ownerVisible = true;
     },
     deliverAggregate: () => {
@@ -341,7 +352,7 @@ async function scenario(direction: EarnMovementDirection) {
 }
 
 describe("WisdomTree through shared provider reconciliation", () => {
-  it.each(["recipient", "program", "zero_credit", "no_credit", "older", "same_slot"] as const)(
+  it.each(RECEIPT_MISMATCHES)(
     "holds an immutable %s mismatch and stops provider and RPC reads",
     async (mode) => {
       const flow = await scenario("deposit");
@@ -356,13 +367,25 @@ describe("WisdomTree through shared provider reconciliation", () => {
       await flow.allowRetry();
       await flow.poll();
       expect(flow.calls).toHaveLength(calls);
-      expect(flow.rpcReads).toEqual(["destination", "source"]);
+      expect(flow.rpcReads).toEqual(["destination", "destination", "source", "source"]);
     }
   );
   it("retries missing RPC balance owners and settles once ownership is observable", async () => {
     const flow = await scenario("deposit");
     flow.deliverWithoutOwner();
     await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
+    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    await flow.allowRetry();
+    flow.deliver();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized", shares_out: "2.5" });
+  });
+  it("retries a rejected destination signature without settling or holding the order", async () => {
+    const flow = await scenario("deposit");
+    flow.deliver(INITIAL);
+    await expect(flow.poll()).rejects.toThrow("Earn provider settlement reconciliation failed");
+    expect(flow.rpcReads).toEqual(["destination", "destination"]);
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
     expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
@@ -442,7 +465,14 @@ describe("WisdomTree through shared provider reconciliation", () => {
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
       ]);
-      expect(flow.rpcReads).toEqual(["destination", "destination", "source"]);
+      expect(flow.rpcReads).toEqual([
+        "destination",
+        "destination",
+        "destination",
+        "destination",
+        "source",
+        "source",
+      ]);
       await flow.poll();
       expect(flow.calls.filter((call) => call.path.startsWith("/api/orders/"))).toHaveLength(2);
       expect(flow.calls.filter((call) => call.method === "POST" && call.path !== "/")).toEqual([

@@ -1,4 +1,7 @@
+import { decimalStringFromNumber, sumDecimalAmounts } from "@sdp/payments/decimal";
+import { isDecimalString } from "@sdp/solana/amount";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { resolveUsdBalanceValue } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 
 export interface HoldingRow {
   /** Mint address — the stable identity, and the React key. */
@@ -21,9 +24,63 @@ export interface HoldingRow {
  */
 function isHeld(balance: CustodyWalletTokenBalance): boolean {
   const amount = Number(balance.uiAmount);
-  return Number.isFinite(amount) && amount > 0;
+  return isDecimalString(balance.uiAmount) && Number.isFinite(amount) && amount > 0;
 }
 
+/** A held balance as a row reads it: what the table shows, and nothing else. */
+interface Holding {
+  mint: string;
+  token: string;
+  uiAmount: string;
+  usdValue: number | null;
+}
+
+/**
+ * One holding per mint. The mint is the row's identity and its React key, so two balances of
+ * one mint (two token accounts, or one labeled twice) would draw two rows under one key, and
+ * React would keep the second row's stale render. Amounts add exactly; the value adds only
+ * while every part is priced, so a half-priced holding never reads as fully priced.
+ */
+function holdingsByMint(balances: CustodyWalletTokenBalance[]): Holding[] {
+  const byMint = new Map<string, Holding>();
+  for (const balance of balances) {
+    const part: Holding = {
+      mint: balance.mint,
+      token: balance.token,
+      uiAmount: balance.uiAmount,
+      usdValue: usdValueOf(balance),
+    };
+    const held = byMint.get(balance.mint);
+    byMint.set(balance.mint, held ? mergeHoldings(held, part) : part);
+  }
+  return [...byMint.values()];
+}
+
+function mergeHoldings(left: Holding, right: Holding): Holding {
+  return {
+    mint: left.mint,
+    // A label other than the mint names the token; the mint itself names nothing.
+    token: left.token === left.mint ? right.token : left.token,
+    // `isHeld` admitted only decimal strings, so the exact sum cannot fail.
+    uiAmount: sumDecimalAmounts([left.uiAmount, right.uiAmount]),
+    usdValue:
+      left.usdValue === null || right.usdValue === null
+        ? null
+        : Number(
+            sumDecimalAmounts([
+              decimalStringFromNumber(left.usdValue),
+              decimalStringFromNumber(right.usdValue),
+            ])
+          ),
+  };
+}
+
+/**
+ * A balance's dollar value: the API's, else its quote times the amount, else the Overview's rule
+ * (`resolveUsdBalanceValue`), which counts a well-known USD stablecoin at a dollar by its mint.
+ * A mint that is not well known stays unpriced whatever its symbol, so a self-styled "USDC" is
+ * never counted.
+ */
 function usdValueOf(balance: CustodyWalletTokenBalance): number | null {
   if (typeof balance.usdValue === "number" && Number.isFinite(balance.usdValue)) {
     return balance.usdValue;
@@ -34,7 +91,7 @@ function usdValueOf(balance: CustodyWalletTokenBalance): number | null {
       return amount * balance.usdPrice;
     }
   }
-  return null;
+  return resolveUsdBalanceValue(balance);
 }
 
 /**
@@ -54,16 +111,9 @@ export function buildHoldingsRows(balances: CustodyWalletTokenBalance[]): Holdin
   const priced: HoldingRow[] = [];
   const unpriced: HoldingRow[] = [];
 
-  for (const balance of balances.filter(isHeld)) {
-    const usdValue = usdValueOf(balance);
-    const row: HoldingRow = {
-      mint: balance.mint,
-      token: balance.token,
-      uiAmount: balance.uiAmount,
-      usdValue,
-      sharePercent: null,
-    };
-    if (usdValue === null) {
+  for (const holding of holdingsByMint(balances.filter(isHeld))) {
+    const row: HoldingRow = { ...holding, sharePercent: null };
+    if (row.usdValue === null) {
       unpriced.push(row);
     } else {
       priced.push(row);
@@ -80,3 +130,6 @@ export function buildHoldingsRows(balances: CustodyWalletTokenBalance[]): Holdin
 
   return [...priced, ...unpriced];
 }
+
+/** Rows on one page of the Holdings table. */
+export const HOLDINGS_PAGE_SIZE = 20;

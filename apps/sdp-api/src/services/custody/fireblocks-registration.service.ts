@@ -46,6 +46,7 @@ import {
 } from "./byok-credential";
 import {
   addCredentialVersion,
+  type CredentialCleanupContext,
   createCredential,
   destroyCredentialVersion,
   generateFireblocksKey,
@@ -381,7 +382,11 @@ export async function eraseExpiredFireblocksCsrs(
   for (const row of await csrs.listExpired(EXPIRED_CSR_BATCH)) {
     if (signal.aborted) return;
     try {
-      if (!row.registered) await destroyEveryVersion(env, row.provider_credential_id, signal);
+      if (!row.registered)
+        await destroyEveryVersion(env, row.provider_credential_id, {
+          signal,
+          organizationId: row.organization_id,
+        });
       await csrs.archiveExpired(row.id);
     } catch (error) {
       getLogger().error(
@@ -402,12 +407,12 @@ export async function eraseExpiredFireblocksCsrs(
 async function destroyEveryVersion(
   env: Env,
   providerCredentialId: string,
-  signal?: AbortSignal
+  cleanup?: CredentialCleanupContext
 ): Promise<void> {
   const secretRef = prepareCsrSecretRef(env, providerCredentialId);
-  for (const version of await listCredentialVersions(env, secretRef, signal)) {
+  for (const version of await listCredentialVersions(env, secretRef, cleanup)) {
     if (isCredentialSecretVersionLive(version.state)) {
-      await destroyCredentialVersion(env, version.ref, signal);
+      await destroyCredentialVersion(env, version.ref, cleanup);
     }
   }
 }

@@ -15,11 +15,9 @@ const FLAGS: DashboardFlags = {
   custody: false,
   dvp: false,
   earn: false,
-  heliusRings: false,
   issuance: false,
   markets: false,
   payments: true,
-  privateChannels: false,
   releaseChannel: "experimental",
   ramps: true,
   subscriptions: false,
@@ -64,23 +62,15 @@ describe("DashboardLoadingScreen", () => {
     expect(transactions).not.toBe(policies);
   });
 
-  it("paints Helius Rings and Settings with their own skeletons, not Home's", () => {
-    const helius = renderLoadingScreen("/dashboard/helius-rings");
+  it("paints Settings with its own skeleton, not Home's", () => {
     const settings = renderLoadingScreen("/dashboard/settings");
 
-    expect(helius).toContain('data-loading-layout="helius-rings"');
-    expect(helius).not.toContain('data-loading-layout="home"');
     expect(settings).toContain('data-loading-layout="settings"');
     expect(settings).not.toContain('data-loading-layout="home"');
   });
 
   it("holds the skeleton to the same content width the settled route uses", () => {
-    for (const pathname of [
-      "/dashboard",
-      "/dashboard/policies",
-      "/dashboard/api-keys/new",
-      "/dashboard/helius-rings",
-    ]) {
+    for (const pathname of ["/dashboard", "/dashboard/policies", "/dashboard/api-keys/new"]) {
       const settledWidth = settledContentWidthClassFor(pathname);
 
       expect(contentWidthClassOf(renderLoadingScreen(pathname))).toBe(settledWidth);
@@ -94,12 +84,9 @@ describe("DashboardLoadingScreen", () => {
     expect(markup).not.toContain("px-6 py-8");
   });
 
-  it("titles Helius Rings and Settings instead of falling through to Home", () => {
+  it("titles Settings instead of falling through to Home", () => {
     const t = identityTranslate;
 
-    expect(getDashboardPageConfig("/dashboard/helius-rings", t, []).title).toBe(
-      "Shared.dashboardShell.heliusRings"
-    );
     expect(getDashboardPageConfig("/dashboard/settings", t, []).title).toBe(
       "Shared.organizationSettings.title"
     );

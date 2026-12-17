@@ -1,11 +1,11 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
-  operationsPageSchema,
+  OPERATION_FEATURES_HEADER,
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
 import { z } from "zod";
-import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
@@ -29,12 +29,12 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     ? [{ apiKeyAuth: [] }]
     : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }];
   // Operations track Earn's actions, so the reference nests them under Earn as their own group.
-  const approvalHeaders = z.object({
-    "sdp-operation-features": z
-      .literal("custody-deadline")
+  const readHeaders = z.object({
+    [OPERATION_FEATURES_HEADER]: z
+      .string()
       .optional()
       .describe(
-        "Set to `custody-deadline` to include `nextAction.expiresAt` for pending async custody approvals."
+        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
       ),
   });
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
@@ -46,16 +46,12 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     summary: "List operations",
     description:
       "Lists deposits and withdrawals, newest first. By default, you see only custody wallets. Pass `ownerAddress` for an external wallet's [activity](/docs/earn/balances#activity).",
-    request: { headers: approvalHeaders, query: operationsListQuerySchema },
+    request: { headers: readHeaders, query: operationsListQuerySchema },
     responses: {
       200: {
         description:
           "Filters apply before pagination. An operation may have advanced since it matched the filter.",
-        content: jsonContent(
-          successResponseSchema(
-            withOpenApi(operationsPageSchema, { example: EARN_OPERATION_EXAMPLES.list })
-          )
-        ),
+        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
     },
@@ -68,12 +64,12 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     summary: "Get an operation",
     description:
       "Returns an operation's status, next action and settlement result. Poll after submitting and follow [the next action](/docs/earn/integration-details#next-actions). Don't resubmit while settlement is pending.",
-    request: { headers: approvalHeaders, params: operationIdParamsSchema },
+    request: { headers: readHeaders, params: operationIdParamsSchema },
     responses: {
       200: {
         description:
-          "Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
-        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get)),
+          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
+        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
     },
@@ -92,7 +88,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
-    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action]);
+    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (action === "submit") {
       errors[400].description =

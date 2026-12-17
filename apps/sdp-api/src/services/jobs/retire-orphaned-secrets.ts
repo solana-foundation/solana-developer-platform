@@ -66,7 +66,9 @@ export async function retireOrphanedSecrets(
     }
 
     try {
-      await destroyCredentialVersion(env, row.secret_version_ref);
+      await destroyCredentialVersion(env, row.secret_version_ref, {
+        organizationId: row.organization_id,
+      });
       await repo.deleteRetirement(row.id);
       result.retired += 1;
     } catch (error) {

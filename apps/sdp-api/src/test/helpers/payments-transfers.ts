@@ -147,18 +147,20 @@ export async function seedConfigOwnedDuplicateProviderWallet(): Promise<void> {
 export async function seedConnectionOwnedDuplicateProviderWallet(): Promise<void> {
   const credentialId = "pcred_payments_exact_duplicate_test";
   const connectionId = "cconn_payments_exact_duplicate_test";
+  const stored = testSecretManagerCredential(credentialId);
   await getDb(env).batch([
     getDb(env)
       .prepare(`INSERT INTO provider_credentials (
       id, organization_id, project_id, provider, label, scope, source, secret_ref,
-      status, credential_version, created_by
+      secret_version_ref, status, credential_version, created_by
     ) VALUES (?, ?, ?, 'local', 'Duplicate provider wallet', 'project', 'stored',
-      ?, 'active', 1, ?)`)
+      ?, ?, 'active', 1, ?)`)
       .bind(
         credentialId,
         TEST_ORG.id,
         TEST_PROJECT.id,
-        testSecretManagerCredential(credentialId).secretRef,
+        stored.secretRef,
+        stored.secretVersionRef,
         TEST_USER.id
       ),
     getDb(env)

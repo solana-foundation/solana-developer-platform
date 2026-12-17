@@ -41,11 +41,9 @@ function navOptions(overrides: Partial<Parameters<typeof getNavSections>[1]>) {
     custodyEnabled: true,
     dvpEnabled: false,
     earnEnabled: false,
-    heliusRingsEnabled: false,
     issuanceEnabled: true,
     marketsEnabled: false,
     paymentsEnabled: true,
-    privateChannelsEnabled: false,
     rampsEnabled: true,
     subscriptionsEnabled: false,
     canWrite: true,
@@ -107,25 +105,6 @@ describe("Markets dashboard navigation", () => {
     );
 
     expect(markets?.children?.map((child) => child.href)).not.toContain("/dashboard/markets/dvp");
-  });
-});
-
-describe("Helius Rings dashboard navigation", () => {
-  const findHeliusRingsItem = (options: ReturnType<typeof navOptions>) =>
-    findManageItem(options, "Shared.dashboardShell.heliusRings");
-
-  it("shows the entry under Manage when the flag is on", () => {
-    const item = findHeliusRingsItem(navOptions({ heliusRingsEnabled: true }));
-
-    expect(item?.href).toBe("/dashboard/helius-rings");
-    expect(item?.children).toBeUndefined();
-  });
-
-  it("hides the entry when the flag is off", () => {
-    expect(findHeliusRingsItem(navOptions({ heliusRingsEnabled: false }))).toBeUndefined();
-    expect(JSON.stringify(getNavSections(t, navOptions({})))).not.toContain(
-      "Shared.dashboardShell.heliusRings"
-    );
   });
 });
 
