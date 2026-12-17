@@ -267,6 +267,7 @@ function EarnWithdrawFields({
         />
       ) : null}
       <EarnWithdrawAmountField form={form} />
+      <EarnWithdrawPayoutField form={form} tokenMint={position.tokenMint} />
       {operation ? <EarnWithdrawRoutes section={section} strategy={strategy} /> : null}
     </>
   );
@@ -764,19 +765,54 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       label={t("DashboardEarn.core.amount")}
       onChange={form.changeAmount}
       onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
-      unit={form.payoutMints.length > 1 ? tokenSymbol(form.payoutMint) : limitUnit(form.limit, t)}
-      unitChoice={
-        form.payoutMints.length > 1
-          ? {
-              label: t("DashboardEarn.core.payoutReceiveAs"),
-              value: form.payoutMint,
-              options: form.payoutMints.map((mint) => ({ value: mint, label: tokenSymbol(mint) })),
-              onChange: form.choosePayout,
-            }
-          : undefined
-      }
+      unit={limitUnit(form.limit, t)}
       value={form.amount}
     />
+  );
+}
+
+/**
+ * Receive as: the stablecoin the withdrawal pays out in, apart from the amount, which always
+ * counts in the position's token. Shown only where payout swaps are offered for this position;
+ * another stablecoin than the position's says it is swapped in the same transaction.
+ */
+function EarnWithdrawPayoutField({
+  form,
+  tokenMint,
+}: {
+  form: EarnWithdrawForm;
+  tokenMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const id = useId();
+  if (form.payoutMints.length < 2) return null;
+  const swapped = form.payoutMint !== tokenMint;
+  return (
+    <EarnFormField
+      id={id}
+      label={t("DashboardEarn.core.payoutReceiveAs")}
+      hint={
+        swapped
+          ? t("DashboardEarn.core.payoutReceiveAsSwap", { token: tokenSymbol(form.payoutMint) })
+          : undefined
+      }
+      reserveHint
+    >
+      <Select
+        disabled={form.locked}
+        id={id}
+        onValueChange={(value) => {
+          if (value !== null && value !== form.payoutMint) form.choosePayout(value);
+        }}
+        value={form.payoutMint}
+      >
+        {form.payoutMints.map((mint) => (
+          <SelectItem key={mint} value={mint}>
+            {tokenSymbol(mint)}
+          </SelectItem>
+        ))}
+      </Select>
+    </EarnFormField>
   );
 }
 

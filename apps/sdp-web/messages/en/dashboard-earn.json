@@ -1379,6 +1379,7 @@
       "paidOut": "Paid out",
       "paidOutSameTransaction": "In the same transaction",
       "payoutReceiveAs": "Receive as",
+      "payoutReceiveAsSwap": "Swapped to {token} in the same transaction. Review shows the quote and the least you receive.",
       "payoutYouReceive": "You receive",
       "payoutMinimumHelp": "The swap pays at least this much, or the withdrawal fails and nothing moves.",
       "payoutSwap": "Swap",

@@ -1471,7 +1471,13 @@ describe("Earn withdraw outcome", () => {
 describe("payout stablecoin", () => {
   const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
   const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
-  const menu = () => screen.queryByRole("button", { name: /^Receive as/ });
+  const menu = () => screen.queryByRole("combobox", { name: "Receive as" });
+  /** Receive as, once the position detail says payout swaps are offered, naming its choice. */
+  async function receiveAs(token: string) {
+    const field = await screen.findByRole("combobox", { name: "Receive as" });
+    await waitFor(() => expect(field.textContent).toBe(token));
+    return field;
+  }
 
   /** The position detail read, carrying the payout SDP suggests. */
   function detail(id: string, suggestedPayoutMint: string | null): EarnCorePosition {
@@ -1502,15 +1508,24 @@ describe("payout stablecoin", () => {
     expect(menu()).toBeNull();
   });
 
-  it("offers the stablecoins on the unit, defaulting to the one deposits were swapped from", async () => {
+  it("offers the stablecoins apart from the amount, defaulting to the one deposits were swapped from", async () => {
     const user = userEvent.setup();
     const read = vi
       .spyOn(earnDashboardClient, "position")
       .mockResolvedValue(detail("position-suggested", USDT));
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-suggested" }) });
-    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    await receiveAs("USDT");
     expect(read).toHaveBeenCalledExactlyOnceWith("position-suggested");
+    // The amount stays in the position's token; the swap is said under Receive as.
+    expect(
+      screen.getByText(
+        "Swapped to USDT in the same transaction. Review shows the quote and the least you receive."
+      )
+    ).toBeDefined();
+    expect(screen.getByLabelText("Amount").closest("div")?.parentElement?.textContent).toContain(
+      "USDC"
+    );
 
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
@@ -1526,13 +1541,13 @@ describe("payout stablecoin", () => {
       .mockResolvedValue(detail("position-reopened", USDT));
     const props = { strategy: mainnet, initialPosition: position({ id: "position-reopened" }) };
     const first = renderWithdraw(props);
-    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    await receiveAs("USDT");
     first.unmount();
 
     // A USDC-funded deposit landed since: deposits no longer share one funding token.
     read.mockResolvedValue(detail("position-reopened", null));
     renderWithdraw(props);
-    expect(await screen.findByRole("button", { name: "Receive as: USDC" })).toBeDefined();
+    await receiveAs("USDC");
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -1550,7 +1565,7 @@ describe("payout stablecoin", () => {
         {withdraw({ strategy: mainnet, initialPosition: treasury, positions: [treasury, reserve] })}
       </SWRConfig>
     );
-    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    await receiveAs("USDT");
     await choose(user, "From the position of", "Reserve");
     // Reserve's read failed, so its withdrawal pays in its own token with no menu.
     await waitFor(() => expect(menu()).toBeNull());
@@ -1564,14 +1579,17 @@ describe("payout stablecoin", () => {
     vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-plain" }) });
-    await user.click(await screen.findByRole("button", { name: "Receive as: USDC" }));
-    expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent)).toEqual([
+    await user.click(await receiveAs("USDC"));
+    expect((await screen.findAllByRole("option")).map((item) => item.textContent)).toEqual([
       "USDC",
       "USDG",
       "PYUSD",
       "USDT",
     ]);
-    await user.click(screen.getByRole("menuitemradio", { name: "USDC" }));
+    await user.click(screen.getByRole("option", { name: "USDC" }));
+    // The amount counts in the position's token whatever it pays out in, and says nothing of a
+    // swap while none is chosen.
+    expect(screen.queryByText(/^Swapped to/)).toBeNull();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
@@ -1588,7 +1606,7 @@ describe("payout stablecoin", () => {
     };
     mocks.withdraw.mockResolvedValue(prepared);
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-review" }) });
-    await screen.findByRole("button", { name: "Receive as: USDT" });
+    await receiveAs("USDT");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await screen.findByRole("button", { name: "Confirm withdrawal" });

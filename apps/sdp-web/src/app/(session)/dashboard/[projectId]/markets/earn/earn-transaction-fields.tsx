@@ -1,13 +1,6 @@
 "use client";
 
 import { cn } from "@sdp/ui/cn";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@sdp/ui/dropdown-menu";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
@@ -86,8 +79,6 @@ export function EarnFormField({
  * line under it always keeps its height: what is available arrives with the wallet's balances.
  *
  * @param props.unit - What the amount is counted in, such as the token's symbol.
- * @param props.unitChoice - Turns the unit into a menu of the choices it offers, drawn in the
- *   unit's own style; with fewer than two choices the unit stays plain text.
  * @param props.onMax - Fills in the whole balance; Max is left out without it.
  * @param props.hint - What is available, or why the amount cannot go through.
  * @param props.invalid - The hint is the amount's error.
@@ -97,7 +88,6 @@ export function EarnAmountField({
   label,
   value,
   unit,
-  unitChoice,
   onChange,
   onMax,
   hint,
@@ -108,7 +98,6 @@ export function EarnAmountField({
   label: string;
   value: string;
   unit: string;
-  unitChoice?: EarnUnitChoice;
   onChange: (value: string) => void;
   onMax?: () => void;
   hint?: ReactNode;
@@ -132,11 +121,7 @@ export function EarnAmountField({
         onChange={(event) => onChange(event.target.value)}
         action={
           <span className="flex items-center gap-2.5 text-body">
-            {unitChoice !== undefined && unitChoice.options.length > 1 ? (
-              <EarnUnitMenu choice={unitChoice} disabled={disabled} unit={unit} />
-            ) : (
-              <span className="whitespace-nowrap text-secondary">{unit}</span>
-            )}
+            <span className="whitespace-nowrap text-secondary">{unit}</span>
             {onMax ? (
               <button
                 type="button"
@@ -151,49 +136,6 @@ export function EarnAmountField({
         }
       />
     </EarnFormField>
-  );
-}
-
-/** The units an amount field's unit can switch between, and the one chosen. */
-export interface EarnUnitChoice {
-  /** Names the menu for assistive technology. */
-  readonly label: string;
-  readonly value: string;
-  readonly options: readonly { readonly value: string; readonly label: string }[];
-  readonly onChange: (value: string) => void;
-}
-
-/** The unit as a menu trigger: the same text, with a chevron, opening its choices. */
-function EarnUnitMenu({
-  choice,
-  disabled,
-  unit,
-}: {
-  choice: EarnUnitChoice;
-  disabled: boolean;
-  unit: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`${choice.label}: ${unit}`}
-        className="flex items-center gap-1 whitespace-nowrap rounded-sm text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-40"
-        disabled={disabled}
-        type="button"
-      >
-        {unit}
-        <ChevronDownIcon aria-hidden className="size-3.5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-28">
-        <DropdownMenuRadioGroup onValueChange={choice.onChange} value={choice.value}>
-          {choice.options.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.value}>
-              {option.label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 
