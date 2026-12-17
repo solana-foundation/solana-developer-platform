@@ -81,6 +81,14 @@ interface CustomerRouteClaim extends CustomerRoute {
   close_on_zero: boolean;
 }
 
+/** Pending balance watches and receipt scans back off together. */
+export function pendingDepositIntervalSql(prepared: "route.prepared_at" | "c.prepared") {
+  return `CASE
+    WHEN ${prepared} > now() - interval '5 minutes' THEN interval '1 minute'
+    WHEN ${prepared} > now() - interval '1 hour' THEN interval '5 minutes'
+    ELSE interval '15 minutes' END`;
+}
+
 /** New preparations first, then oldest due. A wallet can replace the prepared
  * blockhash, so give it 24 hours to fund. Shuffle just this batch so a slow
  * provider cannot keep the same owners at the back of the read deadline. */
@@ -93,10 +101,7 @@ export function claimCustomerRoutes(
     `WITH claimed AS (
        UPDATE earn_customer_routes AS route
           SET next_check_at = now() + CASE
-                WHEN route.status = 'pending' AND route.prepared_at > now() - interval '5 minutes'
-                  THEN interval '1 minute'
-                WHEN route.status = 'pending' AND route.prepared_at > now() - interval '1 hour'
-                  THEN interval '5 minutes'
+                WHEN route.status = 'pending' THEN ${pendingDepositIntervalSql("route.prepared_at")}
                 ELSE interval '15 minutes'
               END
         WHERE build_id IN (

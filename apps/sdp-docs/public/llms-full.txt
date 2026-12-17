@@ -1327,8 +1327,8 @@ wallet in the selected strategy. If the wallet holds two strategies and your
 project prepared a deposit only for the first, Customers shows only the first.
 Withdrawing from the second through SDP doesn't add it to Customers.
 
-The balance includes all funds in the selected strategy, including earlier
-deposits and funds added outside SDP. An existing balance can appear even if
+**Wallet holdings** includes all funds in the selected strategy, including
+earlier deposits and funds added outside SDP. An existing balance can appear even if
 the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
@@ -1340,9 +1340,12 @@ Once Earn sees a balance, Customers reads it live. A full withdrawal through
 any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
-For transaction history, submit the signed transaction through
-`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
-a deposit or add it to the API's tracked positions, cost basis or earnings.
+A balance alone can't establish cost basis or earnings. Use
+`POST /v1/operations/{operationId}/submit` for transaction history. Earn can
+also record a wallet-broadcast
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+after verifying the finalized transaction.
 
 ---
 
@@ -1848,10 +1851,35 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
+If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+save the signature and check the operation before submitting anything else.
+
 If the wallet never signs, no further call is needed.
 The operation stays `prepared` and still appears under `status=active`. Once
 the network passes its `lastValidBlockHeight`, the transaction can no longer
 land. You can then prepare a new deposit.
+
+## Broadcast from your wallet
+
+Use `/submit` for reliable tracking. If you send an owner-address deposit
+directly to Solana, **keep the SDP memo unchanged**, including its request ID
+or compact code. You can refresh the recent blockhash before signing for a
+direct broadcast. Keep every other part of the message intact. `/submit`
+requires the original blockhash too.
+
+SDP checks the wallet's finalized history for deposits that land within 24
+hours of preparation. The last scan and receipt retries can finish later.
+When the transaction delivers shares to the owner, SDP
+verifies the signatures, records the deposit and marks the operation
+`completed`. Check `result.signature` and `result.settledAmount`.
+
+Tracking is best effort. If history is unavailable or the message changed,
+the operation can stay `prepared` even after the deposit lands. Check your
+signature on Solana before retrying. Signing the same deposit again with a
+different blockhash can move funds twice. SDP records one deposit per
+preparation. This lookup covers unsponsored deposits that deliver shares in
+the same transaction. For an exit, see
+[broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 ## Track
 
@@ -1977,6 +2005,9 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
+A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
+principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
 Each position reports its earnings in its deposit token:
 
 - `costBasis` is the net principal: finalized deposits minus observed
@@ -1991,6 +2022,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
 - A deposit or payout amount isn't observed yet.
+- SDP is checking a matching prepared transaction in the wallet's history.
+- After settlement, the recorded shares are missing or differ from the wallet's
+  balance. This can happen after an untracked withdrawal or a share transfer.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable, and for 30
@@ -1999,13 +2033,10 @@ total carries both fields. They stay `null` while `summary.costBasisCoverage` is
 `unknown`, which means some position in the selection has no purchase history.
 A closed position leaves the totals, along with what it earned.
 
-SDP reads the wallet's whole balance in the strategy, so shares moved in or out
-of the wallet outside SDP shift `earned` by their value. Two positions on the
-same wallet and strategy each subtract their own `costBasis` from that balance.
-
-A summary total counts that balance once, against both positions' `costBasis`,
-so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
-3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
+A summary counts the wallet's balance in each strategy once. If two positions
+share a holding, SDP compares their combined shares with that balance. For
+example, positions with 3 and 2 shares can explain a balance of 5 together.
+The summary can show earnings even when neither position can on its own.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
@@ -2261,6 +2292,22 @@ retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
 replacement with a new `Idempotency-Key` after confirming the withdrawal
 never ran.
 
+### Broadcast an instant withdrawal
+
+Use `/submit` for reliable tracking. If the owner wallet broadcasts an
+unsponsored `direct` withdrawal, keep the memo and the rest of the prepared
+message intact. You can refresh the recent blockhash before signing.
+
+SDP checks finalized transactions that land within 24 hours of preparation.
+It verifies the prepared message, the shares taken from the owner, and the
+payout to the owner before it records the withdrawal. Check
+`result.signature` and `result.settledAmount` on the same operation. The
+last scan and receipt retries can finish later.
+
+Save the signature and check it on Solana before retrying or refreshing the
+operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+recoveries, and sponsored transactions.
+
 ### Track a queued request
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
@@ -2341,10 +2388,16 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
+If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+keep the SDP memo intact and save the signature. Tracking can take longer or
+miss a deposit. Check the signature before retrying.
+
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout.
+before signing. A recovery returns assets without a payout. The wallet can
+also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
 quoted `terms.providerFee` or queue discount. After delivery, show the
@@ -2455,8 +2508,12 @@ or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
-wallet already broadcast it, use the same signed bytes so SDP can track it.
-Never prepare a replacement just because the status is still `prepared`.
+wallet already broadcast a
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal),
+check the operation first. Only submit the same signed bytes, and only if
+the wallet kept the original message and blockhash. Never prepare a
+replacement just because the status is still `prepared`.
 
 ## Async custody execution
 
@@ -35595,7 +35652,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -36041,7 +36098,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -36203,13 +36260,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a deposit
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
-> Prepares a deposit without signing or sending it.
+> Prepares a deposit.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/deposit`
 
-Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
+Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36948,13 +37005,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Estimates withdrawals net of fees and queue discounts.
+> Prepares a withdrawal net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
+For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

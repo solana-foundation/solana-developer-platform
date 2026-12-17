@@ -2944,6 +2944,60 @@ describe("Earn queued withdrawal repository", () => {
     });
   });
 
+  it("keeps an operator redemption's burned shares out of the share ledger after a cancel", async () => {
+    const ledger = await fundCustodyPosition("100");
+    const deposit = await getDb(env)
+      .prepare("SELECT id FROM earn_movements WHERE position_id = ? AND direction = 'deposit'")
+      .bind(POSITION)
+      .first<{ id: string }>();
+    if (!deposit) throw new Error("Expected the funded deposit");
+    expect(
+      await ledger.recordDepositShares({
+        organizationId: ORG,
+        movementId: deposit.id,
+        sharesOut: "100",
+      })
+    ).toBe(true);
+    const settledShares = async () =>
+      (await positionLedgers([POSITION])).get(POSITION)?.settledShares;
+    const landThenCancel = async (overrides: Partial<CreateSignedQueuedWithdrawalRequestInput>) => {
+      const { request } = await createRequest(overrides);
+      await repository.advanceRequest({
+        withdrawalRequestId: request.id,
+        organizationId: ORG,
+        toStatus: "pending",
+        creationTimestamp: "1800000000",
+      });
+      await repository.advanceRequest({
+        withdrawalRequestId: request.id,
+        organizationId: ORG,
+        toStatus: "cancelled",
+        closingSignature: `cancel-${request.id}`,
+        cancelledAt: "2026-09-18T01:00:00.000Z",
+      });
+    };
+    expect(await settledShares()).toBe("100");
+
+    // A solver queue escrows its shares, so the cancel hands them back.
+    await landThenCancel({ shares: "10" });
+    expect(await settledShares()).toBe("100");
+
+    // Hastra burns PRIME into the intermediate when the request lands, so the
+    // cancel hands back the intermediate and the shares stay gone.
+    await landThenCancel({
+      mechanism: "operator_redemption",
+      requestAddress: "ParCancelledSharesAddress111111111111111",
+      shares: "40",
+      intermediateMint: INTERMEDIATE_MINT,
+      intermediateAmount: "40",
+      quotedAssets: "40",
+      discountBps: null,
+      maturityTimestamp: null,
+      deadlineTimestamp: null,
+    });
+    expect(await settledShares()).toBe("60");
+  });
+
   it("returns the winner to concurrent identical cancellation submissions", async () => {
     const created = await createRequest();
     await repository.advanceRequest({
