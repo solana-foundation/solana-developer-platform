@@ -818,7 +818,7 @@ describe("earnWithdrawOutcome", () => {
       },
     },
     {
-      name: "a failed payout swap points to the deposit token",
+      name: "a payout swap that failed on chain keeps its reason and points to the deposit token",
       operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
         status: "failed",
         intent: {
@@ -832,7 +832,25 @@ describe("earnWithdrawOutcome", () => {
       expected: {
         tone: "failed",
         title: t("DashboardEarn.outcome.withdrawalFailed"),
-        note: t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" }),
+        note: `custom program error: 0x1900 ${t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" })}`,
+      },
+    },
+    {
+      name: "a payout withdrawal refused before it landed keeps its own reason",
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "SIGNING_REJECTED", message: "The sponsor refused to sign." },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: "The sponsor refused to sign.",
       },
     },
     {

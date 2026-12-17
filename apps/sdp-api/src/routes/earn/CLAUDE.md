@@ -190,7 +190,8 @@ withdrawals. A simulation that fails that check, or runs short inside Jupiter,
 refuses as `short_payout`; a shortfall inside the vault stays
 `withdrawal_route_unavailable`. Any other route, or a swap that won't compose,
 refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
-outcome for a payout withdrawal suggests retrying in the deposit token. The
+outcome for a payout withdrawal that failed on chain suggests retrying in the
+deposit token. The
 build stores the swap's input; settlement adds it back to the deposit-token
 change, so `token_amount_settled` stays the full exit
 (migration 0318), and `payout_swap_settled` records what the swap delivered.
@@ -199,7 +200,8 @@ with no `token_amount_settled`) also retries an unread swap delivery.
 Withdrawals carry no balance check of their own: a run or bad debt must never
 stop a holder from exiting, so Lighthouse appears only with a payout swap.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
-preparation and the position read's `suggestedPayoutMint`: an older revision
+preparation and the position read's `suggestedPayoutMint` (left out on a cluster
+with no swap stablecoins, as on devnet): an older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so
 turn it on only once every API and worker revision is swap-aware.
 

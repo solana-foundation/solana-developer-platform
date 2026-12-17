@@ -1,5 +1,9 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { isEarnVaultHoldingEmpty, suggestedEarnPayoutMint } from "@sdp/types/earn";
+import {
+  earnSwapSourceTokens,
+  isEarnVaultHoldingEmpty,
+  suggestedEarnPayoutMint,
+} from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { isAddress } from "@solana/kit";
@@ -91,9 +95,10 @@ async function suggestPayoutMint(
   discovered: boolean
 ): Promise<string | null | undefined> {
   // A payout swap follows an instant direct exit in its transaction; a strategy whose exits
-  // settle later offers none.
+  // settle later offers none, and neither does a cluster with no swap stablecoins (devnet).
   if (
     !isEarnPayoutSwapConfigured(c.env) ||
+    earnSwapSourceTokens(currentClusterScope().cluster).length === 0 ||
     !offersInstantDirectWithdrawal(c.env, row.provider, createVaultDeadline())
   )
     return undefined;

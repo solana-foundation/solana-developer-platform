@@ -1482,7 +1482,7 @@
       "withdrawalExpired": "Withdrawal expired",
       "withdrawalCancelled": "Withdrawal cancelled",
       "nothingMoved": "Nothing moved.",
-      "payoutSwapFailedRetry": "The transaction didn't meet the swap terms. Try again and receive {token} instead."
+      "payoutSwapFailedRetry": "If the vault paid less than quoted, try again and receive {token} instead."
     }
   }
 }

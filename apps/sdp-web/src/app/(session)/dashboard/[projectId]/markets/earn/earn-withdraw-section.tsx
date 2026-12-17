@@ -632,8 +632,11 @@ function useEarnPayoutSuggestion(
       };
     },
     // One reader, read on mount only: no dedupe window, so reopening the form within seconds
-    // of closing it still reads the current suggestion.
+    // of closing it still reads the current suggestion. Never the last position's answer while
+    // another's reads (the dashboard keeps previous data): one wallet's suggestion would pick
+    // the payout for another's withdrawal.
     {
+      keepPreviousData: false,
       revalidateOnFocus: false,
       revalidateOnMount: true,
       dedupingInterval: 0,

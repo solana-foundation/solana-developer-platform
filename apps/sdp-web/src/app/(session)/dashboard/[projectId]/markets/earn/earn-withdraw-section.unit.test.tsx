@@ -11,8 +11,10 @@ import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { formatDateTime } from "@/lib/date-format";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -1532,6 +1534,29 @@ describe("payout stablecoin", () => {
     renderWithdraw(props);
     expect(await screen.findByRole("button", { name: "Receive as: USDC" })).toBeDefined();
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("never carries one position's suggestion to another's withdrawal under the dashboard's SWR", async () => {
+    const user = userEvent.setup();
+    const treasury = position({ id: "position-treasury" });
+    const reserve = { ...reservePosition(), id: "position-switched" };
+    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) => {
+      if (id === treasury.id) return detail(id, USDT);
+      throw new Error("position read failed");
+    });
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    render(
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+        {withdraw({ strategy: mainnet, initialPosition: treasury, positions: [treasury, reserve] })}
+      </SWRConfig>
+    );
+    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's read failed, so its withdrawal pays in its own token with no menu.
+    await waitFor(() => expect(menu()).toBeNull());
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
   });
 
   it("pays in the position's token until another is chosen", async () => {

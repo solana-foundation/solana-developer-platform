@@ -9,13 +9,8 @@ import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
-import {
-  formatBasisPoints,
-  formatReviewAmount,
-  formatShareAmount,
-  tokenSymbol,
-} from "./earn-format";
-import { EarnOperationCosts } from "./earn-operation-review";
+import { formatBasisPoints, formatReviewAmount, formatShareAmount } from "./earn-format";
+import { EarnOperationCosts, EarnPayoutSwapRows } from "./earn-operation-review";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import {
@@ -138,7 +133,7 @@ function InstantSummary(props: SummaryProps) {
   return (
     <>
       <ExpectedProceedsRows {...props} />
-      <PayoutSwapRows {...props} />
+      <EarnPayoutSwapRows operation={props.operation} shareMint={props.strategy.shareMint} />
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paidOut")}>
         {t("DashboardEarn.core.paidOutSameTransaction")}
@@ -189,50 +184,6 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
           {formatReviewAmount(minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
-    </>
-  );
-}
-
-/**
- * A withdrawal paid out in another stablecoin: the swap, what it is quoted to pay and the least
- * it pays before the transaction fails. The proceeds rows above stay in the position's token.
- */
-function PayoutSwapRows({ operation, strategy }: SummaryProps) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const payout = operation.terms.payout;
-  if (payout === undefined) return null;
-  const from = tokenSymbol(payout.swapInput.mint);
-  return (
-    <>
-      <DetailRow
-        fit="wrap"
-        label={
-          <EarnSummaryLabel
-            hint={t("DashboardEarn.core.payoutSwapRouteHelp", { from })}
-            label={t("DashboardEarn.core.payoutSwap")}
-          />
-        }
-      >
-        {t("DashboardEarn.core.payoutSwapRoute", {
-          from,
-          to: tokenSymbol(payout.quotedOutput.mint),
-        })}
-      </DetailRow>
-      <DetailRow fit="figure" label={t("DashboardEarn.core.payoutYouReceive")}>
-        {formatReviewAmount(payout.quotedOutput, strategy.shareMint, locale, t)}
-      </DetailRow>
-      <DetailRow
-        fit="figure"
-        label={
-          <EarnSummaryLabel
-            hint={t("DashboardEarn.core.payoutMinimumHelp")}
-            label={t("DashboardEarn.core.minimumReceived")}
-          />
-        }
-      >
-        {formatReviewAmount(payout.minimumOutput, strategy.shareMint, locale, t)}
-      </DetailRow>
     </>
   );
 }

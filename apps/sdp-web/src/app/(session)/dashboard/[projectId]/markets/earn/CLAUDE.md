@@ -268,10 +268,14 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   detail carries the field, which the API leaves out while payout swaps are off
   and for a strategy with no instant exit, so a delayed-only strategy offers no menu. The amount stays in the position's
   token; a chosen payout adds `payoutMint`, and the summary shows the swap from
-  `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
-  those fields for this tab. A failed payout withdrawal's outcome suggests
-  retrying in the deposit token: the vault paid under its quote and the
-  transaction's balance check failed it as a whole. A completed payout
+  `terms.payout` (`EarnPayoutSwapRows`), which the review Activity opens
+  draws too, so no confirmation path leaves the swap out. Operation requests
+  advertise `payout-terms` so the API keeps those fields for this tab. The
+  suggestion's read turns off the dashboard's `keepPreviousData`, so switching
+  From never sends one position's suggested payout with another's withdrawal.
+  A failed payout withdrawal's outcome keeps the error's message and, only for
+  an on-chain failure (`TRANSACTION_FAILED`), adds retrying in the deposit
+  token: the vault may have paid under its quote and failed the balance check. A completed payout
   withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
   unknown while it is. The suggestion is read again each time the form mounts.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):

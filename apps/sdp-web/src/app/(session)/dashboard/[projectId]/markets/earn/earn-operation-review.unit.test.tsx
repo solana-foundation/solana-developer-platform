@@ -605,6 +605,36 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("shows a payout swap's terms before a withdrawal opened from Activity can be confirmed", () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "token", mint: usdc, value: "10" },
+        payoutMint: usdt,
+      },
+    });
+    withdrawal.terms.inputAmount = { mint: usdc, value: "10" };
+    withdrawal.terms.estimate = { mint: usdc, value: "9.99" };
+    withdrawal.terms.minimum = { mint: usdc, value: "9.94" };
+    withdrawal.terms.payout = {
+      swapInput: { mint: usdc, value: "9.98999" },
+      quotedOutput: { mint: usdt, value: "9.938" },
+      minimumOutput: { mint: usdt, value: "9.936" },
+    };
+    render(<EarnOperationReview operation={withdrawal} shareMint="shares" canAct />);
+    const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
+    expect(labels.indexOf("payoutSwap")).toBeGreaterThan(labels.indexOf("minimum"));
+    expect(labels).toContain("payoutYouReceive");
+    expect(screen.getByText("payoutSwapRoute")).toBeDefined();
+    expect(screen.getByText("9.938 USDT")).toBeDefined();
+    expect(screen.getByText("9.936 USDT")).toBeDefined();
+    expect(screen.getByRole("button", { name: "confirmWithdrawal" })).toBeDefined();
+  });
+
   it("omits a rate for a zero input instead of crashing review", () => {
     const step = operation();
     step.terms.inputAmount = { mint: "usdt", value: "0" };
