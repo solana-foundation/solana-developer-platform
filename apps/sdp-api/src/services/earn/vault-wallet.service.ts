@@ -6,6 +6,7 @@ import {
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
@@ -51,6 +52,7 @@ import {
   appendVaultRequestMemo,
   bindDirectDeposit,
   compileUnsignedVaultTransaction,
+  type PreparedVaultPlanExecution,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
   type VaultSimulationFailure,
@@ -120,6 +122,11 @@ export interface WalletBuildContext {
   custodyWalletId?: string;
   /** Trusted fee mode resolved through the shared sponsorship boundary. */
   fee?: VaultFeeMode;
+  /**
+   * The highest transaction version every signer takes: the custody wallet's
+   * provider, or what the caller said its wallets sign. Defaults to 0.
+   */
+  allowedTransactionVersion?: SdpTransactionVersion;
 }
 
 /** Custody and owner-signed strategy plans share one fee and rent decision. */
@@ -497,7 +504,13 @@ export async function buildWalletDepositTransaction(
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
       if (swapLeg === undefined && !compact) {
-        const binding = bindDirectDeposit(built, transactionId, address(input.ownerAddress), fee);
+        const binding = bindDirectDeposit(
+          built,
+          transactionId,
+          address(input.ownerAddress),
+          fee,
+          input.allowedTransactionVersion
+        );
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
@@ -531,7 +544,10 @@ export async function buildWalletDepositTransaction(
     // then pin the buffered, capped consumption as the plan's first
     // instruction. Without it, a high-CU route under the 1.4M ceiling would
     // die on Solana's per-instruction default budget despite being valid.
+    const sponsoredSwapPrograms =
+      swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined;
     let swapProbe: VaultSimulationReads | undefined;
+    let measuredV1: PreparedVaultPlanExecution | undefined;
     if (swapLeg) {
       const probe = await probeSwapComputeUnits({
         deadline,
@@ -539,10 +555,18 @@ export async function buildWalletDepositTransaction(
         plan,
         ownerAddress: input.ownerAddress,
         fee,
+        allowedVersion: input.allowedTransactionVersion,
+        // A v1 probe is the final simulation, so it runs the sponsored swap check too.
+        sponsoredSwapPrograms:
+          input.allowedTransactionVersion === 1 ? sponsoredSwapPrograms : undefined,
       });
-      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
-      swapProbe = { lookupTables, blockhash, lastValidBlockHeight };
-      plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
+      const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
+      swapProbe = { lookupTables, blockhash, lastValidBlockHeight, version };
+      // v1 ignores ComputeBudget instructions: the probe already simulated this
+      // message at the maximum and measured the limits it will be signed with,
+      // so only v0 carries the buffered limit instruction.
+      if (version === 1) measuredV1 = { ...probe.prepared, plan };
+      else plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
     }
 
     // Simulate with the resolved fee payer, using the exact shape that will be
@@ -553,22 +577,25 @@ export async function buildWalletDepositTransaction(
     // On a swap-funded build the swap leg executes inside this simulation, so
     // "the owner holds enough of the SOURCE token" is checked by the chain
     // itself rather than re-derived here.
-    const simulation = await simulateVaultPlan({
-      deadline,
-      expectedAssetIdentity,
-      plan,
-      owner: address(input.ownerAddress),
-      fee,
-      swapProbe,
-      sponsoredSwapPrograms: swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined,
-    }).catch((error: unknown) => {
-      // A provider can require the same table even with a full memo. Only
-      // skip the rebuild if local sizing already tried the compact binding.
-      if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
-        throw directDepositTooLarge(fee);
-      }
-      throw error;
-    });
+    const simulation = measuredV1
+      ? { ok: true as const, prepared: measuredV1 }
+      : await simulateVaultPlan({
+          deadline,
+          expectedAssetIdentity,
+          plan,
+          owner: address(input.ownerAddress),
+          fee,
+          swapProbe,
+          allowedVersion: input.allowedTransactionVersion,
+          sponsoredSwapPrograms,
+        }).catch((error: unknown) => {
+          // A provider can require the same table even with a full memo. Only
+          // skip the rebuild if local sizing already tried the compact binding.
+          if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
+            throw directDepositTooLarge(fee);
+          }
+          throw error;
+        });
     if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined, "final");
 
     const unsigned = compileUnsignedVaultTransaction({
@@ -645,6 +672,8 @@ async function probeSwapComputeUnits(input: {
   plan: EarnVaultTransactionPlan;
   ownerAddress: string;
   fee: VaultFeeMode;
+  allowedVersion: SdpTransactionVersion | undefined;
+  sponsoredSwapPrograms: readonly string[] | undefined;
 }) {
   const probe = await simulateVaultPlan({
     deadline: input.deadline,
@@ -652,6 +681,8 @@ async function probeSwapComputeUnits(input: {
     plan: withComputeUnitLimit(input.plan, MAX_COMPUTE_UNIT_LIMIT),
     owner: address(input.ownerAddress),
     fee: input.fee,
+    allowedVersion: input.allowedVersion,
+    sponsoredSwapPrograms: input.sponsoredSwapPrograms,
   });
   if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
   return probe;
@@ -765,6 +796,7 @@ export async function buildWalletWithdrawalTransaction(
       plan,
       owner: address(input.ownerAddress),
       fee,
+      allowedVersion: input.allowedTransactionVersion,
     });
     if (!simulation.ok) {
       getLogger().error(

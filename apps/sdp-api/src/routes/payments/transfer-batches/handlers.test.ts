@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import * as solanaRpc from "@sdp/rpc/solana";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import { ASSET_AUDIT_STATUSES, type AssetAuditStatus } from "@sdp/types/audit";
 import {
   PAYMENT_TRANSFER_BATCH_RECIPIENT_STATUSES,
@@ -46,6 +47,7 @@ import { requestFingerprint } from "@/middleware/idempotency";
 import { runInEachClusterScope } from "@/runtime/cluster-scope-runs";
 import { AuditService } from "@/services/audit.service";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
@@ -657,6 +659,37 @@ describe("payment transfer batches", () => {
       warnings: [],
     });
   });
+
+  // A local wallet signs v1 once it is released; dfns stays at v0.
+  it.each(["local", "dfns"] as const)(
+    "estimates the chunks a %s source submits at its provider's version",
+    async (provider) => {
+      const version = custodyProviderTransactionVersion(provider);
+      const transactionCount = version === 1 ? 1 : 2;
+      rpc.answer("getFeeForMessage", { context: { slot: 1 }, value: 5000 });
+      await getDb(env)
+        .prepare("UPDATE custody_wallets SET provider = ? WHERE id = ?")
+        .bind(provider, TEST_CUSTODY_WALLET_ID)
+        .run();
+      // The waist's own declaration for the provider, on this test's fresh signer.
+      custodySignerMock.mockResolvedValue(declareSignerTransactionVersion(source, version));
+      const accounts = await seedRecipientAccounts(
+        Array.from({ length: MAX_RECIPIENTS_PER_TRANSACTION }, (_, index) =>
+          syntheticAddress(100 + index)
+        )
+      );
+      const recipients = accounts.map((account) => ({ ...account, amount: "0.01" }));
+
+      const estimate = await estimateBatch(recipients);
+      expect(estimate.status).toBe(200);
+      const estimated = estimateResponseSchema.parse(await estimate.json()).data.estimate;
+      const created = await readBatch(await sendBatch(recipients));
+
+      // v1 holds every distinct recipient in one transaction; v0 splits them.
+      expect(estimated.transactionCount).toBe(transactionCount);
+      expect(created.batch.transactionCount).toBe(transactionCount);
+    }
+  );
 
   describe("native SOL below the rent-exempt minimum (HOO-2375)", () => {
     const UNFUNDED = WALLET_B;

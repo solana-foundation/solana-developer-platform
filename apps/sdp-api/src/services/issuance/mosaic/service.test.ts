@@ -12,13 +12,20 @@
 import { MosaicService } from "@sdp/issuance/mosaic/service";
 import type { CreateTokenOptions } from "@sdp/issuance/mosaic/types";
 import * as RpcModule from "@sdp/rpc/solana";
+import { createRpcFromTransport } from "@sdp/rpc/solana";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
+import {
+  declareSignerTransactionVersion,
+  SPONSOR_TRANSACTION_VERSION,
+} from "@sdp/solana/transaction-message";
 import type { Address, Signature, TransactionSigner } from "@solana/kit";
 import * as Kit from "@solana/kit";
 import * as MosaicSdk from "@solana/mosaic-sdk";
 import * as Signers from "@solana/signers";
 import { findMintConfigPda, parseSetAuthorityInstruction } from "@solana/token-acl-sdk";
+import { AuthorityType } from "@solana-program/token-2022";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { AppError, transactionFailed } from "@/lib/errors";
 import { env } from "@/test/helpers/env";
 
@@ -691,5 +698,64 @@ describe("MosaicService mint and transfer — fee payer", () => {
     const [args] = transferSpy.mock.calls[0] as [{ feePayer: unknown }];
     expect(feePayerAddress(args.feePayer)).toBe(koraAddress);
     expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MosaicService — sponsored transaction version", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("builds a Kora-sponsored ACL authority update at the sponsor's version when the authority signs v1", async () => {
+    const authority = declareSignerTransactionVersion(await Kit.generateKeyPairSigner(), 1);
+    const mint = (await Kit.generateKeyPairSigner()).address;
+    const fee = makeSponsor((await Kit.generateKeyPairSigner()).address);
+    // Answers the blockhash read and refuses simulation, so the build keeps its default limits.
+    const transport: Kit.RpcTransport = async <T>({ payload }: Parameters<Kit.RpcTransport>[0]) => {
+      const { method } = z.object({ method: z.string() }).parse(payload);
+      const response =
+        method === "getLatestBlockhash"
+          ? {
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                context: { slot: 1 },
+                value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100 },
+              },
+            }
+          : { jsonrpc: "2.0", id: 1, error: { code: -32601, message: `${method} is not served` } };
+      // SAFETY: a transport returns whatever the caller's request type expects; these are the
+      // JSON-RPC shapes of the two methods this build sends.
+      return response as T;
+    };
+    vi.mocked(vi.spyOn(MosaicSdk, "getMintDetails"), { partial: true }).mockResolvedValue({
+      usesTokenAcl: true,
+    });
+    const submitted = new Error("submitted");
+    fee.submitSponsored.mockRejectedValue(submitted);
+    const service = new MosaicService(
+      // SAFETY: the test env carries every key the issuance env reads.
+      env as ConstructorParameters<typeof MosaicService>[0],
+      createRpcFromTransport(transport),
+      authority,
+      fee.submitter
+    );
+
+    await expect(
+      service.updateAuthority({
+        mint,
+        role: AuthorityType.FreezeAccount,
+        currentAuthority: authority,
+        newAuthority: (await Kit.generateKeyPairSigner()).address,
+        feePayer: authority,
+      })
+    ).rejects.toBe(submitted);
+
+    const [{ transaction }] = fee.submitSponsored.mock.calls[0] ?? [];
+    if (transaction === undefined) throw new Error("Nothing was submitted");
+    const { messageBytes } = Kit.getTransactionDecoder().decode(transaction);
+    expect(Kit.getCompiledTransactionMessageDecoder().decode(messageBytes).version).toBe(
+      SPONSOR_TRANSACTION_VERSION
+    );
   });
 });

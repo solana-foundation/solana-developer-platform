@@ -21,7 +21,12 @@ import {
 } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
-import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
+import {
+  buildMeasuredTransactionMessageWithFeePayerSigner,
+  declareSignerTransactionVersion,
+  SPONSOR_TRANSACTION_VERSION,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   type Address,
   appendTransactionMessageInstructions,
@@ -1097,10 +1102,11 @@ export class MosaicService {
     ];
 
     const { value: latestBlockhash } = await this.rpc.getLatestBlockhash().send();
-    return buildTransactionMessageWithFeePayerSigner({
+    return buildMeasuredTransactionMessageWithFeePayerSigner(this.rpc, {
       feePayer,
       lifetime: latestBlockhash,
       instructions,
+      version: transactionVersionForSigners([feePayer, options.updateAuthority]),
     });
   }
 
@@ -1268,8 +1274,7 @@ export class MosaicService {
       return fallback;
     }
 
-    const feePayer = await this.feePayment.getFeePayer();
-    return createNoopSigner(feePayer);
+    return sponsorSigner(await this.feePayment.getFeePayer());
   }
 
   private async resolveFeePayerSigner(
@@ -1279,7 +1284,11 @@ export class MosaicService {
       return fallback;
     }
 
-    const feePayer = await this.feePayment.getFeePayer();
-    return createNoopSigner(feePayer);
+    return sponsorSigner(await this.feePayment.getFeePayer());
   }
+}
+
+/** SDP's sponsor as a signer slot, at the version it signs. */
+function sponsorSigner(feePayer: Address): TransactionSigner {
+  return declareSignerTransactionVersion(createNoopSigner(feePayer), SPONSOR_TRANSACTION_VERSION);
 }
