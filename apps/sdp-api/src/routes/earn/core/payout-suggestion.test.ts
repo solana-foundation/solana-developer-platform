@@ -47,17 +47,16 @@ describe("payoutSwapInput", () => {
     options: [],
   });
 
-  it("spends the exit's floor where the exit enforces one", () => {
-    expect(payoutSwapInput(terms("10", "9.95"), USDC, 50)).toBe("9.95");
+  it("spends the exit's quote less ten base units, even where the exit enforces a lower floor", () => {
+    expect(payoutSwapInput(terms("10", "9.95"), USDC)).toBe("9.99999");
+    expect(payoutSwapInput(terms("1000.123456"), USDC)).toBe("1000.123446");
   });
 
-  it("buffers an unfloored quote in the token's base units, whatever its printed precision", () => {
-    expect(payoutSwapInput(terms("10"), USDC, undefined)).toBe("9.99");
-    expect(payoutSwapInput(terms("1"), USDC, undefined)).toBe("0.999");
-    expect(payoutSwapInput(terms("10"), USDC, 50)).toBe("9.95");
+  it("works in the token's base units, whatever the quote's printed precision", () => {
+    expect(payoutSwapInput(terms("1"), USDC)).toBe("0.99999");
   });
 
-  it("refuses a quote the buffer leaves nothing of", () => {
-    expect(payoutSwapInput(terms("0.000001"), USDC, undefined)).toBeNull();
+  it("refuses a quote the allowance leaves nothing of", () => {
+    expect(payoutSwapInput(terms("0.00001"), USDC)).toBeNull();
   });
 });

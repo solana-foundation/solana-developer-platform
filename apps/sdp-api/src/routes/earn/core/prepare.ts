@@ -607,25 +607,19 @@ function resolvePayoutSwapRequest(
 }
 
 /**
- * How far below the quoted payout a swap's input sits when the exit encodes no floor.
- * The swap spends a fixed input, so it must not exceed what the exit pays; an exit that
- * pays less fails the transaction instead of leaving a partial swap.
+ * Base units the payout swap leaves for the exit's own rounding. The swap spends a fixed
+ * input sized to the exit's quote, so a vault that pays the quote (or a few units more, from
+ * interest accrued after the quote) leaves at most dust behind. One that pays less fails the
+ * transaction at its balance check instead of spending the owner's other deposit-token
+ * balance (`buildWalletWithdrawalTransaction`).
  */
-const UNFLOORED_PAYOUT_SWAP_BUFFER_BPS = 10;
+const PAYOUT_SWAP_ROUNDING_ATOMS = 10n;
 
-/** The deposit-token amount a payout swap spends: the exit's floor, or its buffered quote. */
-export function payoutSwapInput(
-  terms: OperationTerms,
-  tokenMint: string,
-  slippageBps: number | undefined
-): string | null {
-  if (terms.minimum !== null) return terms.minimum.value;
+/** The deposit-token amount a payout swap spends: the exit's quote, less a rounding allowance. */
+export function payoutSwapInput(terms: OperationTerms, tokenMint: string): string | null {
   if (terms.estimate === null) return null;
-  // In the token's base units, so a whole-number quote keeps its precision ("10" → "9.99").
   const { decimals } = requireEarnSwapMintMetadata(tokenMint, "deposit token");
-  const buffer = Math.max(slippageBps ?? 0, UNFLOORED_PAYOUT_SWAP_BUFFER_BPS);
-  const atoms =
-    (parseTokenAmount(terms.estimate.value, decimals) * BigInt(10_000 - buffer)) / 10_000n;
+  const atoms = parseTokenAmount(terms.estimate.value, decimals) - PAYOUT_SWAP_ROUNDING_ATOMS;
   return atoms > 0n ? formatDecimalAmount(atoms, decimals) : null;
 }
 
@@ -815,7 +809,7 @@ async function buildSelectedWithdrawalAction(
   const swapInput =
     payout === null
       ? null
-      : payoutSwapInput(terms, position.token_mint, resolved.intent.slippageBps);
+      : payoutSwapInput(terms, position.token_mint);
   if (payout !== null && swapInput === null)
     throw payoutSwapUnavailable("no_route", payout.mint, position.token_mint);
   const signing = await strategySigning(c, resolved, "earn.withdraw", provider, payout !== null);

@@ -171,11 +171,20 @@ build. A sponsorship refusal must never change the payer.
 
 A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
 only): the build appends an ExactIn Jupiter leg after the exit, sized to the
-exit's floor (or its quote less 10 bps where the exit encodes none), with the
-same compact retry and sponsored-venue checks as a swap-funded deposit. Any
-other route, or a swap that won't compose, refuses with `payout_swap_unavailable`
-and its `cause`. The build stores the swap's input; settlement adds it back to
-the deposit-token change, so `token_amount_settled` stays the full exit
+exit's quote less 10 base units, with the same compact retry and sponsored-venue
+checks as a swap-funded deposit. When the owner already holds the deposit token,
+a Lighthouse `AssertTokenAccount` (`payout-balance-check.ts`, one account read
+per preparation) follows the swap and fails the transaction unless that balance
+is back to what it was, so a vault that pays under its quote (Kamino's exit has
+no on-chain floor) can never pull the owner's own tokens into the swap.
+Lighthouse must be in each Kora config's `allowed_programs` for sponsored
+withdrawals. A simulation that fails that check, or runs short inside Jupiter,
+refuses as `short_payout`; a shortfall inside the vault stays
+`withdrawal_route_unavailable`. Any other route, or a swap that won't compose,
+refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
+outcome for a payout withdrawal suggests retrying in the deposit token. The
+build stores the swap's input; settlement adds it back to the deposit-token
+change, so `token_amount_settled` stays the full exit
 (migration 0313), and `payout_swap_settled` records what the swap delivered.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
 preparation and the position read's `suggestedPayoutMint`: an older revision

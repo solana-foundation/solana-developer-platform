@@ -1,5 +1,9 @@
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
-import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
+import {
+  type Operation,
+  operationPayoutMint,
+  preparedWithdrawalOption,
+} from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import {
@@ -7,6 +11,7 @@ import {
   formatIntentAmount,
   formatReviewTokenQuantity,
   formatShareAmount,
+  tokenSymbol,
 } from "./earn-format";
 import {
   deliveredAmount,
@@ -48,6 +53,18 @@ function providerName({ provider, t }: EarnOutcomeContext): string {
     : earnProviderLabel(provider);
 }
 
+/**
+ * Why a withdrawal failed. One that swapped its payout fails as a whole when the vault pays less
+ * than the swap needs, so it points to the same withdrawal without the swap.
+ */
+function withdrawalFailedNote(operation: Operation, t: Translate): string | undefined {
+  if (operationPayoutMint(operation) === undefined) return operation.error?.message;
+  const mint = operation.terms.payout?.swapInput.mint ?? operation.terms.estimate?.mint;
+  return mint === undefined
+    ? t("DashboardEarn.outcome.payoutSwapFailedRetryDepositToken")
+    : t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: tokenSymbol(mint) });
+}
+
 /** A movement that ended without landing: failed, expired or cancelled before it moved. */
 function endedOutcome(
   operation: Operation,
@@ -57,8 +74,9 @@ function endedOutcome(
 ): EarnSectionOutcome | undefined {
   switch (word) {
     case "depositFailed":
-    case "withdrawalFailed":
       return { tone: "failed", title: titles.failed, note: operation.error?.message };
+    case "withdrawalFailed":
+      return { tone: "failed", title: titles.failed, note: withdrawalFailedNote(operation, t) };
     case "expired":
       return {
         tone: "ended",

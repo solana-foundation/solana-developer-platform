@@ -8,6 +8,7 @@ import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } fro
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { EARN_PAYOUT_SWAP_UNAVAILABLE } from "@sdp/types/earn";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -45,6 +46,11 @@ import {
   prependSwapLegToVaultPlan,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
+import {
+  failedBalanceCheck,
+  readPayoutBalanceFloor,
+  tokenBalanceAtLeastInstruction,
+} from "./payout-balance-check";
 import { earnRuntime } from "./runtime";
 import { requireAcceptedPlan, requireAcceptedWithdrawalPlan } from "./strategy-plan";
 import { strategyOutputFloor } from "./strategy-terms";
@@ -66,7 +72,11 @@ import {
   vaultProviderErrorCode,
   withdrawalTooLargeRefusal,
 } from "./vault-refusals";
-import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
+import {
+  ranTokenAccountShort,
+  rawSimulationDetails,
+  tokenShortfallProgram,
+} from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 async function quotePreparedStrategyDeposit(
@@ -700,7 +710,7 @@ export type WalletWithdrawalBuildResult = WalletBuiltTransaction & {
 
 /** The 400 for a payout swap SDP can't add; the withdrawal in the deposit token still works. */
 export function payoutSwapUnavailable(
-  cause: "no_route" | "too_large" | "delayed_route" | "unsupported",
+  cause: "no_route" | "too_large" | "delayed_route" | "unsupported" | "short_payout",
   payoutMint: string,
   depositTokenMint: string
 ): AppError {
@@ -710,6 +720,7 @@ export function payoutSwapUnavailable(
     delayed_route: "This route pays out later, so it can't swap the payout.",
     unsupported:
       "Payout swaps aren't available here. Where offered, they run on Mainnet instant routes into a supported stablecoin.",
+    short_payout: "The vault would pay less than the payout swap needs.",
   }[cause];
   return badRequest(`${message} Withdraw in the strategy's deposit token instead.`, {
     reason: EARN_PAYOUT_SWAP_UNAVAILABLE,
@@ -717,6 +728,21 @@ export function payoutSwapUnavailable(
     payoutMint,
     depositTokenMint,
   });
+}
+
+/** The plan, ending with a check that the owner's deposit-token balance is back to `floor`. */
+function withBalanceCheck(
+  plan: EarnVaultTransactionPlan,
+  floor: { tokenAccount: string; atoms: bigint } | null
+): EarnVaultTransactionPlan {
+  if (floor === null) return plan;
+  return {
+    ...plan,
+    instructions: [
+      ...plan.instructions,
+      tokenBalanceAtLeastInstruction(floor.tokenAccount, floor.atoms),
+    ],
+  };
 }
 
 export async function buildWalletWithdrawalTransaction(
@@ -752,6 +778,12 @@ export async function buildWalletWithdrawalTransaction(
   const payoutSwap = input.payoutSwap;
   // The swap leg the current plan carries, refetched with each route width.
   let swapLeg: EarnSwapLeg | undefined;
+  // What the owner already holds of the deposit token. The transaction ends with a check that
+  // they still hold it, so the swap can spend only what the exit paid, never their own balance.
+  const balanceFloor =
+    payoutSwap === undefined
+      ? null
+      : await readPayoutBalanceFloor(deadline, input.ownerAddress, input.tokenMint);
 
   const buildSwap = async (compact: boolean): Promise<EarnSwapLeg | undefined> => {
     if (payoutSwap === undefined) return undefined;
@@ -794,7 +826,10 @@ export async function buildWalletWithdrawalTransaction(
       const composed =
         swapLeg === undefined
           ? built
-          : appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact });
+          : withBalanceCheck(
+              appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact }),
+              balanceFloor
+            );
       return appendVaultRequestMemo(composed, "strategy-withdrawal", transactionId, { compact });
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet withdrawal");
@@ -827,6 +862,14 @@ export async function buildWalletWithdrawalTransaction(
       { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
       "wallet withdrawal: simulation failed"
     );
+    // The swap needed more than the exit paid: the vault paid under its quote.
+    if (
+      payoutSwap !== undefined &&
+      simulation.fault === "caller" &&
+      (failedBalanceCheck(simulation.logs) ||
+        tokenShortfallProgram(simulation.logs) === JUPITER_AGGREGATOR_PROGRAM_ID)
+    )
+      throw payoutSwapUnavailable("short_payout", payoutSwap.mint, input.tokenMint);
     if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
       throw new WithdrawalTokenShortfall(
         `Vault withdrawal simulation failed: ${simulation.error}`,

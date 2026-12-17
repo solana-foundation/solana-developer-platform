@@ -268,7 +268,9 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   detail carries the field, which the API leaves out while payout swaps are off. The amount stays in the position's
   token; a chosen payout adds `payoutMint`, and the summary shows the swap from
   `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
-  those fields for this tab.
+  those fields for this tab. A failed payout withdrawal's outcome suggests
+  retrying in the deposit token: the vault paid under its quote and the
+  transaction's balance check failed it as a whole.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.

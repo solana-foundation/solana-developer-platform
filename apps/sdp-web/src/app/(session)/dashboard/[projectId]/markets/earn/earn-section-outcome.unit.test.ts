@@ -760,6 +760,42 @@ describe("earnWithdrawOutcome", () => {
       },
     },
     {
+      name: "a failed payout swap points to the deposit token",
+      operation: withdrawal(routed(DIRECT, ESTIMATE), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" }),
+      },
+    },
+    {
+      name: "a failed payout swap with no quote names the deposit token generically",
+      operation: withdrawal(routed(DIRECT, null), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: t("DashboardEarn.outcome.payoutSwapFailedRetryDepositToken"),
+      },
+    },
+    {
       name: "failed carries the error's message",
       operation: withdrawal(routed(QUEUE), {
         status: "failed",

@@ -2128,15 +2128,23 @@ withdrawal, in the same transaction, so both happen or neither does.
 }
 ```
 
-The swap spends a fixed amount of the deposit token, set to the withdrawal's
-minimum. Anything the withdrawal pays above that stays in the wallet in the
-deposit token. `terms.payout` shows the swap's input, its quoted output and
+The swap spends a fixed amount of the deposit token: the withdrawal's quoted
+payout, less a few base units for rounding. Any extra stays in the wallet in
+the deposit token.
+
+The transaction ends by checking that the wallet's deposit-token balance is no lower than before, so
+the swap can never spend tokens the wallet already held. If the withdrawal pays
+less than the swap needs, the whole transaction fails and nothing moves. Try
+again without `payoutMint`.
+
+`terms.payout` shows the swap's input, its quoted output and
 the least it pays. `terms.estimate` and `result.settledAmount` stay in the
 deposit token. `result.settledPayout` is what the swap delivered.
 
 Only the `direct` route can swap. If SDP can't pay out in `payoutMint`, it
 returns `400 BAD_REQUEST` with `details.reason` `payout_swap_unavailable` and
-`details.cause`: `no_route`, `too_large`, `delayed_route` or `unsupported`.
+`details.cause`: `no_route`, `too_large`, `delayed_route`, `unsupported` or
+`short_payout` (the withdrawal would pay less than its quote).
 `unsupported` also covers a deployment that doesn't offer payout swaps.
 Withdraw in the deposit token instead.
 
@@ -37095,13 +37103,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Estimates withdrawals net of fees and queue discounts.
+> Prepares a withdrawal.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
+The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

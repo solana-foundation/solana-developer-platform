@@ -46,6 +46,7 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { reserveAsyncEarnDeposit } from "./async-custody";
 import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
+import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
 import { reconcileEarnVaultMovementReadThrough } from "./vault-movement-reconciliation.service";
@@ -62,6 +63,7 @@ const resolveVaultWithdrawClient = vi.hoisted(() => vi.fn());
 const simulateVaultPlan = vi.hoisted(() => vi.fn());
 const broadcastVaultTransaction = vi.hoisted(() => vi.fn());
 const fetchJupiterSwapLeg = vi.hoisted(() => vi.fn());
+const readPayoutBalanceFloor = vi.hoisted(() => vi.fn());
 
 // RPC boundary for the expiry gate and the audit's independently finalized
 // transaction: each cluster's pool, reached through the real factory.
@@ -78,6 +80,12 @@ const RPC_UNREACHABLE = {
 vi.mock("./jupiter-swap.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./jupiter-swap.service")>()),
   fetchJupiterSwapLeg,
+}));
+
+// The balance read is the one RPC stage; the assertion instruction stays REAL.
+vi.mock("./payout-balance-check", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./payout-balance-check")>()),
+  readPayoutBalanceFloor,
 }));
 
 vi.mock("./execution-registry", async (importOriginal) => ({
@@ -572,6 +580,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   fetchJupiterSwapLeg.mockReset();
   simulateVaultPlan.mockReset();
+  readPayoutBalanceFloor.mockReset();
+  readPayoutBalanceFloor.mockResolvedValue(null);
   ownerKeyPair = await generateKeyPair();
   ownerAddress = await getAddressFromPublicKey(ownerKeyPair.publicKey);
 
@@ -2312,6 +2322,93 @@ describe("wallet withdrawals", () => {
         payout_swap_input: "9.5",
         payout_swap_settled: null,
       });
+    });
+
+    it("ends with a check that the owner's deposit-token balance is back where it started", async () => {
+      const positionId = await seedWalletPosition();
+      const tokenAccount = "So11111111111111111111111111111111111111112";
+      readPayoutBalanceFloor.mockResolvedValue({ tokenAccount, atoms: 5_000_000n });
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
+
+      await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }));
+
+      // Read once, before either route width.
+      expect(readPayoutBalanceFloor).toHaveBeenCalledTimes(1);
+      expect(readPayoutBalanceFloor).toHaveBeenCalledWith(
+        expect.anything(),
+        ownerAddress,
+        TOKEN_MINT
+      );
+      // Limit, exit, swap, balance check, memo.
+      const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
+      const check = final.instructions[3];
+      expect(check.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
+      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
+      // AssertTokenAccount, log on failure, Amount >= 5_000_000 (u64 LE).
+      expect([...Buffer.from(check.data, "base64")]).toEqual([
+        9, 4, 2, 0x40, 0x4b, 0x4c, 0, 0, 0, 0, 0, 4,
+      ]);
+      expect(Buffer.from(final.instructions[4].data, "base64").toString("utf8")).toMatch(
+        /^sdp:earn:strategy-withdrawal:/
+      );
+    });
+
+    it.each([
+      {
+        scenario: "the balance check fails",
+        logs: [`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`],
+      },
+      {
+        scenario: "the swap runs the account short",
+        logs: [
+          "Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+          "Program log: Error: insufficient funds",
+        ],
+      },
+    ])("refuses a vault that pays under its quote when $scenario", async ({ logs }) => {
+      const positionId = await seedWalletPosition();
+      readPayoutBalanceFloor.mockResolvedValue({
+        tokenAccount: "So11111111111111111111111111111111111111112",
+        atoms: 1n,
+      });
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "custom program error",
+        raw: '{"InstructionError":[3,{"Custom":6400}]}',
+        logs,
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "short_payout" },
+      });
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("keeps a vault shortfall a route shortfall, swap or not", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "a token account does not hold enough tokens for this transaction.",
+        raw: '{"InstructionError":[1,{"Custom":1}]}',
+        logs: [
+          "Program KvauGMspG5k6rtzrqqn7WNh3oZdyKqLKwK2XWQ8FLjd invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+          "Program log: Error: insufficient funds",
+        ],
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toBeInstanceOf(service.WithdrawalTokenShortfall);
     });
 
     it("refuses a swap Jupiter can't route, persisting nothing", async () => {
