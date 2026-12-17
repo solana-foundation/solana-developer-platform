@@ -7,7 +7,8 @@ import { custodyExecutionProfile } from "@/services/custody/execution-mode";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { checkDepositSwapRoutes } from "./deposit-swap-routes";
-import * as jupiter from "./jupiter-swap.service";
+import * as funding from "./jupiter-ledger-refund";
+import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
 import { createVaultDeadline } from "./vault-deadline";
 
 const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
@@ -57,6 +58,12 @@ function vault(providerReference: string) {
   };
 }
 
+function mockRoute() {
+  const fetch = vi.fn<ReturnType<typeof funding.createDepositSwapBuilder>>();
+  const build = vi.spyOn(funding, "createDepositSwapBuilder").mockImplementation(() => fetch);
+  return Object.assign(fetch, { build });
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -66,12 +73,9 @@ describe("deposit swap availability", () => {
   const rpc = installClusterRpcStub();
 
   it("keeps a table-free route available and retries only the route with a missing table", async () => {
-    const fetch = vi
-      .spyOn(jupiter, "fetchJupiterSwapLeg")
-      .mockImplementation(async (_env, _deadline, { inputMint }) => ({
-        ...leg,
-        lookupTableAddresses: inputMint === usdg ? [usdg] : [],
-      }));
+    const fetch = mockRoute()
+      .mockResolvedValueOnce({ ...leg, lookupTableAddresses: [usdg] })
+      .mockResolvedValue(leg);
     rpc.answer("getMultipleAccounts", { context: { slot: 1 }, value: [null] });
     await runInClusterScope({ projectId: null, environment: "production" }, async () => {
       const check = { ...vault("missing-table"), requested: [usdt, usdg] };
@@ -86,12 +90,12 @@ describe("deposit swap availability", () => {
         unavailable: [],
       });
       expect(fetch).toHaveBeenCalledTimes(3);
-      expect(fetch.mock.lastCall?.[2].inputMint).toBe(usdg);
+      expect(fetch.build.mock.lastCall?.[3].inputMint).toBe(usdg);
     });
   });
 
   it("skips devnet, delayed settlement, unconfigured swaps and unsupported sources", async () => {
-    const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
+    const fetch = mockRoute().mockResolvedValue(leg);
     const check = vault("ineligible");
     await runInClusterScope({ projectId: null, environment: "sandbox" }, async () => {
       expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([]);
@@ -113,8 +117,7 @@ describe("deposit swap availability", () => {
 
   it("shares one vault build, caches refusals briefly and retries only unread routes", async () => {
     vi.useFakeTimers();
-    const fetch = vi
-      .spyOn(jupiter, "fetchJupiterSwapLeg")
+    const fetch = mockRoute()
       .mockResolvedValue(leg)
       .mockRejectedValueOnce(badRequest("No route", { reason: "swap_route_unavailable" }))
       .mockRejectedValueOnce(serviceUnavailable("Offline"));
@@ -140,10 +143,9 @@ describe("deposit swap availability", () => {
   });
 
   it("keeps a third account off the compact route and isolates sponsored venues", async () => {
-    const fetch = vi
-      .spyOn(jupiter, "fetchJupiterSwapLeg")
+    const fetch = mockRoute()
       .mockResolvedValue(leg)
-      .mockRejectedValueOnce(new jupiter.JupiterIntermediateAtaRequiredError());
+      .mockRejectedValueOnce(new JupiterIntermediateAtaRequiredError());
     await runInClusterScope({ projectId: null, environment: "production" }, async () => {
       const check = vault("sponsored");
       expect(await checkDepositSwapRoutes(sponsored, check)).toEqual({
@@ -153,7 +155,7 @@ describe("deposit swap availability", () => {
       expect(check.client.buildVaultDeposit).not.toHaveBeenCalled();
       expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([usdt]);
     });
-    const [first, wallet] = fetch.mock.calls.map(([, , request]) => request);
+    const [first, wallet] = fetch.build.mock.calls.map(([, , , request]) => request);
     expect(first).toMatchObject({
       inputMint: usdt,
       outputMint: usdc,
@@ -161,15 +163,15 @@ describe("deposit swap availability", () => {
       slippageBps: 2,
       sponsored: true,
       payer: expect.any(String),
-      ...jupiter.COMPACT_SWAP_ROUTE,
     });
+    expect(fetch).toHaveBeenCalledWith(true);
     expect(first?.payer).not.toBe(first?.owner);
     expect(wallet?.sponsored).toBe(false);
     expect(wallet?.payer).toBeUndefined();
   });
 
   it("reserves provider bytes even when a wallet-paid route is cached and sponsorship is enabled", async () => {
-    const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue({
+    const fetch = mockRoute().mockResolvedValue({
       ...leg,
       instructions: [
         { programAddress: usdg, accounts: [], data: Buffer.alloc(850).toString("base64") },
@@ -187,12 +189,12 @@ describe("deposit swap availability", () => {
         unavailable: [],
       });
       expect(fetch).toHaveBeenCalledTimes(2);
-      expect(fetch.mock.calls[1]?.[2]).toMatchObject({ sponsored: false, payer: undefined });
+      expect(fetch.build.mock.calls[1]?.[3]).toMatchObject({ sponsored: false, payer: undefined });
     });
   });
 
   it("hides an oversized route for one vault without hiding the same pair elsewhere", async () => {
-    vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
+    mockRoute().mockResolvedValue(leg);
     await runInClusterScope({ projectId: null, environment: "production" }, async () => {
       const large = vault("large");
       vi.mocked(large.client.buildVaultDeposit).mockResolvedValue({

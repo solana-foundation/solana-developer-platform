@@ -126,7 +126,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       summary: direction === "deposit" ? "Prepare a deposit" : "Prepare a withdrawal",
       description:
         direction === "deposit"
-          ? "Prepares a deposit. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
+          ? "Prepares a deposit. For a Kamino USDC deposit funded with USDT, the transaction swaps unused USDC back to USDT. The refund rate can vary. If the starting USDC balance changes or the refund exceeds its limit, the whole transaction fails. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
           : "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({

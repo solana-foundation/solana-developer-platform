@@ -48,8 +48,8 @@ import type { VaultDeadline } from "./vault-deadline";
  * anything at or above `otherAmountThreshold` (the quote minus the slippage
  * tolerance). The vault deposit amount is encoded statically in its own
  * instruction, so it must be an amount the swap is GUARANTEED to deliver —
- * that is the threshold, not the quote. Output above the threshold stays in
- * the owner's token account. Sizing to the quote would fail the whole
+ * at most the threshold. Without a refund leg, output above the threshold
+ * stays in the owner's token account. Sizing to the quote would fail the whole
  * transaction when the swap fills below that quote. The response reports both
  * numbers so callers can display the difference.
  *
@@ -128,7 +128,7 @@ function isTokenAtoms(value: unknown): value is string {
   );
 }
 
-function parseSwapInputAtoms(value: string, decimals: number): bigint {
+export function parseSwapInputAtoms(value: string, decimals: number): bigint {
   try {
     return acceptTokenAmount(value, decimals, { positive: true }).baseUnits;
   } catch (error) {
@@ -207,6 +207,8 @@ export function bufferedComputeUnitLimit(unitsConsumed: bigint | undefined): num
 /** Only a composed deposit can request sponsor venues or a compact byte budget. */
 export interface JupiterSwapRequest extends Omit<EarnSwapBuildRequest, "cluster"> {
   sponsored?: boolean;
+  /** Limit the refund pair to the single supported Whirlpool instruction layout. */
+  directWhirlpool?: boolean;
   maxBytes?: number;
 }
 
@@ -806,8 +808,13 @@ export async function fetchJupiterSwapLeg(
     wrapAndUnwrapSol: "false",
   });
   if (request.payer !== undefined) query.set("payer", request.payer);
-  if (request.sponsored) query.set("dexes", JUPITER_SWAP_SPONSORED_DEXES);
-  if (request.maxBytes !== undefined) query.set("maxBytes", String(request.maxBytes));
+  if (request.directWhirlpool) {
+    query.set("dexes", "Whirlpool");
+    query.set("dynamicSwap", "false");
+    query.set("maxAccounts", "12");
+  } else if (request.sponsored) query.set("dexes", JUPITER_SWAP_SPONSORED_DEXES);
+  if (request.maxBytes !== undefined && !request.directWhirlpool)
+    query.set("maxBytes", String(request.maxBytes));
 
   const response = await deadline.run("Building the Jupiter swap leg", () =>
     fetch(`${url}/build?${query.toString()}`, {

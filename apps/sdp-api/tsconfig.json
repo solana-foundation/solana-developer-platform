@@ -11,6 +11,7 @@
     "src/**/*.ts",
     "scripts/verify-v1-surfpool.ts",
     "scripts/verify-earn-swap-surfpool.ts",
+    "scripts/verify-earn-ledger-refund.ts",
     "scripts/verify-earn-swap-routes.ts"
   ],
   "exclude": ["node_modules", "dist"]

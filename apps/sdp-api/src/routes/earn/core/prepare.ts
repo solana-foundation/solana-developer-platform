@@ -411,6 +411,8 @@ async function prepareDepositAction(
   terms.inputAmount = intent.amount;
   terms.description = "Deposit into the strategy";
   if (result.swap !== undefined) {
+    if (result.swap.refund)
+      terms.description = "Deposit into the strategy and swap unused USDC back to USDT";
     terms.swap = {
       quotedOutput: { mint: tokenMint, value: result.swap.quotedAmount },
       depositAmount: { mint: tokenMint, value: result.built.amount_requested },

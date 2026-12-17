@@ -258,19 +258,31 @@ with a funding swap qualifies separately. Sponsorship covers the Solana
 network fee and eligible account rent for the whole transaction. Swap trading
 fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
-For example, a customer pays 100 USDT into a USDC vault. Show these amounts
+For example, a customer pays 100 USDT into a Kamino USDC vault. Show these amounts
 from the same prepared deposit before asking them to confirm.
 
 | What the customer sees | Prepared field | Example |
 | --- | --- | --- |
 | Pay with | `terms.inputAmount` | 100 USDT |
 | Quoted swap output | `terms.swap.quotedOutput` | 99.9097 USDC |
-| Amount set aside for the deposit | `terms.swap.depositAmount` | 99.889719 USDC |
+| Amount set aside for the deposit | `terms.swap.depositAmount` | 99.889717 USDC |
 
 Divide the quoted output by the input for the **quoted rate**. Here,
-1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the transaction sets
-aside 99.889719 USDC for the deposit. If the swap fills at the quote, the
-extra 0.019981 USDC stays in the customer's wallet.
+1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the swap must return
+at least 99.889719 USDC. The deposit reserves 0.000002 USDC so the return
+swap can run even at that minimum. If the swap fills at the quote and the
+vault takes the full deposit amount, the transaction swaps 0.019983 USDC
+back to USDT.
+
+Show the gross input before the refund. The return swap has its own fees and
+a minimum output of just 0.000001 USDT. Its input is capped at the funding
+amount times the swap tolerance, rounded up to six decimals, plus 0.000003
+USDC for the reserve and vault rounding. Here the cap is 0.020003 USDC.
+
+Even a better fill can exceed it. If that happens, the wallet's USDC balance
+changes before execution, or the return swap fails, the whole deposit fails.
+Prepare again for a fresh quote. A successful deposit leaves the wallet's
+starting USDC balance intact.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate as unknown value. Keep the holding visible;

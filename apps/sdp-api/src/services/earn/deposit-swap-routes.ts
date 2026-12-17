@@ -1,5 +1,5 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
-import type { EarnSwapLeg, EarnVaultProvider, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnVaultProvider, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS } from "@sdp/types/earn";
 import {
@@ -14,9 +14,8 @@ import { getLogger } from "@/runtime/logger";
 import type { CustodyExecutionProfile } from "@/services/custody/execution-mode";
 import { createMintLookupCache } from "@/services/mint-lookup-cache";
 import type { Env } from "@/types/env";
+import { createDepositSwapBuilder, type DepositSwapLeg } from "./jupiter-ledger-refund";
 import {
-  COMPACT_SWAP_ROUTE,
-  fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
   MAX_COMPUTE_UNIT_LIMIT,
   withComputeUnitLimit,
@@ -73,21 +72,26 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
   const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}:${allowance}`;
   const available = await routes.lookup(scope, candidates, async (missing) => {
     const answers = new Map<string, boolean>();
-    const legs = new Map<string, EarnSwapLeg>();
+    const legs = new Map<string, DepositSwapLeg>();
     await Promise.all(
       missing.map(async (mint) => {
         try {
-          const leg = await fetchJupiterSwapLeg(env, deadline, {
-            inputMint: mint,
-            outputMint: depositMint,
-            amount: PROBE_AMOUNT,
-            slippageBps: EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
-            owner: EARN_SWAP_PROBE_OWNER,
-            sponsored,
-            payer,
-            ...COMPACT_SWAP_ROUTE,
-          });
-          legs.set(mint, leg);
+          const build = createDepositSwapBuilder(
+            env,
+            deadline,
+            provider,
+            {
+              inputMint: mint,
+              outputMint: depositMint,
+              amount: PROBE_AMOUNT,
+              slippageBps: EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
+              owner: EARN_SWAP_PROBE_OWNER,
+              sponsored,
+              payer,
+            },
+            "size"
+          );
+          legs.set(mint, await build(true));
         } catch (error) {
           if (
             error instanceof JupiterIntermediateAtaRequiredError ||

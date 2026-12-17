@@ -4,7 +4,7 @@ import {
   supportsVaultDepositQuote,
 } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
-import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
@@ -35,10 +35,9 @@ import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
+import { createDepositSwapBuilder, type DepositSwapLeg, LIGHTHOUSE } from "./jupiter-ledger-refund";
 import {
   bufferedComputeUnitLimit,
-  COMPACT_SWAP_ROUTE,
-  fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
@@ -294,6 +293,15 @@ function throwDepositSimulationRefusal(
     { stage, error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
     "wallet deposit: simulation failed"
   );
+  if (
+    swapFunded &&
+    simulation.logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE} failed`))
+  ) {
+    throw badRequest(
+      "The USDC balance changed or the refund was outside its limit. Request a fresh quote. No funds were swapped or deposited.",
+      { reason: EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute }
+    );
+  }
   const prefix = swapFunded
     ? "Swap-funded deposit simulation failed"
     : "Vault deposit simulation failed";
@@ -305,7 +313,7 @@ export interface WalletDepositBuildResult {
   kind: "built";
   built: WalletBuiltTransaction;
   /** The swap leg composed into the transaction, when the build was swap-funded. */
-  swap?: EarnSwapLeg;
+  swap?: DepositSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -314,7 +322,7 @@ interface WalletDepositAttempt {
   plan: EarnVaultTransactionPlan;
   depositAmount: string;
   minSharesOut: string | null;
-  swapLeg?: EarnSwapLeg;
+  swapLeg?: DepositSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -373,12 +381,17 @@ async function buildDepositWithCompactRetry(
 /** The picker sizes the same compact binding that preparation retries. */
 export function bindSwapDeposit(
   built: EarnVaultTransactionPlan,
-  swap: EarnSwapLeg,
+  swap: DepositSwapLeg,
   transactionId: string,
   compact: boolean
 ): EarnVaultTransactionPlan {
+  const composed = prependSwapLegToVaultPlan(built, swap, {
+    includeFallbackTable: compact || !!swap.refund,
+  });
   return appendVaultRequestMemo(
-    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    swap.refund
+      ? { ...composed, instructions: [...composed.instructions, ...swap.refund.instructions] }
+      : composed,
     "strategy-deposit",
     transactionId,
     { compact }
@@ -439,10 +452,13 @@ export async function buildWalletDepositTransaction(
     { organizationId: input.organizationId, projectId: input.projectId, database: env }
   );
 
-  const buildSwap = async (compact: boolean) => {
-    if (!input.swap) return undefined;
-    try {
-      return await fetchJupiterSwapLeg(env, deadline, {
+  const swapBuilder =
+    input.swap &&
+    createDepositSwapBuilder(
+      env,
+      deadline,
+      input.provider,
+      {
         inputMint: input.swap.sourceTokenMint,
         outputMint: input.tokenMint,
         amount: input.amount,
@@ -450,8 +466,13 @@ export async function buildWalletDepositTransaction(
         payer: rentPayer,
         sponsored,
         slippageBps: input.swap.slippageBps,
-        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
-      });
+      },
+      "prepare"
+    );
+  const buildSwap = async (compact: boolean) => {
+    if (!swapBuilder) return undefined;
+    try {
+      return await swapBuilder(compact);
     } catch (error) {
       if (
         error instanceof AppError &&
@@ -474,8 +495,8 @@ export async function buildWalletDepositTransaction(
    */
   const attemptBuild = async (compact = false): Promise<WalletDepositAttempt> => {
     const swapLeg = await buildSwap(compact);
-    // ExactIn only guarantees its floor. Any excess stays with the owner.
-    const depositAmount = swapLeg?.minOutAmount ?? input.amount;
+    // Leave the refund route its minimum tradable input even at the swap floor.
+    const depositAmount = swapLeg?.refund?.depositAmount ?? swapLeg?.minOutAmount ?? input.amount;
 
     await assertVaultExposureWithinCap(
       env,
