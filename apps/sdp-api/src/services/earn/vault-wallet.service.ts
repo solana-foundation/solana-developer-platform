@@ -49,6 +49,8 @@ import {
 } from "./jupiter-swap.service";
 import {
   failedBalanceCheck,
+  type OwnerTokenBalance,
+  openingBalanceInstruction,
   payoutFloorBalance,
   payoutSwapBalanceFloor,
   readOwnerTokenBalance,
@@ -734,17 +736,30 @@ export function payoutSwapUnavailable(
   });
 }
 
-/** The plan, ending with a check that the owner's deposit-token account holds at least `floor`. */
+/** The owner's deposit-token account as preparation read it, and the least it may end with. */
+interface WithdrawalBalanceCheck {
+  opening: OwnerTokenBalance;
+  closing: { tokenAccount: string; atoms: bigint } | null;
+}
+
+/**
+ * The plan between the balance check's two halves: first that the owner's account is as
+ * preparation read it, last that it ends with at least the floor. Together they bound the
+ * transaction's own change, whatever reached the account before signing.
+ */
 function withBalanceCheck(
   plan: EarnVaultTransactionPlan,
-  floor: { tokenAccount: string; atoms: bigint } | null
+  check: WithdrawalBalanceCheck | null
 ): EarnVaultTransactionPlan {
-  if (floor === null) return plan;
+  if (check === null) return plan;
   return {
     ...plan,
     instructions: [
+      openingBalanceInstruction(check.opening),
       ...plan.instructions,
-      tokenBalanceAtLeastInstruction(floor.tokenAccount, floor.atoms),
+      ...(check.closing === null
+        ? []
+        : [tokenBalanceAtLeastInstruction(check.closing.tokenAccount, check.closing.atoms)]),
     ],
   };
 }
@@ -762,7 +777,7 @@ async function withdrawalBalanceFloor(
 ): Promise<{
   checksFloor: boolean;
   programMinAmountOut: string | undefined;
-  balanceFloor: { tokenAccount: string; atoms: bigint } | null;
+  balanceCheck: WithdrawalBalanceCheck | null;
 }> {
   const minAmountOut = input.minAmountOut;
   // The minimum SDP checks itself, when the exit's program can't take it.
@@ -776,12 +791,12 @@ async function withdrawalBalanceFloor(
   const { payoutSwap } = input;
   if (payoutSwap === undefined) {
     if (checkedMinimum === undefined)
-      return { checksFloor, programMinAmountOut, balanceFloor: null };
+      return { checksFloor, programMinAmountOut, balanceCheck: null };
     const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
     return {
       checksFloor,
       programMinAmountOut,
-      balanceFloor: payoutFloorBalance(balance, checkedMinimum),
+      balanceCheck: { opening: balance, closing: payoutFloorBalance(balance, checkedMinimum) },
     };
   }
   const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
@@ -791,8 +806,10 @@ async function withdrawalBalanceFloor(
       ? 0n
       : parseTokenAmount(checkedMinimum, balance.decimals) -
         parseTokenAmount(payoutSwap.inputAmount, balance.decimals);
-  const balanceFloor = payoutSwapBalanceFloor(balance, shortfall > 0n ? shortfall : 0n);
-  return { checksFloor, programMinAmountOut, balanceFloor };
+  // With nothing to keep, the opening check alone suffices: an account that starts empty gives
+  // the swap nothing but the exit's payout to spend.
+  const closing = payoutSwapBalanceFloor(balance, shortfall > 0n ? shortfall : 0n);
+  return { checksFloor, programMinAmountOut, balanceCheck: { opening: balance, closing } };
 }
 
 export async function buildWalletWithdrawalTransaction(
@@ -828,7 +845,7 @@ export async function buildWalletWithdrawalTransaction(
   const payoutSwap = input.payoutSwap;
   // The swap leg the current plan carries, refetched with each route width.
   let swapLeg: EarnSwapLeg | undefined;
-  const { checksFloor, programMinAmountOut, balanceFloor } = await withdrawalBalanceFloor(
+  const { checksFloor, programMinAmountOut, balanceCheck } = await withdrawalBalanceFloor(
     env,
     deadline,
     input
@@ -876,7 +893,7 @@ export async function buildWalletWithdrawalTransaction(
         swapLeg === undefined
           ? built
           : appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact }),
-        balanceFloor
+        balanceCheck
       );
       return appendVaultRequestMemo(composed, "strategy-withdrawal", transactionId, { compact });
     } catch (error) {

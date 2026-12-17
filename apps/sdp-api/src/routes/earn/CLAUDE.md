@@ -180,6 +180,10 @@ a Lighthouse `AssertTokenAccount` (`payout-balance-check.ts`, one account read
 per preparation) follows the swap and fails the transaction unless that balance
 is back to what it was, so a vault that pays under its quote (Kamino's exit has
 no on-chain floor) can never pull the owner's own tokens into the swap.
+Every balance check opens, ahead of the exit, by asserting the account is as
+preparation read it (`openingBalanceInstruction`: exactly that amount, or still
+absent), so a credit between preparation and signing fails the transaction
+instead of standing in for a short exit; that same read serves both halves.
 Lighthouse must be in each Kora config's `allowed_programs` for sponsored
 withdrawals. A simulation that fails that check, or runs short inside Jupiter,
 refuses as `short_payout`; a shortfall inside the vault stays
@@ -188,7 +192,7 @@ refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
 outcome for a payout withdrawal suggests retrying in the deposit token. The
 build stores the swap's input; settlement adds it back to the deposit-token
 change, so `token_amount_settled` stays the full exit
-(migration 0317), and `payout_swap_settled` records what the swap delivered.
+(migration 0318), and `payout_swap_settled` records what the swap delivered.
 Settlement records both or neither, so the repair sweep (which retries rows
 with no `token_amount_settled`) also retries an unread swap delivery.
 An exit whose program takes no payout floor (Kamino: `withdrawBalanceFloor` in

@@ -2247,6 +2247,15 @@ describe("wallet withdrawals", () => {
     return account;
   }
 
+  /** The plan's Lighthouse instructions' data, in order: the opening check first. */
+  function lighthouseChecks(plan: { instructions: { programAddress: string; data: string }[] }) {
+    return plan.instructions
+      .filter((instruction) => instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS)
+      .map((instruction) => [...Buffer.from(instruction.data, "base64")]);
+  }
+  // AssertAccountInfo, DataLength == 0: the account is still absent.
+  const STILL_ABSENT = [5, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
   describe("balance-check payout floor", () => {
     beforeEach(() => {
       env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED = "true";
@@ -2282,6 +2291,10 @@ describe("wallet withdrawals", () => {
         clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
       ).toHaveLength(1);
       expect(built.min_shares_out).toBe("9.5");
+      // It opens, ahead of the exit, by pinning the balance preparation read: a credit that lands
+      // before signing (say 1 more) fails it, so it can never stand in for a short exit.
+      expect(final.instructions[0].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
+      expect(lighthouseChecks(final)[0]).toEqual([9, 4, 2, 0x80, 0x84, 0x1e, 0, 0, 0, 0, 0, 0]);
     });
 
     it("checks the floor alone when the owner has no deposit-token account yet", async () => {
@@ -2293,11 +2306,15 @@ describe("wallet withdrawals", () => {
         withdrawalInput(positionId, { minAmountOut: "9.5" })
       );
 
-      const check = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan.instructions.at(-2);
+      const plan = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+      const check = plan.instructions.at(-2);
       // Amount >= 9_500_000 (u64 LE).
       expect([...Buffer.from(check.data, "base64")]).toEqual([
         9, 4, 2, 0x60, 0xf5, 0x90, 0, 0, 0, 0, 0, 4,
       ]);
+      // And it opens by requiring the account still absent: one created and funded before
+      // signing would otherwise count toward the floor.
+      expect(lighthouseChecks(plan)[0]).toEqual(STILL_ABSENT);
     });
 
     it("refuses when the exit would pay under its floor now", async () => {
@@ -2345,15 +2362,15 @@ describe("wallet withdrawals", () => {
         })
       );
 
-      const check = simulateVaultPlan.mock.calls
-        .at(-1)?.[0]
-        ?.plan.instructions.find(
-          (instruction: { programAddress: string }) =>
-            instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
-        );
+      const plan = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+      const check = plan.instructions.findLast(
+        (instruction: { programAddress: string }) =>
+          instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
+      );
       expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
       // Amount >= 10: the minimum less the swap's input stays behind.
       expect([...Buffer.from(check.data, "base64")]).toEqual([9, 4, 2, 10, 0, 0, 0, 0, 0, 0, 0, 4]);
+      expect(lighthouseChecks(plan)[0]).toEqual(STILL_ABSENT);
     });
 
     it("reads nothing and adds no check for an exit with no floor", async () => {
@@ -2430,14 +2447,18 @@ describe("wallet withdrawals", () => {
           slippageBps: 2,
         })
       );
-      // A probe at the maximum compute limit, then the final plan: limit, exit, swap, memo.
+      // A probe at the maximum compute limit, then the final plan: limit, the check that the
+      // owner's deposit-token account is still absent, exit, swap, memo. Starting empty, the
+      // swap can spend only what the exit paid, so no closing check follows.
       expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
       const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
       expect(final.instructions[0].programAddress).toBe(
         "ComputeBudget111111111111111111111111111111"
       );
+      expect(lighthouseChecks(final)).toEqual([STILL_ABSENT]);
+      expect(final.instructions[1].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
       const datas = final.instructions
-        .slice(1)
+        .slice(2)
         .map((instruction: { data: string }) =>
           Buffer.from(instruction.data, "base64").toString("utf8")
         );
@@ -2480,16 +2501,20 @@ describe("wallet withdrawals", () => {
       expect(
         clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
       ).toHaveLength(1);
-      // Limit, exit, swap, balance check, memo.
+      // Limit, opening check, exit, swap, closing check, memo.
       const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
-      const check = final.instructions[3];
+      // The opening check pins the 5_000_000 preparation read: if 1 more arrived before signing,
+      // a short exit could hide behind it, so the transaction fails instead.
+      expect(final.instructions[1].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
+      expect(lighthouseChecks(final)[0]).toEqual([9, 4, 2, 0x40, 0x4b, 0x4c, 0, 0, 0, 0, 0, 0]);
+      const check = final.instructions[4];
       expect(check.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
       expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
       // AssertTokenAccount, log on failure, Amount >= 5_000_000 (u64 LE).
       expect([...Buffer.from(check.data, "base64")]).toEqual([
         9, 4, 2, 0x40, 0x4b, 0x4c, 0, 0, 0, 0, 0, 4,
       ]);
-      expect(Buffer.from(final.instructions[4].data, "base64").toString("utf8")).toMatch(
+      expect(Buffer.from(final.instructions[5].data, "base64").toString("utf8")).toMatch(
         /^sdp:earn:strategy-withdrawal:/
       );
     });

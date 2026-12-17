@@ -202,7 +202,7 @@ const payoutIntentSchema = z.strictObject({
 
 /**
  * Keep a withdrawal's payout swap fields out of the strict intent JSON older revisions read
- * (0317): the row stores them in `payout_intent`, and reads merge them back.
+ * (0318): the row stores them in `payout_intent`, and reads merge them back.
  */
 function splitPayoutIntent(intent: OperationIntent) {
   if (intent.kind !== "earn.withdraw" || intent.payoutMint === undefined)

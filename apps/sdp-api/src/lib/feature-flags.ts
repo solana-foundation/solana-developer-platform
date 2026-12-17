@@ -132,7 +132,7 @@ export function isEarnHastraDexExitConfigured(
 
 /**
  * Whether this deployment prepares withdrawals paid out in another stablecoin. Off by default.
- * A payout swap settles correctly only on revisions that add its input back (0317), and
+ * A payout swap settles correctly only on revisions that add its input back (0318), and
  * production moves API traffic before the workers, so this stays off until every API and
  * worker revision that can settle a withdrawal is one that knows payout swaps. The Jupiter
  * key is the runtime prerequisite, as for the Hastra exit.

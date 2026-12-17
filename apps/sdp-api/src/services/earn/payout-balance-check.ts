@@ -15,34 +15,77 @@ import type { VaultDeadline } from "./vault-deadline";
 // biome-ignore lint/security/noSecrets: a public program address, not a secret
 export const LIGHTHOUSE_PROGRAM_ADDRESS = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 
-// `AssertTokenAccount`, from Lighthouse's generated client: a u8 discriminator, a u8
-// `LogLevel`, then the borsh `TokenAccountAssertion::Amount { value: u64, operator: u8 }`.
+// Lighthouse's instruction data: a u8 discriminator, a u8 `LogLevel`, then a borsh assertion
+// `{ variant: u8, value: u64, operator: u8 }`. `AssertTokenAccount` takes
+// `TokenAccountAssertion::Amount`; `AssertAccountInfo` takes `AccountInfoAssertion::DataLength`,
+// which reads any account, an absent one included (its data length is 0).
+const ASSERT_ACCOUNT_INFO = 5;
 const ASSERT_TOKEN_ACCOUNT = 9;
 const LOG_LEVEL_FAILED_PLAINTEXT = 4;
+const ACCOUNT_INFO_ASSERTION_DATA_LENGTH = 1;
 const TOKEN_ACCOUNT_ASSERTION_AMOUNT = 2;
+const INTEGER_OPERATOR_EQUAL = 0;
 const INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL = 4;
 
-/**
- * An instruction that fails the transaction unless `tokenAccount` holds at least `atoms`.
- * Logs only when it fails, so a passing check adds no log lines.
- */
+/** One Lighthouse assertion on `account`. Logs only when it fails. */
+function lighthouseAssertion(
+  account: string,
+  instruction: number,
+  variant: number,
+  value: bigint,
+  operator: number
+): EarnVaultInstruction {
+  const data = new Uint8Array(12);
+  const view = new DataView(data.buffer);
+  view.setUint8(0, instruction);
+  view.setUint8(1, LOG_LEVEL_FAILED_PLAINTEXT);
+  view.setUint8(2, variant);
+  view.setBigUint64(3, value, true);
+  view.setUint8(11, operator);
+  return {
+    programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
+    // Readonly, unsigned: the assertion only reads the account.
+    accounts: [{ address: account, role: 0 }],
+    data: Buffer.from(data).toString("base64"),
+  };
+}
+
+/** Fails the transaction unless `tokenAccount` holds at least `atoms`. */
 export function tokenBalanceAtLeastInstruction(
   tokenAccount: string,
   atoms: bigint
 ): EarnVaultInstruction {
-  const data = new Uint8Array(12);
-  const view = new DataView(data.buffer);
-  view.setUint8(0, ASSERT_TOKEN_ACCOUNT);
-  view.setUint8(1, LOG_LEVEL_FAILED_PLAINTEXT);
-  view.setUint8(2, TOKEN_ACCOUNT_ASSERTION_AMOUNT);
-  view.setBigUint64(3, atoms, true);
-  view.setUint8(11, INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL);
-  return {
-    programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
-    // Readonly, unsigned: the assertion only reads the account.
-    accounts: [{ address: tokenAccount, role: 0 }],
-    data: Buffer.from(data).toString("base64"),
-  };
+  return lighthouseAssertion(
+    tokenAccount,
+    ASSERT_TOKEN_ACCOUNT,
+    TOKEN_ACCOUNT_ASSERTION_AMOUNT,
+    atoms,
+    INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL
+  );
+}
+
+/**
+ * Fails the transaction unless the owner's account is still as the preparation read it: holding
+ * exactly that balance, or still absent. It runs first, so the closing check measures the
+ * transaction's own change: a credit between preparation and signing can't stand in for a short
+ * exit.
+ */
+export function openingBalanceInstruction(balance: OwnerTokenBalance): EarnVaultInstruction {
+  return balance.exists
+    ? lighthouseAssertion(
+        balance.tokenAccount,
+        ASSERT_TOKEN_ACCOUNT,
+        TOKEN_ACCOUNT_ASSERTION_AMOUNT,
+        balance.atoms,
+        INTEGER_OPERATOR_EQUAL
+      )
+    : lighthouseAssertion(
+        balance.tokenAccount,
+        ASSERT_ACCOUNT_INFO,
+        ACCOUNT_INFO_ASSERTION_DATA_LENGTH,
+        0n,
+        INTEGER_OPERATOR_EQUAL
+      );
 }
 
 /** Whether a failed simulation's logs show the balance check refusing. */
@@ -50,9 +93,10 @@ export function failedBalanceCheck(logs: readonly string[]): boolean {
   return logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`));
 }
 
-/** The owner's account of a token, what it holds (0 when it doesn't exist yet), and the mint's scale. */
+/** The owner's account of a token, whether it exists, what it holds (0 when absent), and the mint's scale. */
 export interface OwnerTokenBalance {
   tokenAccount: string;
+  exists: boolean;
   atoms: bigint;
   decimals: number;
 }
@@ -107,11 +151,12 @@ export async function readOwnerTokenBalance(
   }
   const { decimals } = decodeMint(mintAccount).data;
   const { tokenAccount, held } = owned;
-  if (held === undefined || !held.exists) return { tokenAccount, atoms: 0n, decimals };
+  if (held === undefined || !held.exists)
+    return { tokenAccount, exists: false, atoms: 0n, decimals };
   const account = decodeToken(held);
   if (held.programAddress !== mintAccount.programAddress || account.data.mint !== tokenMint)
     throw internalError("The owner's deposit-token account is not the expected token account");
-  return { tokenAccount, atoms: account.data.amount, decimals };
+  return { tokenAccount, exists: true, atoms: account.data.amount, decimals };
 }
 
 /**

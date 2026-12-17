@@ -2,7 +2,8 @@
 --
 -- An instant withdrawal can name a `payoutMint`: SDP appends an ExactIn Jupiter
 -- swap after the vault exit, in the same transaction, sized to the exit's
--- minimum. Proceeds above that floor stay in the wallet in the deposit token.
+-- quote less 10 base units. Proceeds above that stay in the wallet in the
+-- deposit token.
 --
 -- Settlement values a withdrawal by the receiver's deposit-token balance change
 -- (`token_amount_settled`, 0103). The swap spends that token inside the same
@@ -27,6 +28,10 @@ ALTER TABLE earn_wallet_transactions
       (payout_swap_mint IS NULL AND payout_swap_input IS NULL)
       OR (
         direction = 'withdrawal'
+        -- NULL passes a CHECK, so a half-set pair must be refused by name: settlement
+        -- would read a mint without its input as a plain withdrawal.
+        AND payout_swap_mint IS NOT NULL
+        AND payout_swap_input IS NOT NULL
         AND LENGTH(payout_swap_mint) BETWEEN 32 AND 44
         AND LENGTH(payout_swap_input) BETWEEN 1 AND 128
         AND payout_swap_input ~ '^\d+(\.\d+)?$'
@@ -43,6 +48,10 @@ ALTER TABLE earn_movements
       (payout_swap_mint IS NULL AND payout_swap_input IS NULL AND payout_swap_settled IS NULL)
       OR (
         direction = 'withdrawal'
+        -- NULL passes a CHECK, so a half-set pair must be refused by name: settlement
+        -- would read a mint without its input as a plain withdrawal.
+        AND payout_swap_mint IS NOT NULL
+        AND payout_swap_input IS NOT NULL
         AND LENGTH(payout_swap_mint) BETWEEN 32 AND 44
         AND LENGTH(payout_swap_input) BETWEEN 1 AND 128
         AND payout_swap_input ~ '^\d+(\.\d+)?$'
