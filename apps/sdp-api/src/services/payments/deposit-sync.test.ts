@@ -545,6 +545,47 @@ describe("deposit sync", () => {
     );
   });
 
+  // A read marks at most `maxWallets`, but answers for every wallet: one outside the batch
+  // still part way through a read keeps the answer updating.
+  it("judges freshness over every wallet, not only those it marks", async () => {
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const { wallet: second } = await system(() =>
+      seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+      })
+    );
+    const mark = () =>
+      system(() =>
+        repo.markWanted({
+          organizationId: ORG,
+          projectId: PROJECT,
+          custodyWalletId: undefined,
+          staleBeforeMs: 60_000,
+          currentWithinMs: 120_000,
+          maxWallets: 1,
+        })
+      );
+    await mark();
+    await mark();
+    // Both synced; the one synced last, which sorts out of a batch of one, is mid read again.
+    await system(() =>
+      getDb(env).execute(
+        `UPDATE wallet_deposit_syncs
+            SET synced_at = now() - CASE WHEN custody_wallet_id = ? THEN interval '0 s'
+                                         ELSE interval '5 s' END,
+                status = CASE WHEN custody_wallet_id = ? THEN 'reading' ELSE 'read' END
+          WHERE project_id = ?`,
+        [second.id, second.id, PROJECT]
+      )
+    );
+
+    expect(await mark()).toMatchObject({ status: "updating" });
+  });
+
   // Every dashboard read marks its project's wallets: one marked within the minute is not
   // written again, and still reads as it stands.
   it("leaves a wallet wanted within the minute unwritten, and still judges it", async () => {
@@ -778,6 +819,28 @@ describe("deposit sync coverage", () => {
     await syncOnce();
 
     expect((await recordedDeposits()).map((row) => row.amount).sort()).toEqual(["1", "2", "3"]);
+    expect((await syncRow())?.status).toBe("read");
+  });
+
+  // A token account emptied and closed part way through a read still holds deposits its owner's
+  // history may not name: it is read to the end before the wallet reads as current.
+  it("finishes reading a token account closed part way through its read", async () => {
+    const [a, b] = [sig(21), sig(22)];
+    chain.tokenAccounts = [account(0)];
+    chain.history.set(account(0), [
+      { signature: b, err: null, slot: 1000n },
+      { signature: a, err: null, slot: 999n },
+    ]);
+    chain.movements.set(b, [deposit(b, "0", "2")]);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+
+    chain.tokenAccounts = [];
+    chain.movements.set(a, [deposit(a, "0", "1")]);
+    await afterResumeDelay();
+    await syncOnce();
+
+    expect((await recordedDeposits()).map((row) => row.amount).sort()).toEqual(["1", "2"]);
     expect((await syncRow())?.status).toBe("read");
   });
 

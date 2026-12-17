@@ -16,6 +16,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { address, type Signature, signature } from "@solana/kit";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { generatePaymentTransferId } from "@/db/repositories/payments.repository";
 import {
@@ -192,16 +193,19 @@ export async function syncClaimedWallet(
   }
 }
 
-type ScanOutcome =
-  | { kind: "lost" }
-  | {
-      kind: "done";
-      complete: boolean;
-      signatures: number;
-      transactions: number;
-      deposits: number;
-      gaps: number;
-    };
+/** How a wallet's scan ended: another worker took the wallet, or it ran with these counts. */
+const scanOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("lost") }),
+  z.object({
+    kind: z.literal("done"),
+    complete: z.boolean(),
+    signatures: z.number().int().nonnegative(),
+    transactions: z.number().int().nonnegative(),
+    deposits: z.number().int().nonnegative(),
+    gaps: z.number().int().nonnegative(),
+  }),
+]);
+type ScanOutcome = z.infer<typeof scanOutcomeSchema>;
 
 async function scanWallet(
   repo: WalletDepositSyncsRepository,
@@ -209,7 +213,17 @@ async function scanWallet(
   rpc: SolanaRpc
 ): Promise<ScanOutcome> {
   const owner = address(claim.address);
-  const tokenAccounts = (await getSplTokenAccountAddresses(rpc, owner)).map(String);
+  // An account closed part way through a read keeps its history, which names the account and not
+  // always the owner, so it is read to the end like an open one.
+  const open = (await getSplTokenAccountAddresses(rpc, owner)).map(String);
+  const tokenAccounts = [
+    ...new Set([
+      ...open,
+      ...Object.entries(claim.scan)
+        .filter(([account, state]) => account !== String(owner) && state.stage === "reading")
+        .map(([account]) => account),
+    ]),
+  ];
   const addresses = [String(owner), ...tokenAccountsToScan(claim.scan, tokenAccounts)];
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.

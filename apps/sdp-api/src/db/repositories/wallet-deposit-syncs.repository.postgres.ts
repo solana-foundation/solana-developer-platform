@@ -164,6 +164,14 @@ const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_
 const CLAIM_RETURNING = `s.custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
        s.environment, s.address, s.scan, s.lease_token, s.failures`;
 
+/** How a sync hands its wallet back: read through, stopped part way, or failed. */
+export const syncReleaseOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("synced") }),
+  z.object({ kind: z.literal("partial"), resumeAfterMs: z.number().int().nonnegative() }),
+  z.object({ kind: z.literal("failed"), error: z.string() }),
+]);
+export type SyncReleaseOutcome = z.infer<typeof syncReleaseOutcomeSchema>;
+
 export interface WalletDepositSyncsRepository {
   /**
    * Ask for fresh deposits on a project's wallets: each gets a sync row, wanted now. Reads no
@@ -220,13 +228,7 @@ export interface WalletDepositSyncsRepository {
    * Release the lease: a finished sync records its time and reads `read`, a partial one reads
    * `reading` and resumes after `resumeAfterMs`, a failed one backs off.
    */
-  release(params: {
-    claim: ClaimedWalletSync;
-    outcome:
-      | { kind: "synced" }
-      | { kind: "partial"; resumeAfterMs: number }
-      | { kind: "failed"; error: string };
-  }): Promise<void>;
+  release(params: { claim: ClaimedWalletSync; outcome: SyncReleaseOutcome }): Promise<void>;
   /**
    * Delete this wallet's recorded deposits whose transaction an SDP operation recorded since,
    * so the operation is the one row for it. Covers every deposit recorded since a week before
@@ -352,10 +354,16 @@ export function createPostgresWalletDepositSyncsRepository(
       // marks has every wallet marked in turn. A wallet that is due is named on the worker
       // channel in the same statement, so its sync starts within seconds, not at the next tick.
       const row = await db.queryOne<{ pending: boolean; synced_at: string | null }>(
-        `WITH wallets AS (
+        `WITH covered AS (
            ${PROJECT_WALLETS_SQL} ${walletFilter}
-            ORDER BY (SELECT s.synced_at FROM wallet_deposit_syncs s WHERE s.custody_wallet_id = cw.id)
-                     NULLS FIRST, cw.id
+         ),
+         -- The wallets this read marks; freshness is judged over every wallet it covers, so a
+         -- wallet outside the batch still part way through a read keeps the answer updating.
+         wallets AS (
+           SELECT * FROM covered c
+            ORDER BY (SELECT s.synced_at FROM wallet_deposit_syncs s
+                       WHERE s.custody_wallet_id = c.custody_wallet_id)
+                     NULLS FIRST, c.custody_wallet_id
             LIMIT ?
          ),
          wanted AS (
@@ -374,13 +382,15 @@ export function createPostgresWalletDepositSyncsRepository(
            SELECT custody_wallet_id, address, synced_at, status FROM wanted
            UNION ALL
            SELECT s.custody_wallet_id, s.address, s.synced_at, s.status
-             FROM wallet_deposit_syncs s JOIN wallets USING (custody_wallet_id)
+             FROM wallet_deposit_syncs s JOIN covered USING (custody_wallet_id)
             WHERE NOT EXISTS (SELECT 1 FROM wanted WHERE wanted.custody_wallet_id = s.custody_wallet_id)
          ),
          judged AS (
-           SELECT w.custody_wallet_id, w.synced_at, wallets.environment,
+           SELECT c.custody_wallet_id, w.synced_at, c.environment,
+                  EXISTS (SELECT 1 FROM wallets b WHERE b.custody_wallet_id = c.custody_wallet_id)
+                    AS marked_now,
                   (w.synced_at IS NULL
-                   OR w.address IS DISTINCT FROM wallets.public_key
+                   OR w.address IS DISTINCT FROM c.public_key
                    OR ${unfinished.sql}
                   ) AS unfinished,
                   (w.synced_at IS NULL
@@ -389,7 +399,7 @@ export function createPostgresWalletDepositSyncsRepository(
                   (w.synced_at IS NULL
                    OR w.synced_at < now() - make_interval(secs => ?::double precision / 1000)
                   ) AS stale
-             FROM marked w JOIN wallets USING (custody_wallet_id)
+             FROM covered c LEFT JOIN marked w USING (custody_wallet_id)
          ),
          woken AS (
            SELECT pg_notify(?, json_build_object(
@@ -398,7 +408,7 @@ export function createPostgresWalletDepositSyncsRepository(
                   )::text)
              FROM (SELECT custody_wallet_id, environment,
                           (row_number() OVER (ORDER BY custody_wallet_id) - 1) / ? AS batch
-                     FROM judged WHERE due OR unfinished) due_wallets
+                     FROM judged WHERE marked_now AND (due OR unfinished)) due_wallets
             GROUP BY environment, batch
          )
          SELECT COALESCE(bool_or(unfinished OR stale), false) AS pending,
