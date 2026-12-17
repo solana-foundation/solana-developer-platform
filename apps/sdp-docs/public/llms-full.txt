@@ -2063,7 +2063,11 @@ Send `POST /v1/earn/withdraw` with a position from
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
 [read the position](/docs/earn/balances#read-one-position). `slippageBps` is
-optional and goes at the top level. See
+optional and goes at the top level. It sets the payout floor,
+`terms.minimum`, below the quote, and the program checks it on chain. It
+defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route
+with no on-chain payout floor, such as a Kamino vault's, returns
+`terms.minimum: null` and ignores `slippageBps`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
@@ -36369,7 +36373,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37006,7 +37010,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`slippageBps`** · `integer` · min 0 · max 500
 
-  Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+  Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37122,7 +37126,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37873,7 +37877,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -38551,7 +38555,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39172,7 +39176,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39803,7 +39807,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -40447,7 +40451,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
