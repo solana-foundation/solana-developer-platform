@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type AllowedEndpoint, type ProviderDeclaration, token } from "./endpoint";
+import { type AllowedEndpoint, type ProviderDeclaration, token } from "@/endpoints/endpoint";
 
 const listWallets: AllowedEndpoint = {
   method: "GET",

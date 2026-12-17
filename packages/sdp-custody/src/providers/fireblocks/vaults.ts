@@ -1,9 +1,9 @@
+import { FIREBLOCKS_LIST_MAX_RESPONSE_BYTES } from "@sdp/types/fireblocks";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
 import type { CustodyVault, Sender } from "#/provider";
 import { SigningError } from "#/signing";
 import {
-  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
   fireblocksApiError,
   fireblocksVault,
   fireblocksVaultSchema,

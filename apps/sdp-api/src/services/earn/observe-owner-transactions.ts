@@ -3,7 +3,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   getChainHeight,
   getSignaturesForAddress,
-  getTransactionReceipt,
+  getTransactionWithReceipt,
   type SignatureInfo,
   type TransactionReceipt,
 } from "@sdp/rpc/solana";
@@ -177,7 +177,7 @@ export async function observeOwnerTransactions(env: Env) {
     );
     if (built.movement_id !== null) return null;
     const { signature: id, slot } = step.candidate;
-    const receipt = await receipts(id, () => getTransactionReceipt(rpc, id, "finalized"));
+    const receipt = await receipts(id, () => getTransactionWithReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerReceipt(
         "Missing finalized transaction for Earn owner transaction candidate"

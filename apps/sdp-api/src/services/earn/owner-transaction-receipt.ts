@@ -28,7 +28,7 @@ import { walletSignatureError } from "./vault-wallet.service";
  */
 async function matchOwnerMessage(
   build: EarnWalletTransactionRow,
-  receipt: TransactionReceipt["raw"]
+  receipt: TransactionReceipt["response"]
 ) {
   const prepared = getTransactionDecoder().decode(
     getBase64Encoder().encode(build.unsigned_transaction)
@@ -81,7 +81,7 @@ function verifyWithdrawalDelivery(
 
 function verifyDepositDelivery(
   build: EarnWalletTransactionRow,
-  { raw: receipt, parsed }: TransactionReceipt
+  { response: receipt, parsed }: TransactionReceipt
 ) {
   const shares = tokenBalanceEvidence(parsed, {
     owner: build.owner_address,
@@ -118,10 +118,10 @@ export async function verifyOwnerTransactionReceipt(
     build.custody_wallet_id !== null ||
     build.fee_mode === "sponsored" ||
     (build.direction === "deposit" && earnProviderDepositSettlement(build.provider) !== "atomic") ||
-    receipt.raw.meta?.err !== null
+    receipt.response.meta?.err !== null
   )
     return null;
-  const signedTransactionBase64 = await matchOwnerMessage(build, receipt.raw);
+  const signedTransactionBase64 = await matchOwnerMessage(build, receipt.response);
   if (!signedTransactionBase64) return null;
   const delivery =
     build.direction === "deposit"

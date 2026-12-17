@@ -261,7 +261,9 @@ export async function cleanupAbandonedWalletBuilds(
   const { environment } = currentClusterScope();
   try {
     if (!(await ledger.hasUnconsumedWalletBuilds({ environment }))) return;
-    const height = await createClusterRpc().getBlockHeight({ commitment: "finalized" }).send();
+    const height = await createClusterRpc({ corroborateFinalizedReceipts: true })
+      .getBlockHeight({ commitment: "finalized" })
+      .send();
     await ledger.cleanupExpiredWalletBuilds({
       environment,
       currentBlockHeight: height.toString(),
@@ -355,7 +357,7 @@ async function reconcileActions(
   let rpc: SolanaRpc;
   let statuses: Array<SignatureStatusInfo | null>;
   try {
-    rpc = createClusterRpc();
+    rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
     statuses = await getSignatureStatuses(
       rpc,
       // SAFETY: an action row stores the base58 signature of the owner-signed transaction SDP
@@ -553,13 +555,13 @@ export async function reconcileAction(
     })
   )
     return "unchanged";
-  if (status?.err) {
-    // A rejection on an unrooted fork cannot release the durable PDA claim.
-    if (status.confirmationStatus !== "finalized") return "unchanged";
-    await failAction(ledger, actionRow, describeError(status.err));
-    return "failed";
-  }
   if (status?.confirmationStatus === "finalized") {
+    const receipt = await finalizedQueueTransaction(chain.rpc, actionRow.signature);
+    if (!receipt?.meta || receipt.meta.err === undefined) return "unchanged";
+    if (receipt.meta.err !== null) {
+      await failAction(ledger, actionRow, describeError(receipt.meta.err));
+      return "failed";
+    }
     await ledger.advanceAction({
       actionId: actionRow.id,
       organizationId: actionRow.organization_id,
@@ -570,11 +572,12 @@ export async function reconcileAction(
       ledger,
       actionRow,
       chain.rpc,
-      undefined,
+      receipt,
       chain.observationTimeoutMs
     );
     return "advanced";
   }
+  if (status?.err) return "unchanged";
   if (status?.confirmationStatus === "confirmed") {
     await ledger.advanceAction({
       actionId: actionRow.id,
@@ -908,7 +911,8 @@ async function failAction(
 /** A foreign receipt proves neither a closing event nor a failed or absent creation. */
 async function finalizedQueueTransaction(
   rpc: HistoryRpc,
-  signature: string
+  signature: string,
+  abortSignal?: AbortSignal
 ): Promise<RawTransactionResponse | null> {
   const transaction = await rpc
     // SAFETY: the signature comes from a verified intent or finalized address history.
@@ -917,7 +921,7 @@ async function finalizedQueueTransaction(
       encoding: "json",
       maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
     })
-    .send();
+    .send({ abortSignal });
   if (transaction !== null && transaction.transaction?.signatures?.[0] !== signature)
     throw new Error("Queued withdrawal receipt does not match the requested signature");
   return transaction;
@@ -926,9 +930,10 @@ async function finalizedQueueTransaction(
 async function transactionObservation(
   rpc: HistoryRpc,
   signature: string,
-  observed?: RawTransactionResponse
+  observed?: RawTransactionResponse,
+  abortSignal?: AbortSignal
 ): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
-  const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature));
+  const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature, abortSignal));
   if (
     transaction === null ||
     transaction.meta === null ||
@@ -973,8 +978,11 @@ async function lifecycleEvents(
 
 async function parLifecycleEvents(
   env: Env,
-  client: EarnVaultParRedemptionProvider,
-  request: ParLifecycleContext,
+  client: Pick<EarnVaultParRedemptionProvider, "decodeParRedemptionLifecycleEvents">,
+  request: Pick<
+    ParLifecycleContext,
+    "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
+  >,
   observation: { logs: readonly string[] | null; blockTime: string | null } | null
 ): Promise<readonly EarnVaultParRedemptionLifecycleEvent[]> {
   return client.decodeParRedemptionLifecycleEvents(
@@ -1295,7 +1303,7 @@ async function reconcileRequest(
       : "advanced";
   }
 
-  const rpc = createClusterRpc();
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   const closing = await findClosingEvent(env, rpc, request, client);
   if (closing === null) {
     await ledger.advanceRequest({
@@ -1364,7 +1372,7 @@ export async function reconcileParRequest(
     return request.status === toStatus ? "unchanged" : "advanced";
   }
 
-  const rpc = createClusterRpc();
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   const closing = await findClosingParEvent(env, rpc, request, client);
   if (closing === null) {
     await ledger.advanceRequest({
@@ -1522,6 +1530,59 @@ export async function findClosingEventInHistoryPage(
       ? { signature, event }
       : null;
   });
+}
+
+/**
+ * A Hastra PDA contains no creation time or nonce. Identify the live cycle
+ * by its latest authenticated creation, including same-amount replacements.
+ * Confirmed history sees newer activity; an unfinalized receipt postpones use.
+ */
+export async function currentRedemptionCycle(
+  env: Env,
+  client: Pick<EarnVaultParRedemptionProvider, "decodeParRedemptionLifecycleEvents">,
+  request: Pick<
+    ParLifecycleContext,
+    "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
+  >,
+  owner: string,
+  amount: string
+): Promise<{ signature: string; createdAt: string; amount: string; mint: string } | null> {
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
+  const abortSignal = AbortSignal.timeout(2000);
+  // Check a small, bounded slice before exposing an effect. A busy address
+  // with no readable creation in that slice needs a fresh review later.
+  const history = await rpc
+    .getSignaturesForAddress(address(request.request_address), {
+      commitment: "confirmed",
+      limit: 16,
+    })
+    .send({ abortSignal });
+  for (const entry of history) {
+    if (entry.err !== null) continue;
+    const observation = await transactionObservation(rpc, entry.signature, undefined, abortSignal);
+    if (
+      !observation?.logs?.length ||
+      observation.blockTime === null ||
+      observation.logs.includes("Log truncated")
+    )
+      throw new Error("Redemption history has no complete finalized creation evidence yet");
+    const events = await parLifecycleEvents(env, client, request, observation);
+    const event = events
+      .filter((candidate) => candidate.requestAddress === request.request_address)
+      .at(-1);
+    if (event)
+      return event.kind === "redemptionRequested" &&
+        event.owner === owner &&
+        event.intermediateAmount === amount
+        ? {
+            signature: entry.signature,
+            amount,
+            mint: event.intermediateMint,
+            createdAt: epochSecondsIso(event.occurredAt),
+          }
+        : null;
+  }
+  return null;
 }
 
 export async function findClosingParEventInHistoryPage(

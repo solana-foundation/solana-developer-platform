@@ -75,7 +75,7 @@ export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToke
  * The default is deliberately tight (2 bps): every supported pair is
  * USD-stable on both sides, so a healthy route clears well inside it and the
  * remainder left in the owner's wallet stays negligible. The ceiling is a
- * hard cap the API enforces (1..500): a stable-stable pair that needs more
+ * hard cap the API enforces (0..500): a stable-stable pair that needs more
  * than 5% tolerance is depegging, and moving money into a depegging token
  * silently is not a service.
  */

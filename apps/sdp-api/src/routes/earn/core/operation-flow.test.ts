@@ -84,6 +84,7 @@ import { parseBackofficeCommand, runBackofficeCommand } from "@/services/backoff
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as depositEligibility from "@/services/earn/deposit-eligibility";
+import * as swapRoutes from "@/services/earn/deposit-swap-routes";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import { observeOwnerTransactions } from "@/services/earn/observe-owner-transactions";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
@@ -283,6 +284,7 @@ function planFlowWithdrawal(
         currentRedemptionRelease: {
           request,
           plan: {
+            redemptionAmount: "9",
             cluster: "devnet" as const,
             instructions: [],
             lookupTables: [],
@@ -480,12 +482,10 @@ beforeEach(async () => {
     const swap = input.swap && {
       instructions: [],
       lookupTableAddresses: [],
-      sourceAmount: input.amount,
       quotedAmount: "9.99",
       minOutAmount: "9.98",
       priceImpactPct: "0",
       routeLabels: [],
-      slippageBps: input.swap.slippageBps,
     };
     return {
       kind: "built",
@@ -1086,7 +1086,7 @@ describe("Earn customer balances", () => {
 
   it("keeps the original withdrawal scannable while refresh is refused", async () => {
     const { operation, entry } = await externalWithdrawal();
-    vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
     await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     const response = await request(
       `operations/${operation.id}/refresh`,
@@ -1135,7 +1135,7 @@ describe("Earn customer balances", () => {
     balance = "19.75";
     shares = "18";
     await expectFigures(null, null);
-    vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
     await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     expect(
       await db.queryOne(
@@ -1235,7 +1235,7 @@ describe("Earn customer balances", () => {
       owner_scan_status: "final_pass",
     });
     clusterRpc.answer("getSignaturesForAddress", [{ ...entry, blockTime: now - 600 }]);
-    vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
     await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
       owner_scan_status: "final_receipt",
@@ -1893,6 +1893,46 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("checks requested swap mints only for an eligible dashboard wallet", async () => {
+    await seedAdmittedMainnetStrategy();
+    const walletId = await seedOperationCustodyWallet("swap_routes", "production");
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt},${pyusd}`;
+    const check = vi
+      .spyOn(swapRoutes, "checkDepositSwapRoutes")
+      .mockResolvedValue({ swapMints: [usdt], unavailable: [pyusd] });
+    const verdict = vi
+      .spyOn(depositEligibility, "readVaultDepositEligibility")
+      .mockResolvedValue({ eligible: true });
+    const dashboard = () =>
+      app.request(
+        `/v1/${path}`,
+        { headers: clerkHeaders(tenant.token, tenant.project.id) },
+        requestEnv
+      );
+    const response = await dashboard();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).data).toEqual({
+      eligible: true,
+      swapMints: [usdt],
+      unverifiedSwapMints: [pyusd],
+    });
+    expect(check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        depositMint: TOKEN,
+        execution: { mode: "sync" },
+        requested: [usdt, pyusd],
+      })
+    );
+    expect((await (await request(path)).json()).data).toEqual({ eligible: true });
+    verdict.mockResolvedValue({ eligible: false });
+    expect((await (await dashboard()).json()).data).toEqual({ eligible: false });
+    expect(check).toHaveBeenCalledOnce();
+    expect(mocks.build).not.toHaveBeenCalled();
   });
 
   it("shows a verified freeze only to the dashboard session for the custody wallet", async () => {
@@ -2977,6 +3017,8 @@ describe("Earn core operation HTTP flow", () => {
             feePayer: build.fee_payer,
             action: build.action,
             build,
+            description:
+              "Release the pending redemption of 9 wYLDS created at 2026-11-30T00:00:00.000Z.",
           } satisfies Awaited<ReturnType<typeof prepareCurrentRedemptionRelease>>;
         }
       );

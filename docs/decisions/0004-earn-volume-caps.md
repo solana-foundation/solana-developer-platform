@@ -2,8 +2,9 @@
 
 Date: 2026-09-11
 Status: Accepted for the platform-wide vault exposure cap (PRO-1934).
-The partner project tripwire has no configured limits. [PRO-2406] tracks
-the launch decisions for both limits.
+Vault exposure stays in shadow mode. The partner project limit registry
+stays empty. A vault breach emits telemetry and deposits can exceed the
+provisional ceiling.
 
 The vault cap checks deposit preparation and rechecks durable writes under a
 per-vault lock. `EARN_VOLUME_CAPS_ENFORCED` controls refusal versus shadow
@@ -97,7 +98,9 @@ This measures net deposits. Live holdings can differ because payouts include
 yield, losses can leave a residual after a full exit, and customers can move
 shares outside SDP. The TVL check compares deposit-token units with the
 catalogue's USD TVL at a dollar per token. The default uses the lower of the
-TVL share and the absolute ceiling when TVL is available.
+TVL share and the absolute ceiling when TVL is fresh. Both cap evaluations
+use the catalogue freshness windows (15 minutes for live metrics, two hours
+otherwise). Missing or stale TVL leaves only the absolute ceiling.
 
 The builder checks before building vault instructions. The worker checks
 again before recording a new deposit for broadcast or reserving it for
@@ -152,9 +155,9 @@ Caller-signed deposits use `POST /v1/earn/deposit`. Its request quota counts
 calls, and the vault exposure cap measures platform-wide exposure to one vault.
 [PRO-1936] tracks a rolling amount cap shared by all API keys in a partner project.
 
-Product and Security must sign off before any limit is configured. Record the
-approved thresholds, counting rules, refusal and telemetry behavior in
-[PRO-2406]. A deferral requires written risk acceptance there. The
+Product and Security must sign off on the thresholds, counting rules,
+refusal and telemetry behavior before any limit is configured. A decision to
+defer enforcement requires written approval. The
 [limit registry](../../apps/sdp-api/src/services/earn/partner-deposit-limits.ts)
 stays empty until sign-off. Each entry sets `mode`, `windowSeconds`, `hardLimit`
 and an optional `softLimit` for one project ID and funding mint.
@@ -249,4 +252,3 @@ preparation and rolls back a failed transactional read to a savepoint.
   blocking-issue text.
 
 [PRO-1936]: https://linear.app/solana-fndn/issue/PRO-1936/resolve-partner-key-deposit-volume-controls-for-core-earn
-[PRO-2406]: https://linear.app/solana-fndn/issue/PRO-2406/security-sign-off-earn-v1-promotion-stable-mainnet

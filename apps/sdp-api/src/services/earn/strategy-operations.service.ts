@@ -59,6 +59,7 @@ import {
 } from "./operation-observation-rpc";
 import { createOperationWorkerBudget, type OperationWorkerBudget } from "./operation-worker-budget";
 import { epochSecondsIso } from "./provider-lifecycle-time";
+import { matchesReviewedRedemption } from "./redemption-release-consent";
 import { earnRuntime } from "./runtime";
 import { resolveEarnOperationBuild } from "./strategy-operation-build.service";
 import {
@@ -505,6 +506,18 @@ async function admitOperationEffect(
       },
       { custodyWalletId }
     );
+    if (
+      built.release &&
+      !(await matchesReviewedRedemption(env, scope.environment, built, built.release))
+    ) {
+      const refusal: EffectRefusal = {
+        code: "SIGNING_REJECTED",
+        message:
+          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+      };
+      await createOperationsService(env).repository.restrictToObservation(scope, claim, refusal);
+      return refusal;
+    }
     if (check === "permissionOnly") return null;
     stage = "deposit";
     await admitDeposit(env, scope, claim.operation);
