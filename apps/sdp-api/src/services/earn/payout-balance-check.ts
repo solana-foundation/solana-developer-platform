@@ -93,6 +93,22 @@ export function failedBalanceCheck(logs: readonly string[]): boolean {
   return logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`));
 }
 
+/**
+ * Whether the check that failed is the opening one: the account changed after preparation read
+ * it, before the exit ran. The opening check is always the first Lighthouse instruction, so its
+ * failure follows exactly one Lighthouse invocation.
+ */
+export function failedOpeningCheck(logs: readonly string[]): boolean {
+  const failed = logs.findIndex((line) =>
+    line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`)
+  );
+  if (failed === -1) return false;
+  const invoked = logs
+    .slice(0, failed)
+    .filter((line) => line === `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`).length;
+  return invoked === 1;
+}
+
 /** The owner's account of a token, whether it exists, what it holds (0 when absent), and the mint's scale. */
 export interface OwnerTokenBalance {
   tokenAccount: string;

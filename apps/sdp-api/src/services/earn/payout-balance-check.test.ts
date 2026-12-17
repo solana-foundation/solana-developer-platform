@@ -7,6 +7,7 @@ import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { ownerTokenBalanceReply } from "@/test/helpers/owner-token-balance";
 import {
   failedBalanceCheck,
+  failedOpeningCheck,
   LIGHTHOUSE_PROGRAM_ADDRESS,
   openingBalanceInstruction,
   payoutFloorBalance,
@@ -147,5 +148,29 @@ describe("failedBalanceCheck", () => {
   it("matches only the balance check's own failure line", () => {
     expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: 0x1900`])).toBe(true);
     expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`])).toBe(false);
+  });
+});
+
+describe("failedOpeningCheck", () => {
+  const invoke = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`;
+  const failed = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`;
+  const passed = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`;
+
+  it("names the first Lighthouse instruction's failure, before the exit ran", () => {
+    expect(failedOpeningCheck([invoke, failed])).toBe(true);
+  });
+
+  it("leaves the closing check's failure, after the opening one passed, to the payout floor", () => {
+    expect(
+      failedOpeningCheck([
+        invoke,
+        passed,
+        "Program vault invoke [1]",
+        "Program vault success",
+        invoke,
+        failed,
+      ])
+    ).toBe(false);
+    expect(failedOpeningCheck([invoke, passed])).toBe(false);
   });
 });

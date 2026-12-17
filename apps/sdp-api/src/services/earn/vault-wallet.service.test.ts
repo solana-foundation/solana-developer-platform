@@ -2317,6 +2317,58 @@ describe("wallet withdrawals", () => {
       expect(lighthouseChecks(plan)[0]).toEqual(STILL_ABSENT);
     });
 
+    it.each([
+      { scenario: "a plain floored exit", payout: undefined },
+      {
+        scenario: "a payout swap",
+        payout: {
+          mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
+          inputAmount: "9.5",
+          slippageBps: 2,
+        },
+      },
+    ])(
+      "asks to prepare again when the balance moved before the exit, for $scenario",
+      async ({ payout }) => {
+        const positionId = await seedWalletPosition();
+        await answerOwnerTokenBalance(2_000_000n);
+        if (payout !== undefined)
+          fetchJupiterSwapLeg.mockResolvedValue({
+            instructions: [],
+            lookupTableAddresses: [],
+            quotedAmount: "9.49",
+            minOutAmount: "9.48",
+            priceImpactPct: "0",
+            routeLabels: ["Whirlpool"],
+            slippageBps: 2,
+          });
+        // The opening check, the first Lighthouse instruction, fails: the exit never ran.
+        simulateVaultPlan.mockResolvedValue({
+          ok: false,
+          fault: "caller",
+          error: "custom program error",
+          raw: '{"InstructionError":[0,{"Custom":6400}]}',
+          logs: [
+            `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+            `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
+          ],
+        });
+
+        await expect(
+          buildWalletWithdrawalTransaction(
+            env,
+            withdrawalInput(positionId, {
+              minAmountOut: "9.5",
+              ...(payout === undefined ? {} : { payoutSwap: payout }),
+            })
+          )
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: expect.stringContaining("changed while this withdrawal was being prepared"),
+        });
+      }
+    );
+
     it("refuses when the exit would pay under its floor now", async () => {
       const positionId = await seedWalletPosition();
       await answerOwnerTokenBalance(0n);

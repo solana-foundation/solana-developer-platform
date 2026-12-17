@@ -49,6 +49,7 @@ import {
 } from "./jupiter-swap.service";
 import {
   failedBalanceCheck,
+  failedOpeningCheck,
   type OwnerTokenBalance,
   openingBalanceInstruction,
   payoutFloorBalance,
@@ -927,6 +928,16 @@ export async function buildWalletWithdrawalTransaction(
       { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
       "wallet withdrawal: simulation failed"
     );
+    // The owner's account changed between the balance read and simulation, before the exit
+    // ran: nothing about the vault's payout is known yet.
+    if (
+      balanceCheck !== null &&
+      simulation.fault === "caller" &&
+      failedOpeningCheck(simulation.logs)
+    )
+      throw badRequest(
+        "The wallet's balance of the strategy's deposit token changed while this withdrawal was being prepared. Prepare it again."
+      );
     // The swap needed more than the exit paid: the vault paid under its quote.
     if (
       payoutSwap !== undefined &&
