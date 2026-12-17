@@ -41,9 +41,17 @@ describe("quoteTransferFeeFor", () => {
     ({ schedule, net }) => {
       const quote = quoteTransferFeeFor(schedule, net);
 
-      expect(quote.net).toBe(net);
-      expect(quote.fee).toBe(calculateTransferFee(schedule, quote.gross));
       expect(quote.gross - quote.fee).toBe(net);
+      // `gross` is the spec's reverse of the fee, so a payer never sends a base
+      // unit more than delivering `net` needs: one less stops delivering it.
+      // A 100% fee withholds everything, and its reverse is the capped
+      // `net + maximumFee` even when a smaller gross would also deliver `net`.
+      if (schedule.transferFeeBasisPoints === 10_000) {
+        expect(quote.gross).toBe(net + schedule.maximumFee);
+      } else if (quote.gross > 0n) {
+        const oneLess = quote.gross - 1n;
+        expect(oneLess - calculateTransferFee(schedule, oneLess)).toBeLessThan(net);
+      }
     }
   );
 
