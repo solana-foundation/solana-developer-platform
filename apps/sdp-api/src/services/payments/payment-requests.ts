@@ -55,6 +55,8 @@ const RETRYABLE_TRANSFER_CHECK_ERRORS: ReadonlySet<string> = new Set([
   "Transaction not found",
   "Transaction meta missing",
   "Transaction decode failed",
+  // The parsed body the amount is read from can lag the raw one the transfer was checked on.
+  "Movement not readable",
   // A fee the mint no longer records leaves the payment unproven, not short: the candidate stays
   // unresolved for reconciliation rather than being skipped.
   "Amount not proven",
@@ -108,6 +110,13 @@ const foundPaymentSchema = z.object({
    * mint withheld cannot be known; the recipient's balance proved the payment.
    */
   paidAmount: z.string().nullable(),
+  /** The rest of the row the deposit sync records for that instruction. */
+  movement: z.object({
+    sourceAddress: z.string(),
+    slot: z.number().nullable(),
+    fee: z.number().nullable(),
+    occurredAt: z.string(),
+  }),
 });
 type FoundPayment = z.infer<typeof foundPaymentSchema>;
 
@@ -518,6 +527,7 @@ async function judgeCandidate(
         validated.paidAmount === null
           ? null
           : formatDecimalAmount(validated.paidAmount, expected.decimals),
+      movement: validated.movement,
     },
   };
 }
@@ -785,14 +795,16 @@ async function recordInboundTransfer(
     projectId,
     custodyWalletId,
     walletId: row.wallet_id,
+    signature: found.signature,
+    instructionIndex: found.instructionIndex,
+    innerInstructionIndex: null,
+    sourceAddress: found.movement.sourceAddress,
     destinationAddress: row.destination_address,
     token: row.token,
     amount: found.paidAmount,
-    signature: found.signature,
-    instructionIndex: found.instructionIndex,
-    slot: Number(found.slot),
-    occurredAt:
-      found.blockTime === null ? null : new Date(Number(found.blockTime) * 1_000).toISOString(),
+    slot: found.movement.slot ?? Number(found.slot),
+    fee: found.movement.fee,
+    occurredAt: found.movement.occurredAt,
   });
   if (recorded !== null) {
     if (!isRecordedPayment(recorded, row)) {

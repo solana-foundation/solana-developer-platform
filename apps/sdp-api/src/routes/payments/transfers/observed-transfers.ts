@@ -975,9 +975,9 @@ function countTokenAccountMentions(
 /**
  * What a token transfer leaves its recipient able to spend, in base units. A Token-2022 mint
  * with a transfer fee withholds the fee in the recipient's account: `transferCheckedWithFee`
- * names it. For `transferChecked` the recipient's balance shows it when this is the only
- * instruction that names the account; otherwise the mint's fee terms (`fee`, from
- * `feeAmbiguousMints`) price it. Null when the fee cannot be known.
+ * names it. For `transfer` and `transferChecked` the recipient's balance shows it when this is the
+ * only instruction that names the account; otherwise the mint's fee schedule (`fee`, from
+ * `feeAmbiguousMints`) prices it. Null when the fee cannot be known.
  */
 function spendableAmount(params: {
   parsedType: string;
@@ -1006,35 +1006,60 @@ function spendableAmount(params: {
 }
 
 /**
- * The mints whose fee terms a transaction's movements need: Token-2022 `transferChecked` into an
- * account another instruction also names, where the recipient's balance cannot tell the fees of
- * its transfers apart.
+ * The mints whose fee schedules a transaction's movements need: a Token-2022 `transfer` or
+ * `transferChecked` into one of the context's wallets, through an account another instruction
+ * also names, where the recipient's balance cannot tell the fees of its transfers apart. Money
+ * leaving a wallet is recorded at what left it, and a transfer between strangers is not recorded,
+ * so neither reads a mint.
  */
-function feeAmbiguousMints(parsedTransaction: ParsedTransactionResponse["result"]): string[] {
+function feeAmbiguousMints(
+  parsedTransaction: ParsedTransactionResponse["result"],
+  tokenAccounts: TransactionTokenAccounts,
+  context: ObservedTransferContext
+): string[] {
   if (!parsedTransaction) return [];
   const instructions = flattenParsedInstructions(parsedTransaction);
   const mentions = countTokenAccountMentions(instructions);
   const mints = new Set<string>();
   for (const { instruction } of instructions) {
     const info = instruction.parsed?.info;
+    const type = instruction.parsed?.type;
     if (
       !(instruction.program ?? "").toLowerCase().includes("2022") ||
-      instruction.parsed?.type !== "transferChecked"
+      (type !== "transfer" && type !== "transferChecked")
     ) {
       continue;
     }
+    const source = readInstructionInfoString(info, "source");
     const destination = readInstructionInfoString(info, "destination");
-    const mint = readInstructionInfoString(info, "mint");
-    if (destination && mint && mentions.get(destination) !== 1) mints.add(mint);
+    if (!source || !destination || mentions.get(destination) === 1) continue;
+    const walletOf = (account: string) =>
+      resolveWalletIdForTokenAccount(
+        context,
+        account,
+        tokenAccounts.metadata.get(account)?.owner ?? null,
+        tokenAccounts.associated
+      );
+    if (walletOf(source) || !walletOf(destination)) continue;
+    const mint =
+      readInstructionInfoString(info, "mint") ??
+      tokenAccounts.metadata.get(destination)?.mint ??
+      tokenAccounts.metadata.get(source)?.mint;
+    if (mint) mints.add(mint);
   }
   return [...mints];
 }
 
-/** The fee terms `feeAmbiguousMints` names, read only when there is one. */
+/** The fee schedules `feeAmbiguousMints` names, read only when there is one. */
 function readTransactionTransferFees(
-  parsedTransaction: ParsedTransactionResponse["result"]
+  parsedTransaction: ParsedTransactionResponse["result"],
+  tokenAccounts: TransactionTokenAccounts,
+  context: ObservedTransferContext
 ): Promise<Map<string, TransferFee>> {
-  return readTransferFees(feeAmbiguousMints(parsedTransaction), parsedTransaction?.slot);
+  return readTransferFees(
+    feeAmbiguousMints(parsedTransaction, tokenAccounts, context),
+    parsedTransaction?.slot
+  );
 }
 
 export async function buildObservedTransfersForSignatures(
@@ -1066,7 +1091,7 @@ export async function buildObservedMovementsForSignatures(
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
       const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
       const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
-      const fees = await readTransactionTransferFees(parsedTransaction);
+      const fees = await readTransactionTransferFees(parsedTransaction, tokenAccounts, context);
       return buildObservedTransferRows(
         parsedTransaction,
         signatureInfo,
@@ -1107,7 +1132,7 @@ export async function readObservedMovements(
     (parsedTransaction.blockTime == null
       ? await readBlockTime(parsedTransaction)
       : unixTimestamp(parsedTransaction.blockTime));
-  const fees = await readTransactionTransferFees(parsedTransaction);
+  const fees = await readTransactionTransferFees(parsedTransaction, tokenAccounts, context);
   return buildObservedTransferRows(
     parsedTransaction,
     { ...signatureInfo, blockTime },
@@ -1119,18 +1144,25 @@ export async function readObservedMovements(
 
 /** What `readInboundAmountAt` found at an instruction. */
 export const inboundAmountReadSchema = z.discriminatedUnion("kind", [
-  /** The node has no parsed body yet. */
+  /** The node has no parsed body yet, or no time for its block. */
   z.object({ kind: z.literal("unread") }),
   /** The instruction moved nothing into the owner. */
   z.object({ kind: z.literal("none") }),
   /**
    * `amount` is what the owner can spend, or null when a fee the mint withheld cannot be known;
    * `atLeast` is then the least it can be (`spendableFloor`), null when nothing bounds it.
+   * `movement` is the rest of the row the deposit sync records for it.
    */
   z.object({
     kind: z.literal("moved"),
     amount: z.string().nullable(),
     atLeast: z.string().nullable(),
+    movement: z.object({
+      sourceAddress: z.string(),
+      slot: z.number().nullable(),
+      fee: z.number().nullable(),
+      occurredAt: z.string(),
+    }),
   }),
 ]);
 export type InboundAmountRead = z.infer<typeof inboundAmountReadSchema>;
@@ -1179,10 +1211,10 @@ function spendableFloor(
 
 /**
  * What one outer instruction moved into `owner`, as the deposit sync records it: the same parser,
- * body cache and fee attribution, so a payment request settles on the amount a deposit at that
- * instruction would hold.
+ * body cache, fee attribution and block time, so a payment request settles on the row a deposit
+ * at that instruction would be. A block with no time yet reads as unread, never as now.
  *
- * @throws When the RPC read or a mint's fee terms read fails.
+ * @throws When the RPC read or a mint's fee schedule read fails.
  */
 export async function readInboundAmountAt(
   signature: Signature,
@@ -1191,19 +1223,28 @@ export async function readInboundAmountAt(
 ): Promise<InboundAmountRead> {
   const parsedTransaction = await fetchParsedTransaction(signature, true);
   if (!parsedTransaction) return { kind: "unread" };
+  const blockTime =
+    parsedTransaction.blockTime == null
+      ? await findBlockTime(parsedTransaction)
+      : unixTimestamp(parsedTransaction.blockTime);
+  if (blockTime === null) return { kind: "unread" };
   const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
-  const fees = await readTransactionTransferFees(parsedTransaction);
+  const ownerContext: ObservedTransferContext = {
+    organizationId: "",
+    projectId: "",
+    walletIdsByAddress: new Map([[owner, owner]]),
+  };
+  const fees = await readTransactionTransferFees(parsedTransaction, tokenAccounts, ownerContext);
   const movements = buildObservedTransferRows(
     parsedTransaction,
     {
       signature,
       slot: parsedTransaction.slot ?? 0n,
       err: null,
-      blockTime:
-        parsedTransaction.blockTime == null ? null : unixTimestamp(parsedTransaction.blockTime),
       confirmationStatus: "finalized",
+      blockTime,
     },
-    { organizationId: "", projectId: "", walletIdsByAddress: new Map([[owner, owner]]) },
+    ownerContext,
     tokenAccounts,
     fees
   );
@@ -1212,22 +1253,37 @@ export async function readInboundAmountAt(
     ({ row, position: at }) => at === position && row.direction === "inbound"
   );
   if (movement === undefined) return { kind: "none" };
-  if (movement.row.amount !== null) {
-    return { kind: "moved", amount: movement.row.amount, atLeast: movement.row.amount };
+  const { row } = movement;
+  if (row.source_address === null) return { kind: "none" };
+  const recorded = {
+    sourceAddress: row.source_address,
+    slot: row.slot,
+    fee: row.fee,
+    occurredAt: row.created_at,
+  };
+  if (row.amount !== null) {
+    return { kind: "moved", amount: row.amount, atLeast: row.amount, movement: recorded };
   }
   return {
     kind: "moved",
     amount: null,
     atLeast: spendableFloor(parsedTransaction, tokenAccounts, position),
+    movement: recorded,
   };
+}
+
+/** The time of the transaction's block, or null when the node has none for it yet. */
+async function findBlockTime(
+  parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>
+): Promise<UnixTimestamp | null> {
+  if (parsedTransaction.slot === undefined) return null;
+  return createClusterHistoryRpc().getBlockTime(parsedTransaction.slot).send();
 }
 
 async function readBlockTime(
   parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>
 ): Promise<UnixTimestamp> {
-  if (parsedTransaction.slot !== undefined) {
-    const blockTime = await createClusterHistoryRpc().getBlockTime(parsedTransaction.slot).send();
-    if (blockTime !== null) return blockTime;
-  }
-  throw new Error("The transaction's block has no time yet");
+  const blockTime = await findBlockTime(parsedTransaction);
+  if (blockTime === null) throw new Error("The transaction's block has no time yet");
+  return blockTime;
 }

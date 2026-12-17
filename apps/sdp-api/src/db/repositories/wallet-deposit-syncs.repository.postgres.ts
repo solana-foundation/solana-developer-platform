@@ -11,12 +11,13 @@ import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
 import { DEPOSIT_SYNC_WANTED_CHANNEL } from "@/db/wallet-watch-notifications";
 import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
+import { type ObservedMovementRecord, observedMovementInsert } from "./observed-movement-insert";
 
 /**
  * Where one address's deposit scan stands (ADR 0015). `until` is the newest signature read
- * through: everything at or before it is recorded. An unfinished interval holds the newest
- * signature it started from (`upper`) and the oldest it has read so far (`before`); `until`
- * moves to `upper` only once the interval is read down to `until`. `first` marks the address's
+ * through: everything at or before it is recorded. A `reading` address holds the newest
+ * signature its interval started from (`upper`) and the oldest it has read so far (`before`);
+ * once the interval is read down to `until` it is `current`, at `until` = `upper`. `first` marks the address's
  * first interval, which stops after `firstSyncSignatures`; `read` counts what it has read so
  * far, across resumes; it stops at that count only once it also reaches back a day, so a first
  * read covers every deposit of the viewer's day. `checkedAt` is when an interval of the address
@@ -24,7 +25,9 @@ import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
  * checked first. Once an address has a state it is read in full, even when its first interval
  * found nothing.
  */
-export const addressScanSchema = z.object({
+/** An address with an interval part read, or its first interval not yet started. */
+export const readingAddressScanSchema = z.object({
+  stage: z.literal("reading"),
   until: z.string().nullable(),
   upper: z.string().nullable(),
   before: z.string().nullable(),
@@ -32,6 +35,19 @@ export const addressScanSchema = z.object({
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
 });
+export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
+
+/** An address read through to `until`: its next interval starts from the newest signature. */
+export const currentAddressScanSchema = z.object({
+  stage: z.literal("current"),
+  until: z.string().nullable(),
+  checkedAt: z.string(),
+});
+
+export const addressScanSchema = z.discriminatedUnion("stage", [
+  readingAddressScanSchema,
+  currentAddressScanSchema,
+]);
 export type AddressScan = z.infer<typeof addressScanSchema>;
 
 export const walletScanSchema = z.record(z.string(), addressScanSchema);
@@ -52,22 +68,11 @@ export interface ClaimedWalletSync {
 }
 
 /** One deposit to record: an inbound movement into a custody wallet, by instruction. */
-export interface ObservedDepositInput {
-  id: string;
-  signature: string;
-  instructionIndex: number;
-  innerInstructionIndex: number | null;
-  sourceAddress: string;
-  destinationAddress: string;
-  token: string;
-  /** Null when a fee the mint withheld cannot be known: listed, never at a guessed amount. */
-  amount: string | null;
-  slot: number | null;
-  /** The network fee the wallet paid, in lamports: 0 when the sender paid it. */
-  fee: number | null;
-  /** The block time, as the row's `created_at` and `block_time`. */
-  occurredAt: string;
-}
+/** A deposit the sync found, recorded under its claim's project and wallet. */
+export type ObservedDepositInput = Omit<
+  ObservedMovementRecord,
+  "organizationId" | "projectId" | "custodyWalletId" | "walletId"
+>;
 
 /** How fresh a project's recorded deposits are, for the readers that asked for them. */
 export interface DepositSyncState {
@@ -359,7 +364,18 @@ export function createPostgresWalletDepositSyncsRepository(
            SELECT custody_wallet_id, organization_id, project_id, environment, public_key, now()
              FROM wallets
            ON CONFLICT (custody_wallet_id) DO UPDATE SET wanted_at = now()
+             WHERE wallet_deposit_syncs.wanted_at IS NULL
+                OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
            RETURNING custody_wallet_id, address, synced_at, status
+         ),
+         -- A wallet wanted within the minute is not written again; the statement reads it as
+         -- it stood before.
+         marked AS (
+           SELECT custody_wallet_id, address, synced_at, status FROM wanted
+           UNION ALL
+           SELECT s.custody_wallet_id, s.address, s.synced_at, s.status
+             FROM wallet_deposit_syncs s JOIN wallets USING (custody_wallet_id)
+            WHERE NOT EXISTS (SELECT 1 FROM wanted WHERE wanted.custody_wallet_id = s.custody_wallet_id)
          ),
          judged AS (
            SELECT w.custody_wallet_id, w.synced_at, wallets.environment,
@@ -373,7 +389,7 @@ export function createPostgresWalletDepositSyncsRepository(
                   (w.synced_at IS NULL
                    OR w.synced_at < now() - make_interval(secs => ?::double precision / 1000)
                   ) AS stale
-             FROM wanted w JOIN wallets USING (custody_wallet_id)
+             FROM marked w JOIN wallets USING (custody_wallet_id)
          ),
          woken AS (
            SELECT pg_notify(?, json_build_object(
@@ -628,54 +644,16 @@ async function insertDeposits(
   const mints = await recordableMints(tx, claim, deposits);
   for (const deposit of deposits) {
     if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
-    // A movement already recorded in the project is skipped by its identity index (0306), so a
-    // replay adds nothing, a twin wallet at the same address adds nothing, and two identical
-    // transfers in one transaction keep a row each.
-    // The contact is the one counterparty in the project with the sender's address; none when
-    // the address is unknown or two counterparties share it. A later contact edit leaves it.
-    await tx.execute(
-      `INSERT INTO payment_transfers (
-         id, organization_id, project_id, custody_wallet_id, wallet_id, counterparty_id,
-         source_address, destination_address, token, amount, type, direction, status,
-         ramps_memo, provider_data, signature, slot, block_time, fee,
-         observed_at, instruction_index, inner_instruction_index, created_at, updated_at
-       ) VALUES (
-         ?, ?, ?, ?, ?,
-         (SELECT CASE WHEN COUNT(DISTINCT a.counterparty_id) = 1 THEN MIN(a.counterparty_id) END
-            FROM counterparty_accounts a
-            JOIN counterparties c ON c.id = a.counterparty_id
-             AND c.organization_id = a.organization_id AND c.project_id = a.project_id
-           WHERE a.organization_id = ? AND a.project_id = ? AND a.status = 'active'
-             AND c.status = 'active' AND a.account_kind = 'crypto_wallet'
-             AND COALESCE(a.address, a.details->>'address') = ?),
-         ?, ?, ?, ?, 'transfer', 'inbound', 'finalized',
-         '{}'::jsonb, '{}'::jsonb, ?, ?, ?, ?,
-         now(), ?, ?, ?, sdp_iso_now()
-       )
-       ON CONFLICT (project_id, signature, instruction_index, (COALESCE(inner_instruction_index, -1)))
-         WHERE observed_at IS NOT NULL
-       DO NOTHING`,
-      [
-        deposit.id,
-        claim.organizationId,
-        claim.projectId,
-        claim.custodyWalletId,
-        claim.walletId,
-        claim.organizationId,
-        claim.projectId,
-        deposit.sourceAddress,
-        deposit.sourceAddress,
-        deposit.destinationAddress,
-        deposit.token,
-        deposit.amount,
-        deposit.signature,
-        deposit.slot,
-        deposit.occurredAt,
-        deposit.fee,
-        deposit.instructionIndex,
-        deposit.innerInstructionIndex,
-        deposit.occurredAt,
-      ]
+    const insert = observedMovementInsert(
+      {
+        ...deposit,
+        organizationId: claim.organizationId,
+        projectId: claim.projectId,
+        custodyWalletId: claim.custodyWalletId,
+        walletId: claim.walletId,
+      },
+      { unlessOwned: false }
     );
+    await tx.execute(insert.sql, insert.values);
   }
 }

@@ -39,7 +39,8 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    `transfer` with `observed_at` set. It reads as kind `deposit` with a stable
    `xfr_` id, and records what the recipient can spend: a Token-2022 transfer
    fee withheld in the wallet is not counted, and one whose schedule the mint
-   no longer keeps leaves the amount null rather than estimated. A payment
+   no longer keeps, or whose mint can no longer be read, leaves the amount
+   null rather than estimated. A payment
    request settles on such a transfer only when the transaction bounds it
    above the request: the account's gain, plus what left it, less every other
    credit at its full amount. Short of that the payment is unproven, not
@@ -66,9 +67,10 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    wallet deletes the deposit, for deposits recorded since a week before the
    wallet's last finished sync. A payment request owns one instruction, not
    its transaction: it settles on the movement at the verified instruction (the
-   last one, which carries its reference), recorded like a deposit with
-   `observed_at` and that index, adopting the deposit the sync recorded there
-   first. It never takes another movement in the same transaction, even an
+   last one, which carries its reference), recorded as the sync would record
+   it (sender, contact, block time and network fee, read through the same
+   parser), adopting the deposit the sync recorded there first. Until the
+   parsed body and its block time can be read, the candidate stays unresolved. It never takes another movement in the same transaction, even an
    equal transfer from another sender, and those stay deposits. A settlement
    an earlier revision recorded as an SDP transfer is adopted as before.
 5. **The existing crons keep it fresh; reads only ask.** A list that can
@@ -166,7 +168,9 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    then the drop of the global `payment_transfers` signature constraint. Until
    that drop, a recorded deposit could hold a signature an SDP operation needs
    (a ramp delivery, a payment request), so no deposit is written before it.
-2. The sync, the API fields, the dashboard and the docs, with 0310
+   #3273 shipped them; #3297 deferred them so prod could first deploy the build
+   before them, and they reland with step 2.
+2. The sync, the API fields, the dashboard and the docs, with 0313
    (`wallet_deposit_syncs`).
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1

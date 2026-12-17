@@ -1,54 +1,36 @@
 /**
  * Token-2022 transfer fees, as the mint charged them in a transaction's epoch. A `transferChecked`
- * on a fee mint names no fee, so a movement's spendable amount needs the mint's terms when the
- * recipient's balance cannot tell it apart from another transfer into the same account.
+ * on a fee mint names no fee, so a movement's spendable amount needs the mint's schedule when the
+ * recipient's balance cannot tell it apart from another transfer into the same account. The
+ * schedule and the fee arithmetic are payments' own (`services/payments/transfer-fee.ts`).
  */
 
-// biome-ignore lint/style/noRestrictedImports: transfer-fee terms are read through the Helius-first pool
+// biome-ignore lint/style/noRestrictedImports: the epoch schedule is read through the Helius-first pool
 import { createClusterHistoryRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { z } from "zod";
+import { AppError } from "@/lib/errors";
+import {
+  calculateTransferFee,
+  loadTransferFeeSchedule,
+  transferFeeForEpoch,
+} from "@/services/payments/transfer-fee";
+import type { TransferFeeSchedule } from "@/services/payments/transfer-fee-schedule";
 
 /**
- * The fee a transfer of `gross` base units paid, in base units; null when the mint's saved terms
- * no longer reach back to the transaction's epoch.
+ * The fee a transfer of `gross` base units paid, in base units; null when it cannot be known: the
+ * mint's saved schedules no longer reach back to the transaction's epoch, or the mint is gone.
  */
 export type TransferFee = (gross: bigint) => bigint | null;
+
+const UNKNOWN_FEE: TransferFee = () => null;
+const NO_FEE: TransferFee = () => 0n;
 
 const integer = z
   .union([z.bigint(), z.number().int(), z.string().regex(/^\d+$/)])
   .transform(BigInt);
-
-const transferFeeSchema = z.object({
-  epoch: integer,
-  maximumFee: integer,
-  transferFeeBasisPoints: integer,
-});
-
-/** A mint account as `getAccountInfo` serves it `jsonParsed`: null when no account is there. */
-const mintAccountSchema = z.object({
-  value: z
-    .object({
-      data: z.object({
-        parsed: z.object({
-          info: z.object({
-            extensions: z
-              .array(z.object({ extension: z.string(), state: z.unknown().optional() }))
-              .optional(),
-          }),
-        }),
-      }),
-    })
-    .nullable(),
-});
-
-const transferFeeConfigSchema = z.object({
-  olderTransferFee: transferFeeSchema,
-  newerTransferFee: transferFeeSchema,
-});
-
-type TransferFeeTerms = z.infer<typeof transferFeeConfigSchema> | null;
 
 const epochScheduleSchema = z.object({
   slotsPerEpoch: integer,
@@ -58,44 +40,23 @@ const epochScheduleSchema = z.object({
 
 type EpochSchedule = z.infer<typeof epochScheduleSchema>;
 
-/** Terms change rarely and name the epoch they apply from; a read that fails is never kept. */
-const TERMS_TTL_MS = 10 * 60_000;
-const SCHEDULE_TTL_MS = 60 * 60_000;
-const termsCache = new Map<string, { terms: TransferFeeTerms; expiresAtMs: number }>();
-const scheduleCache = new Map<string, { schedule: EpochSchedule; expiresAtMs: number }>();
+/** The cluster's epoch schedule never changes; a read that fails is never kept. */
+const EPOCH_SCHEDULE_TTL_MS = 60 * 60_000;
+const epochScheduleCache = new Map<string, { schedule: EpochSchedule; expiresAtMs: number }>();
 
-/** Drop every cached schedule, so a test reads the terms it answers. */
-export function clearTransferFeeCachesForTests(): void {
-  termsCache.clear();
-  scheduleCache.clear();
-}
-
-async function readTerms(mint: string): Promise<TransferFeeTerms> {
-  const key = `${currentClusterScope().cluster} ${mint}`;
-  const cached = termsCache.get(key);
-  if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.terms;
-  const account = mintAccountSchema.parse(
-    await createClusterHistoryRpc()
-      .getAccountInfo(address(mint), { encoding: "jsonParsed", commitment: "finalized" })
-      .send()
-  );
-  if (account.value === null) throw new Error(`Mint ${mint} has no account`);
-  const config = account.value.data.parsed.info.extensions?.find(
-    (extension) => extension.extension === "transferFeeConfig"
-  );
-  const terms = config === undefined ? null : transferFeeConfigSchema.parse(config.state);
-  termsCache.set(key, { terms, expiresAtMs: Date.now() + TERMS_TTL_MS });
-  return terms;
+/** Drop the cached epoch schedules, so a test reads the one it answers. */
+export function clearEpochScheduleCacheForTests(): void {
+  epochScheduleCache.clear();
 }
 
 async function readEpochSchedule(): Promise<EpochSchedule> {
   const key = currentClusterScope().cluster;
-  const cached = scheduleCache.get(key);
+  const cached = epochScheduleCache.get(key);
   if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.schedule;
   const schedule = epochScheduleSchema.parse(
     await createClusterHistoryRpc().getEpochSchedule().send()
   );
-  scheduleCache.set(key, { schedule, expiresAtMs: Date.now() + SCHEDULE_TTL_MS });
+  epochScheduleCache.set(key, { schedule, expiresAtMs: Date.now() + EPOCH_SCHEDULE_TTL_MS });
   return schedule;
 }
 
@@ -111,26 +72,43 @@ export function epochOfSlot(slot: bigint, schedule: EpochSchedule): bigint {
 }
 
 /**
- * A transfer's fee under the terms in force in `epoch`: basis points rounded up, capped. A mint
- * keeps only its two latest schedules, so an epoch before the older one has no known fee.
+ * A transfer's fee under the schedule in force in `epoch`. A mint keeps only its two latest
+ * schedules, so an epoch before the older one has no known fee.
  */
-export function transferFeeAt(terms: NonNullable<TransferFeeTerms>, epoch: bigint): TransferFee {
-  if (epoch < terms.olderTransferFee.epoch) return () => null;
-  const fee =
-    epoch >= terms.newerTransferFee.epoch ? terms.newerTransferFee : terms.olderTransferFee;
-  return (gross) => {
-    if (fee.transferFeeBasisPoints === 0n || gross === 0n) return 0n;
-    const charged = (gross * fee.transferFeeBasisPoints + 9_999n) / 10_000n;
-    // biome-ignore lint/complexity/useMathMinMax: bigint amounts; Math.min takes numbers only.
-    return charged < fee.maximumFee ? charged : fee.maximumFee;
-  };
+export function transferFeeAt(schedule: TransferFeeSchedule, epoch: bigint): TransferFee {
+  if (epoch < schedule.older.epoch) return UNKNOWN_FEE;
+  const fee = transferFeeForEpoch(schedule, epoch);
+  return (gross) => calculateTransferFee(fee, gross);
 }
 
 /**
- * Each mint's fee as it applied at `slot`: none for a mint without transfer fees. Reads each
- * mint's terms (cached) and the cluster's epoch schedule (cached) only when there is a mint.
+ * A mint's schedule (null for none), or undefined when no mint can be read at its address (closed,
+ * or not a mint): its transfers' fees are then unknown, and a scan records them without an amount
+ * instead of failing on them.
  *
- * @throws When a mint or the epoch schedule cannot be read.
+ * @throws When the RPC read fails.
+ */
+async function readSchedule(mint: string): Promise<TransferFeeSchedule | null | undefined> {
+  try {
+    return await loadTransferFeeSchedule(address(mint), address(SPL_TOKEN_PROGRAMS["token-2022"]));
+  } catch (error) {
+    if (error instanceof AppError && error.code === "BAD_REQUEST") return undefined;
+    throw error;
+  }
+}
+
+function feeOf(schedule: TransferFeeSchedule | null | undefined, epoch: bigint): TransferFee {
+  if (schedule === undefined) return UNKNOWN_FEE;
+  if (schedule === null) return NO_FEE;
+  return transferFeeAt(schedule, epoch);
+}
+
+/**
+ * Each mint's fee as it applied at `slot`: none for a mint without transfer fees, unknown for one
+ * that cannot be read. Reads each mint's schedule (cached) and the cluster's epoch schedule
+ * (cached) only when there is a mint.
+ *
+ * @throws When an RPC read fails, or a transaction that names a mint has no slot.
  */
 export async function readTransferFees(
   mints: readonly string[],
@@ -139,14 +117,11 @@ export async function readTransferFees(
   const fees = new Map<string, TransferFee>();
   if (mints.length === 0) return fees;
   if (slot === undefined) throw new Error("A transaction without a slot has no fee epoch");
-  const [schedule, ...terms] = await Promise.all([
+  const [epochSchedule, ...schedules] = await Promise.all([
     readEpochSchedule(),
-    ...mints.map((mint) => readTerms(mint)),
+    ...mints.map((mint) => readSchedule(mint)),
   ]);
-  const epoch = epochOfSlot(slot, schedule);
-  for (const [index, mint] of mints.entries()) {
-    const mintTerms = terms[index];
-    fees.set(mint, mintTerms == null ? () => 0n : transferFeeAt(mintTerms, epoch));
-  }
+  const epoch = epochOfSlot(slot, epochSchedule);
+  for (const [index, mint] of mints.entries()) fees.set(mint, feeOf(schedules[index], epoch));
   return fees;
 }

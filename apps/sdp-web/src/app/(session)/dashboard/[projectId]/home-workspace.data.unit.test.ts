@@ -101,7 +101,8 @@ describe("useTodaysVolumeSummary", () => {
     expect(reads(fetchMock)).toBe(2);
   });
 
-  it("reads every few seconds while deposits are updating", async () => {
+  // Recent activity watches an update for Home, and the two reads share one rate limit.
+  it("reads once a minute while deposits are updating, leaving the watch to Recent activity", async () => {
     vi.useFakeTimers();
     const fetchMock = respond(200, {
       data: { ...SUMMARY, depositSync: { status: "updating", syncedAt: null } },
@@ -118,7 +119,9 @@ describe("useTodaysVolumeSummary", () => {
 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(12_000);
-    expect(reads(fetchMock)).toBe(4);
+    expect(reads(fetchMock)).toBe(1);
+    await vi.advanceTimersByTimeAsync(48_000);
+    expect(reads(fetchMock)).toBe(2);
   });
 
   it("reads nothing while disabled, however long the page stays open", async () => {

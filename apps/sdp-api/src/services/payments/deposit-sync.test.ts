@@ -318,7 +318,11 @@ describe("deposit sync", () => {
         [custodyWalletId]
       )
     );
-    expect(state?.scan[WALLET_ADDRESS]).toMatchObject({ until: old, upper: fresh[0] });
+    expect(state?.scan[WALLET_ADDRESS]).toMatchObject({
+      stage: "reading",
+      until: old,
+      upper: fresh[0],
+    });
     expect((await syncRow())?.status).toBe("reading");
 
     await afterResumeDelay();
@@ -539,6 +543,49 @@ describe("deposit sync", () => {
     expect((await wanted()).map((row) => row.custody_wallet_id).sort()).toEqual(
       [custodyWalletId, second.id].sort()
     );
+  });
+
+  // Every dashboard read marks its project's wallets: one marked within the minute is not
+  // written again, and still reads as it stands.
+  it("leaves a wallet wanted within the minute unwritten, and still judges it", async () => {
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const mark = () =>
+      system(() =>
+        repo.markWanted({
+          organizationId: ORG,
+          projectId: PROJECT,
+          custodyWalletId: undefined,
+          staleBeforeMs: 60_000,
+          currentWithinMs: 120_000,
+          maxWallets: 10,
+        })
+      );
+    const rowVersion = async () =>
+      (
+        await system(() =>
+          getDb(env).queryOne<{ xmin: string }>(
+            "SELECT xmin::text FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+            [custodyWalletId]
+          )
+        )
+      )?.xmin;
+
+    expect(await mark()).toMatchObject({ status: "updating" });
+    const firstVersion = await rowVersion();
+    expect(await mark()).toMatchObject({ status: "updating" });
+    expect(await rowVersion()).toBe(firstVersion);
+
+    await system(() =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET wanted_at = now() - interval '2 minutes' WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      )
+    );
+    const agedVersion = await rowVersion();
+    await mark();
+    expect(await rowVersion()).not.toBe(agedVersion);
   });
 
   it("names many due wallets in notifications small enough for Postgres", async () => {
@@ -921,7 +968,15 @@ describe("deposit sync scan position", () => {
       signature: sig(n),
       blockTime: BigInt(Math.floor(blockTimeMs / 1_000)),
     }));
-  const first = { until: null, upper: null, before: null, first: true, read: 100, checkedAt: null };
+  const first = {
+    stage: "reading" as const,
+    until: null,
+    upper: null,
+    before: null,
+    first: true,
+    read: 100,
+    checkedAt: null,
+  };
 
   it("keeps a first read going until it reaches back a day", () => {
     const recent = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - 60 * 60_000);
@@ -929,23 +984,24 @@ describe("deposit sync scan position", () => {
     const old = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs - 1);
     expect(nextAddressScan(first, old, old.length, false, NOW)).toMatchObject({
       done: true,
-      state: { first: false, checkedAt: new Date(NOW).toISOString() },
+      state: { stage: "current", checkedAt: new Date(NOW).toISOString() },
     });
   });
 
   it("takes token accounts part read, then never read, then least recently checked", () => {
-    const done = (checkedAt: string) => ({
-      until: sig(1),
-      upper: null,
-      before: null,
-      first: false,
-      read: 0,
-      checkedAt,
-    });
+    const done = (checkedAt: string) => ({ stage: "current" as const, until: sig(1), checkedAt });
     const scan = {
       [account(1)]: done("2026-12-16T10:00:00.000Z"),
       [account(2)]: done("2026-12-16T09:00:00.000Z"),
-      [account(3)]: { ...done("2026-12-16T08:00:00.000Z"), upper: sig(2), before: sig(3) },
+      [account(3)]: {
+        stage: "reading" as const,
+        until: sig(1),
+        upper: sig(2),
+        before: sig(3),
+        first: false,
+        read: 0,
+        checkedAt: "2026-12-16T08:00:00.000Z",
+      },
     };
     expect(tokenAccountsToScan(scan, [account(1), account(2), account(3), account(4)])).toEqual([
       account(3),
@@ -956,14 +1012,7 @@ describe("deposit sync scan position", () => {
   });
 
   it("orders checks by instant, an unreadable time first", () => {
-    const done = (checkedAt: string) => ({
-      until: sig(1),
-      upper: null,
-      before: null,
-      first: false,
-      read: 0,
-      checkedAt,
-    });
+    const done = (checkedAt: string) => ({ stage: "current" as const, until: sig(1), checkedAt });
     const scan = {
       // 09:30 UTC, later than 09:00Z although its text sorts first.
       [account(1)]: done("2026-12-16T08:30:00.000-01:00"),

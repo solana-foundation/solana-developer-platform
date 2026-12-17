@@ -4,8 +4,9 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import { extension, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetTransferFeeScheduleCache } from "@/services/payments/transfer-fee";
 import {
   installClusterRpcResponder,
   installClusterRpcStub,
@@ -19,13 +20,13 @@ import {
   signatureHistoryEntry,
   syntheticAddress,
 } from "@/test/helpers/parsed-transactions";
-import { associatedTokenAddress } from "@/test/helpers/token-mints";
+import { associatedTokenAddress, mintAccountInfoResult } from "@/test/helpers/token-mints";
 import {
   buildObservedTransfersForSignatures,
   readInboundAmountAt,
   readObservedMovements,
 } from "./observed-transfers";
-import { clearTransferFeeCachesForTests } from "./transfer-fees";
+import { clearEpochScheduleCacheForTests } from "./transfer-fees";
 
 const PAYER = syntheticAddress(1);
 const WALLET_ADDRESS = syntheticAddress(2);
@@ -497,30 +498,38 @@ describe("buildObservedTransfersForSignatures", () => {
 describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared account", () => {
   const rpc = installClusterRpcStub();
 
-  function transferInto(amount: string): JsonRpcResult {
+  /** A Token-2022 transfer into the wallet; a plain `transfer` names neither mint nor decimals. */
+  function transferInto(amount: string, type: "transfer" | "transferChecked"): JsonRpcResult {
+    const info: Record<string, JsonRpcResult> =
+      type === "transferChecked"
+        ? { mint: PYUSD_MINT, tokenAmount: pyusdAmount(amount) }
+        : { amount };
     return {
       program: "spl-token-2022",
       programId: TOKEN_2022_PROGRAM_ADDRESS,
       parsed: {
-        type: "transferChecked",
+        type,
         info: {
           source: SOURCE_TOKEN_ACCOUNT,
           destination: PYUSD_DESTINATION_TOKEN_ACCOUNT,
-          mint: PYUSD_MINT,
           authority: PAYER,
-          tokenAmount: pyusdAmount(amount),
+          ...info,
         },
       },
       stackHeight: 1,
     };
   }
 
-  afterEach(() => clearTransferFeeCachesForTests());
+  afterEach(() => {
+    resetTransferFeeScheduleCache();
+    clearEpochScheduleCacheForTests();
+  });
 
   /** The two transfers into one account at slot 45 (epoch 0), and the mint's saved schedules. */
   function answerSharedAccountFees(
     signature: string,
-    schedules: { older: { epoch: number; bps: number }; newer: { epoch: number; bps: number } }
+    schedules: { older: { epoch: number; bps: number }; newer: { epoch: number; bps: number } },
+    type: "transfer" | "transferChecked" = "transferChecked"
   ) {
     rpc.answer(
       "getTransaction",
@@ -529,7 +538,7 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
         slot: 45,
         blockTime: 1700000000,
         accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, PYUSD_DESTINATION_TOKEN_ACCOUNT],
-        instructions: [transferInto("1000000"), transferInto("10000000")],
+        instructions: [transferInto("1000000", type), transferInto("10000000", type)],
         innerInstructions: [],
         preTokenBalances: [
           pyusdBalance(2, PAYER, "11000000"),
@@ -543,40 +552,25 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
       })
     );
     const terms = ({ epoch, bps }: { epoch: number; bps: number }) => ({
-      epoch,
-      maximumFee: 50000,
+      epoch: BigInt(epoch),
+      maximumFee: 50_000n,
       transferFeeBasisPoints: bps,
     });
-    rpc.answer("getAccountInfo", {
-      context: { slot: 50 },
-      value: {
-        data: {
-          parsed: {
-            type: "mint",
-            info: {
-              decimals: 6,
-              extensions: [
-                {
-                  extension: "transferFeeConfig",
-                  state: {
-                    olderTransferFee: terms(schedules.older),
-                    newerTransferFee: terms(schedules.newer),
-                    withheldAmount: 0,
-                  },
-                },
-              ],
-            },
-          },
-          program: "spl-token-2022",
-          space: 278,
-        },
-        executable: false,
-        lamports: 1,
-        owner: TOKEN_2022_PROGRAM_ADDRESS,
-        rentEpoch: 0,
-        space: 278,
-      },
-    });
+    rpc.answer(
+      "getAccountInfo",
+      mintAccountInfoResult({
+        decimals: 6,
+        extensions: [
+          extension("TransferFeeConfig", {
+            transferFeeConfigAuthority: PAYER,
+            withdrawWithheldAuthority: PAYER,
+            withheldAmount: 0n,
+            olderTransferFee: terms(schedules.older),
+            newerTransferFee: terms(schedules.newer),
+          }),
+        ],
+      })
+    );
     rpc.answer("getEpochSchedule", {
       slotsPerEpoch: 432000,
       leaderScheduleSlotOffset: 432000,
@@ -612,6 +606,34 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
     expect(rows.map((row) => row.amount)).toEqual([null, null]);
   });
 
+  it("prices a plain Token-2022 transfer like a transferChecked", async () => {
+    const observed = signatureHistoryEntry(115, "confirmed");
+    answerSharedAccountFees(
+      observed.signature,
+      { older: { epoch: 0, bps: 100 }, newer: { epoch: 0, bps: 100 } },
+      "transfer"
+    );
+
+    const rows = await buildOnSandbox([observed]);
+
+    expect(rows.map((row) => row.amount)).toEqual(["0.99", "9.95"]);
+  });
+
+  // A mint closed since (or an address that holds none) cannot price its transfers: they are
+  // listed without amounts, and the read does not fail, so a scan never stalls on them.
+  it("leaves each amount unknown when no mint can be read at the address", async () => {
+    const observed = signatureHistoryEntry(116, "confirmed");
+    answerSharedAccountFees(observed.signature, {
+      older: { epoch: 0, bps: 100 },
+      newer: { epoch: 0, bps: 100 },
+    });
+    rpc.answer("getAccountInfo", { context: { slot: 50 }, value: null });
+
+    const rows = await buildOnSandbox([observed]);
+
+    expect(rows.map((row) => row.amount)).toEqual([null, null]);
+  });
+
   // Settlement's floor for the 10 PYUSD transfer at instruction 1: the account gained 10.94, and
   // the other credit is at most its full 1, so this one left at least 9.94.
   it("bounds an unknown amount by the balance and the other credits at full value", async () => {
@@ -625,7 +647,17 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
       readInboundAmountAt(observed.signature, 1, WALLET_ADDRESS)
     );
 
-    expect(read).toEqual({ kind: "moved", amount: null, atLeast: "9.94" });
+    expect(read).toEqual({
+      kind: "moved",
+      amount: null,
+      atLeast: "9.94",
+      movement: {
+        sourceAddress: PAYER,
+        slot: 45,
+        fee: expect.any(Number),
+        occurredAt: new Date(1700000000 * 1_000).toISOString(),
+      },
+    });
   });
 });
 

@@ -32,7 +32,10 @@ import {
   TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR,
   TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR,
 } from "@solana-program/token-2022";
-import { readInboundAmountAt } from "@/routes/payments/transfers/observed-transfers";
+import {
+  type InboundAmountRead,
+  readInboundAmountAt,
+} from "@/routes/payments/transfers/observed-transfers";
 
 function readTransaction(signature: Signature) {
   return createClusterRpc()
@@ -74,7 +77,11 @@ export async function validatePaymentRequestTransfer(
   signature: Signature,
   fields: PaymentRequestTransferFields
 ): Promise<
-  NonNullable<TransactionResponse> & { instructionIndex: number; paidAmount: bigint | null }
+  NonNullable<TransactionResponse> & {
+    instructionIndex: number;
+    paidAmount: bigint | null;
+    movement: PaymentMovement;
+  }
 > {
   const response = await readTransaction(signature);
   if (response === null) {
@@ -127,9 +134,12 @@ export async function validatePaymentRequestTransfer(
   // The recipient's balance proves the payment arrived; the ledger records what the referenced
   // instruction itself moved, which another transfer in the transaction does not change.
   validateReceivedAmount(response.meta, accountIndex, fields);
-  const paidAmount = matched.feeUnstated
-    ? await spendableAmountAt(signature, instructionIndex, fields)
-    : matched.paidAmount;
+  const { paidAmount, movement } = await readPaymentMovement(
+    signature,
+    instructionIndex,
+    fields,
+    matched
+  );
   // The referenced instruction is the payment: a gain made up by another transfer into the
   // recipient does not pay for it.
   // An amount a withheld fee leaves unknown is not refused: the recipient's balance proved the
@@ -137,33 +147,45 @@ export async function validatePaymentRequestTransfer(
   if (paidAmount !== null && paidAmount < fields.amount) {
     throw new ValidateTransferError("Amount not transferred");
   }
-  return Object.assign({}, response, { instructionIndex, paidAmount });
+  return Object.assign({}, response, { instructionIndex, paidAmount, movement });
 }
 
+/** The rest of the row the deposit sync records for the payment's movement. */
+export type PaymentMovement = Extract<InboundAmountRead, { kind: "moved" }>["movement"];
+
 /**
- * What a Token-2022 `transferChecked` left the recipient, attributed as the deposit sync does:
- * the mint can withhold a fee the instruction does not name. Null when that fee cannot be known
- * but the transaction proves the transfer left at least the request's amount; a payment it does
- * not prove is refused, never settled on another credit to the same account.
+ * The payment's movement as the deposit sync reads it, and what it left the recipient. For a
+ * Token-2022 `transferChecked` the mint can withhold a fee the instruction does not name, so the
+ * amount is the sync's attribution: null when that fee cannot be known but the transaction proves
+ * the transfer left at least the request's amount. A payment it does not prove is never settled
+ * on another credit to the same account.
  *
- * @throws ValidateTransferError when an unknown fee leaves the amount unproven.
- * @throws When the parsed body is not readable yet, or shows no movement in; the check retries.
+ * @throws ValidateTransferError "Amount not proven" when an unknown fee leaves the amount
+ * unproven, and "Movement not readable" when the parsed body or its block time is not served yet,
+ * or it shows no movement in; the check retries both.
  */
-async function spendableAmountAt(
+async function readPaymentMovement(
   signature: Signature,
   instructionIndex: number,
-  fields: PaymentRequestTransferFields
-): Promise<bigint | null> {
+  fields: PaymentRequestTransferFields,
+  matched: { feeUnstated: boolean; paidAmount: bigint }
+): Promise<{ paidAmount: bigint | null; movement: PaymentMovement }> {
   const read = await readInboundAmountAt(signature, instructionIndex, fields.recipient);
   switch (read.kind) {
     case "unread":
     case "none":
-      throw new Error("The payment's movement could not be read yet");
+      throw new ValidateTransferError("Movement not readable");
     case "moved": {
-      if (read.amount !== null) return parseTokenAmount(read.amount, fields.decimals);
+      if (!matched.feeUnstated) return { paidAmount: matched.paidAmount, movement: read.movement };
+      if (read.amount !== null) {
+        return {
+          paidAmount: parseTokenAmount(read.amount, fields.decimals),
+          movement: read.movement,
+        };
+      }
       const atLeast = read.atLeast === null ? 0n : parseTokenAmount(read.atLeast, fields.decimals);
       if (atLeast < fields.amount) throw new ValidateTransferError("Amount not proven");
-      return null;
+      return { paidAmount: null, movement: read.movement };
     }
     default:
       return assertNever(read);

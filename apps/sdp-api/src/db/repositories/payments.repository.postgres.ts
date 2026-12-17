@@ -31,6 +31,7 @@ import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "
 import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
 import { generateCustodyProposalId } from "./custody-proposals.repository.postgres";
 import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
+import { observedMovementInsert } from "./observed-movement-insert";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import { PAYMENT_TRANSACTION_KIND_SQL } from "./payments.kind";
 import type {
@@ -1350,43 +1351,13 @@ export function createPostgresPaymentsRepository(
       // whichever writer comes second adds nothing, whichever twin wallet it came through.
       // Nothing is recorded while a transfer SDP made holds the signature: it owns the
       // transaction, and the caller decides what that row is.
+      const insert = observedMovementInsert(
+        { ...input, id: generatePaymentTransferId() },
+        { unlessOwned: true }
+      );
       await db
-        .prepare(
-          `INSERT INTO payment_transfers (
-             id, organization_id, project_id, custody_wallet_id, wallet_id, counterparty_id,
-             source_address, destination_address, token, amount, type, direction, status,
-             ramps_memo, provider_data, signature, slot, block_time,
-             observed_at, instruction_index, inner_instruction_index, created_at, updated_at
-           )
-           SELECT ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 'transfer', 'inbound', 'finalized',
-                  '{}'::jsonb, '{}'::jsonb, ?, ?, COALESCE(?, sdp_iso_now()),
-                  now(), ?, NULL, COALESCE(?, sdp_iso_now()), sdp_iso_now()
-            WHERE NOT EXISTS (
-                    SELECT 1 FROM payment_transfers made
-                     WHERE made.organization_id = ? AND made.project_id = ?
-                       AND made.signature = ? AND made.observed_at IS NULL)
-           ON CONFLICT (project_id, signature, instruction_index, (COALESCE(inner_instruction_index, -1)))
-             WHERE observed_at IS NOT NULL
-           DO NOTHING`
-        )
-        .bind(
-          generatePaymentTransferId(),
-          input.organizationId,
-          input.projectId,
-          input.custodyWalletId,
-          input.walletId,
-          input.destinationAddress,
-          input.token,
-          input.amount,
-          input.signature,
-          input.slot,
-          input.occurredAt,
-          input.instructionIndex,
-          input.occurredAt,
-          input.organizationId,
-          input.projectId,
-          input.signature
-        )
+        .prepare(insert.sql)
+        .bind(...insert.values)
         .run();
       const row = await db
         .prepare(
@@ -1394,9 +1365,15 @@ export function createPostgresPaymentsRepository(
              FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
             WHERE pt.organization_id = ? AND pt.project_id = ?
               AND pt.signature = ? AND pt.instruction_index = ?
-              AND pt.inner_instruction_index IS NULL AND pt.observed_at IS NOT NULL`
+              AND pt.inner_instruction_index IS NOT DISTINCT FROM ? AND pt.observed_at IS NOT NULL`
         )
-        .bind(input.organizationId, input.projectId, input.signature, input.instructionIndex)
+        .bind(
+          input.organizationId,
+          input.projectId,
+          input.signature,
+          input.instructionIndex,
+          input.innerInstructionIndex
+        )
         .first<PaymentTransferProjectionRow>();
       return row ? mapTransferRow(row) : null;
     },

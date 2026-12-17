@@ -1,7 +1,7 @@
 "use client";
 
 import type { UnifiedTransactionsDepositSync } from "@sdp/types/unified-transactions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Key, SWRConfiguration, SWRResponse } from "swr";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 
@@ -14,8 +14,13 @@ interface DepositSyncRead {
 export const DEPOSIT_SYNC_POLL_MS = 4_000;
 /** Below the poll, so the dashboard's 10 s dedupe does not swallow its reads. */
 export const DEPOSIT_SYNC_DEDUPING_MS = 1_000;
-/** How long a read watches one update before it falls back to its usual cadence. */
+/** How long a read watches one update before it falls back to a slower cadence. */
 export const DEPOSIT_SYNC_WATCH_MS = 2 * 60_000;
+/**
+ * How often a read that does not otherwise poll repeats once a watch ends with deposits still
+ * updating, so it never says "updating" for good.
+ */
+export const DEPOSIT_SYNC_SLOW_POLL_MS = 30_000;
 
 /** Whether the read's deposits are still being read from the chain. */
 export function isUpdatingDeposits(result: DepositSyncRead | undefined): boolean {
@@ -23,53 +28,40 @@ export function isUpdatingDeposits(result: DepositSyncRead | undefined): boolean
 }
 
 /**
- * SWR's `refreshInterval` for a ledger read (a list page or a summary): a short poll while its deposits are updating,
- * for at most `DEPOSIT_SYNC_WATCH_MS`, else `otherwiseMs`. Pass the result inline each render,
- * `(data) => refresh(data)`: SWR hands it only data it fetched, so a read seeded by the server
- * passes its `seed`, which stands in until the first read lands.
- */
-export function useDepositSyncRefresh(
-  otherwiseMs: number,
-  seed?: DepositSyncRead
-): (latest: DepositSyncRead | undefined) => number {
-  const watchingSince = useRef<number | null>(null);
-  return (latest) => {
-    if (!isUpdatingDeposits(latest ?? seed)) {
-      watchingSince.current = null;
-      return otherwiseMs;
-    }
-    const now = Date.now();
-    watchingSince.current ??= now;
-    return now - watchingSince.current < DEPOSIT_SYNC_WATCH_MS ? DEPOSIT_SYNC_POLL_MS : otherwiseMs;
-  };
-}
-
-/**
  * A ledger read that polls every `otherwiseMs`, and every `DEPOSIT_SYNC_POLL_MS` while its deposits
- * are updating, for at most `DEPOSIT_SYNC_WATCH_MS`. Built on `useCadencedSWR`, so a page that
- * re-renders faster than the cadence (Home re-reads balances every 30 s) never restarts the
- * timer; a timer ends the watch, so it ends even when nothing re-renders.
+ * are updating, for at most `DEPOSIT_SYNC_WATCH_MS`. Past the watch an update still in progress
+ * reads every `otherwiseMs`, or `DEPOSIT_SYNC_SLOW_POLL_MS` when that is 0, so the read learns
+ * when it ends. Built on `useCadencedSWR`, so a page that re-renders faster than the cadence
+ * (Home re-reads balances every 30 s) never restarts the timer; a timer ends the watch, so it
+ * ends even when nothing re-renders.
  *
  * @param key - The SWR key; `null` reads nothing.
  * @param fetcher - Reads the page or summary.
  * @param otherwiseMs - The cadence while nothing is updating.
  * @param config - Every other SWR option; the dedupe window is set below the watch's poll.
+ * @param watch - False for a read that leaves the watch to another (a later page, or Home's
+ *   volume beside Recent activity): it keeps `otherwiseMs` throughout.
  * @returns The SWR response.
  */
 export function useDepositSyncSWR<Data extends DepositSyncRead>(
   key: Key,
   fetcher: () => Promise<Data>,
   otherwiseMs: number,
-  config: Omit<SWRConfiguration<Data, Error>, "refreshInterval" | "dedupingInterval"> = {}
+  config: Omit<SWRConfiguration<Data, Error>, "refreshInterval" | "dedupingInterval"> = {},
+  watch = true
 ): SWRResponse<Data, Error> {
   const [watchEnded, setWatchEnded] = useState(false);
   const response = useCadencedSWR(
     key,
     fetcher,
-    (data) => (isUpdatingDeposits(data) && !watchEnded ? DEPOSIT_SYNC_POLL_MS : otherwiseMs),
+    (data) => {
+      if (!watch || !isUpdatingDeposits(data)) return otherwiseMs;
+      if (!watchEnded) return DEPOSIT_SYNC_POLL_MS;
+      return otherwiseMs > 0 ? otherwiseMs : DEPOSIT_SYNC_SLOW_POLL_MS;
+    },
     { ...config, dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS }
   );
-  const updating = isUpdatingDeposits(response.data);
+  const updating = watch && isUpdatingDeposits(response.data);
   // An update that ends clears the watch for the next one, during render (React's
   // previous-value pattern); only the timer that ends a watch lives in the effect.
   const [watchedUpdating, setWatchedUpdating] = useState(updating);

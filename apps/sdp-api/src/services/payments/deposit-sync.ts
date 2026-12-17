@@ -24,6 +24,7 @@ import {
   createPostgresWalletDepositSyncsRepository,
   type DepositSyncState,
   type ObservedDepositInput,
+  type ReadingAddressScan,
   type WalletDepositSyncsRepository,
   type WalletScan,
 } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
@@ -181,7 +182,11 @@ export async function syncClaimedWallet(
     const message = error instanceof Error ? error.message : String(error);
     await repo.release({ claim, outcome: { kind: "failed", error: message } });
     getLogger().warn(
-      { error: message, custodyWalletId: claim.custodyWalletId },
+      {
+        event: "sdp_api_deposit_sync_failed",
+        error: message,
+        custodyWalletId: claim.custodyWalletId,
+      },
       "deposit sync failed"
     );
   }
@@ -243,7 +248,25 @@ async function scanWallet(
 
 /** An address whose first interval is finished and that has no interval part read. */
 function isReadThrough(state: AddressScan | undefined): boolean {
-  return state !== undefined && !state.first && state.upper === null;
+  return state?.stage === "current";
+}
+
+/** An address never read: its first interval, which stops at `firstSyncSignatures`. */
+const FIRST_INTERVAL: ReadingAddressScan = {
+  stage: "reading",
+  until: null,
+  upper: null,
+  before: null,
+  first: true,
+  read: 0,
+  checkedAt: null,
+};
+
+/** Where a sync starts an address: its part-read interval, or a new one above `until`. */
+function intervalToRead(state: AddressScan | undefined): ReadingAddressScan {
+  if (state === undefined) return FIRST_INTERVAL;
+  if (state.stage === "reading") return state;
+  return { ...FIRST_INTERVAL, until: state.until, first: false, checkedAt: state.checkedAt };
 }
 
 /**
@@ -303,14 +326,7 @@ async function scanAddress(
   run: ScanRun,
   account: string
 ): Promise<"finished" | "unfinished" | "lost"> {
-  let state: AddressScan = run.scan[account] ?? {
-    until: null,
-    upper: null,
-    before: null,
-    first: true,
-    read: 0,
-    checkedAt: null,
-  };
+  let state = intervalToRead(run.scan[account]);
   let resumed = state.upper !== null;
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
     const page = await getSignaturesForAddress(rpc, address(account), {
@@ -349,8 +365,8 @@ async function scanAddress(
 
     const next = nextAddressScan(state, page, taken.length, gap !== -1, Date.now());
     if (next === null) return "unfinished";
-    state = next.state;
-    run.scan = { ...run.scan, [account]: state };
+    run.scan = { ...run.scan, [account]: next.state };
+    state = intervalToRead(next.state);
     if (!(await repo.commitPage({ claim, deposits, scan: run.scan }))) return "lost";
     run.deposits += deposits.length;
     if (next.done && !resumed) return "finished";
@@ -371,7 +387,7 @@ async function scanAddress(
  * `firstSyncCoversMs`. Null when nothing of the page was taken.
  */
 export function nextAddressScan(
-  state: AddressScan,
+  state: ReadingAddressScan,
   page: readonly { signature: string | Signature; blockTime?: bigint | null }[],
   taken: number,
   cut: boolean,
@@ -391,18 +407,12 @@ export function nextAddressScan(
         (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures && reachedBack)));
   return done
     ? {
-        state: {
-          until: upper,
-          upper: null,
-          before: null,
-          first: false,
-          read: 0,
-          checkedAt: new Date(nowMs).toISOString(),
-        },
+        state: { stage: "current", until: upper, checkedAt: new Date(nowMs).toISOString() },
         done,
       }
     : {
         state: {
+          stage: "reading",
           until: state.until,
           upper,
           before: String(last.signature),

@@ -68,16 +68,18 @@ export async function fetchTodaysVolume(
 }
 
 /**
- * Today's volume as Home reads it: once a minute, and every few seconds while deposits are still
- * being read, as Recent activity does. Pass `enabled: false` while the volume is not on screen,
- * and nothing is read or polled.
+ * Today's volume as Home reads it: once a minute. Recent activity watches a deposit update for
+ * both, since their reads share one rate limit, and re-reads the volume when it ends
+ * (`useRecentTransactions`). Pass `enabled: false` while the volume is not on screen, and nothing
+ * is read or polled.
  */
 export function useTodaysVolumeSummary(enabled: boolean) {
   return useDepositSyncSWR(
     enabled ? homeQueryKeys.volume() : null,
     () => fetchTodaysVolume(),
     TODAYS_VOLUME_REFRESH_MS,
-    { revalidateOnFocus: true }
+    { revalidateOnFocus: true },
+    false
   );
 }
 

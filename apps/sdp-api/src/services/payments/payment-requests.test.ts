@@ -175,8 +175,16 @@ function mockNoSignatures() {
 /** The `getTransaction` response the validator reads. */
 type TransactionResponse = Omit<
   Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>>,
-  "instructionIndex" | "paidAmount"
+  "instructionIndex" | "paidAmount" | "movement"
 >;
+
+/** The payment's movement as the deposit sync reads it: the sender, and the block's time. */
+const PAYMENT_MOVEMENT = {
+  sourceAddress: syntheticAddress(401),
+  slot: 1,
+  fee: 0,
+  occurredAt: "2026-12-01T00:00:00.000Z",
+};
 
 function validatedTransfer(
   blockTime: UnixTimestamp | null,
@@ -200,6 +208,7 @@ function validatedTransfer(
     // The paying transfer is the last instruction; the one before it can move other funds.
     instructionIndex: 1,
     paidAmount,
+    movement: PAYMENT_MOVEMENT,
     slot: 1n,
     blockTime,
     version: 0,
@@ -300,6 +309,14 @@ function installSettlementHooks() {
   beforeEach(async () => {
     signaturesSpy = vi.spyOn(solanaRpc, "getSignaturesForAddress");
     validateTransferSpy = vi.spyOn(paymentRequestTransfer, "validatePaymentRequestTransfer");
+    // Validation reads the movement the deposit sync would record; a test that prices a fee
+    // the instruction does not name answers it itself.
+    vi.spyOn(observedTransfers, "readInboundAmountAt").mockResolvedValue({
+      kind: "moved",
+      amount: null,
+      atLeast: null,
+      movement: PAYMENT_MOVEMENT,
+    });
     statusesSpy = vi.spyOn(solanaRpc, "getSignatureStatuses");
 
     tenant = await resetPaymentRequestTenant(env, "preq_handler_test");
@@ -341,6 +358,10 @@ describe("reconcilePaymentRequest", () => {
         direction: "inbound",
         status: "finalized",
         signature: SIGNATURE,
+        source_address: PAYMENT_MOVEMENT.sourceAddress,
+        block_time: PAYMENT_MOVEMENT.occurredAt,
+        created_at: PAYMENT_MOVEMENT.occurredAt,
+        fee: 0,
       },
     ]);
   });
@@ -1219,6 +1240,49 @@ describe("exact transfer validation", () => {
     expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
   });
 
+  // A recorded movement keeps its time forever: until the parsed body and its block time can be
+  // read, the candidate stays unresolved, never recorded at the time of the scan.
+  it("retries a payment whose movement cannot be read yet, then records it at its block time", async () => {
+    const request = await createRequestFor({ token: SOL_MINT, amount: "1.5", expiresAt: null });
+    mockExactCandidate();
+    rpc.answer(
+      "getTransaction",
+      asRpcJson(
+        await exactTransferResponse({
+          token: SOL_MINT,
+          rawAmount: 1_500_000_000n,
+          reference: address(request.reference),
+          lookupTable: null,
+        })
+      )
+    );
+    vi.spyOn(observedTransfers, "readInboundAmountAt")
+      .mockResolvedValueOnce({ kind: "unread" })
+      .mockResolvedValue({
+        kind: "moved",
+        amount: null,
+        atLeast: null,
+        movement: PAYMENT_MOVEMENT,
+      });
+
+    const first = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+    expect(first.status).toBe("awaiting_payment");
+    expect((await readStored(request.id)).signature_scan_cursor).toBeNull();
+    expect(await listInboundTransfers()).toHaveLength(0);
+
+    const second = await onSandbox(async () =>
+      checkAwaitingPaymentRequest(env, await readStored(request.id))
+    );
+    expect(second.status).toBe("paid");
+    expect(await listInboundTransfers()).toMatchObject([
+      {
+        amount: "1.5",
+        source_address: PAYMENT_MOVEMENT.sourceAddress,
+        block_time: PAYMENT_MOVEMENT.occurredAt,
+      },
+    ]);
+  });
+
   // The recipient's account sends 0.5 USDC in the same transaction and receives the referenced
   // 2 USDC: its balance rises 1.5, but the payment, and the ledger row, is the 2 USDC transfer,
   // whichever writer records it first.
@@ -1586,6 +1650,7 @@ describe("exact transfer validation", () => {
         kind: "moved",
         amount: attributed,
         atLeast,
+        movement: PAYMENT_MOVEMENT,
       });
 
       const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
@@ -1619,8 +1684,18 @@ describe("exact transfer validation", () => {
       )
     );
     vi.spyOn(observedTransfers, "readInboundAmountAt")
-      .mockResolvedValueOnce({ kind: "moved", amount: null, atLeast: "1.4" })
-      .mockResolvedValue({ kind: "moved", amount: "1.5", atLeast: "1.5" });
+      .mockResolvedValueOnce({
+        kind: "moved",
+        amount: null,
+        atLeast: "1.4",
+        movement: PAYMENT_MOVEMENT,
+      })
+      .mockResolvedValue({
+        kind: "moved",
+        amount: "1.5",
+        atLeast: "1.5",
+        movement: PAYMENT_MOVEMENT,
+      });
 
     const first = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
     expect(first.status).toBe("awaiting_payment");

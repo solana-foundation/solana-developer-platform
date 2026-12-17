@@ -5,6 +5,7 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEPOSIT_SYNC_POLL_MS,
+  DEPOSIT_SYNC_SLOW_POLL_MS,
   DEPOSIT_SYNC_WATCH_MS,
   useDepositSyncSWR,
 } from "./deposit-sync-watch";
@@ -43,10 +44,12 @@ describe("useDepositSyncSWR", () => {
     }
   });
 
-  it("watches an update every few seconds, then stops at the end of the watch", async () => {
+  // The Transactions page polls nothing on its own: past the watch, an update still in progress
+  // reads slowly, so the page learns when it ends instead of saying "updating" for good.
+  it("watches an update every few seconds, then reads it slowly past the watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetcher = vi.fn(async () => updating);
-    renderHook(() => useDepositSyncSWR("watch", fetcher, 0), { wrapper });
+    renderHook(() => useDepositSyncSWR("watch", fetcher, 0).data, { wrapper });
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
 
     await act(() => vi.advanceTimersByTimeAsync(3 * DEPOSIT_SYNC_POLL_MS + 100));
@@ -54,7 +57,22 @@ describe("useDepositSyncSWR", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(DEPOSIT_SYNC_WATCH_MS));
     const atEnd = fetcher.mock.calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(5 * DEPOSIT_SYNC_POLL_MS));
-    expect(fetcher).toHaveBeenCalledTimes(atEnd);
+    await act(() => vi.advanceTimersByTimeAsync(DEPOSIT_SYNC_SLOW_POLL_MS - DEPOSIT_SYNC_POLL_MS));
+    expect(fetcher.mock.calls.length).toBeLessThanOrEqual(atEnd + 1);
+    await act(() => vi.advanceTimersByTimeAsync(2 * DEPOSIT_SYNC_SLOW_POLL_MS));
+    expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(atEnd + 2);
+  });
+
+  // A later page, or Home's volume beside Recent activity, leaves the watch to another read.
+  it("keeps its usual cadence through an update when it does not watch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetcher = vi.fn(async () => updating);
+    renderHook(() => useDepositSyncSWR("unwatched", fetcher, 0, {}, false).data, { wrapper });
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+
+    await act(() =>
+      vi.advanceTimersByTimeAsync(DEPOSIT_SYNC_WATCH_MS + 2 * DEPOSIT_SYNC_SLOW_POLL_MS)
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

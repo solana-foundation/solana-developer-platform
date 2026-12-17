@@ -11,8 +11,8 @@ import type {
 } from "@sdp/types/payments";
 import type { PersistedRampProviderId, RampProviderId } from "@sdp/types/provider-access";
 import type { PaymentTransactionKind } from "@sdp/types/unified-transactions";
-
 import type { MoneyPrincipal } from "@/lib/money-principal";
+import type { ObservedMovementRecord } from "./observed-movement-insert";
 
 export type PaymentTransferDirection = "inbound" | "outbound";
 type PaymentTransferDeliveryMode = "hosted" | "manual_instructions" | "session_widget";
@@ -109,21 +109,11 @@ export interface RecordedMovement {
 }
 
 /** A payment request's inbound movement, verified at one outer instruction of its transaction. */
-export interface RecordObservedInboundInput {
-  organizationId: string;
-  projectId: string;
-  custodyWalletId: string;
-  walletId: string;
-  destinationAddress: string;
-  token: string;
-  /** Null when a fee the mint withheld cannot be known. */
-  amount: string | null;
-  signature: string;
-  instructionIndex: number;
-  slot: number;
-  /** The block time; null records the current time. */
-  occurredAt: string | null;
-}
+/**
+ * A payment's movement, recorded as the deposit sync records it (`ObservedMovementRecord`): its
+ * sender, block time and network fee as the chain shows them.
+ */
+export type RecordObservedInboundInput = Omit<ObservedMovementRecord, "id">;
 
 export interface CreatePaymentTransferInput {
   /** Server-generated transfer id reserved before an external provider call. */

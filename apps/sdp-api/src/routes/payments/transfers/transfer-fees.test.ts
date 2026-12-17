@@ -15,23 +15,23 @@ describe("transfer fees", () => {
   });
 
   it("rounds a fee up and caps it, under the terms in force in the epoch", () => {
-    const terms = {
-      olderTransferFee: { epoch: 0n, maximumFee: 1_000n, transferFeeBasisPoints: 50n },
-      newerTransferFee: { epoch: 10n, maximumFee: 500n, transferFeeBasisPoints: 100n },
+    const fees = {
+      older: { epoch: 0n, maximumFee: 1_000n, transferFeeBasisPoints: 50 },
+      newer: { epoch: 10n, maximumFee: 500n, transferFeeBasisPoints: 100 },
     };
-    expect(transferFeeAt(terms, 9n)(1_001n)).toBe(6n);
-    expect(transferFeeAt(terms, 10n)(1_001n)).toBe(11n);
-    expect(transferFeeAt(terms, 10n)(1_000_000n)).toBe(500n);
-    expect(transferFeeAt(terms, 10n)(0n)).toBe(0n);
+    expect(transferFeeAt(fees, 9n)(1_001n)).toBe(6n);
+    expect(transferFeeAt(fees, 10n)(1_001n)).toBe(11n);
+    expect(transferFeeAt(fees, 10n)(1_000_000n)).toBe(500n);
+    expect(transferFeeAt(fees, 10n)(0n)).toBe(0n);
   });
 
   // The mint keeps only its two latest schedules: an older transfer's fee is unknown, never guessed.
   it("knows no fee for an epoch before the oldest saved schedule", () => {
-    const terms = {
-      olderTransferFee: { epoch: 5n, maximumFee: 1_000n, transferFeeBasisPoints: 50n },
-      newerTransferFee: { epoch: 10n, maximumFee: 500n, transferFeeBasisPoints: 100n },
+    const fees = {
+      older: { epoch: 5n, maximumFee: 1_000n, transferFeeBasisPoints: 50 },
+      newer: { epoch: 10n, maximumFee: 500n, transferFeeBasisPoints: 100 },
     };
-    expect(transferFeeAt(terms, 4n)(1_001n)).toBeNull();
-    expect(transferFeeAt(terms, 5n)(1_001n)).toBe(6n);
+    expect(transferFeeAt(fees, 4n)(1_001n)).toBeNull();
+    expect(transferFeeAt(fees, 5n)(1_001n)).toBe(6n);
   });
 });

@@ -95,7 +95,7 @@ export const depositSyncSchema = z
       ),
   })
   .describe(
-    "Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module` or `kind` filter that leaves deposits out."
+    "Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module`, `kind` or `status` filter (any but `succeeded`) that leaves deposits out."
   );
 
 export const unifiedTransactionsListResponseSchema = z.object({

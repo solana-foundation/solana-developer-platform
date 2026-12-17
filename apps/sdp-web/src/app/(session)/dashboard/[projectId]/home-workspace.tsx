@@ -7,7 +7,8 @@ import { Button } from "@sdp/ui/button";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { CoinsIcon, KeyIcon, ReceiptIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef } from "react";
+import { useSWRConfig } from "swr";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import {
   dashboardOverviewColumnsClassName,
@@ -37,6 +38,7 @@ import {
   type TodaysVolumeFigure,
   todaysVolumeFromSummary,
 } from "./home-page.data";
+import { homeQueryKeys } from "./home-query-key";
 import { type HomeBalances, useHomeBalances, useTodaysVolumeSummary } from "./home-workspace.data";
 import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
@@ -547,14 +549,23 @@ function RecentActivity({
 
 /**
  * The first rows of the ledger, read every minute, and every few seconds while SDP is still
- * recording a wallet's deposits.
+ * recording a wallet's deposits. This read alone watches the update for Home, and re-reads
+ * today's volume when it ends, so the deposits it recorded count there too.
  */
 function useRecentTransactions(enabled: boolean) {
-  return useDepositSyncSWR<TransactionsPageResult>(
+  const response = useDepositSyncSWR<TransactionsPageResult>(
     enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
     () => fetchTransactionsPageFromDashboard(RECENT_TRANSACTIONS_QUERY),
     RECENT_TRANSACTIONS_REFRESH_MS
   );
+  const { mutate } = useSWRConfig();
+  const updating = isUpdatingDeposits(response.data);
+  const wasUpdating = useRef(updating);
+  useEffect(() => {
+    if (wasUpdating.current && !updating) void mutate(homeQueryKeys.volume());
+    wasUpdating.current = updating;
+  }, [updating, mutate]);
+  return response;
 }
 
 /** What Recent activity says when it has no rows to show: failed, loading, updating or empty. */
