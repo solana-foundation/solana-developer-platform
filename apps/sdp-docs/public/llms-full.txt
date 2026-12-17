@@ -15998,7 +15998,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 - **`counterpartyId`** · `string` · max length 128
 
-- **`token`** · `string` · max length 128
+- **`token`** · `string` · max length 128 · pattern `\S`
+
+  A token mint, or a well-known token's symbol. Not blank.
 
 - **`search`** · `string` · min length 3 · max length 200
 
@@ -16318,7 +16320,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 - **`counterpartyId`** · `string` · max length 128
 
-- **`token`** · `string` · max length 128
+- **`token`** · `string` · max length 128 · pattern `\S`
+
+  A token mint, or a well-known token's symbol. Not blank.
 
 - **`createdAtFrom`** · `string` · required · format `date-time`
 

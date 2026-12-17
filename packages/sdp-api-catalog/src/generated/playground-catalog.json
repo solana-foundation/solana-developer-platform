@@ -4058,6 +4058,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {
@@ -4201,6 +4202,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {
@@ -9680,6 +9682,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {
@@ -9813,6 +9816,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {
@@ -10732,6 +10736,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {
@@ -10861,6 +10866,7 @@
           {
             "key": "token",
             "label": "token",
+            "description": "A token mint, or a well-known token's symbol. Not blank.",
             "required": false
           },
           {

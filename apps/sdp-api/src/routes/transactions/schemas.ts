@@ -118,7 +118,12 @@ const filterFields = {
     ),
   custodyWalletId: z.string().max(128).optional(),
   counterpartyId: z.string().max(128).optional(),
-  token: z.string().max(128).optional(),
+  token: z
+    .string()
+    .max(128)
+    .regex(/\S/, "token is blank")
+    .optional()
+    .describe("A token mint, or a well-known token's symbol. Not blank."),
 };
 
 export const unifiedTransactionsQuerySchema = z

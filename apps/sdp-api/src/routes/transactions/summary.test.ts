@@ -71,6 +71,24 @@ describe("GET /v1/transactions/summary", () => {
     }
   });
 
+  it("refuses a blank token filter on the summary and the list", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    for (const path of [
+      `/v1/transactions/summary?createdAtFrom=${hoursAgo(1)}&token=`,
+      `/v1/transactions/summary?createdAtFrom=${hoursAgo(1)}&token=%20%20`,
+      "/v1/transactions?token=",
+    ]) {
+      const response = await app.request(
+        path,
+        { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+        env
+      );
+      expect(response.status, path).toBe(400);
+      expect(errorSchema.parse(await response.json()).error.code).toBe("BAD_REQUEST");
+    }
+  });
+
   it("refuses a Payments kind the caller cannot read, as the list does", async () => {
     await grantKey(["transactions.read"]);
 
