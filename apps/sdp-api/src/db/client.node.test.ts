@@ -291,7 +291,7 @@ describe("database client connection management", () => {
     const afterCommit = vi.fn();
 
     const operation = db.lockedTransactionWithPostCommit?.(
-      "rings-rekey",
+      "test-lock",
       async () => "claimed",
       afterCommit,
       undefined,
@@ -325,7 +325,7 @@ describe("database client connection management", () => {
     const db = createDatabaseClient("postgresql://node-try-lock-free/sdp");
 
     const operation = db.lockedTransactionWithPostCommit?.(
-      "rings-rekey",
+      "test-lock",
       async (tx) => {
         await tx.execute("UPDATE wallets SET updated_at = datetime('now')");
         return "claimed";

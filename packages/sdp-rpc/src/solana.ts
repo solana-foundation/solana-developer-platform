@@ -117,8 +117,7 @@ export function withRequestTimeout(transport: RpcTransport, timeoutMs: number): 
 }
 
 /**
- * A client for one explicit endpoint outside the managed pool: a Private Channels gateway or a
- * Rings tenant connection. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
+ * A client for an explicit endpoint in integration tests. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
  *
  * @param endpointUrl - The complete endpoint URL.
  * @param options - Transport behaviour for the endpoint.

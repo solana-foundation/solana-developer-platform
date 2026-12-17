@@ -131,7 +131,6 @@ const MODULE_LINKS: readonly (readonly [SdpModule, string])[] = [
   ["markets", `${PROJECT}/markets`],
   ["earn", `${PROJECT}/markets/earn`],
   ["dvp", `${PROJECT}/markets/dvp`],
-  ["helius_rings", `${PROJECT}/helius-rings`],
 ];
 
 const INTEGRATION_FAMILY_TABS: readonly (readonly [SdpModule, string])[] = [

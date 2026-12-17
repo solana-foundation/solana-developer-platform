@@ -270,12 +270,12 @@ describe("the Veda deployment registry", () => {
     });
     assert.equal(isVedaDeployed("devnet"), true);
     assert.deepEqual(vedaDeployment("mainnet-beta"), {
-      vaultProgramAddress: "9TWFuaFP1pvx698ANRpiGBHqi6zrTFBQoXwqaAmfd5Jp",
-      queueProgramAddress: "A4g8EPHbe2GgydQcKaEAv6VkB6Tyz6utcADcMtDwnaqy",
-      hookProgramAddress: "4aHAutB42cB5qVuj8BDowezi3EwX6yPasaDmTqMEEtta",
+      vaultProgramAddress: "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc",
+      queueProgramAddress: "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh",
+      hookProgramAddress: "AFCk34JNqkGFXeH2ZfrGuTp4E7SbLrt7Jsqd4Htk8dnK",
       vaultStateAddresses: [
-        "7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy",
-        "5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV",
+        "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
+        "r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC",
       ],
     });
     assert.equal(isVedaDeployed("mainnet-beta"), true);

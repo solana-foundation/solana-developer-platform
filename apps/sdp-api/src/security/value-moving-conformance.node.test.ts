@@ -15,15 +15,7 @@ function deploymentEnv(fields: Partial<Env>): Env {
   };
 }
 
-type ValueMovingFamily =
-  | "batch"
-  | "recurring"
-  | "issuance"
-  | "payments"
-  | "ramps"
-  | "custody"
-  | "earn"
-  | "dvp";
+type ValueMovingFamily = "batch" | "recurring" | "issuance" | "payments" | "ramps" | "earn" | "dvp";
 
 interface OrderedBoundary {
   file: string;
@@ -460,31 +452,6 @@ const contracts: ValueMovingContract[] = [
     ],
   },
   {
-    family: "custody",
-    trustedContext: {
-      file: "apps/sdp-api/src/routes/private-channels/transfer-access.ts",
-      evidence: "const scope = { organizationId: auth.organizationId, projectId }",
-    },
-    authorization: {
-      file: "apps/sdp-api/src/routes/private-channels/handlers/transfers.ts",
-      section: "export async function createPrivateChannelTransfer",
-      before: "const context = await resolveTransferCreateContext(",
-      after: "const signer = await createPrivateChannelSigner(",
-    },
-    replay: [
-      {
-        mode: "fresh_blockhash_per_attempt",
-        file: "apps/sdp-api/src/services/private-channels/transfer.node.test.ts",
-        evidence: "fetches the blockhash and sends within one gateway unit",
-      },
-      {
-        mode: "claimed_state_machine",
-        file: "apps/sdp-api/src/services/private-channels/transfer.node.test.ts",
-        evidence: "allows a later retry",
-      },
-    ],
-  },
-  {
     family: "earn",
     trustedContext: {
       file: "apps/sdp-api/src/routes/earn/core/prepare.ts",
@@ -564,9 +531,6 @@ const signingSinkInventory: Record<string, string[]> = {
   // settle only partially sign as authorities and are not sinks of their own.
   "apps/sdp-api/src/services/payments/payment-request-sponsorship.ts": ["signAsFeePayer"],
   "apps/sdp-api/src/services/sponsorship-submission.ts": ["prepareOwnedSubmission"],
-  "apps/sdp-api/src/services/private-channels/deposit.ts": ["signTransactionMessageWithSigners"],
-  "apps/sdp-api/src/services/private-channels/transfer.ts": ["signTransactionMessageWithSigners"],
-  "apps/sdp-api/src/services/private-channels/withdraw.ts": ["signTransactionMessageWithSigners"],
   "packages/sdp-issuance/src/mosaic/service.ts": ["signTransactionMessageWithSigners"],
   "packages/sdp-solana/src/token-2022.ts": ["signTransactionMessageWithSigners"],
 };
@@ -574,7 +538,6 @@ const signingSinkInventory: Record<string, string[]> = {
 const valueMovingSourceRoots = [
   "apps/sdp-api/src/routes",
   "apps/sdp-api/src/services/payments",
-  "apps/sdp-api/src/services/private-channels",
   // Earn's vault-direct path signs and broadcasts from a custody wallet. It was
   // missing here, which is why the inventory below did not notice a whole
   // money-moving surface — the omission the `earn` contract above now pins.
@@ -654,7 +617,6 @@ describe("value-moving authorization and replay conformance", () => {
     // recovery paths and are deliberately ungated.
     expect(contracts.map((contract) => contract.family).sort()).toEqual([
       "batch",
-      "custody",
       "dvp",
       "dvp",
       "earn",
