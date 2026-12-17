@@ -30,6 +30,7 @@ import {
   type VaultExposureCap,
 } from "@/services/earn/vault-exposure-caps";
 import type { Env } from "@/types/env";
+import { areEarnFiguresFresh } from "./strategy-figure-freshness";
 
 /**
  * ADR 0004, layer 1: SDP-wide exposure per vault, checked at deposit admission.
@@ -156,14 +157,23 @@ export function evaluateVaultExposure(input: {
   };
 }
 
+export type ExposureFigures = Pick<
+  EarnStrategyRow,
+  | "provider"
+  | "host_cluster"
+  | "environment"
+  | "figures_status"
+  | "metrics_observed_at"
+  | "risk_metadata"
+>;
+
 /**
  * The catalogue's TVL for the share bound: `risk_metadata.tvlUsd` when it is a
  * finite non-negative JSON number (the same guard the ranked list applies),
  * else null. Rendered without exponent so it parses as a decimal string.
  */
-export function strategyTvlForExposure(
-  strategy: Pick<EarnStrategyRow, "risk_metadata">
-): string | null {
+export function strategyTvlForExposure(strategy: ExposureFigures): string | null {
+  if (!areEarnFiguresFresh(strategy, Date.now())) return null;
   const raw = strategy.risk_metadata?.tvlUsd;
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return null;
   // `String` renders an exponent above 1e21, which then fails the decimal
@@ -209,7 +219,7 @@ export interface VaultExposureVerdict {
  */
 export async function assessVaultExposure(input: {
   env: Pick<Env, "EARN_VOLUME_CAPS_ENFORCED">;
-  strategy: Pick<EarnStrategyRow, "provider" | "provider_reference" | "risk_metadata">;
+  strategy: ExposureFigures & { provider_reference: string };
   amount: string;
   stage: VaultExposureStage;
   readExposure: (key: VaultExposureKey) => Promise<string>;
@@ -292,7 +302,7 @@ function admitOrRefuse(verdict: VaultExposureVerdict): VaultExposureVerdict {
  */
 export async function assertVaultExposureWithinCap(
   env: Env,
-  strategy: Pick<EarnStrategyRow, "provider" | "provider_reference" | "risk_metadata">,
+  strategy: ExposureFigures & { provider_reference: string },
   amount: string
 ): Promise<VaultExposureVerdict> {
   const verdict = await assessVaultExposure({
@@ -353,6 +363,10 @@ export function ledgerVaultExposureGate(
         provider: input.provider,
         provider_reference: input.vaultAddress,
         risk_metadata: {},
+        host_cluster: currentClusterScope().cluster,
+        environment: currentClusterScope().environment,
+        metrics_observed_at: null,
+        figures_status: "awaiting_metrics",
       },
       amount: input.amount,
       stage: "ledger_write",

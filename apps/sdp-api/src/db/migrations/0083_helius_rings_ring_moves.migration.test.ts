@@ -1,20 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "pg";
+import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { env } from "@/test/helpers/env";
 import {
   CHECK_VIOLATION,
   expectSqlstate as expectSqlstateOn,
+  openDatabaseBefore,
   seedHeliusRingsConnection,
   seedOrgProject,
   UNIQUE_VIOLATION,
 } from "@/test/helpers/migration-db";
-
-// The test database is already fully migrated by src/test/node-global-setup.ts,
-// so the widened check and index exist before this file runs; every test opens
-// a transaction, inserts real rows against the real schema, and rolls back.
 
 const migrationPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -78,8 +74,7 @@ function insertOperation(input: {
 }
 
 beforeAll(async () => {
-  client = new Client({ connectionString: env.DATABASE_URL });
-  await client.connect();
+  client = await openDatabaseBefore("0313_check_retiring_movements.sql");
 });
 
 afterAll(async () => {

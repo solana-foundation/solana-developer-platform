@@ -46,6 +46,7 @@ const SECOND_WALLET_ID = "privy_connection_wallets_second";
 const CREATED_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet3;
 /** The Connection's credential, named by the secret version Safe Proxy reads it under. */
 const CONNECTION_ACCESS = {
+  organizationId: ORGANIZATION_ID,
   provider: "privy",
   credential: { mode: "byok", ref: testSecretManagerCredential(CREDENTIAL_ID).secretVersionRef },
 } as const;
@@ -431,7 +432,11 @@ describe("Connection-owned wallet control plane", () => {
     // The deployment's Managed account, never the Connection's credential.
     expect(sent).toEqual([
       {
-        access: { provider: "privy", credential: { mode: "managed" } },
+        access: {
+          provider: "privy",
+          credential: { mode: "managed" },
+          organizationId: ORGANIZATION_ID,
+        },
         request: UNKEYED_PRIVY_CREATE,
       },
     ]);

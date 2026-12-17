@@ -5,6 +5,7 @@
  * using the modern @solana/kit.
  */
 
+import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   type Address,
   type Base64EncodedWireTransaction,
@@ -23,7 +24,14 @@ import {
   type TransactionError,
   type TransactionMessageBytesBase64,
 } from "@solana/kit";
-import { MinContextSlotNotReachedError, RpcTimeoutError, solanaRpcError } from "./errors";
+import { z } from "zod";
+import {
+  MinContextSlotNotReachedError,
+  RpcTimeoutError,
+  solanaRpcError,
+  TransactionSignatureMismatchError,
+} from "./errors";
+import { currentClusterScope } from "./scope";
 import { withReadSocketRetry } from "./socket-retry";
 import { markRpcAttemptDeadline } from "./telemetry";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "./transaction-version";
@@ -109,8 +117,7 @@ export function withRequestTimeout(transport: RpcTransport, timeoutMs: number): 
 }
 
 /**
- * A client for one explicit endpoint outside the managed pool: a Private Channels gateway or a
- * Rings tenant connection. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
+ * A client for an explicit endpoint in integration tests. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
  *
  * @param endpointUrl - The complete endpoint URL.
  * @param options - Transport behaviour for the endpoint.
@@ -801,6 +808,8 @@ export interface ParsedTransaction {
 
 /** Normalized RPC receipt; missing token metadata remains distinguishable from empty arrays. */
 export interface FetchedTransaction extends ParsedTransaction {
+  /** The RPC receipt's first signature, checked against the lookup signature. */
+  signature: string;
   preTokenBalances: ParsedTokenBalance[];
   postTokenBalances: ParsedTokenBalance[];
   tokenBalancesKnown: boolean;
@@ -891,18 +900,131 @@ export function tokenBalanceDelta(
   return { baseUnits: sum(post) - sum(pre), decimals };
 }
 
+const tokenAmount = z
+  .string()
+  .regex(/^\d{1,20}$/)
+  .transform(BigInt)
+  .pipe(z.uint64());
+
+type TokenMetadataProblem =
+  | "token_metadata_missing"
+  | "token_owner_missing"
+  | "token_metadata_inconsistent";
+
+type TokenEvidence =
+  | { delta: TokenBalanceDelta | null }
+  | { reason: TokenMetadataProblem | "token_identity_changed" };
+type TokenMatch = { mint: string; owner: string };
+type AccountBalances = { pre?: ParsedTokenBalance; post?: ParsedTokenBalance };
+
+function createdAccount(tx: FetchedTransaction, balance: ParsedTokenBalance): boolean {
+  const { accountIndex, mint, owner } = balance;
+  if (tx.preBalances?.[accountIndex] === 0n) return true;
+  // An ATA can be prefunded. Require initialization, since idempotent
+  // creation can reuse an existing account. A close followed by a reopen
+  // cannot prove that the account started empty.
+  let initialized = false;
+  for (const { programId, parsedType, info } of tx.instructions) {
+    if (
+      (programId !== SPL_TOKEN_PROGRAMS["spl-token"] &&
+        programId !== SPL_TOKEN_PROGRAMS["token-2022"]) ||
+      info?.account !== tx.accountKeys[accountIndex]
+    )
+      continue;
+    if (parsedType === "closeAccount") return false;
+    if (
+      (parsedType === "initializeAccount" ||
+        parsedType === "initializeAccount2" ||
+        parsedType === "initializeAccount3") &&
+      info?.mint === mint &&
+      info?.owner === owner
+    )
+      initialized = true;
+  }
+  return initialized;
+}
+
+/** Index by the message account, since pre/post arrays can differ in order and length. */
+function indexTokenBalances(
+  tx: FetchedTransaction,
+  match: TokenMatch
+): Map<number, AccountBalances> | TokenMetadataProblem {
+  if (!tx.tokenBalancesKnown) return "token_metadata_missing";
+  const { cluster } = currentClusterScope();
+  const token = WELL_KNOWN_TOKEN_BY_MINT.get(match.mint);
+  let decimals = token?.clusters.includes(cluster) ? token.decimals : undefined;
+  const accounts = new Map<number, AccountBalances>();
+  for (const [side, rows] of [
+    ["pre", tx.preTokenBalances],
+    ["post", tx.postTokenBalances],
+  ] as const) {
+    for (const row of rows) {
+      const account = accounts.get(row.accountIndex) ?? {};
+      if (!row.mint || !tx.accountKeys[row.accountIndex] || account[side])
+        return "token_metadata_inconsistent";
+      account[side] = row;
+      accounts.set(row.accountIndex, account);
+      if (row.mint !== match.mint) continue;
+      if (!row.owner) return "token_owner_missing";
+      decimals ??= row.decimals;
+      if (
+        !Number.isInteger(row.decimals) ||
+        row.decimals < 0 ||
+        row.decimals > 255 ||
+        row.decimals !== decimals ||
+        !tokenAmount.safeParse(row.amount).success
+      )
+        return "token_metadata_inconsistent";
+    }
+  }
+  return accounts;
+}
+
+/**
+ * A missing balance cannot stand for zero unless the transaction created
+ * or closed that account. Otherwise a missing starting balance could book the
+ * receiver's entire existing balance as income. Keep incomplete metadata
+ * distinct from a complete receipt with no matching credit.
+ */
+export function tokenBalanceEvidence(tx: FetchedTransaction, match: TokenMatch): TokenEvidence {
+  const accounts = indexTokenBalances(tx, match);
+  if (typeof accounts === "string") return { reason: accounts };
+  const matches = (row?: ParsedTokenBalance) =>
+    row?.mint === match.mint && row.owner === match.owner;
+  for (const [index, { pre, post }] of accounts) {
+    if (!matches(pre) && !matches(post)) continue;
+    if (pre && post && (pre.mint !== post.mint || pre.owner !== post.owner))
+      return { reason: "token_identity_changed" };
+    if (!pre && post && !createdAccount(tx, post)) return { reason: "token_metadata_missing" };
+    if (!post && tx.postBalances?.[index] !== 0n) return { reason: "token_metadata_missing" };
+  }
+  return { delta: tokenBalanceDelta(tx, match) };
+}
+
 /**
  * Fetch a confirmed transaction with its instructions decoded (`jsonParsed`).
  *
  * Returns `null` when the signature is unknown to the RPC. Top-level and inner
  * instructions are flattened into a single list so callers can inspect what the
  * transaction actually did (e.g. verifying it initialized a specific mint).
+ *
+ * @throws TransactionSignatureMismatchError for a missing or mismatched first signature.
  */
 export async function getTransaction(
   rpc: SolanaRpc,
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
+  const receipt = await getTransactionWithReceipt(rpc, signature, commitment);
+  return receipt?.parsed ?? null;
+}
+
+/** Preserve the RPC instruction groups when a provider needs its receipt too. */
+export async function getTransactionWithReceipt(
+  rpc: SolanaRpc,
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
+) {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
@@ -911,14 +1033,19 @@ export async function getTransaction(
     return null;
   }
 
+  if (response.transaction.signatures?.[0] !== signature) {
+    throw new TransactionSignatureMismatchError();
+  }
+
   const topLevel = response.transaction.message.instructions ?? [];
   const inner = (response.meta?.innerInstructions ?? []).flatMap(
     (group) => group.instructions ?? []
   );
 
-  return {
+  const parsed: FetchedTransaction = {
     slot: response.slot,
     blockTime: response.blockTime,
+    signature,
     accountKeys: response.transaction.message.accountKeys.map((key) =>
       typeof key === "string" ? key : key.pubkey
     ),
@@ -933,4 +1060,5 @@ export async function getTransaction(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
+  return { parsed, response };
 }

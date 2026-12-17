@@ -13,7 +13,7 @@ export default async function PaymentsPayPage() {
   }
   await redirectUnlessCanWrite("/dashboard/payments");
 
-  const actionPageData = await loadPaymentsActionPageData({ includePrivateSendStatus: true });
+  const actionPageData = await loadPaymentsActionPageData();
   // The flow reads the contact to preselect from the URL, so it gets its own boundary; the
   // fallback is the route's loading skeleton.
   return (

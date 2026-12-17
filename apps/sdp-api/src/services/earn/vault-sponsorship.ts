@@ -179,7 +179,7 @@ export async function resolveVaultSponsorship(
  * writable+signer ROLE survives to compile time and the paymaster supplies the
  * signature.
  */
-export function vaultRentPayer(fee: VaultFeeMode): string | undefined {
+export function vaultRentPayer(fee: VaultFeeMode): Address | undefined {
   // Exhaustive on purpose: a new fee mode falling through to "the owner pays
   // rent" is exactly the silent split the header above rules out.
   switch (fee.kind) {

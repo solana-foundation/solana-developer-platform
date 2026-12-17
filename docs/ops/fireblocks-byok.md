@@ -80,7 +80,15 @@ Discovery uses the project's generated signing key and API user ID to call the r
 the CSR or persist the API user ID. Only configured server endpoints are contacted; provider
 pagination URLs are never followed. Up to 20 vaults can be selected per connection. Completion
 re-reads their names, verifies every address through SDP's custody client, and imports the entire
-selection atomically under one credential. Vaults already connected in the project are refused.
+selection atomically under one credential. An active wallet on another Fireblocks connection in
+the project blocks the entire selection unless that connection is deactivated.
+
+Migration 0264 deactivated some legacy connections and retained their wallet records. To reconnect
+a vault from one of those connections, start a new setup. SDP verifies the address again and creates
+a new wallet record. The original wallet ID, connection and history stay together. Update any API
+key scoped to the old wallet to include the new one, then use the new wallet's SDP ID as
+`sourceCustodyWalletId` for transfers. A failed installation has already consumed its CSR, so
+start with a new CSR and API user.
 
 The API accepts only a generated signing-key reference, API user ID, and selected vault IDs. Generation
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are
@@ -270,8 +278,7 @@ not establish an Earn payout.
 Both the signer waist and sponsor boundary reject async-only wallets with
 `BAD_REQUEST`, reason `async_custody_required`. The sync signer check is unavailable
 for Fireblocks, and the dashboard hides it. Existing sync-only product flows are
-not converted into implicit live broadcasts. Private Channels withdrawal signing
-remains unsupported and is outside Fireblocks/Earn launch scope. Payloads needing
+not converted into implicit live broadcasts. Payloads needing
 another signer are refused before a provider create, because nonce insertion would
 invalidate that signature.
 

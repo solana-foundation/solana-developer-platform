@@ -12,7 +12,7 @@ What a module exposes beyond its code, and where it runs. `api/` =
   Never hand-maintain a list of the module's routes anywhere else. A family's
   public registration and release-channel maturity decide whether it appears.
   Internal families omit their tag from `PUBLIC_OPENAPI_TAGS` in the same file
-  (DvP, Private Channels). Promoting an internal route into the public document
+  (DvP). Promoting an internal route into the public document
   is a security-relevant scope change that needs a named sign-off.
 - **Verify:** scanner D1 prints the internal paths file and whether the tag is
   public. In the fix PR (these write files), regenerate and diff:
@@ -78,8 +78,7 @@ What a module exposes beyond its code, and where it runs. `api/` =
   by `environment` (after A5's flip), runbooks describe current behavior, the
   signal inventory lists the module's events, and nothing describes a removed
   path. A cron with no rule at all is a gap to raise, not a pass.
-- **Verify:** scanner E2 lists sdp-infra rules and runbooks naming the module
-  (DvP and Rings have none today).
+- **Verify:** scanner E2 lists sdp-infra rules and runbooks naming the module.
 - **Earn:** sdp-infra #286 regrouped 20 Earn rules per environment before the
   cron flip; #295 rewrote the anonymous-traffic runbook after keyless Earn was
   removed.

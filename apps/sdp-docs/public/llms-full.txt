@@ -351,8 +351,6 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `issuance` | `issuance.read`, `issuance.manage`, `issuance.execute`, `issuance.enforce`, `issuance.authority` | Tokens, templates, asset profiles, and their on-chain actions |
 | `dvp` | `dvp.read`, `dvp.manage`, `dvp.execute` | Delivery-versus-payment trades |
 | `earn` | `earn.read`, `earn.manage`, `earn.execute` | Earn strategies, deposits, withdrawals and programs |
-| `private_channels` | `private_channels.read`, `private_channels.manage`, `private_channels.execute` | Private channel instances, channels and movements |
-| `helius_rings` | `helius_rings.read`, `helius_rings.manage`, `helius_rings.execute` | Helius Rings wallets, rings and operations |
 
 Some actions are never granted to a key, because keys are credentials, not administrators: key, member, organization, and project administration, and every provider, credential, or connection setup (`configure`). A create or update naming one is refused with `400`. So is a grant on a module this deployment doesn't run; a key that already holds one keeps it when an update sends it back.
 
@@ -1238,8 +1236,12 @@ Source: https://platform.solana.com/docs/earn/concepts
 
 For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
-If you set `feePayer`, that wallet must also sign. For `source.walletId`,
-submit without `signedTransaction`. Your [custody provider](/docs/earn/integration-details#async-custody-execution)
+The owner pays the network fee if you omit `feePayer` or set it to the owner's
+address. A separate `feePayer` must also sign. A program the transaction
+invokes cannot pay its fees.
+
+For `source.walletId`, submit without `signedTransaction`. Your
+[custody provider](/docs/earn/integration-details#async-custody-execution)
 may also require approval or broadcast the transaction itself.
 
 Some real-world-asset funds accept only
@@ -1318,6 +1320,30 @@ An owner filter doesn't enforce access. Your key can read other users'
 records in the same project and environment. Keep the key on your backend,
 authenticate each user and verify control of the wallet before forwarding
 a request. A public balance alone doesn't prove control.
+
+### Customer balances in the dashboard
+
+When your project prepares a deposit for an owner address, Earn watches that
+wallet in the selected strategy. If the wallet holds two strategies and your
+project prepared a deposit only for the first, Customers shows only the first.
+Withdrawing from the second through SDP doesn't add it to Customers.
+
+The balance includes all funds in the selected strategy, including earlier
+deposits and funds added outside SDP. An existing balance can appear even if
+the owner never signs.
+
+Earn keeps checking after the original blockhash expires. Checks get less
+frequent over time. After 24 hours, Earn makes one final check and retries
+if it can't read the balance. If the balance is still zero, prepare a new
+deposit to restart the watch. Replaying the same request doesn't extend it.
+
+Once Earn sees a balance, Customers reads it live. A full withdrawal through
+any app removes the holding when Earn reads zero. The wallet disappears when
+its last holding closes.
+
+For transaction history, submit the signed transaction through
+`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
+a deposit or add it to the API's tracked positions, cost basis or earnings.
 
 ---
 
@@ -1478,7 +1504,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `status` | Where it is, in the table below. |
 | `nextAction` | Whether to sign, submit, select a route, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
-| `terms` | Review the [amount, quote, minimum, fees and swap](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). |
+| `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
 | `canCancel` | Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
@@ -1703,11 +1729,21 @@ If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
 to `transaction_too_large`. If you set `feePayer`, retry without it.
 
+If the wallet paying fees is a program the transaction invokes, preparation
+returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
+address, correct `source.ownerAddress` to use the owner's signing wallet.
+For a separate `feePayer`, use a signing wallet or omit the field.
+
 ### Funding swaps
 
-On mainnet, use USDC, USDG, PYUSD or USDT for deposits that settle in one
-transaction. Set `amount.mint` to the token you fund with. If it differs from the
-strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
+available and the deposit settles immediately. If a route check fails, the
+dashboard keeps your selected token and amount while it retries. You can
+review a swap deposit once SDP verifies the selected route.
+
+Set `amount.mint` to the token you pay with. If it differs from the strategy's
+deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
+an unsupported funding mint returns `400 BAD_REQUEST` with the supported mints.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 If either step fails on-chain, Solana rolls back both. Network fees can
@@ -1787,10 +1823,15 @@ signing and show them to anyone you ask to sign.
 - `terms.inputAmount` is the funding amount. For a swap-funded deposit,
   `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
   `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
-  must deliver at least that amount, and any excess stays in the wallet.
+  must deliver at least that amount, and any excess stays in the wallet. See
+  the [USDT to USDC example](/docs/earn/integration-details#fees-and-rates).
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
+- The deposit includes any `terms.providerFee` in the strategy's deposit
+  token, even with a funding swap. The share estimate already accounts for
+  it. Show “No fee” only for a value of `"0"`. If the field is missing,
+  show “Unavailable”.
 - `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
   when Solana can price the prepared transaction. Account rent is separate.
 
@@ -2046,14 +2087,29 @@ withdrawal limits affect what you can take out now.
   fees, before final rounding. Idle funds and the first reserve count
   together. If a withdrawal spans several reserves, each redemption must
   exceed the minimum.
-- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
-  quoted rate is rounded, so the actual payout can be higher. SDP checks
-  that available funds cover the highest payout the quoted rates allow.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. It rounds
+  the quoted rates, so the actual payout can be higher or lower. SDP checks
+  that available funds cover the highest possible payout. For
+  `terms.minimumRemainingShares`, SDP uses the lowest price consistent with
+  those rates. A smaller balance may still qualify at execution.
 - A queue can require a minimum number of shares. A request that would pay
   zero after the discount can't proceed.
 
-Show the selected option's `amount` as an estimate. A `null` `minimum` means
-the transaction doesn't guarantee a payout amount.
+Show `terms.inputAmount` as the amount the transaction spends. For a share
+redemption, a requested token amount sizes the shares. Use `terms.estimate`
+for estimated proceeds. It already accounts for any quoted
+`terms.providerFee` or queue discount. Only a `terms.providerFee.value` of
+`"0"` means no provider fee. A missing fee means the amount is unknown.
+A `null` `minimum` means the transaction doesn't guarantee a payout amount.
+
+Use `all` to exit a whole position. A partial exit can leave shares worth
+too little to redeem. When SDP quotes `terms.minimumRemainingShares`, warn
+if the remaining share balance would be positive and below that amount.
+This threshold applies to the selected route at the quoted rate. The rate
+and available liquidity can change.
+
+After delivery, show the verified `result.settledAmount` in its own mint.
+Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## How SDP picks the route
 
@@ -2090,6 +2146,10 @@ lists each reason. If SDP can't check the preferred route, it returns
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
 is signed. If you set `feePayer`, retry without it.
+
+If the fee payer is a program the transaction invokes, preparation returns
+`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
+omit the field to let the position owner pay.
 
 ## Take another route
 
@@ -2273,6 +2333,9 @@ for devnet deposits and withdrawals in a Next.js app.
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
+   Show estimated shares and the provider fee separately. Only a
+   `terms.providerFee.value` of `"0"` means no provider fee. A missing fee
+   means the charge is unknown.
    Have the wallet sign `nextAction.transaction` unchanged. Your backend
    submits the signed transaction to SDP.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
@@ -2283,6 +2346,11 @@ For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
 before signing. A recovery returns assets without a payout.
+
+Show `terms.estimate` as estimated proceeds. It already accounts for any
+quoted `terms.providerFee` or queue discount. After delivery, show the
+verified `result.settledAmount` or leave the payout unknown if it's `null`.
+Keep token amounts as decimal strings.
 
 For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
 Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)
@@ -2403,7 +2471,8 @@ provider can add instructions and set a priority fee, so `terms.fees` is
    operation, even if you don't know whether the provider got the request.
 2. For `sign_in_provider`, approve at the provider. Send
    `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`.
+   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
+   a comma-separated list. SDP ignores unknown features.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -2448,13 +2517,13 @@ or reported refund doesn't prove delivery.
 
 | While `settling` | What to do |
 | --- | --- |
-| Missing order, delivery hash, chain history or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Missing order, delivery hash, chain history, balances or ownership details | Keep polling. SDP needs evidence of the credit. |
 | Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
 | `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 
 SDP pauses automatic checks for a mismatch in finalized chain data. This can
-mean a missing or nonpositive credit, the wrong token account or program, or
-delivery at or before the source transaction's slot.
+mean inconsistent token balances, no positive credit, the wrong token account
+or program, or delivery at or before the source transaction's slot.
 
 ## Refresh and cancel
 
@@ -2507,10 +2576,13 @@ and select **Release current pending redemption** (`release_current_redemption`)
 with `/refresh`. This option can appear even with no free shares or
 intermediate tokens. An issuer freeze can still block it.
 
-**The release closes the request current at execution.** That includes a
-replacement created after review. You can't target an earlier request or
-guarantee an unlocked amount. The transaction removes the provider's burn
-delegation if present and leaves other delegates unchanged.
+Review the pending redemption's amount and creation time in `terms.description`.
+SDP checks the request again before signing or broadcasting. If the operation
+says the release needs a fresh review, prepare a new withdrawal and select the
+release again. The onchain instruction closes the request at the owner's
+reusable address. If you hold signed bytes, discard them when the request
+changes. The release revokes the provider's burn delegation if present and
+pays no USDC.
 
 | Operation | Verified result |
 | --- | --- |
@@ -2609,10 +2681,19 @@ with a funding swap qualifies separately. Sponsorship covers the Solana
 network fee and eligible account rent for the whole transaction. Swap trading
 fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
-For a funding swap, compare `terms.inputAmount` with
-`terms.swap.quotedOutput` to show the quoted conversion. Show
-`terms.swap.depositAmount` as the amount the transaction sets aside for the
-deposit. A better-than-minimum swap leaves the excess in the wallet.
+For example, a customer pays 100 USDT into a USDC vault. Show these amounts
+from the same prepared deposit before asking them to confirm.
+
+| What the customer sees | Prepared field | Example |
+| --- | --- | --- |
+| Pay with | `terms.inputAmount` | 100 USDT |
+| Quoted swap output | `terms.swap.quotedOutput` | 99.9097 USDC |
+| Amount set aside for the deposit | `terms.swap.depositAmount` | 99.889719 USDC |
+
+Divide the quoted output by the input for the **quoted rate**. Here,
+1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the transaction sets
+aside 99.889719 USDC for the deposit. If the swap fills at the quote, the
+extra 0.019981 USDC stays in the customer's wallet.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate as unknown value. Keep the holding visible;
@@ -2622,10 +2703,17 @@ never replace its missing value with zero.
 | --- | --- |
 | Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
 | Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
-| Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
+| Provider fee | `terms.providerFee` estimates the charge for this action in deposit tokens. The deposit includes it. A withdrawal estimate already deducts it. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees: null` means the prepared action has no fee quote. Refreshing a
+API key requests receive available quote details without an extra header.
+Show “No fee” only when `terms.providerFee.value` is `"0"`. If the field
+is missing, show “Unavailable”. Use the current action's quote after a
+refresh or route change. A sponsored network fee or a zero queue discount
+says nothing about the provider fee. Swap costs, queue discounts and fees
+that affect the exchange rate are separate.
+
+`terms.fees: null` means the prepared action has no network fee quote. Refreshing a
 custody preparation returns a new action and fee quote when available. The SOL
 fee applies to that transaction. Submit the action version you reviewed.
 
@@ -15841,7 +15929,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Query parameters
 
-- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `private_channels`, `issuance`, `rings`
+- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
 
 - **`kind`** · `string`
 
@@ -15979,38 +16067,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`moduleStatus`** · `string` · required · one of `creating`, `create_failed`, `created`, `partially_funded`, `funded`, `settled`, `cancelled`, `rejected`, `expired`, `closed_unknown`
 
-      - **module: "private_channels"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `private_channels`
-
-        - **`kind`** · `string` · required · one of `transfer`, `deposit`, `withdraw`
-
-        - **`moduleStatus`** · `string` · required · one of `pending`, `submitted`, `confirmed`, `settled`, `failed`
-
       - **module: "issuance"**
 
         - **`id`** · `string` · required
@@ -16042,38 +16098,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
         - **`kind`** · `string` · required · one of `mint`, `burn`, `freeze`, `unfreeze`, `seize`, `force_burn`, `update_authority`, `pause`, `unpause`, `deploy`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`
-
-      - **module: "rings"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `rings`
-
-        - **`kind`** · `string` · required · one of `shield`, `transfer_registered`, `transfer_anonymous`, `withdraw`, `merge`, `timelock_create`, `timelock_settle`, `zone_create`, `ring_exit`, `ring_entry`
-
-        - **`moduleStatus`** · `string` · required · one of `draft`, `preparing`, `approval_required`, `proving`, `ready_to_sign`, `submitted`, `indexing`, `completed`, `failed`, `voided`
 
     - **`nextCursor`** · `string | null` · required
 
@@ -20195,7 +20219,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 - **`firstCollectionAt`** · `string` · format `date-time` · example `2099-01-01T00:00:00.000Z`
 
-  Optional first collection timestamp. Defaults to one billing period after activation.
+  Optional first collection timestamp. Defaults to one billing period after activation. If it has passed when activation finishes, the first collection moves to the first whole billing period after activation from this timestamp, keeping its time of day.
 
 - **`metadataUri`** · `string` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -20269,7 +20293,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -20638,7 +20662,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -20980,7 +21004,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21350,7 +21374,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21679,7 +21703,7 @@ Optional precondition for activating a recurring payment.
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22027,7 +22051,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22370,7 +22394,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -23125,7 +23149,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -23696,7 +23720,7 @@ Create payment request payload.
 
 - **`amount`** · `string` · required · example `10.00`
 
-  Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has.
+  Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has. The destination wallet receives exactly this amount: for a Token-2022 mint that charges a transfer fee, the payer sends it plus the fee.
 
 - **`expiresAt`** · `string | null` · format `date-time` · default `null` · example `2026-12-01T00:00:00.000Z`
 
@@ -35554,7 +35578,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-            The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+            The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
         - **object**
 
@@ -36000,7 +36024,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-          The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+          The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
       - **object**
 
@@ -36186,7 +36210,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Review the [deposit terms](/docs/earn/deposits#review), then follow `nextAction` to sign and submit.
+Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36214,7 +36238,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-      The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+      The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
   - **object**
 
@@ -36238,7 +36262,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
-  Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+  Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
 ## Responses
 
@@ -36278,7 +36302,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -36302,7 +36326,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -36350,7 +36374,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -36410,6 +36434,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -36421,6 +36461,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36452,7 +36494,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36528,6 +36570,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -36548,7 +36592,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -36602,7 +36646,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -36905,13 +36949,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal for review.
+> Estimates withdrawals net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-Check [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route) in `terms.options`. If `nextAction.type` is `select_option`, choose a route with `/refresh`.
+For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36967,7 +37011,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
-  Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+  Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 
@@ -37011,7 +37055,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -37035,7 +37079,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -37083,7 +37127,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37143,6 +37187,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -37154,6 +37214,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37185,7 +37247,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37261,6 +37323,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -37281,7 +37345,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -37335,7 +37399,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -37700,9 +37764,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Set to `custody-deadline` to include `nextAction.expiresAt` for pending async custody approvals.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
@@ -37742,7 +37806,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -37766,7 +37830,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -37814,7 +37878,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37874,6 +37938,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -37885,6 +37965,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37916,7 +37998,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37992,6 +38074,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -38012,7 +38096,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -38358,13 +38442,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Set to `custody-deadline` to include `nextAction.expiresAt` for pending async custody approvals.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
-- **`200`** Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
+- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
 
   - **`data`** · `object` · required
 
@@ -38400,7 +38484,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -38424,7 +38508,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -38472,7 +38556,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38532,6 +38616,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -38543,6 +38643,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38574,7 +38676,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38650,6 +38752,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -38670,7 +38774,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39001,7 +39105,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39025,7 +39129,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -39073,7 +39177,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -39133,6 +39237,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -39144,6 +39264,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39175,7 +39297,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39251,6 +39373,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -39271,7 +39395,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39612,7 +39736,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39636,7 +39760,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -39684,7 +39808,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -39744,6 +39868,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -39755,6 +39895,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39786,7 +39928,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39862,6 +40004,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -39882,7 +40026,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -40236,7 +40380,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -40260,7 +40404,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
         - **kind: "earn.withdraw"**
 
@@ -40308,7 +40452,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-            Owner addresses only. This wallet must also sign and pays the network fee and account rent.
+            Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40368,6 +40512,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -40379,6 +40539,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40410,7 +40572,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40486,6 +40648,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -40506,7 +40670,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -41370,9 +41534,9 @@ Specify the source, destination, token, and amount.
 
 **UI**
 
-Go to **Payments** in the sidebar. The overview shows your **Available balance**, recent **Activity**, and the **Move money** actions.
+Go to **Payments** in the sidebar. The overview shows your **Total balance**, recent **Activity**, and the **Move money** actions.
 
-![Payments overview with the available balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
+![Payments overview with the total balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
 
 Click **Pay**. The **Single** tab opens on the **Details** step, "Who are you paying?". Fill in:
 
@@ -41996,6 +42160,8 @@ To accept a payment, the payer sends tokens to one of your custody wallets and y
 ## Payment requests
 
 In the dashboard, open **Payments** > **Requests**, click **New**, and set the amount, token, destination wallet and when the link expires. You get a link and a Solana Pay QR code that anyone can pay, and SDP pays the network fee for the payer's transaction. Each request gets its own Solana Pay reference, which SDP watches to see when the request is paid.
+
+The destination wallet receives exactly the requested amount. When the token is a Token-2022 mint that charges a transfer fee, the payer sends the amount plus that fee, and the payment page and wallet prompt show both. If the fee changes while the page is open, the page shows the new total, and a wallet that scanned the old QR code is asked to refresh.
 
 When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
@@ -44049,6 +44215,21 @@ workspace. A Testnet workspace can't be connected.
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
    and each wallet's address, then lists imported wallets on the connection page
    and under **Wallets**. This does not test signing or transfer policies.
+
+If any selected vault already belongs to an active connection in this project,
+SDP rejects the entire import. Use the existing connection for that vault.
+To import the others, generate a fresh CSR, register a new API user in Fireblocks,
+and select only the remaining vaults.
+
+If the old connection was deactivated, repeat the setup steps above. The vault
+keeps its Solana address, and SDP keeps the old wallet's history. The reconnected
+wallet has a new SDP ID. Update your integration before sending payments again.
+
+1. For each API key scoped to the old wallet, edit its
+   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access)
+   to include the new wallet. Access does not carry over.
+2. Get the new wallet's `id` from `GET /v1/wallets` and use it as
+   `sourceCustodyWalletId` in transfer requests.
 
 ## Transfers
 

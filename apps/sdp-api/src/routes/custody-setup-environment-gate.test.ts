@@ -369,7 +369,7 @@ describe("Custody setup by project environment", () => {
     expect(completed.status).toBe(200);
     const byok = await byokAccess(connectionId);
     expect(sent.map(({ access }) => access)).toEqual([
-      { provider: "privy", credential: { mode: "managed" } },
+      { provider: "privy", credential: { mode: "managed" }, organizationId: ORGANIZATION_ID },
       byok,
       byok,
       byok,
@@ -425,7 +425,11 @@ describe("Custody setup by project environment", () => {
     expect(custodyWalletResponse.parse(await first.json()).data.wallet.walletId).toBe("fb_41");
     expect(custodyWalletResponse.parse(await second.json()).data.wallet.walletId).toBe("fb_42");
     expect(sent.map(({ access }) => access)).toEqual(
-      Array.from({ length: 6 }, () => ({ provider: "fireblocks", credential: { mode: "managed" } }))
+      Array.from({ length: 6 }, () => ({
+        provider: "fireblocks",
+        credential: { mode: "managed" },
+        organizationId: ORGANIZATION_ID,
+      }))
     );
     expect(
       await getDb(env).queryMany(

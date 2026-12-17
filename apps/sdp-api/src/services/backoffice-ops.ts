@@ -11,6 +11,11 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import {
+  changeEarnStrategyPause,
+  earnPauseCommandSchema,
+  earnPauseOutcomeSchema,
+} from "@/services/earn/strategy-pause";
+import {
   correctMainnetAccess,
   mainnetAccessCorrectionSchema,
   readMainnetAccessRow,
@@ -21,9 +26,11 @@ import {
 } from "@/services/payment-request-expiry-backfill";
 import type { Env } from "@/types/env";
 
-const USAGE =
-  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]\n" +
-  "       backoffice-ops payment-request-expiry <check|backfill>";
+const USAGE = [
+  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]",
+  "       backoffice-ops payment-request-expiry <check|backfill>",
+  "       backoffice-ops earn-strategy <pause|resume> --environment <env> --scope <id> [flags]",
+].join("\n");
 
 const mainnetAccessTool = z.literal("mainnet-access");
 const commandSchema = z
@@ -35,6 +42,9 @@ const commandSchema = z
     }),
     ...mainnetAccessCorrectionSchema.options.map((schema) =>
       schema.extend({ tool: mainnetAccessTool })
+    ),
+    ...earnPauseCommandSchema.options.map((schema) =>
+      schema.extend({ tool: z.literal("earn-strategy") })
     ),
     z.strictObject({
       tool: z.literal("payment-request-expiry"),
@@ -57,6 +67,22 @@ function parseCommand(input: unknown): BackofficeCommand {
  * allowlisted, so the job never runs an unknown tool or action.
  */
 export function parseBackofficeCommand(argv: readonly string[]): BackofficeCommand {
+  if (argv[0] === "earn-strategy") {
+    const { values } = parseArgs({
+      args: argv.slice(2),
+      options: {
+        environment: { type: "string" },
+        scope: { type: "string" },
+        operator: { type: "string" },
+        reason: { type: "string" },
+        "run-id": { type: "string" },
+        "pause-run-id": { type: "string" },
+      },
+    });
+    const { "run-id": runId, "pause-run-id": pauseRunId, ...fields } = values;
+    const command = { ...fields, tool: argv[0], operation: argv[1], runId };
+    return parseCommand(pauseRunId === undefined ? command : { ...command, pauseRunId });
+  }
   if (argv[0] === "payment-request-expiry") {
     if (argv.length !== 2) throw new Error(USAGE);
     return parseCommand({ tool: argv[0], operation: argv[1] });
@@ -106,6 +132,7 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
   paymentRequestExpiryOutcomeSchema,
+  earnPauseOutcomeSchema,
 ]);
 
 /** Validated result that a back-office job may print. */
@@ -116,6 +143,9 @@ export async function runBackofficeCommand(
   env: Env,
   command: BackofficeCommand
 ): Promise<BackofficeOutcome> {
+  if ("scope" in command) {
+    return backofficeOutcomeSchema.parse(await changeEarnStrategyPause(env, command));
+  }
   if (!("organizationId" in command)) {
     return backofficeOutcomeSchema.parse(
       await runPaymentRequestExpiryBackfill(getDb(env), command.operation)

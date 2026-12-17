@@ -1,3 +1,4 @@
+import { divideDecimalAmounts } from "@sdp/payments/decimal";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 
@@ -11,6 +12,15 @@ export type EarnReviewRenewal =
   | { type: "current" }
   | { type: "renewing"; actionId: string }
   | { type: "stale"; actionId: string };
+
+/** A malformed quote or zero input must never turn into a displayed price. */
+export function quotedSwapRate(input: string, quotedOutput: string): string | undefined {
+  try {
+    return divideDecimalAmounts(quotedOutput, input);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The terms' description, unless it only repeats the prepared route's name: the Route row names

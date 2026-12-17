@@ -1,25 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "pg";
+import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { env } from "@/test/helpers/env";
 import {
   expectSqlstate as expectSqlstateOn,
   FK_VIOLATION,
   NOT_NULL_VIOLATION,
+  openDatabaseBefore,
   seedHeliusRingsConnection,
   seedOrgProject,
 } from "@/test/helpers/migration-db";
-
-// The test database is already fully migrated by src/test/node-global-setup.ts,
-// so the pin column exists before this file runs; every test opens a
-// transaction, inserts real rows against the real schema, and rolls back.
-//
-// The migration's DELETE of env-era operations cannot be exercised here — the
-// global setup migrates an empty database, so there are never pre-migration
-// rows to clear. The NOT NULL and FK probes below are its proxies: they pin
-// the contract the DELETE exists to make installable.
 
 const migrationPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -78,8 +69,7 @@ function insertOperation(input: {
 }
 
 beforeAll(async () => {
-  client = new Client({ connectionString: env.DATABASE_URL });
-  await client.connect();
+  client = await openDatabaseBefore("0313_check_retiring_movements.sql");
 });
 
 afterAll(async () => {

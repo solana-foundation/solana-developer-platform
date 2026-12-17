@@ -9,6 +9,10 @@ export type SafeProxyProvider = (typeof SAFE_PROXY_PROVIDERS)[number];
 /** Names the caller when Safe Proxy runs on the developer's machine instead of Cloud Run. */
 export const SAFE_PROXY_LOCAL_CALLER_HEADER = "x-safe-proxy-local-caller";
 
+/** Internal telemetry only. Never authorizes a request or travels to a provider. */
+export const SAFE_PROXY_ORGANIZATION_HEADER = "sdp-organization-id";
+export const SAFE_PROXY_ORGANIZATION_PATTERN = /^org_[A-Za-z0-9_-]{1,96}$/;
+
 /** Present, with the value `1`, on an answer the provider gave; absent on Safe Proxy's own. */
 export const SAFE_PROXY_FROM_PROVIDER_HEADER = "sdp-safe-proxy-from-provider";
 
@@ -44,6 +48,7 @@ export const SAFE_PROXY_ERROR_CODES = [
   "sdp_safe_proxy_credential_exists",
   "sdp_safe_proxy_credential_version_destroyed",
   "sdp_safe_proxy_payload_too_large",
+  "sdp_safe_proxy_asset_catalogue_unavailable",
   "sdp_safe_proxy_provider_unreachable",
   "sdp_safe_proxy_caller_check_unavailable",
   "sdp_safe_proxy_credential_store_unavailable",

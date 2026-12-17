@@ -24,26 +24,6 @@ _Avoid_: Customer tier, runtime health, selected provider, project setup
 A **Payment Transfer** whose transaction is built by a private-transfer **Provider** and executed through provider-specific routing metadata before final settlement.
 _Avoid_: Confidential transfer, shielded transfer
 
-**Private Channels Integration**:
-A **Privacy Integration** that connects an SDP project to Solana Private Channels and enables private capabilities within existing SDP product flows.
-_Avoid_: Private Channels product, Private Channels workspace, standalone Payments module
-
-**Privacy Integration**:
-A provider integration that adds private execution or settlement capabilities to existing SDP product flows.
-_Avoid_: Privacy product, private workspace, private payment rail
-
-**Private Channel Instance**:
-The external Private Channels environment connected to an SDP project for its private operations.
-_Avoid_: Private channel, SDP project, provider account
-
-**Private Channels Principal**:
-A project-scoped financial or operational participant used to authenticate with a **Private Channel Instance**. A project has one default principal and may add named principals for real legal, fund, customer, or operational boundaries. A principal is not an SDP user or API key.
-_Avoid_: Invited user, employee account, SDP actor, member invitation
-
-**Enrolled Private Channel Wallet**:
-An SDP custody wallet that has proved control to a **Private Channel Instance** and is bound to one **Private Channels Principal** for that instance.
-_Avoid_: Invited wallet, user identity, external wallet
-
 **Counterparty Account**:
 A payment destination or payout instrument owned by a **Counterparty**. A Solana crypto-wallet **Counterparty Account** stores the recipient wallet owner address; token accounts are derived during payment execution.
 _Avoid_: Custody wallet, token account, provider account data
@@ -77,13 +57,6 @@ _Avoid_: Hard-coded job interval, Sentry schedule, local cron cadence
 - **Provider Availability** is distinct from provider runtime health.
 - **Provider Availability** is distinct from whether a **Project** has selected or initialized a **Provider**.
 - A **Private Transfer** is still a **Payment Transfer**; privacy changes how the transfer is prepared and submitted, not the wallet permission model.
-- A **Private Channels Integration** contributes private capabilities to existing SDP product flows instead of creating a separate product surface.
-- A **Private Channels Integration** belongs to the **Privacy Integration** provider family.
-- A **Private Channels Integration** connects an SDP project to a **Private Channel Instance**.
-- A **Private Channels Integration** has one default **Private Channels Principal** and may have additional named principals.
-- An **Enrolled Private Channel Wallet** belongs to exactly one **Private Channels Principal** for a connected instance.
-- SDP users and API keys authorize and initiate operations; they are not **Private Channels Principals**.
-- SPC cannot delete principals. Legacy per-user SPC identities may remain orphaned upstream; SDP stops using them and does not create new per-user credentials.
 - A **Counterparty** may have one or more **Counterparty Accounts**.
 - A **Recurring Payment** pays a **Counterparty Account** from an SDP custody source wallet.
 - A route answers a caller only if the caller holds the route's **Action**: an API key through its **Grants**, a signed-in member through their organization role.

@@ -178,7 +178,7 @@ describe("Managed Privy beside BYOK Privy", () => {
       custody_connection_id: null,
     });
     expect(sent.map(({ access }) => access)).toEqual([
-      { provider: "privy", credential: { mode: "managed" } },
+      { provider: "privy", credential: { mode: "managed" }, organizationId: ORGANIZATION_ID },
     ]);
     expect(await connectionStatus()).toBe("pending");
   });

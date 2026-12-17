@@ -253,20 +253,12 @@ export class CustodyConfigStore {
   }
 
   /**
-   * Find a single active Managed wallet in the project by public key. Several
-   * active records can hold one key (HOO-2099): the named record comes first,
-   * then the record the named Rings wallet links to, then any record a Rings
-   * wallet in the project links to, then the newest wallet, so the record
-   * signed with is the one the caller's wallet scope was checked on.
+   * Find a single active Managed wallet in the project by public key.
    */
   async findActiveWalletByPublicKey(
     orgId: string,
     projectId: string,
-    publicKey: string,
-    prefer: { custodyWalletId: string | null; ringsWalletId: string | null } = {
-      custodyWalletId: null,
-      ringsWalletId: null,
-    }
+    publicKey: string
   ): Promise<CustodyWalletLookup | null> {
     const row = await this.db
       .prepare(
@@ -287,24 +279,10 @@ export class CustodyConfigStore {
            AND w.custody_connection_id IS NULL
            AND w.status = 'active'
            AND w.public_key = ?
-         ORDER BY (w.id = ?::text) IS TRUE DESC,
-                  EXISTS (
-                    SELECT 1 FROM helius_rings_wallets r
-                     WHERE r.id = ?::text
-                       AND r.custody_wallet_id = w.id
-                       AND r.organization_id = w.organization_id
-                       AND r.project_id = w.project_id
-                  ) DESC,
-                  EXISTS (
-                    SELECT 1 FROM helius_rings_wallets r
-                     WHERE r.custody_wallet_id = w.id
-                       AND r.organization_id = w.organization_id
-                       AND r.project_id = w.project_id
-                  ) DESC,
-                  w.created_at DESC, w.id DESC
+         ORDER BY w.created_at DESC, w.id DESC
          LIMIT 1`
       )
-      .bind(orgId, projectId, publicKey, prefer.custodyWalletId, prefer.ringsWalletId)
+      .bind(orgId, projectId, publicKey)
       .first<CustodyWalletLookupRow>();
 
     return row ? this.mapWalletLookupRow(row) : null;

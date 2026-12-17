@@ -386,8 +386,10 @@ address Veda named rather than to anything a stranger could create.
 
 `VEDA_DEPLOYMENTS.devnet` pins Veda's confirmed Test Vault programs and vault
 state, measured on chain. `VEDA_DEPLOYMENTS["mainnet-beta"]` pins the USDC
-PRIME (id 4) and OUSD PRIME (id 5) vaults Veda supplied for SDP (PRO-1777), each
-pinned to one asset in `VEDA_MAINNET_VAULTS`. Sandbox therefore carries one
+PRIME (id 0) and OUSD PRIME (id 1) vaults Veda redeployed for SDP in December
+2026 (PRO-1960), each pinned to one asset in `VEDA_MAINNET_VAULTS`. Veda named
+the vaults; their programs and ids were read from chain, so a replacement
+vault can bring a new program set. Sandbox therefore carries one
 fundable Veda row and production two. See `packages/sdp-veda/CLAUDE.md` for the
 measured addresses and execution notes.
 
@@ -587,9 +589,10 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
 - New deposits require an admitted execution path and a supported way out.
   Discovery-only strategies never authorize a deposit by their presence alone.
 - **Persistence and visibility are separate.** A provider's distillation indexes
-  sources within its declared support. The catalogue sync deprecates unlisted
-  active strategies and retains their stable exit metadata; operator pauses
-  remain sticky. Discovery lists the Earn shelf (`EARN_SHELF`) and shows
+  sources within its declared support. Catalogue delisting retains exit
+  metadata and can proceed during a workflow pause. Relisting still honors
+  every active [pause](src/providers/AGENTS.md#hide-and-restore-an-offering).
+  Discovery lists the Earn shelf (`EARN_SHELF`) and shows
   catalogue-only rows only on explicit request. Deposit admission still
   enforces that shelf. Keep product curation out of provider clients.
 - Missing required provider configuration ⇒ throw `PROVIDER_NOT_CONFIGURED`

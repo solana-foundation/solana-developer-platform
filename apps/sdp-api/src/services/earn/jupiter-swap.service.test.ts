@@ -59,7 +59,7 @@ function request(overrides: Partial<JupiterSwapRequest> = {}): JupiterSwapReques
   return {
     inputMint: USDC,
     outputMint: PYUSD,
-    sourceAmount: "25",
+    amount: "25",
     owner: OWNER,
     slippageBps: 50,
     ...overrides,
@@ -409,13 +409,11 @@ describe("fetchJupiterSwapLeg", () => {
     expect(leg.instructions[1]?.accounts[1]).toEqual({ address: OWNER, role: 2 });
     expect(leg.instructions[1]?.accounts[2]).toEqual({ address: SOURCE_TOKEN_ACCOUNT, role: 1 });
     expect(leg.lookupTableAddresses).toEqual(["D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6"]);
-    expect(leg.sourceAmount).toBe("25");
     expect(leg.quotedAmount).toBe("24.99");
     // otherAmountThreshold at PYUSD's 6 decimals — the deposit-sizing floor.
     expect(leg.minOutAmount).toBe("24.86505");
     expect(leg.priceImpactPct).toBe("0.0001");
     expect(leg.routeLabels).toEqual(["Whirlpool"]);
-    expect(leg.slippageBps).toBe(50);
   });
 
   it("refuses a funding or deposit mint outside the pinned catalogue", async () => {
@@ -430,9 +428,9 @@ describe("fetchJupiterSwapLeg", () => {
 
   it.each(["0", "0.0000001", "18446744073709.551616"])(
     "refuses swap amount %s before asking Jupiter",
-    async (sourceAmount) => {
+    async (amount) => {
       await expect(
-        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ sourceAmount }))
+        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ amount }))
       ).rejects.toMatchObject({
         statusCode: 400,
         code: "BAD_REQUEST",
@@ -821,7 +819,7 @@ describe("fetchJupiterSwapQuote", () => {
     const quote = await fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
       inputMint: USDC,
       outputMint: PYUSD,
-      sourceAmount: "25.0000000",
+      amount: "25.0000000",
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -838,7 +836,7 @@ describe("fetchJupiterSwapQuote", () => {
       fetchJupiterSwapQuote(swapEnv({ JUPITER_SWAP_API_KEY: undefined }), createVaultDeadline(), {
         inputMint: USDC,
         outputMint: PYUSD,
-        sourceAmount: "25",
+        amount: "25",
       })
     ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -852,7 +850,7 @@ describe("fetchJupiterSwapQuote", () => {
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
         inputMint: USDC,
         outputMint: PYUSD,
-        sourceAmount: "25",
+        amount: "25",
       })
     ).rejects.toMatchObject({
       code: "SWAP_REFUSED",
@@ -866,7 +864,7 @@ describe("fetchJupiterSwapQuote", () => {
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
         inputMint: USDC,
         outputMint: PYUSD,
-        sourceAmount: "25",
+        amount: "25",
       })
     ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
   });
@@ -879,7 +877,7 @@ describe("fetchJupiterSwapQuote", () => {
         fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
           inputMint: USDC,
           outputMint: PYUSD,
-          sourceAmount: "25",
+          amount: "25",
         })
       ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
     }
@@ -891,7 +889,7 @@ describe("fetchJupiterSwapQuote", () => {
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
         inputMint: USDC,
         outputMint: PYUSD,
-        sourceAmount: "25",
+        amount: "25",
       })
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });
@@ -904,7 +902,7 @@ describe("fetchJupiterSwapQuote", () => {
         fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
           inputMint: USDC,
           outputMint: PYUSD,
-          sourceAmount: "25",
+          amount: "25",
         })
       ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
     }
@@ -918,11 +916,22 @@ describe("fetchJupiterSwapQuote", () => {
         fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
           inputMint: USDC,
           outputMint: PYUSD,
-          sourceAmount: "25",
+          amount: "25",
         })
       ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
     }
   );
+
+  it("rejects a malformed price impact before exposing the quote to a provider", async () => {
+    fetchMock.mockResolvedValue(okResponse(quoteResponse({ priceImpactPct: { value: "0" } })));
+    await expect(
+      fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+        inputMint: USDC,
+        outputMint: PYUSD,
+        amount: "25",
+      })
+    ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
+  });
 
   it("answers malformed amounts from upstream as unavailable", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ outAmount: "not-a-number" })));
@@ -930,7 +939,7 @@ describe("fetchJupiterSwapQuote", () => {
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
         inputMint: USDC,
         outputMint: PYUSD,
-        sourceAmount: "25",
+        amount: "25",
       })
     ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
   });

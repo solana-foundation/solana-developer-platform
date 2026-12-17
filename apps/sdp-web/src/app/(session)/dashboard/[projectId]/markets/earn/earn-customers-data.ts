@@ -246,8 +246,7 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
 }
 
 /**
- * A token amount as the design writes one: two decimals and the ticker after it, never a dollar
- * sign. An amount under a hundredth reads "<0.01" rather than nothing.
+ * Customer records preserve the full token balance, including sub-cent amounts.
  *
  * @param amount - The mint and its decimal amount.
  * @param locale - The viewer's locale.

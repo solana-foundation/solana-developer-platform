@@ -14,20 +14,6 @@ import type { DvpTradeRepository } from "./dvp-trade.repository";
 import { createPostgresDvpTradeRepository } from "./dvp-trade.repository.postgres";
 import type { EarnRepository } from "./earn.repository";
 import { createPostgresEarnRepository } from "./earn.repository.postgres";
-import type { HeliusRingsAssetRepository } from "./helius-rings-asset.repository";
-import { createPostgresHeliusRingsAssetRepository } from "./helius-rings-asset.repository.postgres";
-import type { HeliusRingsEventRepository } from "./helius-rings-event.repository";
-import { createPostgresHeliusRingsEventRepository } from "./helius-rings-event.repository.postgres";
-import type { HeliusRingsHealthRepository } from "./helius-rings-health.repository";
-import { createPostgresHeliusRingsHealthRepository } from "./helius-rings-health.repository.postgres";
-import type { HeliusRingsOperationRepository } from "./helius-rings-operation.repository";
-import { createPostgresHeliusRingsOperationRepository } from "./helius-rings-operation.repository.postgres";
-import type { HeliusRingsProjectRingRepository } from "./helius-rings-project-ring.repository";
-import { createPostgresHeliusRingsProjectRingRepository } from "./helius-rings-project-ring.repository.postgres";
-import type { HeliusRingsWalletRepository } from "./helius-rings-wallet.repository";
-import { createPostgresHeliusRingsWalletRepository } from "./helius-rings-wallet.repository.postgres";
-import type { HeliusRingsZoneRepository } from "./helius-rings-zone.repository";
-import { createPostgresHeliusRingsZoneRepository } from "./helius-rings-zone.repository.postgres";
 import type { KycWalletsRepository } from "./kyc-wallet.repository";
 import { createPostgresKycWalletsRepository } from "./kyc-wallet.repository.postgres";
 import type { OrganizationRepository } from "./organization.repository";
@@ -42,26 +28,6 @@ import type { PaymentTransferBatchesRepository } from "./payment-transfer-batche
 import { createPostgresPaymentTransferBatchesRepository } from "./payment-transfer-batches.repository.postgres";
 import type { PaymentsRepository } from "./payments.repository";
 import { createPostgresPaymentsRepository } from "./payments.repository.postgres";
-import type { PrivateChannelRepository } from "./private-channel.repository";
-import { createPostgresPrivateChannelRepository } from "./private-channel.repository.postgres";
-import type { PrivateChannelDepositRepository } from "./private-channel-deposit.repository";
-import { createPostgresPrivateChannelDepositRepository } from "./private-channel-deposit.repository.postgres";
-import type { PrivateChannelEventRepository } from "./private-channel-event.repository";
-import { createPostgresPrivateChannelEventRepository } from "./private-channel-event.repository.postgres";
-import type { PrivateChannelInstanceRepository } from "./private-channel-instance.repository";
-import { createPostgresPrivateChannelInstanceRepository } from "./private-channel-instance.repository.postgres";
-import type { PrivateChannelReferenceRepository } from "./private-channel-reference.repository";
-import { createPostgresPrivateChannelReferenceRepository } from "./private-channel-reference.repository.postgres";
-import type { PrivateChannelSettlementObservationRepository } from "./private-channel-settlement-observation.repository";
-import { createPostgresPrivateChannelSettlementObservationRepository } from "./private-channel-settlement-observation.repository.postgres";
-import type { PrivateChannelTransferRepository } from "./private-channel-transfer.repository";
-import { createPostgresPrivateChannelTransferRepository } from "./private-channel-transfer.repository.postgres";
-import type { PrivateChannelUserRepository } from "./private-channel-user.repository";
-import { createPostgresPrivateChannelUserRepository } from "./private-channel-user.repository.postgres";
-import type { PrivateChannelVerifiedWalletRepository } from "./private-channel-verified-wallet.repository";
-import { createPostgresPrivateChannelVerifiedWalletRepository } from "./private-channel-verified-wallet.repository.postgres";
-import type { PrivateChannelWithdrawalRepository } from "./private-channel-withdrawal.repository";
-import { createPostgresPrivateChannelWithdrawalRepository } from "./private-channel-withdrawal.repository.postgres";
 import type { SecretRetirementsRepository } from "./secret-retirement.repository";
 import { createPostgresSecretRetirementsRepository } from "./secret-retirement.repository.postgres";
 import type { TokenRepository } from "./token.repository";
@@ -249,84 +215,8 @@ export function createEarnRepository(env: Env): EarnRepository {
   return createPostgresEarnRepository(getDb(env));
 }
 
-export function createHeliusRingsWalletRepository(env: Env): HeliusRingsWalletRepository {
-  return createPostgresHeliusRingsWalletRepository(getDb(env));
-}
-
-export function createHeliusRingsOperationRepository(env: Env): HeliusRingsOperationRepository {
-  return createPostgresHeliusRingsOperationRepository(getDb(env));
-}
-
-export function createHeliusRingsProjectRingRepository(env: Env): HeliusRingsProjectRingRepository {
-  return createPostgresHeliusRingsProjectRingRepository(getDb(env));
-}
-
-export function createHeliusRingsZoneRepository(env: Env): HeliusRingsZoneRepository {
-  return createPostgresHeliusRingsZoneRepository(getDb(env));
-}
-
-export function createHeliusRingsEventRepository(env: Env): HeliusRingsEventRepository {
-  return createPostgresHeliusRingsEventRepository(getDb(env));
-}
-
-export function createHeliusRingsHealthRepository(env: Env): HeliusRingsHealthRepository {
-  return createPostgresHeliusRingsHealthRepository(getDb(env));
-}
-
-export function createHeliusRingsAssetRepository(env: Env): HeliusRingsAssetRepository {
-  return createPostgresHeliusRingsAssetRepository(getDb(env));
-}
-
-export function createPrivateChannelInstanceRepository(env: Env): PrivateChannelInstanceRepository {
-  return createPostgresPrivateChannelInstanceRepository(getDb(env));
-}
-
-export function createPrivateChannelRepository(env: Env): PrivateChannelRepository {
-  return createPostgresPrivateChannelRepository(getDb(env));
-}
-
-export function createPrivateChannelTransferRepository(env: Env): PrivateChannelTransferRepository {
-  return createPostgresPrivateChannelTransferRepository(getDb(env));
-}
-
-export function createPrivateChannelDepositRepository(env: Env): PrivateChannelDepositRepository {
-  return createPostgresPrivateChannelDepositRepository(getDb(env));
-}
-
 export function createDvpTradeRepository(env: Env): DvpTradeRepository {
   return createPostgresDvpTradeRepository(getDb(env));
-}
-
-export function createPrivateChannelVerifiedWalletRepository(
-  env: Env
-): PrivateChannelVerifiedWalletRepository {
-  return createPostgresPrivateChannelVerifiedWalletRepository(getDb(env));
-}
-
-export function createPrivateChannelEventRepository(env: Env): PrivateChannelEventRepository {
-  return createPostgresPrivateChannelEventRepository(getDb(env));
-}
-
-export function createPrivateChannelReferenceRepository(
-  env: Env
-): PrivateChannelReferenceRepository {
-  return createPostgresPrivateChannelReferenceRepository(getDb(env));
-}
-
-export function createPrivateChannelUserRepository(env: Env): PrivateChannelUserRepository {
-  return createPostgresPrivateChannelUserRepository(getDb(env));
-}
-
-export function createPrivateChannelWithdrawalRepository(
-  env: Env
-): PrivateChannelWithdrawalRepository {
-  return createPostgresPrivateChannelWithdrawalRepository(getDb(env));
-}
-
-export function createPrivateChannelSettlementObservationRepository(
-  env: Env
-): PrivateChannelSettlementObservationRepository {
-  return createPostgresPrivateChannelSettlementObservationRepository(getDb(env));
 }
 
 export function createOrganizationRepository(env: Env): OrganizationRepository {

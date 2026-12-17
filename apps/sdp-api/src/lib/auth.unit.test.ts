@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ALL_API_KEY_GRANTS, TEST_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { TEST_PROJECT } from "@/test/fixtures/tokens";
-import { type ApiKeyContext, canManageOrganizationCredentials, requireAuthProjectId } from "./auth";
+import { type ApiKeyContext, requireAuthProjectId } from "./auth";
 
 const base = {
   id: TEST_USER.id,
@@ -11,43 +10,6 @@ const base = {
   environment: "dashboard",
   walletAccess: { scope: "all" } as const,
 };
-
-describe("canManageOrganizationCredentials", () => {
-  it("recognizes an organization administrator", () => {
-    const auth: ApiKeyContext = {
-      ...base,
-      authType: "clerk",
-      apiKeyId: null,
-      userId: TEST_USER.id,
-      role: "admin",
-      grants: null,
-    };
-
-    expect(canManageOrganizationCredentials(auth)).toBe(true);
-  });
-
-  it("rejects members and API keys, including a key holding every grant", () => {
-    const member: ApiKeyContext = {
-      ...base,
-      authType: "clerk",
-      apiKeyId: null,
-      userId: TEST_USER.id,
-      role: "member",
-      grants: null,
-    };
-    const apiKey: ApiKeyContext = {
-      ...base,
-      authType: "api_key",
-      apiKeyId: TEST_API_KEY.id,
-      userId: null,
-      role: null,
-      grants: ALL_API_KEY_GRANTS,
-    };
-
-    expect(canManageOrganizationCredentials(member)).toBe(false);
-    expect(canManageOrganizationCredentials(apiKey)).toBe(false);
-  });
-});
 
 describe("requireAuthProjectId", () => {
   const member: ApiKeyContext = {

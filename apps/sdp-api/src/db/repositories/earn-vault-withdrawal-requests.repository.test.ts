@@ -17,11 +17,16 @@ import {
 } from "@/services/earn/async-custody";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
-import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import {
+  ENVIRONMENT_CLUSTER_CASES,
+  enableCorroboratingTestRpc,
+  installClusterRpcResponder,
+} from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
+import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { readEarnRecoveryHealth } from "./earn-recovery-health.repository";
@@ -1262,6 +1267,7 @@ describe("Earn queued withdrawal repository", () => {
 
   describe("late wallet submission", () => {
     const clusterRpc = installClusterRpcResponder();
+    beforeEach(enableCorroboratingTestRpc);
 
     async function expiredBuild() {
       return repository.createWalletTransaction({
@@ -1290,11 +1296,14 @@ describe("Earn queued withdrawal repository", () => {
       });
     }
 
-    function historicalTransaction(err: string | null = null) {
+    function historicalTransaction(signature: string, err: string | null = null) {
       return {
         slot: 123,
         blockTime: 1_700_000_000,
-        transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
+        transaction: {
+          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
+          signatures: [signature],
+        },
         meta: {
           err,
           fee: 5_000,
@@ -1312,7 +1321,6 @@ describe("Earn queued withdrawal repository", () => {
         environment: "sandbox",
         currentBlockHeight: "101",
       });
-      clusterRpc.answer("getTransaction", historicalTransaction());
       const input = requestInput({
         positionId: OWNER_POSITION,
         custodyWalletId: null,
@@ -1321,6 +1329,7 @@ describe("Earn queued withdrawal repository", () => {
         pdaLeaseToken: build.id,
         walletTransactionId: build.id,
       });
+      clusterRpc.answer("getTransaction", historicalTransaction(input.signature));
       const recovered = await runInEnvironmentClusterScope("sandbox", () =>
         recordSignedWalletQueuedRequest(env, repository, input)
       );
@@ -1329,7 +1338,7 @@ describe("Earn queued withdrawal repository", () => {
         replayed: false,
         request: { status: "creating" },
       });
-      expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+      expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(2);
       await expect(
         repository.getWalletTransaction({ organizationId: ORG, transactionId: build.id })
       ).resolves.toMatchObject({
@@ -1356,7 +1365,6 @@ describe("Earn queued withdrawal repository", () => {
         )
         .bind(build.request_address)
         .run();
-      clusterRpc.answer("getTransaction", historicalTransaction());
       const input = requestInput({
         positionId: OWNER_POSITION,
         custodyWalletId: null,
@@ -1365,6 +1373,7 @@ describe("Earn queued withdrawal repository", () => {
         pdaLeaseToken: build.id,
         walletTransactionId: build.id,
       });
+      clusterRpc.answer("getTransaction", historicalTransaction(input.signature));
       await expect(
         runInEnvironmentClusterScope("sandbox", () =>
           recordSignedWalletQueuedRequest(env, repository, input)
@@ -1398,12 +1407,12 @@ describe("Earn queued withdrawal repository", () => {
       },
       {
         name: "finalized execution failed",
-        transaction: historicalTransaction("AccountNotFound"),
+        transaction: historicalTransaction("request-signature", "AccountNotFound"),
         expectedError: { code: "TRANSACTION_FAILED", statusCode: 400 },
       },
       {
         name: "execution metadata is missing",
-        transaction: { ...historicalTransaction(), meta: null },
+        transaction: { ...historicalTransaction("request-signature"), meta: null },
         expectedError: { code: "CONFLICT", statusCode: 409 },
       },
     ])("preserves an expired build when $name", async ({ transaction, expectedError }) => {
@@ -1414,6 +1423,7 @@ describe("Earn queued withdrawal repository", () => {
       });
       clusterRpc.respond("getTransaction", () => ({ result: transaction }));
       const input = requestInput({
+        signature: "request-signature",
         positionId: OWNER_POSITION,
         custodyWalletId: null,
         ownerAddress: OWNER_ADDRESS,

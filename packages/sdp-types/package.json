@@ -119,11 +119,6 @@
       "import": "./src/health.ts",
       "default": "./src/health.ts"
     },
-    "./helius-rings": {
-      "types": "./src/helius-rings.ts",
-      "import": "./src/helius-rings.ts",
-      "default": "./src/helius-rings.ts"
-    },
     "./idempotency": {
       "types": "./src/idempotency.ts",
       "import": "./src/idempotency.ts",
@@ -213,11 +208,6 @@
       "types": "./src/places.ts",
       "import": "./src/places.ts",
       "default": "./src/places.ts"
-    },
-    "./private-channels": {
-      "types": "./src/private-channels.ts",
-      "import": "./src/private-channels.ts",
-      "default": "./src/private-channels.ts"
     },
     "./projects": {
       "types": "./src/projects.ts",
