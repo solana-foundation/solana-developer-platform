@@ -41,6 +41,15 @@ describe("i18n messages", () => {
     expect(translate(await loadMessages("vi"), "Home.contactUs")).toBe("Liên hệ");
   });
 
+  it.each([
+    ["es", "Crear cuenta"],
+    ["fr", "Créer un compte"],
+    ["pt", "Criar conta"],
+    ["vi", "Tạo tài khoản"],
+  ] as const)("loads homepage copy for %s", async (locale, label) => {
+    expect(translate(await loadMessages(locale), "Homepage.cta.createAccount")).toBe(label);
+  });
+
   it("keeps the English catalog synchronous and localized catalogs behind loadMessages", () => {
     expect(getMessages("en")).toBe(englishSourceMessages);
     for (const locale of supportedLocales) {

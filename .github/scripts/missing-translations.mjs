@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 const LOCALE_NAME = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]+)*$/;
+const MARKUP_TAG = /<\/?[A-Za-z][^>]*>/g;
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -79,6 +81,112 @@ function availableLocales(messagesDir, sourceLocale) {
     }
   }
   return [...locales].sort();
+}
+
+const directory = "apps/sdp-web/messages";
+
+const manifest = ".github/.release-please-manifest.json";
+
+function catalogBlobs(repoRoot, ref) {
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot });
+  const files = new Map();
+  const tree = git("ls-tree", "-r", "-z", ref, "--", directory, manifest);
+  for (const line of tree.toString().split("\0")) {
+    const match = /^100644 blob ([a-f0-9]+)\t(.+)$/.exec(line);
+    if (match) {
+      files.set(match[2], match[1]);
+    }
+  }
+  return files;
+}
+
+// Derive the allowlist from main's tracked catalogs, independently of the
+// release branch, the working tree, the agent response and the handoff file.
+function translationTargets(main) {
+  const locales = new Set();
+  const sources = [];
+  for (const file of main.keys()) {
+    if (!file.startsWith(`${directory}/`) || !file.endsWith(".json")) continue;
+    const relative = file.slice(directory.length + 1);
+    const locale = relative.split("/")[0].replace(/\.json$/, "");
+    if (locale === "en") sources.push(relative);
+    else if (LOCALE_NAME.test(locale)) locales.add(locale);
+  }
+  const targets = new Map();
+  for (const source of sources) {
+    for (const locale of locales) {
+      const target = localeCatalogPath(source, locale, "en");
+      targets.set(`${directory}/${target}`, `${directory}/${source}`);
+    }
+  }
+  return targets;
+}
+
+function catalogAddition(file, contents) {
+  const catalog = JSON.parse(contents.toString("utf8"));
+  if (!isRecord(catalog)) throw new Error(`Expected a JSON catalog at ${file}`);
+  flattenCatalog(catalog);
+  return { path: file, contents: contents.toString("base64") };
+}
+
+export function translationCommitAdditions(repoRoot, files) {
+  const targets = translationTargets(catalogBlobs(repoRoot, "HEAD"));
+  return files.map((file) => {
+    if (!targets.has(file)) throw new Error(`Refusing non-catalog destination: ${file}`);
+    const absolute = path.join(repoRoot, file);
+    if (fs.realpathSync(absolute) !== absolute || !fs.statSync(absolute).isFile()) {
+      throw new Error(`Expected a regular catalog file at ${file}`);
+    }
+    return catalogAddition(file, fs.readFileSync(absolute));
+  });
+}
+
+// Keep scripts, guidance and English on main. Never check out or execute
+// release-branch code, even when retrying an older job against a newer PR.
+export function restoreReleaseCatalogs(repoRoot, releaseRef) {
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot });
+  const targets = translationTargets(catalogBlobs(repoRoot, "HEAD"));
+  const diff = git("diff", "--raw", "-z", "--no-renames", "HEAD", releaseRef, "--", directory);
+  const records = diff.toString().split("\0");
+  const files = [];
+  for (let i = 0; i < records.length - 1; i += 2) {
+    const file = records[i + 1];
+    const mode = records[i].split(" ")[1];
+    if (mode !== "100644" || !targets.has(file)) {
+      throw new Error(`Unexpected release catalog change: ${file}`);
+    }
+    files.push(file);
+  }
+  if (files.length > 0) git("restore", "--source", releaseRef, "--", ...files);
+}
+
+// Release preparation replaces the branch on every push to main. Keep a
+// previously translated file only while both inputs (English and the locale
+// on main) are unchanged. The translation job still validates every entry.
+export function releaseCatalogAdditions({ repoRoot, releaseBranch }) {
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot });
+  const ref = `refs/remotes/origin/${releaseBranch}`;
+  // biome-ignore lint/security/noSecrets: Git format atom for the previous release commit ID.
+  const previous = git("for-each-ref", "--format", "%(objectname)", ref).toString().trim();
+  if (!previous) {
+    return [];
+  }
+
+  const base = catalogBlobs(repoRoot, git("merge-base", "HEAD", previous).toString().trim());
+  const main = catalogBlobs(repoRoot, "HEAD");
+  if (base.get(manifest) !== main.get(manifest)) {
+    return []; // The previous release was already published.
+  }
+  const release = catalogBlobs(repoRoot, previous);
+  const additions = [];
+  for (const [target, source] of translationTargets(main)) {
+    if (!main.has(source) || main.get(source) !== release.get(source)) continue;
+    const blob = release.get(target);
+    if (blob && blob !== main.get(target) && main.get(target) === base.get(target)) {
+      additions.push(catalogAddition(target, git("cat-file", "blob", blob)));
+    }
+  }
+  return additions;
 }
 
 export function flattenCatalog(value, prefix = "", result = new Map()) {
@@ -446,7 +554,7 @@ export function extractPlaceholderTokens(value) {
     }
   }
 
-  tokens.push(...[...value.matchAll(/<\/?[A-Za-z][^>]*>/g)].map(([tag]) => `markup:${tag}`));
+  tokens.push(...[...value.matchAll(MARKUP_TAG)].map(([tag]) => `markup:${tag}`));
   scan(value);
   return tokens.sort();
 }
@@ -464,6 +572,9 @@ function validateAgentTranslations(entries, translations, guidance) {
     }
 
     const { file, key, translation: value } = translation;
+    if (typeof file !== "string" || typeof key !== "string") {
+      throw new Error("Translation agent returned an invalid file or key");
+    }
     const entry = expected.get(`${file}\u0000${key}`);
     if (!entry) {
       throw new Error(`Translation agent returned an unexpected key: ${file}:${key}`);
@@ -722,8 +833,26 @@ export async function translateMissingEntries({
   maxRetries = 2,
   fetchImpl = fetch,
 }) {
-  if (missing.length === 0) {
-    return { translations: [], batches: 0 };
+  // A standalone tag (e.g. <your API key>) or ICU argument has no text
+  // that may change. Keep it out of Eve's batch so translating it cannot
+  // cause the other entries to be rejected.
+  const translations = [];
+  const byLocale = new Map();
+  for (const entry of missing) {
+    const { source } = entry;
+    if (
+      (source.match(MARKUP_TAG)?.[0] === source || /^\{[\w.-]+\}$/.test(source)) &&
+      translationDefects({ ...entry, translation: source, guidance }).length === 0
+    ) {
+      translations.push({ ...entry, value: entry.source });
+      continue;
+    }
+    const entries = byLocale.get(entry.locale) ?? [];
+    entries.push(entry);
+    byLocale.set(entry.locale, entries);
+  }
+  if (byLocale.size === 0) {
+    return { translations, batches: 0, failures: [] };
   }
   if (!agentUrl) {
     throw new Error("TRANSLATION_AGENT_URL is required when translations are missing");
@@ -739,15 +868,8 @@ export async function translateMissingEntries({
   if (!Number.isInteger(maxRetries) || maxRetries < 0) {
     throw new Error("Translation retry count must be a non-negative integer");
   }
-  const translations = [];
   const failures = [];
   let batches = 0;
-  const byLocale = new Map();
-  for (const entry of missing) {
-    const entries = byLocale.get(entry.locale) ?? [];
-    entries.push(entry);
-    byLocale.set(entry.locale, entries);
-  }
 
   for (const [locale, localeEntries] of byLocale) {
     for (let index = 0; index < localeEntries.length; index += batchSize) {
