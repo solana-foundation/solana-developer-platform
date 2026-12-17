@@ -146,7 +146,7 @@ Things that will bite:
   prioritize rows with no recorded reconciliation attempt, then rotate retries
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
   Fixed-input atomic deposits use the same claim to repair missing shares
-  from finalized receipts (0315), including async custody and older rows.
+  from finalized receipts (0316), including async custody and older rows.
   Only the provider-order reconciler can establish a later delivery.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.

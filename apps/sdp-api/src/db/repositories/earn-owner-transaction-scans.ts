@@ -1,7 +1,9 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  EARN_OWNER_RECEIPT_STATUSES,
+  type EARN_OWNER_RECEIPT_STATUSES,
+  EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
+  EARN_OWNER_WITHHOLDING_STATUSES,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
 import { EARN_WITHDRAWAL_ROUTE_BY_ID } from "@sdp/types/earn-withdrawal-routes";
@@ -36,9 +38,12 @@ const preparedOwnerBuild = `(
              AND b.provider IN (${sqlLiteralList(EARN_ATOMIC_DEPOSIT_PROVIDERS)}))
             OR (o.kind = 'earn.withdraw' AND b.direction = 'withdrawal')
           )`;
-/** A scan that can still run. Matches the due index predicate (0314). */
+/**
+ * A scan that can still run. Written as the due index predicate (0315) writes it,
+ * `<> 'completed' AND <> 'held'`, so the planner can use that partial index.
+ */
 const preparedOwnerTransaction = `${preparedOwnerBuild}
-          AND o.owner_scan_status <> 'completed' AND o.owner_scan_status <> 'held'`;
+          AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
 
 /** A matched receipt can withhold earnings even when live shares are unchanged.
  * A held one keeps withholding them: the ledger never recorded what landed. */
@@ -53,7 +58,7 @@ export const PENDING_OWNER_TRANSACTION_POSITIONS = `
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
      AND ${preparedOwnerBuild}
-     AND o.owner_scan_status IN (${sqlLiteralList([...EARN_OWNER_RECEIPT_STATUSES, "held"])})`;
+     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {

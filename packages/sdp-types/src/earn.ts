@@ -392,6 +392,16 @@ export const EARN_OWNER_SCAN_STATUSES = [
   "held",
 ] as const;
 export type EarnOwnerTransactionScanStatus = (typeof EARN_OWNER_SCAN_STATUSES)[number];
+/** A scan that never runs again: recorded, or held for review. */
+export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
+  "completed",
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
+export const EARN_OWNER_WITHHOLDING_STATUSES = [
+  ...EARN_OWNER_RECEIPT_STATUSES,
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
 
 const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
 const finalReceipt = {
