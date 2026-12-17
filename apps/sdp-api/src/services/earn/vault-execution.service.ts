@@ -57,6 +57,35 @@ function toKitInstruction(instruction: EarnVaultTransactionPlan["instructions"][
   } as unknown as Instruction;
 }
 
+type VaultMemoKind =
+  | "strategy-deposit"
+  | "strategy-withdrawal"
+  | "strategy-withdrawal-request"
+  | "strategy-withdrawal-cancel";
+
+/** The exact on-chain binding shared by the builder and history lookup. */
+export function vaultRequestMemo(kind: VaultMemoKind, requestId: string, compact: boolean) {
+  // For a queued request's id the full binding costs 151 packet bytes (memo
+  // program key included) and the compact one 66. A second fee-payer signer
+  // (a caller's partner wallet, or SDP's sponsor with its rent prefund) can
+  // push a plan that fits with the owner paying past Solana's 1232-byte
+  // limit: a sponsored first Veda queue request is 1248 bytes with the full
+  // binding and 1163 with the compact one. Preserve the idempotency binding in
+  // a short cryptographic form when a caller explicitly asks for the compact
+  // retry: 132 bits remains far beyond the collision budget for transaction
+  // intents.
+  return compact
+    ? `sdp:e:${
+        {
+          "strategy-deposit": "sd",
+          "strategy-withdrawal": "sw",
+          "strategy-withdrawal-request": "sr",
+          "strategy-withdrawal-cancel": "sc",
+        }[kind]
+      }:${createHash("sha256").update(requestId).digest("base64url").slice(0, 22)}`
+    : `sdp:earn:${kind}:${requestId}`;
+}
+
 /**
  * Bind the caller's idempotency key into the transaction plan.
  *
@@ -69,36 +98,14 @@ function toKitInstruction(instruction: EarnVaultTransactionPlan["instructions"][
  */
 export function appendVaultRequestMemo(
   plan: EarnVaultTransactionPlan,
-  kind:
-    | "strategy-deposit"
-    | "strategy-withdrawal"
-    | "strategy-withdrawal-request"
-    | "strategy-withdrawal-cancel",
+  kind: VaultMemoKind,
   requestId: string,
   options: { compact?: boolean } = {}
 ): EarnVaultTransactionPlan {
   // A CCTP event signer makes every mint unique. Appending a memo would erase
   // its authorization. The ledger's signature constraint also refuses reused builds.
   if (plan.providerTransaction !== undefined) return plan;
-  // For a queued request's id the full binding costs 151 packet bytes (memo
-  // program key included) and the compact one 66. A second fee-payer signer
-  // (a caller's partner wallet, or SDP's sponsor with its rent prefund) can
-  // push a plan that fits with the owner paying past Solana's 1232-byte
-  // limit: a sponsored first Veda queue request is 1248 bytes with the full
-  // binding and 1163 with the compact one. Preserve the idempotency binding in
-  // a short cryptographic form when a caller explicitly asks for the compact
-  // retry: 132 bits remains far beyond the collision budget for transaction
-  // intents.
-  const payload = options.compact
-    ? `sdp:e:${
-        {
-          "strategy-deposit": "sd",
-          "strategy-withdrawal": "sw",
-          "strategy-withdrawal-request": "sr",
-          "strategy-withdrawal-cancel": "sc",
-        }[kind]
-      }:${createHash("sha256").update(requestId).digest("base64url").slice(0, 22)}`
-    : `sdp:earn:${kind}:${requestId}`;
+  const payload = vaultRequestMemo(kind, requestId, options.compact === true);
   const memo = {
     programAddress: MEMO_PROGRAM_ADDRESS,
     accounts: [],

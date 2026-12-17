@@ -94,6 +94,8 @@ export interface Env extends ManagedRpcEnv {
   // Start-up fails without the settings its runtime needs.
   SAFE_PROXY_URL?: string;
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
+  // Ordered IPv4 list for dashboard setup. Required at startup on Cloud Run.
+  SAFE_PROXY_EGRESS_ADDRESSES?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
   GCP_SECRET_MANAGER_PROJECT_ID?: string;

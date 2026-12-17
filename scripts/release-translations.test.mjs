@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,10 @@ import {
   applyTranslations,
   collectMissingTranslations,
   extractPlaceholderTokens,
+  releaseCatalogAdditions,
+  restoreReleaseCatalogs,
   translateMissingEntries,
+  translationCommitAdditions,
   validateCatalogs,
   validateTerminology,
 } from "../.github/scripts/missing-translations.mjs";
@@ -74,6 +78,121 @@ function createFixture() {
   });
   return messagesDir;
 }
+
+function releaseFixture(t) {
+  const repoRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sdp-release-")));
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repoRoot });
+  const commit = (message) => {
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-m", message);
+  };
+  const directory = "apps/sdp-web/messages";
+  const manifest = path.join(repoRoot, ".github/.release-please-manifest.json");
+  const catalog = (file, title) => writeJson(path.join(repoRoot, directory, file), { title });
+
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "release@example.test");
+  git("config", "user.name", "Release test");
+  writeJson(manifest, { ".": "1.0.0" });
+  catalog("en.json", "Welcome");
+  catalog("en/shared.json", "Settings");
+  catalog("fr.json", "Bienvenue");
+  commit("base");
+  return { repoRoot, git, commit, directory, manifest, catalog };
+}
+
+test("translation publishing allows only regular localized JSON with an English counterpart", (t) => {
+  const { repoRoot, directory, catalog } = releaseFixture(t);
+  const publish = (file) => translationCommitAdditions(repoRoot, [file]);
+  const allowed = `${directory}/fr.json`;
+  assert.equal(publish(allowed)[0].path, allowed);
+  for (const file of [
+    "package.json",
+    ".github/workflows/release-please.yml",
+    `${directory}/en.json`,
+    `${directory}/en/shared.json`,
+    `${directory}/fr/../en.json`,
+    `${directory}/fr/other.json`,
+    `${directory}/fr/shared.ts`,
+    `${directory}/xx/shared.json`,
+  ]) {
+    assert.throws(() => publish(file), /non-catalog/);
+  }
+  catalog("fr.json", 123);
+  assert.throws(() => publish(allowed), /object or string/);
+  fs.unlinkSync(path.join(repoRoot, allowed));
+  fs.symlinkSync("en.json", path.join(repoRoot, allowed));
+  assert.throws(() => publish(allowed), { code: "ELOOP" });
+  fs.symlinkSync("en", path.join(repoRoot, directory, "fr"));
+  assert.throws(() => publish(`${directory}/fr/shared.json`), /regular catalog/);
+});
+
+test("publishing reads the checked catalog even if its path is replaced", (t) => {
+  const { repoRoot, directory, catalog } = releaseFixture(t);
+  const file = `${directory}/fr.json`;
+  const original = path.join(repoRoot, file);
+  catalog("replacement.json", "Replacement");
+  const fstat = fs.fstatSync;
+  const check = t.mock.method(fs, "fstatSync", (fd) => {
+    const stat = fstat(fd);
+    fs.renameSync(path.join(repoRoot, directory, "replacement.json"), original);
+    return stat;
+  });
+  const [addition] = translationCommitAdditions(repoRoot, [file]);
+  assert.equal(check.mock.callCount(), 1);
+  assert.equal(JSON.parse(fs.readFileSync(original, "utf8")).title, "Replacement");
+  assert.equal(JSON.parse(Buffer.from(addition.contents, "base64")).title, "Bienvenue");
+});
+
+test("restoring release data leaves trusted scripts untouched and rejects symlinks", (t) => {
+  const { repoRoot, git, commit, catalog, directory } = releaseFixture(t);
+  const file = path.join(repoRoot, directory, "fr.json");
+  const script = path.join(repoRoot, ".github", "untrusted.mjs");
+  git("switch", "-q", "-c", "release");
+  catalog("fr.json", "Bonjour");
+  fs.writeFileSync(script, "throw new Error()");
+  commit("translations");
+  fs.unlinkSync(file);
+  fs.symlinkSync("en.json", file);
+  commit("link");
+  git("switch", "-q", "main");
+  restoreReleaseCatalogs(repoRoot, "release^");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).title, "Bonjour");
+  assert.equal(fs.existsSync(script), false);
+  assert.throws(() => restoreReleaseCatalogs(repoRoot, "release"), /Unexpected release catalog/);
+});
+
+test("a release refresh keeps only catalogs with unchanged English and locale inputs", (t) => {
+  const { repoRoot, git, commit, directory, manifest, catalog } = releaseFixture(t);
+  const additions = () => releaseCatalogAdditions({ repoRoot, releaseBranch: "sdp/release-main" });
+  assert.deepEqual(additions(), []);
+
+  git("switch", "-q", "-c", "release");
+  catalog("fr.json", "Bonjour");
+  catalog("fr/shared.json", "Paramètres");
+  catalog("fr/unrelated.json", "Ignored");
+  commit("translations");
+  git("update-ref", "refs/remotes/origin/sdp/release-main", "HEAD");
+  git("switch", "-q", "main");
+  const reused = additions();
+  assert.deepEqual(
+    reused.map((file) => file.path),
+    [`${directory}/fr.json`, `${directory}/fr/shared.json`]
+  );
+  assert.deepEqual(JSON.parse(Buffer.from(reused[1].contents, "base64")), { title: "Paramètres" });
+
+  catalog("fr.json", "Salut");
+  commit("reviewed French");
+  assert.deepEqual(additions(), [reused[1]]);
+  catalog("en/shared.json", "Account settings");
+  commit("changed English");
+  assert.deepEqual(additions(), []);
+  catalog("en/shared.json", "Settings");
+  writeJson(manifest, { ".": "1.1.0" });
+  commit("published");
+  assert.deepEqual(additions(), []);
+});
 
 test("discovers locale catalogs and reports missing nested keys", () => {
   const messagesDir = createFixture();
@@ -141,6 +260,49 @@ test("allows stale locale keys after a source string is removed", () => {
   fs.writeFileSync(path.join(messagesDir, "en", "dashboard.json"), "{}\n");
 
   assert.doesNotThrow(() => validateCatalogs({ messagesDir }));
+});
+
+test("standalone placeholders need no Eve session and cannot spoil a mixed batch", async () => {
+  const entry = { locale: "es", sourceFile: "en/shared.json", targetFile: "es/shared.json" };
+  const missing = [
+    { ...entry, key: "SharedComponents.playgroundKeyPlaceholder", source: "<your API key>" },
+    { ...entry, key: "count", source: "{count}" },
+  ];
+  const local = await translateMissingEntries({ missing });
+  assert.equal(local.batches, 0);
+  assert.deepEqual(
+    local.translations,
+    missing.map((item) => ({ ...item, value: item.source }))
+  );
+
+  const text = { ...entry, key: "title", source: "<b>Hello {name}</b>" };
+  let request;
+  const result = await translateMissingEntries({
+    missing: [...missing, text],
+    agentUrl: "https://translation.example.test",
+    agentUsername: "test-user",
+    agentPassword: "test-password",
+    maxRetries: 0,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith("/eve/v1/session")) {
+        request = JSON.parse(JSON.parse(options.body).message);
+        return Response.json({ sessionId: "session-1" });
+      }
+      const translations = [
+        { file: text.sourceFile, key: text.key, translation: "<b>Hola {name}</b>" },
+      ];
+      return Response.json({ type: "result.completed", data: { result: { translations } } });
+    },
+  });
+  assert.deepEqual(request.translations, [
+    { file: text.sourceFile, key: text.key, source: text.source },
+  ]);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.batches, 1);
+  assert.deepEqual(
+    result.translations.map((item) => item.value),
+    ["<your API key>", "{count}", "<b>Hola {name}</b>"]
+  );
 });
 
 test("uses the Eve structured session API and preserves placeholders", async () => {
@@ -622,13 +784,19 @@ test("surfaces GraphQL commit errors returned with HTTP 200", async () => {
   );
 });
 
-test("translation workflow does not push a locally created commit", () => {
+test("translation workflow mints a fresh write token only after generation", () => {
   const workflow = fs.readFileSync(
     path.resolve(import.meta.dirname, "../.github/workflows/release-please.yml"),
     "utf8"
   );
 
-  assert.doesNotMatch(workflow, /git push origin HEAD:codex\/release-main/);
+  const job = workflow.split("  translate-release-strings:")[1].split("  publish-release:")[0];
+  const [generation, publication] = job.split("      - name: Create release app token");
+  assert.match(generation, /persist-credentials: false/);
+  assert.match(generation, /translate-missing\.mjs --generate/);
+  assert.doesNotMatch(generation, /GITHUB_TOKEN|git checkout|git push|RELEASE_APP_PRIVATE_KEY/);
+  assert.match(publication, /translate-missing\.mjs --publish/);
+  assert.doesNotMatch(publication, /TRANSLATION_AGENT_PASSWORD/);
 });
 
 test("queues a committed translation whose source placeholders changed", () => {

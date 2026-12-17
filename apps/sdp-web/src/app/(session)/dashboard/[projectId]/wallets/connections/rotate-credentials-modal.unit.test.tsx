@@ -134,6 +134,8 @@ function mockApi() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "/api/dashboard/custody/setup")
+        return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
       if (String(url).endsWith("/rotate")) {
         return rotation(String(url), init);
       }
@@ -200,6 +202,7 @@ describe("rotation recovery", () => {
       );
       const onClose = vi.fn();
       const view = render(modal(onClose));
+      expect(screen.getByRole("button", { name: "Show outbound IP addresses" })).toBeTruthy();
       await submitCredentials();
       await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1));
 
@@ -533,6 +536,8 @@ it("rotates Fireblocks credentials using a generated key reference and the pinne
   await waitFor(() =>
     expect(screen.getByLabelText("API user ID")).toHaveProperty("disabled", false)
   );
+  await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
+  expect(await screen.findByText("192.0.2.10")).toBeTruthy();
   await user.type(screen.getByLabelText("API user ID"), "next-api-user");
   await user.click(screen.getByRole("button", { name: "Load vaults" }));
   await user.click(await screen.findByRole("radio", { name: /Treasury/ }));

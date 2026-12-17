@@ -39,8 +39,9 @@ describe("CRON_DEFINITIONS", () => {
         "refresh-earn-metrics",
         "refresh-earn-customer-routes",
         "sync-wallet-deposits",
+        "observe-earn-owner-transactions",
       ].map((name) => scopeByName.get(name))
-    ).toEqual(["cluster", "cluster", "cluster", "cluster"]);
+    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster"]);
     expect(scopeByName.get("refresh-earn-compositions")).toBe("global");
   });
 

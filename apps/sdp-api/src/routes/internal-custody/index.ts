@@ -17,6 +17,7 @@ import { requireAction } from "@/middleware/require-action";
 import { fireblocksCustody } from "@/routes/internal-custody/fireblocks";
 import { byokRegistrationSchema } from "@/services/custody/byok-credential";
 import { isCustodyConnectionRuntimeAvailable } from "@/services/custody/signing/custody-runtime-target";
+import { safeProxyEgressAddresses } from "@/services/custody/signing/safe-proxy-sender";
 import { getCustodySetupStatus } from "@/services/custody-setup-status.service";
 import {
   getProviderAvailability,
@@ -120,6 +121,11 @@ internalCustody.get("/connections", requireAction("wallets.configure"), async (c
     })),
     pagination: { limit, offset, total },
   });
+});
+
+internalCustody.get("/setup", requireAction("wallets.configure"), (c) => {
+  c.header("Cache-Control", "private, no-store");
+  return success(c, { egressAddresses: safeProxyEgressAddresses(c.env) });
 });
 
 // Per provider for this scope: whether SDP provides it as Managed custody, and
