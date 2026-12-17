@@ -2256,191 +2256,16 @@ describe("wallet withdrawals", () => {
   // AssertAccountInfo, DataLength == 0: the account is still absent.
   const STILL_ABSENT = [5, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-  describe("balance-check payout floor", () => {
-    beforeEach(() => {
-      env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED = "true";
-      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
-    });
-    afterEach(() => {
-      delete env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED;
-    });
+  it("reads nothing and adds no balance check without a payout swap", async () => {
+    const positionId = await seedWalletPosition();
 
-    it("checks the owner gains at least the floor, since the exit can't take one", async () => {
-      const positionId = await seedWalletPosition();
-      const tokenAccount = await answerOwnerTokenBalance(2_000_000n);
+    await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
 
-      const built = await buildWalletWithdrawalTransaction(
-        env,
-        withdrawalInput(positionId, { minAmountOut: "9.5" })
-      );
-
-      // The exit gets no floor of its own; the plan ends exit, balance check, memo.
-      expect(buildVaultWithdrawal.mock.calls[0]?.[1]).not.toHaveProperty("minAmountOut");
-      const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-      const check = final.instructions.at(-2);
-      expect(check.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
-      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
-      // Amount >= 2_000_000 already held + 9_500_000 floor = 11_500_000 (u64 LE).
-      expect([...Buffer.from(check.data, "base64")]).toEqual([
-        9, 4, 2, 0xe0, 0x79, 0xaf, 0, 0, 0, 0, 0, 4,
-      ]);
-      expect(Buffer.from(final.instructions.at(-1).data, "base64").toString("utf8")).toMatch(
-        /^sdp:earn:strategy-withdrawal:/
-      );
-      expect(
-        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
-      ).toHaveLength(1);
-      expect(built.min_shares_out).toBe("9.5");
-      // It opens, ahead of the exit, by pinning the balance preparation read: a credit that lands
-      // before signing (say 1 more) fails it, so it can never stand in for a short exit.
-      expect(final.instructions[0].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
-      expect(lighthouseChecks(final)[0]).toEqual([9, 4, 2, 0x80, 0x84, 0x1e, 0, 0, 0, 0, 0, 0]);
-    });
-
-    it("checks the floor alone when the owner has no deposit-token account yet", async () => {
-      const positionId = await seedWalletPosition();
-      await answerOwnerTokenBalance(null);
-
-      await buildWalletWithdrawalTransaction(
-        env,
-        withdrawalInput(positionId, { minAmountOut: "9.5" })
-      );
-
-      const plan = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-      const check = plan.instructions.at(-2);
-      // Amount >= 9_500_000 (u64 LE).
-      expect([...Buffer.from(check.data, "base64")]).toEqual([
-        9, 4, 2, 0x60, 0xf5, 0x90, 0, 0, 0, 0, 0, 4,
-      ]);
-      // And it opens by requiring the account still absent: one created and funded before
-      // signing would otherwise count toward the floor.
-      expect(lighthouseChecks(plan)[0]).toEqual(STILL_ABSENT);
-    });
-
-    it.each([
-      { scenario: "a plain floored exit", payout: undefined },
-      {
-        scenario: "a payout swap",
-        payout: {
-          mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
-          inputAmount: "9.5",
-          slippageBps: 2,
-        },
-      },
-    ])(
-      "asks to prepare again when the balance moved before the exit, for $scenario",
-      async ({ payout }) => {
-        const positionId = await seedWalletPosition();
-        await answerOwnerTokenBalance(2_000_000n);
-        if (payout !== undefined)
-          fetchJupiterSwapLeg.mockResolvedValue({
-            instructions: [],
-            lookupTableAddresses: [],
-            quotedAmount: "9.49",
-            minOutAmount: "9.48",
-            priceImpactPct: "0",
-            routeLabels: ["Whirlpool"],
-            slippageBps: 2,
-          });
-        // The opening check, the first Lighthouse instruction, fails: the exit never ran.
-        simulateVaultPlan.mockResolvedValue({
-          ok: false,
-          fault: "caller",
-          error: "custom program error",
-          raw: '{"InstructionError":[0,{"Custom":6400}]}',
-          logs: [
-            `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
-            `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
-          ],
-        });
-
-        await expect(
-          buildWalletWithdrawalTransaction(
-            env,
-            withdrawalInput(positionId, {
-              minAmountOut: "9.5",
-              payoutSwap: payout,
-            })
-          )
-        ).rejects.toMatchObject({
-          code: "BAD_REQUEST",
-          message: expect.stringContaining("changed while this withdrawal was being prepared"),
-        });
-      }
+    const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+    expect(lighthouseChecks(final)).toEqual([]);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")).toHaveLength(
+      0
     );
-
-    it("refuses when the exit would pay under its floor now", async () => {
-      const positionId = await seedWalletPosition();
-      await answerOwnerTokenBalance(0n);
-      simulateVaultPlan.mockResolvedValue({
-        ok: false,
-        fault: "caller",
-        error: "custom program error",
-        raw: '{"InstructionError":[1,{"Custom":6400}]}',
-        logs: [`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`],
-      });
-
-      await expect(
-        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { minAmountOut: "9.5" }))
-      ).rejects.toMatchObject({
-        code: "BAD_REQUEST",
-        message: expect.stringContaining("less than this withdrawal's minimum"),
-      });
-      expect(await countRows("earn_wallet_transactions")).toBe(0);
-    });
-
-    it("keeps a minimum the payout swap's input doesn't cover in the account", async () => {
-      const positionId = await seedWalletPosition();
-      const tokenAccount = await answerOwnerTokenBalance(null);
-      fetchJupiterSwapLeg.mockResolvedValue({
-        instructions: [],
-        lookupTableAddresses: [],
-        quotedAmount: "9.49",
-        minOutAmount: "9.48",
-        priceImpactPct: "0",
-        routeLabels: ["Whirlpool"],
-        slippageBps: 2,
-      });
-
-      await buildWalletWithdrawalTransaction(
-        env,
-        withdrawalInput(positionId, {
-          minAmountOut: "9.5",
-          payoutSwap: {
-            mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
-            inputAmount: "9.49999",
-            slippageBps: 2,
-          },
-        })
-      );
-
-      const plan = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-      const check = plan.instructions.findLast(
-        (instruction: { programAddress: string }) =>
-          instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
-      );
-      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
-      // Amount >= 10: the minimum less the swap's input stays behind.
-      expect([...Buffer.from(check.data, "base64")]).toEqual([9, 4, 2, 10, 0, 0, 0, 0, 0, 0, 0, 4]);
-      expect(lighthouseChecks(plan)[0]).toEqual(STILL_ABSENT);
-    });
-
-    it("reads nothing and adds no check for an exit with no floor", async () => {
-      const positionId = await seedWalletPosition();
-
-      await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
-
-      const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-      expect(
-        final.instructions.some(
-          (instruction: { programAddress: string }) =>
-            instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
-        )
-      ).toBe(false);
-      expect(
-        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
-      ).toHaveLength(0);
-    });
   });
 
   describe("payout swap", () => {
@@ -2538,6 +2363,30 @@ describe("wallet withdrawals", () => {
         payout_swap_mint: PAYOUT_MINT,
         payout_swap_input: "9.5",
         payout_swap_settled: null,
+      });
+    });
+
+    it("asks to prepare again when the balance moved before the exit", async () => {
+      const positionId = await seedWalletPosition();
+      await ownerTokenAccount(2_000_000n);
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      // The opening check, the first Lighthouse instruction, fails: the exit never ran.
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "custom program error",
+        raw: '{"InstructionError":[0,{"Custom":6400}]}',
+        logs: [
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
+        ],
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("changed while this withdrawal was being prepared"),
       });
     });
 

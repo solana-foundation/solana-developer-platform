@@ -250,7 +250,6 @@ export interface Env extends ManagedRpcEnv {
   // Earn withdrawals paid out in another stablecoin (a Jupiter swap after the exit). Off by
   // default: turn it on only once every API and worker revision settles payout swaps.
   EARN_PAYOUT_SWAP_ENABLED?: string;
-  EARN_WITHDRAW_BALANCE_FLOOR_ENABLED?: string;
   // Settlement authority for DvP trades. Only this key can Settle or Cancel;
   // the parties can only unwind. It cannot be either party or an executable
   // account. Where it ultimately lives is still an open decision (PRO-1796).

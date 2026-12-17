@@ -103,7 +103,7 @@ Withdraw in the deposit token instead.
 A position read returns `suggestedPayoutMint` when every recorded deposit was
 swapped from one stablecoin. It's `null` when deposits used the deposit token,
 more than one token, or a token SDP has no record of. The field is absent where
-payout swaps aren't offered.
+payout swaps aren't offered, including a strategy whose exits all settle later.
 
 ## How SDP picks the route
 

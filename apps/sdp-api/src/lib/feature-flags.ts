@@ -147,17 +147,6 @@ export function isEarnPayoutSwapConfigured(
   );
 }
 
-/**
- * Whether withdrawals from an exit with no on-chain payout floor (Kamino) carry SDP's balance
- * check instead. Off by default: the check is a Lighthouse instruction, so every Kora config
- * that sponsors these withdrawals must allow Lighthouse first, or Kora refuses to sign them.
- */
-export function isEarnWithdrawBalanceFloorEnabled(
-  env: Pick<Env, "EARN_WITHDRAW_BALANCE_FLOOR_ENABLED">
-): boolean {
-  return isTruthyFlag(env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED);
-}
-
 type EarnSwapSponsorshipFlag =
   | "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED"
   | "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED";

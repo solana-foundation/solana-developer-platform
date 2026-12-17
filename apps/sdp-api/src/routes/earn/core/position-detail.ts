@@ -22,7 +22,9 @@ import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
+import { offersInstantDirectWithdrawal } from "@/services/earn/execution-registry";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
+import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
@@ -78,14 +80,23 @@ const DEPOSIT_FUNDING_READ_LIMIT = 50;
  * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
  * discovered holding has no recorded deposits, and a history longer than the read suggests
  * nothing, since an older deposit could disagree. Undefined, so the field is left out, where
- * this deployment doesn't offer payout swaps.
+ * this deployment doesn't offer payout swaps or the strategy has no instant direct exit.
  */
 async function suggestPayoutMint(
   c: AppContext,
-  row: Pick<EarnReadablePositionRow, "id" | "organization_id" | "environment" | "token_mint">,
+  row: Pick<
+    EarnReadablePositionRow,
+    "id" | "organization_id" | "environment" | "provider" | "token_mint"
+  >,
   discovered: boolean
 ): Promise<string | null | undefined> {
-  if (!isEarnPayoutSwapConfigured(c.env)) return undefined;
+  // A payout swap follows an instant direct exit in its transaction; a strategy whose exits
+  // settle later offers none.
+  if (
+    !isEarnPayoutSwapConfigured(c.env) ||
+    !offersInstantDirectWithdrawal(c.env, row.provider, createVaultDeadline())
+  )
+    return undefined;
   if (discovered || row.token_mint === null) return null;
   const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
     organizationId: row.organization_id,

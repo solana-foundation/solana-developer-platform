@@ -8,6 +8,7 @@ import {
 import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  offersInstantDirectWithdrawal,
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
   resolveVaultParRedemptionClient,
@@ -251,6 +252,22 @@ describe("resolveVaultDirectClient", () => {
     expect(enabledDex?.provider).toBe("hastra");
     expect(historicalDex?.provider).toBe("hastra");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("offers an instant direct exit only where a withdrawal pays in its own transaction", () => {
+    const offers = (provider: string, env: Env = executionEnv) =>
+      offersInstantDirectWithdrawal(env, provider, createVaultDeadline());
+
+    expect(offers("kamino")).toBe(true);
+    expect(offers("veda")).toBe(true);
+    expect(offers("jupiter_lend")).toBe(true);
+    // Provider orders settle after the transaction, so nothing can follow the payout in it.
+    expect(offers("wisdomtree")).toBe(false);
+    expect(offers("plume")).toBe(false);
+    // Hastra's instant exit runs only with its DEX rail configured.
+    expect(offers("hastra")).toBe(false);
+    expect(offers("hastra", hastraDexExecutionEnv)).toBe(true);
+    expect(offers("not-a-provider")).toBe(false);
   });
 
   it("keeps every provider's withdrawal capability and settlement table in agreement", async () => {

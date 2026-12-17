@@ -1,6 +1,7 @@
 import {
   supportsVaultDirect,
   supportsVaultParRedemption,
+  supportsVaultProviderOrderWithdraw,
   supportsVaultQueuedWithdraw,
   supportsVaultWithdraw,
 } from "@sdp/earn/capabilities";
@@ -103,6 +104,24 @@ export function resolveVaultWithdrawClient(
 /** Apply direct-exit rollout policy without constructing a second client. */
 export function isEarnDirectWithdrawalConfigured(env: Env, provider: string): boolean {
   return provider !== "hastra" || isEarnHastraDexExitConfigured(env);
+}
+
+/**
+ * Whether the provider has an instant direct exit here: a withdrawal that pays in its own
+ * transaction, so a payout swap can follow it. A provider whose exit settles later (a provider
+ * order, a queue, a redemption at par) never does. Whether a queue-capable vault's instant exit
+ * is open right now is a live read this leaves to preparation.
+ */
+export function offersInstantDirectWithdrawal(
+  env: Env,
+  provider: string,
+  deadline: VaultDeadline
+): boolean {
+  if (!isEarnDirectWithdrawalConfigured(env, provider)) return false;
+  const client = resolveEarnExecutionClient(env, provider, deadline);
+  return (
+    client !== null && supportsVaultWithdraw(client) && !supportsVaultProviderOrderWithdraw(client)
+  );
 }
 
 /**

@@ -39,21 +39,6 @@ const hastraRow: EarnStrategyRow = {
   updated_at: "2026-09-22T00:00:00.000Z",
 };
 
-describe("mapToEarnStrategy Kamino withdrawal floor", () => {
-  const kaminoRow = { ...hastraRow, provider: "kamino" };
-
-  it("publishes no floor while the balance check is off", () => {
-    expect(mapToEarnStrategy(kaminoRow, "production", {}).withdrawalSlippage).toBeNull();
-  });
-
-  it("publishes the balance-check floor once it is on", () => {
-    expect(
-      mapToEarnStrategy(kaminoRow, "production", { EARN_WITHDRAW_BALANCE_FLOOR_ENABLED: "true" })
-        .withdrawalSlippage
-    ).toEqual({ quoteRequired: true, defaultToleranceBps: 10 });
-  });
-});
-
 describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
   it("publishes no DEX floor by default or when the Jupiter key is missing", () => {
     expect(mapToEarnStrategy(hastraRow, "production", {}).withdrawalSlippage).toBeNull();

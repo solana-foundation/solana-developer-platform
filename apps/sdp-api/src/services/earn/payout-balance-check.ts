@@ -1,6 +1,5 @@
 import type { EarnVaultInstruction } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { parseTokenAmount } from "@sdp/solana/amount";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address, fetchEncodedAccounts } from "@solana/kit";
 import { decodeMint, decodeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
@@ -176,29 +175,12 @@ export async function readOwnerTokenBalance(
 }
 
 /**
- * A payout swap's check: the owner keeps what they held of the deposit token, so the swap spends
- * only what the exit paid, plus `retained`, the part of a balance-checked minimum the swap's
- * input does not cover. Null when that is zero: the swap then has nothing else to spend, and
- * runs short on its own if the exit pays under its input.
+ * A payout swap's closing check: the owner keeps what they held of the deposit token, so the
+ * swap spends only what the exit paid. Null when they held none: the swap then has nothing else
+ * to spend, and runs short on its own if the exit pays under its input.
  */
 export function payoutSwapBalanceFloor(
-  balance: OwnerTokenBalance,
-  retained = 0n
+  balance: OwnerTokenBalance
 ): { tokenAccount: string; atoms: bigint } | null {
-  const atoms = balance.atoms + retained;
-  return atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms };
-}
-
-/**
- * A plain exit's payout floor as a balance check: the owner's account must end with what it held
- * plus `minAmountOut`, the least the exit may pay.
- */
-export function payoutFloorBalance(
-  balance: OwnerTokenBalance,
-  minAmountOut: string
-): { tokenAccount: string; atoms: bigint } {
-  return {
-    tokenAccount: balance.tokenAccount,
-    atoms: balance.atoms + parseTokenAmount(minAmountOut, balance.decimals),
-  };
+  return balance.atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms: balance.atoms };
 }

@@ -10,7 +10,6 @@ import {
   failedOpeningCheck,
   LIGHTHOUSE_PROGRAM_ADDRESS,
   openingBalanceInstruction,
-  payoutFloorBalance,
   payoutSwapBalanceFloor,
   readOwnerTokenBalance,
 } from "./payout-balance-check";
@@ -101,19 +100,12 @@ describe("readOwnerTokenBalance", () => {
   });
 });
 
-describe("balance floors", () => {
+describe("payoutSwapBalanceFloor", () => {
   const balance = { tokenAccount: "account", exists: true, atoms: 2_000_000n, decimals: 6 };
 
   it("holds a payout swap to what the owner already had, and skips an empty account", () => {
     expect(payoutSwapBalanceFloor(balance)).toEqual({ tokenAccount: "account", atoms: 2_000_000n });
     expect(payoutSwapBalanceFloor({ ...balance, atoms: 0n })).toBeNull();
-  });
-
-  it("adds a plain exit's minimum to what the owner already had", () => {
-    expect(payoutFloorBalance(balance, "99.9")).toEqual({
-      tokenAccount: "account",
-      atoms: 101_900_000n,
-    });
   });
 });
 

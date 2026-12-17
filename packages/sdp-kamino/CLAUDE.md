@@ -189,9 +189,7 @@ rewards tick during pricing, withhold the computed limits.
   stays in the vault, so the quote updates assets and supply between burns.
   Interest, rewards and rounding can change the payout. Simulation checks
   the built transaction. There is no on-chain payout floor, and
-  `buildVaultWithdrawal` refuses an explicit `minAmountOut` before RPC. The
-  API can add one as a balance check after the exit (see the Earn routes guide,
-  `EARN_WITHDRAW_BALANCE_FLOOR_ENABLED`); this package never encodes it.
+  `buildVaultWithdrawal` refuses an explicit `minAmountOut` before RPC.
 - **`minSharesOut` stays optional at the package boundary.** Computing a real
   floor needs the live exchange rate. Passing `"0"` would be the appearance of
   slippage protection without the substance, so the builder never invents it.

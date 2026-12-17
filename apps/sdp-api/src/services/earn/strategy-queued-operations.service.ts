@@ -21,7 +21,7 @@ import {
   earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { OperationOption } from "@sdp/types/operations";
-import type { EarnProviderId } from "@sdp/types/provider-access";
+import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -56,7 +56,6 @@ import {
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
-import { earnWithdrawFloor } from "./withdraw-floor";
 
 /** One withdrawal route SDP can prepare, with everything its build needs. */
 export interface PreparedStrategyWithdrawalChoice {
@@ -370,7 +369,7 @@ export async function planStrategyWithdrawal(
         ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
         : null;
       if (quote !== null && quote.blockingIssues.length > 0) return blocked(quote.blockingIssues);
-      const policy = earnWithdrawFloor(env, provider)?.tolerance ?? null;
+      const policy = earnWithdrawSlippageFloor(provider);
       return open({
         id: route.id,
         kind: "direct",
