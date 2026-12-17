@@ -123,7 +123,26 @@ test("translation publishing allows only regular localized JSON with an English 
   assert.throws(() => publish(allowed), /object or string/);
   fs.unlinkSync(path.join(repoRoot, allowed));
   fs.symlinkSync("en.json", path.join(repoRoot, allowed));
-  assert.throws(() => publish(allowed), /regular catalog/);
+  assert.throws(() => publish(allowed), { code: "ELOOP" });
+  fs.symlinkSync("en", path.join(repoRoot, directory, "fr"));
+  assert.throws(() => publish(`${directory}/fr/shared.json`), /regular catalog/);
+});
+
+test("publishing reads the checked catalog even if its path is replaced", (t) => {
+  const { repoRoot, directory, catalog } = releaseFixture(t);
+  const file = `${directory}/fr.json`;
+  const original = path.join(repoRoot, file);
+  catalog("replacement.json", "Replacement");
+  const fstat = fs.fstatSync;
+  const check = t.mock.method(fs, "fstatSync", (fd) => {
+    const stat = fstat(fd);
+    fs.renameSync(path.join(repoRoot, directory, "replacement.json"), original);
+    return stat;
+  });
+  const [addition] = translationCommitAdditions(repoRoot, [file]);
+  assert.equal(check.mock.callCount(), 1);
+  assert.equal(JSON.parse(fs.readFileSync(original, "utf8")).title, "Replacement");
+  assert.equal(JSON.parse(Buffer.from(addition.contents, "base64")).title, "Bienvenue");
 });
 
 test("restoring release data leaves trusted scripts untouched and rejects symlinks", (t) => {

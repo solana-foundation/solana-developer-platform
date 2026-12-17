@@ -131,13 +131,26 @@ function catalogAddition(file, contents) {
 
 export function translationCommitAdditions(repoRoot, files) {
   const targets = translationTargets(catalogBlobs(repoRoot, "HEAD"));
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   return files.map((file) => {
     if (!targets.has(file)) throw new Error(`Refusing non-catalog destination: ${file}`);
     const absolute = path.join(repoRoot, file);
-    if (fs.realpathSync(absolute) !== absolute || !fs.statSync(absolute).isFile()) {
-      throw new Error(`Expected a regular catalog file at ${file}`);
+    // Never reopen the path after validation. A FIFO must not block the
+    // publisher before it can check that the descriptor is a regular file.
+    const fd = fs.openSync(absolute, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    try {
+      // On the Linux runner check the opened file's path, including parents.
+      const resolved =
+        process.platform === "linux"
+          ? fs.readlinkSync(`/proc/self/fd/${fd}`)
+          : fs.realpathSync(absolute);
+      if (resolved !== absolute || !fs.fstatSync(fd).isFile()) {
+        throw new Error(`Expected a regular catalog file at ${file}`);
+      }
+      return catalogAddition(file, fs.readFileSync(fd));
+    } finally {
+      fs.closeSync(fd);
     }
-    return catalogAddition(file, fs.readFileSync(absolute));
   });
 }
 
