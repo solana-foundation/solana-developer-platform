@@ -42452,7 +42452,7 @@ as `null`. A request that was awaiting payment appears as expired in the list.
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.
 
-SDP records each of these payments as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
+SDP records a payment in SOL, a well-known token such as USDC, or a token your project already uses as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. A payment in any other token is not recorded, though the wallet's balance shows it. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
 
 ### Match payments to orders
 
@@ -42619,7 +42619,7 @@ SDP records a SOL or token transfer into one of your wallets that it did not sen
 - It is an inbound `transfer` with `kind: deposit`, `status: finalized` and an `id` starting with `xfr_`. `GET /v1/payments/transfers/{transferId}` finds it, and [`GET /v1/transactions`](/docs/reference/api/payments/list-unified-transactions) lists it.
 - `counterpartyId` is set when exactly one of your counterparties holds the sender's address. There is no `memo`.
 - A transfer that is part of an SDP operation, such as a send between your wallets or a ramp delivery, is that operation's row, not a deposit. SDP can record a deposit before the operation it belongs to; when the operation is recorded, it replaces the deposit, and the deposit's `id` is no longer found. When a payment request settles on a recorded deposit, the same `id` becomes `kind: request_deposit`.
-- Listing transfers or transactions asks SDP to read the wallets for new deposits, as does an open balance stream for a wallet. SDP reads a wallet at most once a minute, so a deposit appears on a later read. A list across a project with more than 200 wallets reads them in turns; pass `custodyWalletId` for one wallet's deposits.
+- Listing transfers or transactions asks SDP to read the wallets for new deposits, as does an open balance stream for a wallet. SDP reads a listed wallet again once its last read is a minute old, and a wallet with an open balance stream about 15 and 30 seconds after it changes, so a deposit appears on a later read. A list across a project with more than 200 wallets reads them in turns; pass `custodyWalletId` for one wallet's deposits.
 - `GET /v1/transactions` returns `depositSync`. It is `updating` while a listed wallet has not been read in the last two minutes or is part way through a read, and `current` otherwise.
 - [`GET /v1/transactions/summary`](/docs/reference/api/payments/summarize-unified-transactions) totals the same rows per token over a range of up to 31 days, such as today's deposits from your midnight. It returns the same `depositSync`: while it is `updating`, a total can still grow.
 - A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
@@ -42636,7 +42636,7 @@ With `custodyWalletId` and `includeObserved=true`, the list also adds what the w
 
 ## Deduplication
 
-- **Recorded transfers**: key them by `id` (`xfr_…`), which exists before any `signature` does. A transfer SDP sent is the only operation row for its `signature`, but one transaction can hold several deposits, so key deposits by `id`, not `signature`.
+- **Recorded transfers**: key them by `id` (`xfr_…`). A transfer SDP sends has its `id` before any `signature` exists; a deposit gets its `id` when SDP records it, after the transaction is `finalized`. A transfer SDP sent is the only operation row for its `signature`, but one transaction can hold several deposits, so key deposits by `id`, not `signature`.
 - **Observed rows**: key them by `id`, not `signature`. One transaction can produce more than one row.
 
 ## Reconciling an order
@@ -42644,7 +42644,7 @@ With `custodyWalletId` and `includeObserved=true`, the list also adds what the w
 For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: deposits carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
 
 1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&direction=inbound&pageSize=100`.
-2. **Match** a transfer whose `token` and `amount` fit the order.
+2. **Match** a transfer whose `token` and `amount` fit the order. A deposit recorded without an `amount` (a Token-2022 fee SDP could not determine) cannot be matched by amount: check it by hand.
 3. **Check finality**: a recorded deposit is already `finalized`. Verify it independently with Solana RPC if your process requires it.
 4. **Apply** the payment once: mark the order paid, store the `signature`, and start downstream work (email, shipment, ledger entry).
 5. **Leave unmatched transfers** for the next pass, or flag them for review after a grace period.
@@ -42684,7 +42684,12 @@ async function reconcileTick(openOrders: Order[]) {
       for (const tr of data) {
         // A deposit is recorded finalized; a payment still settling is picked up on a later tick.
         if (tr.status !== "finalized" || (await alreadyApplied(tr.id))) continue;
-        if (tr.token !== order.mint || !sameAmount(tr.amount, order.amount)) continue;
+        if (tr.token !== order.mint) continue;
+        if (tr.amount === null) {
+          await flagForReview(order, tr); // a fee SDP could not determine: check it by hand
+          continue;
+        }
+        if (!sameAmount(tr.amount, order.amount)) continue;
         await markOrderPaid(order, tr); // stores tr.id and tr.signature
         continue orders; // paid: apply it once, then move to the next order
       }

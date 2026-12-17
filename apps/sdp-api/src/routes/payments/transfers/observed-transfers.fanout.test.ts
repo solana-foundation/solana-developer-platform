@@ -93,7 +93,7 @@ function pyusdDepositResult(params: {
     accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, PYUSD_DESTINATION_TOKEN_ACCOUNT],
     instructions: [
       {
-        program: "spl-token-2022",
+        program: "spl-token",
         programId: TOKEN_2022_PROGRAM_ADDRESS,
         parsed: {
           type: params.type,
@@ -155,6 +155,59 @@ describe("buildObservedTransfersForSignatures", () => {
     expect(rows).toEqual([]);
     expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(25);
     expect(peak).toBe(5);
+  });
+
+  it("does not attribute the transfer to a later owner of the source account", async () => {
+    const observed = signatureHistoryEntry(701, "finalized");
+    const nextOwner = syntheticAddress(788);
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 701,
+        blockTime: 1700000000,
+        accountKeys: [
+          PAYER,
+          WALLET_ADDRESS,
+          SOURCE_TOKEN_ACCOUNT,
+          DESTINATION_TOKEN_ACCOUNT,
+          USDC_MINT,
+          TOKEN_PROGRAM_ADDRESS,
+        ],
+        instructions: [
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: DESTINATION_TOKEN_ACCOUNT,
+            mint: USDC_MINT,
+            authority: PAYER,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+          {
+            program: "spl-token",
+            programId: TOKEN_PROGRAM_ADDRESS,
+            parsed: {
+              type: "setAuthority",
+              info: {
+                account: SOURCE_TOKEN_ACCOUNT,
+                authority: PAYER,
+                authorityType: "accountOwner",
+                newAuthority: nextOwner,
+              },
+            },
+            stackHeight: 1,
+          },
+        ],
+        innerInstructions: [],
+        preTokenBalances: [tokenBalance(2, PAYER, "2500000"), tokenBalance(3, WALLET_ADDRESS, "0")],
+        postTokenBalances: [
+          tokenBalance(2, nextOwner, "0"),
+          tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+    const rows = await buildOnSandbox([observed]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source_address).not.toBe(nextOwner);
   });
 
   it("reads the integer lamports and transferChecked decimals kit parses to bigint", async () => {
@@ -505,7 +558,7 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
         ? { mint: PYUSD_MINT, tokenAmount: pyusdAmount(amount) }
         : { amount };
     return {
-      program: "spl-token-2022",
+      program: "spl-token",
       programId: TOKEN_2022_PROGRAM_ADDRESS,
       parsed: {
         type,

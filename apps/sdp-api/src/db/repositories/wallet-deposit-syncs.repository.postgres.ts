@@ -23,7 +23,8 @@ import { type ObservedMovementRecord, observedMovementInsert } from "./observed-
  * read covers every deposit of the viewer's day. `checkedAt` is when an interval of the address
  * last finished: a wallet with more token accounts than one sync reads takes the least recently
  * checked first. Once an address has a state it is read in full, even when its first interval
- * found nothing.
+ * found nothing. `closedAt` is when a token account was first missing from the owner's open
+ * accounts: it is read until a read finishes `closedSettleMs` after that, then dropped.
  */
 /** An address with an interval part read, or its first interval not yet started. */
 export const readingAddressScanSchema = z.object({
@@ -34,6 +35,7 @@ export const readingAddressScanSchema = z.object({
   first: z.boolean(),
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
+  closedAt: z.string().optional(),
 });
 export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
 
@@ -42,6 +44,7 @@ export const currentAddressScanSchema = z.object({
   stage: z.literal("current"),
   until: z.string().nullable(),
   checkedAt: z.string(),
+  closedAt: z.string().optional(),
 });
 
 export const addressScanSchema = z.discriminatedUnion("stage", [

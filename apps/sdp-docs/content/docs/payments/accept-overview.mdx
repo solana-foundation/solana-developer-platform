@@ -29,7 +29,7 @@ as `null`. A request that was awaiting payment appears as expired in the list.
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.
 
-SDP records each of these payments as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
+SDP records a payment in SOL, a well-known token such as USDC, or a token your project already uses as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. A payment in any other token is not recorded, though the wallet's balance shows it. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
 
 ### Match payments to orders
 

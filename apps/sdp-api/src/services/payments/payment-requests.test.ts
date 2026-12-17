@@ -692,6 +692,20 @@ describe("closeLapsedPaymentRequest", () => {
 describe("checkClosedPaymentRequestForLatePayment", () => {
   installSettlementHooks();
 
+  it("uses a recovered on-time block timestamp for paidLate", async () => {
+    mockNoSignatures();
+    const request = await createRequest({ token: SOL_MINT, expiresAt: PAST });
+    const expired = await onSandbox(() => closeLapsedPaymentRequest(env, request));
+    mockSettlementSucceeds(null);
+    const occurredAt = new Date(Number(PAST_SECONDS - 60n) * 1000).toISOString();
+    const validated = validatedTransfer(null);
+    validated.movement = { ...validated.movement, occurredAt };
+    validateTransferSpy.mockResolvedValue(validated);
+    const paid = await onSandbox(() => checkClosedPaymentRequestForLatePayment(env, expired));
+    expect(await listInboundTransfers()).toMatchObject([{ created_at: occurredAt }]);
+    expect(paid).toMatchObject({ status: "paid", paid_late: false });
+  });
+
   it("moves an expired request to paid late when a payment shows up", async () => {
     mockNoSignatures();
     const request = await createRequest({ token: SOL_MINT, expiresAt: PAST });
@@ -804,7 +818,8 @@ describe("settlement audit", () => {
           transferId: required(settled.fulfilled_by_transfer_id),
           signature: SIGNATURE,
           slot: "1",
-          blockTime: null,
+          // The movement's block time, read by the parser when the transaction carried none.
+          blockTime: String(Date.parse(PAYMENT_MOVEMENT.occurredAt) / 1000),
           amount: "1.5",
           tokenMint: SOL_MINT,
           destination: TEST_CUSTODY_PUBLIC_KEY,
@@ -1036,6 +1051,7 @@ async function transferWithFeeResponse(params: {
   received: bigint;
   /** A plain `TransferChecked`, which names no fee the mint withholds. */
   feeUnstated?: boolean;
+  second?: boolean;
 }): Promise<TransactionResponse> {
   const owner = address(TEST_CUSTODY_PUBLIC_KEY);
   const payer = createNoopSigner(syntheticAddress(338));
@@ -1069,6 +1085,9 @@ async function transferWithFeeResponse(params: {
     (message) =>
       appendTransactionMessageInstructions(
         [
+          ...(params.second
+            ? [getToken2022TransferCheckedInstruction({ ...accounts, amount: 1_000_000n })]
+            : []),
           {
             ...transfer,
             accounts: [
@@ -1595,6 +1614,98 @@ describe("exact transfer validation", () => {
       expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
     }
   );
+
+  it("rejects the referenced 10 when it delivers 9.95 beside another credit", async () => {
+    const mint = address(WELL_KNOWN_TOKENS.USDG.mints.devnet.address);
+    const request = await createRequestFor({ token: mint, amount: "10", expiresAt: null });
+    mockExactCandidate();
+    vi.mocked(observedTransfers.readInboundAmountAt).mockRestore();
+    // Model both RPC encodings for one transaction. The reference is on the second credit only.
+    const raw = asRpcJson(
+      await transferWithFeeResponse({
+        mint,
+        reference: address(request.reference),
+        gross: 10_000_000n,
+        fee: 50_000n,
+        received: 10_940_000n,
+        feeUnstated: true,
+        second: true,
+      })
+    );
+    const owner = address(TEST_CUSTODY_PUBLIC_KEY);
+    const [dest] = await findAssociatedTokenPda({
+      owner,
+      mint,
+      tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+    });
+    // This fixture has one signature, preceded by the one-byte signature count.
+    const keys = getCompiledTransactionMessageDecoder().decode(
+      Buffer.from(raw.transaction[0], "base64").subarray(65)
+    ).staticAccounts;
+    const authority = syntheticAddress(338);
+    const parsed = {
+      ...raw,
+      blockTime: 1700000000,
+      transaction: {
+        signatures: [SIGNATURE],
+        message: {
+          accountKeys: keys.map((pubkey) => ({ pubkey })),
+          instructions: [1, 10].map((n) => ({
+            program: "spl-token",
+            programId: TOKEN_2022_PROGRAM_ADDRESS,
+            parsed: {
+              type: "transferChecked",
+              info: {
+                source: syntheticAddress(339),
+                destination: dest,
+                mint,
+                authority,
+                tokenAmount: {
+                  amount: String(n * 1e6),
+                  decimals: 6,
+                  uiAmount: n,
+                  uiAmountString: String(n),
+                },
+              },
+            },
+          })),
+        },
+      },
+    };
+    rpc.respond("getTransaction", ({ params }) => ({
+      result:
+        z.object({ encoding: z.string() }).parse(params[1]).encoding === "base64" ? raw : parsed,
+    }));
+    const { extension } = await import("@solana-program/token-2022");
+    const { mintAccountInfoResult } = await import("@/test/helpers/token-mints");
+    const terms = { epoch: 0n, maximumFee: 50_000n, transferFeeBasisPoints: 100 };
+    rpc.answer(
+      "getAccountInfo",
+      mintAccountInfoResult({
+        decimals: 6,
+        extensions: [
+          extension("TransferFeeConfig", {
+            transferFeeConfigAuthority: authority,
+            withdrawWithheldAuthority: authority,
+            withheldAmount: 0n,
+            olderTransferFee: terms,
+            newerTransferFee: terms,
+          }),
+        ],
+      })
+    );
+    rpc.answer("getEpochSchedule", {
+      slotsPerEpoch: 432000,
+      leaderScheduleSlotOffset: 432000,
+      warmup: false,
+      firstNormalEpoch: 0,
+      firstNormalSlot: 0,
+    });
+    const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+    expect(settled.status).toBe("awaiting_payment");
+    expect(await listInboundTransfers()).toHaveLength(0);
+  });
 
   // A Token-2022 TransferChecked names no fee: its amount is what the deposit sync's parser
   // attributes. Known, it decides. Unknown (a schedule the mint no longer keeps), the payment

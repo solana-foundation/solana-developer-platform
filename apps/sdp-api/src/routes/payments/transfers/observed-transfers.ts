@@ -5,7 +5,7 @@ import type { getSignaturesForAddress, SolanaRpc } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { PaymentTransferStatus as TransferStatus } from "@sdp/types/payments";
-import { SOL_MINT } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { type Address, type Signature, type UnixTimestamp, unixTimestamp } from "@solana/kit";
 import { z } from "zod";
 import { observedTransferKind } from "@/db/repositories/payments.kind";
@@ -39,6 +39,15 @@ interface ParsedInstructionPayload {
 interface ParsedInstructionRecord {
   parsed?: ParsedInstructionPayload;
   program?: string;
+  programId?: string;
+}
+
+/**
+ * Whether the Token-2022 program ran this instruction. Read by program id: jsonParsed names both
+ * token programs `spl-token`.
+ */
+function isToken2022Instruction(instruction: ParsedInstructionRecord): boolean {
+  return instruction.programId === SPL_TOKEN_PROGRAMS["token-2022"];
 }
 
 interface ParsedInstructionGroup {
@@ -767,7 +776,7 @@ function buildObservedTransferRows(
         ? spendableAmount({
             parsedType,
             info,
-            program: normalizedProgram,
+            token2022: isToken2022Instruction(instruction),
             gross: rawAmount,
             destination: destinationTokenAccount,
             received: tokenAccounts.received,
@@ -785,7 +794,11 @@ function buildObservedTransferRows(
     } else {
       resolvedUiAmount = formatDecimalAmount(amount, resolvedDecimals);
     }
-    const sourceAddress = sourceOwner ?? sourceTokenAccount;
+    // A source whose owner changed in the transaction is named by its token account: neither owner
+    // is known to have sent it, so no contact is matched to it.
+    const sourceAddress = tokenAccounts.ownerChanged.has(sourceTokenAccount)
+      ? sourceTokenAccount
+      : (sourceOwner ?? sourceTokenAccount);
     const destinationAddress = destinationOwner ?? destinationTokenAccount;
 
     observedRows.push({
@@ -885,6 +898,11 @@ interface TransactionTokenAccounts {
    * balance being a new account); absent when its post balance is unknown.
    */
   received: ReadonlyMap<string, bigint>;
+  /**
+   * Token accounts whose owner changed during the transaction (a `setAuthority`): which owner
+   * held one at a given instruction is unknown, so neither is named as its sender.
+   */
+  ownerChanged: ReadonlySet<string>;
 }
 
 /**
@@ -899,7 +917,12 @@ async function readTransactionTokenAccounts(
   parsedTransaction: ParsedTransactionResponse["result"]
 ): Promise<TransactionTokenAccounts> {
   if (!parsedTransaction)
-    return { associated: new Set(), metadata: new Map(), received: new Map() };
+    return {
+      associated: new Set(),
+      metadata: new Map(),
+      received: new Map(),
+      ownerChanged: new Set(),
+    };
   const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
@@ -907,7 +930,9 @@ async function readTransactionTokenAccounts(
   const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
   const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
   const preAmounts = new Map<string, bigint>();
+  const preOwners = new Map<string, string>();
   const received = new Map<string, bigint>();
+  const ownerChanged = new Set<string>();
 
   for (const [index, record] of [...preTokenBalances, ...postTokenBalances].entries()) {
     const parsed = tokenAccountBalanceSchema.safeParse(record);
@@ -934,6 +959,13 @@ async function readTransactionTokenAccounts(
       programId: balance.programId ?? current.programId,
       decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
     });
+    if (balance.owner) {
+      if (index < preTokenBalances.length) {
+        preOwners.set(accountAddress, balance.owner);
+      } else if ((preOwners.get(accountAddress) ?? balance.owner) !== balance.owner) {
+        ownerChanged.add(accountAddress);
+      }
+    }
     const amount = balance.uiTokenAmount?.amount;
     if (amount === undefined) continue;
     if (index < preTokenBalances.length) {
@@ -954,6 +986,7 @@ async function readTransactionTokenAccounts(
     associated: new Set(associated.filter((account): account is string => account !== null)),
     metadata: tokenAccountMetadata,
     received,
+    ownerChanged,
   };
 }
 
@@ -982,7 +1015,7 @@ function countTokenAccountMentions(
 function spendableAmount(params: {
   parsedType: string;
   info: Record<string, unknown>;
-  program: string;
+  token2022: boolean;
   gross: bigint;
   destination: string;
   received: ReadonlyMap<string, bigint>;
@@ -993,7 +1026,7 @@ function spendableAmount(params: {
     const fee = readTokenAmountInfo({ tokenAmount: params.info.feeAmount });
     return fee === null || fee.amount > params.gross ? null : params.gross - fee.amount;
   }
-  if (!params.program.includes("2022")) return params.gross;
+  if (!params.token2022) return params.gross;
   if (params.mentions.get(params.destination) !== 1) {
     if (params.fee === undefined) return null;
     const fee = params.fee(params.gross);
@@ -1025,7 +1058,7 @@ function feeAmbiguousMints(
     const info = instruction.parsed?.info;
     const type = instruction.parsed?.type;
     if (
-      !(instruction.program ?? "").toLowerCase().includes("2022") ||
+      !isToken2022Instruction(instruction) ||
       (type !== "transfer" && type !== "transferChecked")
     ) {
       continue;

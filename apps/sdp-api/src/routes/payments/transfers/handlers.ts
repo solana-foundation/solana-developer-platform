@@ -1704,35 +1704,12 @@ export async function listTransfers(c: AppContext) {
     const historyLimit = Math.min(pageSize * 5, 200);
     const signatureSearchAddresses: Address[] = [ownerAddress];
 
-    // 2. Load the exact persisted ledger. Fetching the first N persisted rows
-    // is sufficient for page N after observed rows are merged: observations
-    // can only push persisted rows later in the combined ordering.
-    const persistedResultPromise = repo.listTransfers({
-      organizationId: auth.organizationId,
-      projectId: requireProjectId(c),
-      custodyWalletId: observedCustodyWalletId,
-      counterpartyId,
-      search,
-      token: tokenFilter,
-      direction,
-      statuses,
-      types: transferTypes,
-      provider,
-      createdAtFrom: from,
-      createdAtTo: to,
-      sortBy,
-      sortDirection,
-      limit: offset + pageSize,
-      offset: 0,
-    });
-
-    const [ownerSignatures, tokenAccountAddresses, persistedResult] = await Promise.all([
+    const [ownerSignatures, tokenAccountAddresses] = await Promise.all([
       getSignaturesForAddress(historyRpc, ownerAddress, {
         limit: historyLimit,
         commitment: "confirmed",
       }),
       resolveWalletTokenAccountAddresses(c, historyRpc, ownerAddress, resolvedWalletId),
-      persistedResultPromise,
     ]);
 
     for (const tokenAccountAddress of tokenAccountAddresses) {
@@ -1778,14 +1755,43 @@ export async function listTransfers(c: AppContext) {
     );
     const sigStrings = onChainSigs.map((s) => String(s.signature));
 
-    // 3. Look up every observed signature in our DB before synthesizing rows.
-    // A persisted exact row remains authoritative even when it falls outside
-    // the requested page or filters.
-    const persistedSignatureRows = await repo.listTransfersBySignatures({
-      signatures: sigStrings,
-      organizationId: auth.organizationId,
-      projectId: requireProjectId(c),
-    });
+    // 2. Read the exact persisted ledger and look up every observed signature in one snapshot,
+    // so a deposit the sync commits meanwhile is in both reads or neither: never hidden from
+    // the synthetic rows while missing from the page. Fetching the first N persisted rows is
+    // sufficient for page N after observed rows are merged: observations can only push
+    // persisted rows later in the combined ordering. A persisted exact row remains
+    // authoritative even when it falls outside the requested page or filters.
+    const { persistedResult, persistedSignatureRows } = await getDb(c.env).transaction(
+      async (tx) => {
+        await tx.queryMany("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        const snapshot = createPostgresPaymentsRepository(tx, getRequestTenantScope(c));
+        return {
+          persistedResult: await snapshot.listTransfers({
+            organizationId: auth.organizationId,
+            projectId: requireProjectId(c),
+            custodyWalletId: observedCustodyWalletId,
+            counterpartyId,
+            search,
+            token: tokenFilter,
+            direction,
+            statuses,
+            types: transferTypes,
+            provider,
+            createdAtFrom: from,
+            createdAtTo: to,
+            sortBy,
+            sortDirection,
+            limit: offset + pageSize,
+            offset: 0,
+          }),
+          persistedSignatureRows: await snapshot.listTransfersBySignatures({
+            signatures: sigStrings,
+            organizationId: auth.organizationId,
+            projectId: requireProjectId(c),
+          }),
+        };
+      }
+    );
     // A movement into this address may be recorded through a twin wallet at the same address.
     const scopedPersistedSignatureRows = persistedSignatureRows.filter(
       (row) =>

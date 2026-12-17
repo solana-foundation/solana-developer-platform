@@ -49,6 +49,11 @@ export const DEPOSIT_SYNC_LIMITS = {
    * minute, so a wallet someone keeps reading stays current between syncs.
    */
   currentWithinMs: 2 * 60_000,
+  /**
+   * How long after a token account is first missed from the open accounts it is still read: the
+   * open-account read is `confirmed`, the history `finalized`, and finality takes under a minute.
+   */
+  closedSettleMs: 60_000,
   /** A read keeps its wallets wanted this long. */
   wantedForMs: 10 * 60_000,
   /** How long a worker holds a wallet; every page commit checks it still does. */
@@ -213,18 +218,17 @@ async function scanWallet(
   rpc: SolanaRpc
 ): Promise<ScanOutcome> {
   const owner = address(claim.address);
-  // An account closed part way through a read keeps its history, which names the account and not
-  // always the owner, so it is read to the end like an open one.
-  const open = (await getSplTokenAccountAddresses(rpc, owner)).map(String);
+  const nowMs = Date.now();
+  // A token account closed since it was last read can hold deposits its owner's history does not
+  // name, and the open-account read runs at `confirmed`, ahead of the finalized history. So a
+  // closed account stays in the scan, marked `closedAt`, until a read finishes `closedSettleMs`
+  // after it closed; then it is dropped. One that opens again is an open account once more.
+  const open = new Set((await getSplTokenAccountAddresses(rpc, owner)).map(String));
+  const scan = trackClosedAccounts(claim.scan, String(owner), open, nowMs);
   const tokenAccounts = [
-    ...new Set([
-      ...open,
-      ...Object.entries(claim.scan)
-        .filter(([account, state]) => account !== String(owner) && state.stage === "reading")
-        .map(([account]) => account),
-    ]),
+    ...new Set([...open, ...Object.keys(scan).filter((account) => account !== String(owner))]),
   ];
-  const addresses = [String(owner), ...tokenAccountsToScan(claim.scan, tokenAccounts)];
+  const addresses = [String(owner), ...tokenAccountsToScan(scan, tokenAccounts)];
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.
   const context: ObservedTransferContext = {
@@ -233,7 +237,7 @@ async function scanWallet(
     walletIdsByAddress: new Map([[String(owner), claim.walletId]]),
   };
   const run: ScanRun = {
-    scan: { ...claim.scan },
+    scan,
     budget: DEPOSIT_SYNC_LIMITS.bodiesPerSync,
     attempted: 0,
     read: new Set(),
@@ -248,8 +252,15 @@ async function scanWallet(
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
   }
-  // Current only once every token account has been read through at least once.
-  if (tokenAccounts.some((account) => !isReadThrough(run.scan[account]))) complete = false;
+  // Current only once every token account has been read through, each within the freshness
+  // window: a wallet with more accounts than one sync reads stays part read until it has rotated
+  // through all of them.
+  if (tokenAccounts.some((account) => !isFresh(run.scan[account], nowMs))) complete = false;
+  const settled = dropSettledClosedAccounts(run.scan);
+  if (settled !== run.scan) {
+    run.scan = settled;
+    if (!(await repo.commitPage({ claim, deposits: [], scan: run.scan }))) return { kind: "lost" };
+  }
   return {
     kind: "done",
     complete,
@@ -263,6 +274,49 @@ async function scanWallet(
 /** An address whose first interval is finished and that has no interval part read. */
 function isReadThrough(state: AddressScan | undefined): boolean {
   return state?.stage === "current";
+}
+
+/** Read through, and last finished within `currentWithinMs`. */
+function isFresh(state: AddressScan | undefined, nowMs: number): boolean {
+  if (state?.stage !== "current") return false;
+  const checkedAtMs = parseStoredTimestamp(state.checkedAt);
+  return !Number.isNaN(checkedAtMs) && nowMs - checkedAtMs < DEPOSIT_SYNC_LIMITS.currentWithinMs;
+}
+
+/**
+ * The scan with each token account missing from `open` marked `closedAt` (when first missed), and
+ * the mark cleared from one open again.
+ */
+export function trackClosedAccounts(
+  scan: WalletScan,
+  owner: string,
+  open: ReadonlySet<string>,
+  nowMs: number
+): WalletScan {
+  const next: WalletScan = {};
+  for (const [account, state] of Object.entries(scan)) {
+    if (account === owner) {
+      next[account] = state;
+    } else if (open.has(account)) {
+      next[account] = { ...state, closedAt: undefined };
+    } else {
+      next[account] = { ...state, closedAt: state.closedAt ?? new Date(nowMs).toISOString() };
+    }
+  }
+  return next;
+}
+
+/** The scan without closed accounts read through at least `closedSettleMs` after they closed. */
+export function dropSettledClosedAccounts(scan: WalletScan): WalletScan {
+  const settled = Object.entries(scan).filter(([, state]) => {
+    if (state.stage !== "current" || state.closedAt === undefined) return false;
+    const closedAtMs = parseStoredTimestamp(state.closedAt);
+    const checkedAtMs = parseStoredTimestamp(state.checkedAt);
+    return checkedAtMs - closedAtMs >= DEPOSIT_SYNC_LIMITS.closedSettleMs;
+  });
+  if (settled.length === 0) return scan;
+  const dropped = new Set(settled.map(([account]) => account));
+  return Object.fromEntries(Object.entries(scan).filter(([account]) => !dropped.has(account)));
 }
 
 /** An address never read: its first interval, which stops at `firstSyncSignatures`. */
@@ -292,6 +346,7 @@ export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[
   const rank = (account: string): number => {
     const state = scan[account];
     if (state === undefined) return 1;
+    if (state.closedAt !== undefined) return 0;
     return isReadThrough(state) ? 2 : 0;
   };
   // An address never checked, or with a time that does not parse, counts as the oldest.
@@ -379,7 +434,7 @@ async function scanAddress(
 
     const next = nextAddressScan(state, page, taken.length, gap !== -1, Date.now());
     if (next === null) return "unfinished";
-    run.scan = { ...run.scan, [account]: next.state };
+    run.scan = { ...run.scan, [account]: { ...next.state, closedAt: run.scan[account]?.closedAt } };
     state = intervalToRead(next.state);
     if (!(await repo.commitPage({ claim, deposits, scan: run.scan }))) return "lost";
     run.deposits += deposits.length;

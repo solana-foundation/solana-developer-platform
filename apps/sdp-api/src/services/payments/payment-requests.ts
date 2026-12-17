@@ -521,7 +521,12 @@ async function judgeCandidate(
     found: {
       signature: candidate.signature,
       slot: candidate.slot,
-      blockTime: validated.blockTime ?? candidate.blockTime,
+      // The movement's time is the block time the parser read, through getBlockTime when the
+      // transaction and signature lists carried none; the late check and audit use it too.
+      blockTime:
+        validated.blockTime ??
+        candidate.blockTime ??
+        BigInt(Math.floor(parseStoredTimestamp(validated.movement.occurredAt) / 1000)),
       instructionIndex: validated.instructionIndex,
       paidAmount:
         validated.paidAmount === null

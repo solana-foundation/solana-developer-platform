@@ -822,6 +822,58 @@ describe("deposit sync coverage", () => {
     expect((await syncRow())?.status).toBe("read");
   });
 
+  it("does not claim current after checking just 24 stale accounts", async () => {
+    chain.tokenAccounts = Array.from({ length: 25 }, (_, i) => account(i)).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    await syncOnce();
+    await afterResumeDelay();
+    await syncOnce();
+    const saved = await syncRow();
+    const { walletScanSchema } = await import(
+      "@/db/repositories/wallet-deposit-syncs.repository.postgres"
+    );
+    const scan = walletScanSchema.parse(saved?.scan);
+    for (const state of Object.values(scan))
+      state.checkedAt = new Date(Date.now() - 3600000).toISOString();
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=now()-interval '1 hour' WHERE custody_wallet_id=?",
+        [JSON.stringify(scan), custodyWalletId]
+      )
+    );
+    chain.history.set(chain.tokenAccounts[24], [{ signature: sig(123), err: null, slot: 2000n }]);
+    chain.movements.set(sig(123), [deposit(sig(123), "0", "8")]);
+    await syncOnce();
+    expect(await recordedDeposits()).toHaveLength(0);
+    const state = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      requestDepositSync(createDepositSyncsRepository(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        custodyWalletId,
+      })
+    );
+    expect(state.status).toBe("updating");
+  });
+  it("captures a deposit into a previously current ATA closed between scans", async () => {
+    chain.tokenAccounts = [account(0)];
+    chain.history.set(account(0), [{ signature: sig(10), err: null, slot: 999n }]);
+    chain.movements.set(sig(10), []);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    chain.tokenAccounts = [];
+    chain.history.set(account(0), [
+      { signature: sig(12), err: null, slot: 1001n },
+      { signature: sig(11), err: null, slot: 1000n },
+      { signature: sig(10), err: null, slot: 999n },
+    ]);
+    setHistory([sig(12)]);
+    chain.movements.set(sig(12), []);
+    chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    expect((await recordedDeposits()).map((d) => d.amount)).toEqual(["4"]);
+  });
   // A token account emptied and closed part way through a read still holds deposits its owner's
   // history may not name: it is read to the end before the wallet reads as current.
   it("finishes reading a token account closed part way through its read", async () => {
