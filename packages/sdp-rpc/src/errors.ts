@@ -57,15 +57,6 @@ export class RpcUnavailableError extends SdpRpcError {
   }
 }
 
-export class RpcHttpStatusError extends Error {
-  constructor(
-    public readonly httpStatus: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
-
 /** An RPC returned a receipt that cannot prove the requested transaction. */
 export class TransactionSignatureMismatchError extends SdpRpcError {
   constructor() {

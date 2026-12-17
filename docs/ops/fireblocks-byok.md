@@ -278,8 +278,7 @@ not establish an Earn payout.
 Both the signer waist and sponsor boundary reject async-only wallets with
 `BAD_REQUEST`, reason `async_custody_required`. The sync signer check is unavailable
 for Fireblocks, and the dashboard hides it. Existing sync-only product flows are
-not converted into implicit live broadcasts. Private Channels withdrawal signing
-remains unsupported and is outside Fireblocks/Earn launch scope. Payloads needing
+not converted into implicit live broadcasts. Payloads needing
 another signer are refused before a provider create, because nonce insertion would
 invalidate that signature.
 

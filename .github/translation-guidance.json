@@ -562,11 +562,6 @@
           "note": "Means continue a flow, never curriculum vitae."
         },
         {
-          "source": "Private Channels",
-          "preferred": "Private Channels",
-          "note": "Product name — keep in English."
-        },
-        {
           "source": "Mint Authority / Freeze Authority / Update Authority / Metadata Authority / Permanent Delegate",
           "preferred": "Keep the whole SPL authority family in English as noun labels; verbs describing the action are written in Vietnamese."
         },

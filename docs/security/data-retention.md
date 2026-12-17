@@ -52,7 +52,7 @@ proposed 30-day period does not currently scrub those copies.
 
 Notification snapshots follow the proposed age-based policy above. Shared
 business counterparties, provider-held verification records, arbitrary customer
-free text, copied legacy Private Channels principal names, on-chain data, and
+free text, on-chain data, and
 immutable audit entries need their own ownership and recovery rules. Do not
 claim global erasure from a successful account-deletion webhook.
 
