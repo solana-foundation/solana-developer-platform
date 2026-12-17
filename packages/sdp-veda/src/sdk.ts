@@ -871,7 +871,7 @@ export async function buildVedaWithdrawPlan(
       },
       accepted: {
         shares: shares.canonical,
-        ...(minAmountOut === null ? {} : { minAmountOut: minAmountOut.canonical }),
+        minAmountOut: minAmountOut === null ? undefined : minAmountOut.canonical,
       },
     },
     config

@@ -524,12 +524,11 @@ describe("buildVaultWithdrawal", () => {
     });
 
     expect(result.accepted).toEqual({ shares: "5" });
-    const [, , input] = mocks.buildVedaWithdrawPlan.mock.calls[0] as [
-      unknown,
-      unknown,
-      { minAmountOut?: string },
-    ];
-    expect(input).not.toHaveProperty("minAmountOut");
+    expect(mocks.buildVedaWithdrawPlan).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ shares: "5", minAmountOut: undefined })
+    );
   });
 
   it("serializes the exit plan into the dependency-free Earn contract", async () => {

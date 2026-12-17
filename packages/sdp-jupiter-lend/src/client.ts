@@ -587,9 +587,8 @@ export class JupiterLendVaultDirectClient
             },
             accepted: {
               shares: fromAtoms(shares, market.decimals),
-              ...(minAmountOut === null
-                ? {}
-                : { minAmountOut: fromAtoms(minAmountOut, market.decimals) }),
+              minAmountOut:
+                minAmountOut === null ? undefined : fromAtoms(minAmountOut, market.decimals),
             },
           });
         }

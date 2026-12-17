@@ -390,7 +390,7 @@ export class VedaVaultDirectClient
         vault: address(input.providerReference),
         owner: address(input.owner),
         shares: input.shares,
-        ...(input.minAmountOut === undefined ? {} : { minAmountOut: input.minAmountOut }),
+        minAmountOut: input.minAmountOut,
         // Rent for the asset account an exit may create, same contract as the
         // deposit. `rentRefundTo` is deliberately ignored: an instant exit
         // closes nothing, so there is no rent to give back.

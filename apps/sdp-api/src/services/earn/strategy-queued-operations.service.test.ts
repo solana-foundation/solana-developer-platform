@@ -680,7 +680,7 @@ describe("instant exit payout minimum", () => {
       planStrategyWithdrawal(hastraDexEnv, {
         position: { ...position, provider },
         shares: "2",
-        ...(slippageBps === undefined ? {} : { slippageBps }),
+        slippageBps,
       })
     );
     return prepared(selectStrategyWithdrawal(planned)).choice.option;
