@@ -271,7 +271,11 @@ function EarnWithdrawFields({
         />
       ) : null}
       <EarnWithdrawAmountField form={form} />
-      <EarnWithdrawPayoutField form={form} tokenMint={position.tokenMint} />
+      <EarnWithdrawPayoutField
+        form={form}
+        positionId={position.id}
+        tokenMint={position.tokenMint}
+      />
       {operation ? <EarnWithdrawRoutes section={section} strategy={strategy} /> : null}
     </>
   );
@@ -780,21 +784,30 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
  * withdrawal pays out in, apart from the amount, which always counts in the position's token.
  * Shown only where payout swaps are offered for this position. It opens on its own while the
  * payout differs from the position's token (SDP's suggestion, or a held request's), so a swap
- * is never chosen out of sight; the review states the swap's terms.
+ * is never chosen out of sight; the review states the swap's terms. Closing it holds only for
+ * the payout it showed: another position, or a payout that changes without a choice, opens it
+ * again. Opening it holds, so choosing the position's token inside it never folds it away.
  */
 function EarnWithdrawPayoutField({
   form,
+  positionId,
   tokenMint,
 }: {
   form: EarnWithdrawForm;
+  positionId: string;
   tokenMint: string | undefined;
 }) {
   const t = useTranslations();
   const id = useId();
   const panelId = useId();
-  const [toggled, setToggled] = useState<boolean>();
+  const [toggled, setToggled] = useState<{ open: boolean; payout: string; position: string }>();
   if (form.payoutMints.length < 2) return null;
-  const open = toggled ?? form.payoutMint !== tokenMint;
+  const swaps = form.payoutMint !== tokenMint;
+  const held =
+    toggled !== undefined &&
+    toggled.position === positionId &&
+    (toggled.open || toggled.payout === form.payoutMint);
+  const open = held && toggled !== undefined ? toggled.open : swaps;
   return (
     <div>
       <button
@@ -802,7 +815,7 @@ function EarnWithdrawPayoutField({
         className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => setToggled(!open)}
+        onClick={() => setToggled({ open: !open, payout: form.payoutMint, position: positionId })}
       >
         {t("DashboardEarn.core.moreOptions")}
         <ChevronRightIcon

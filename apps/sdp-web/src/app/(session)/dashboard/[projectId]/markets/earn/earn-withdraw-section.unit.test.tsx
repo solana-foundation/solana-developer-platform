@@ -1581,6 +1581,29 @@ describe("payout stablecoin", () => {
     expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
   });
 
+  it("reopens More options when another position's payout would swap, after it was closed", async () => {
+    const user = userEvent.setup();
+    const treasury = position({ id: "position-closed-plain" });
+    const reserve = { ...reservePosition(), id: "position-closed-swap" };
+    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) =>
+      detail(id, id === reserve.id ? USDT : null)
+    );
+    renderWithdraw({
+      strategy: mainnet,
+      initialPosition: treasury,
+      positions: [treasury, reserve],
+    });
+    await openMoreOptions(user);
+    await receiveAs("USDC");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Receive as" })).toBeNull());
+
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's deposits were swapped from USDT: its payout swaps, so the choice shows.
+    await receiveAs("USDT");
+    expect(menu()?.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("pays in the position's token until another is chosen", async () => {
     const user = userEvent.setup();
     vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));
