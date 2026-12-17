@@ -207,7 +207,53 @@
     "clearFilter": "Borrar el filtro de {filter}",
     "playgroundForm": "Formulario",
     "playgroundRaw": "Crudo",
-    "clearField": "Borrar {field}"
+    "clearField": "Borrar {field}",
+    "noParameters": "Este endpoint no recibe parámetros.",
+    "playgroundParameters": "Parámetros",
+    "playgroundBody": "Cuerpo",
+    "playgroundHeaders": "Encabezados",
+    "headersAfterRun": "Ejecuta la solicitud para ver los encabezados que devuelve.",
+    "noResponseHeaders": "La respuesta llegó sin encabezados que mostrar.",
+    "playgroundKeyPlaceholder": "<your API key>",
+    "exampleResponse": "Ejemplo de respuesta",
+    "notRunYet": "Aún no se ha ejecutado",
+    "running": "Ejecutando…",
+    "noPublishedPlaygroundOperations": "Ninguna de estas operaciones está todavía en la referencia pública de la API, así que el playground no tiene nada que ejecutar aquí.",
+    "noReadOnlyPlaygroundOperations": "Todas las operaciones aquí cambian algo, y el acceso de solo lectura solo puede ejecutar lecturas.",
+    "earlierPlaygroundWriteUnsettled": "No enviado. Una solicitud enviada antes de que se actualizara el dashboard nunca recibió respuesta y es posible que se haya procesado. Revisa su resultado (una transferencia aparece en Transactions) y luego ejecuta de nuevo y confirma.",
+    "earlierPlaygroundWriteConfirm": "Una solicitud enviada antes de que se actualizara el dashboard nunca recibió respuesta y es posible que se haya procesado. ¿Revisaste su resultado (una transferencia aparece en Transactions)? Aceptar envía esta solicitud como una nueva.",
+    "createOrganizationTitle": "Ponle nombre a tu organización",
+    "createOrganizationDescription": "Crea tu organización para empezar. Tú te conviertes en su administrador.",
+    "organizationNameLabel": "Nombre de la organización",
+    "organizationNamePlaceholder": "Acme Inc.",
+    "createOrganizationSubmit": "Crear organización",
+    "createOrganizationFailed": "No se pudo crear la organización: {error}",
+    "organizationAlreadyCreated": "Ya creaste {organization}. Cada persona crea una organización.",
+    "openCreatedOrganization": "Abrir {organization}",
+    "loadOrganizationsFailedTitle": "No se pudieron cargar tus organizaciones",
+    "loadOrganizationsFailedDescription": "Tus organizaciones e invitaciones no se cargaron. Inténtalo de nuevo.",
+    "pendingInvitationsTitle": "Has sido invitado",
+    "acceptInvitation": "Unirse a {organization}",
+    "acceptInvitationFailed": "No se pudo aceptar la invitación. Prueba con el enlace del correo de invitación.",
+    "noOrganizationAccessTitle": "Sin acceso a esta organización",
+    "noOrganizationAccessDescription": "No eres miembro de esta organización en SDP. Elige otra organización o pide a un administrador que te invite.",
+    "organizationSuspendedTitle": "Esta organización está suspendida",
+    "organizationSuspendedDescription": "SDP suspendió esta organización, por lo que su dashboard y sus API keys están pausados. Contacta al soporte de SDP para restablecer el acceso o elige otra organización.",
+    "invitationExpiredTitle": "Tu invitación ha vencido",
+    "invitationExpiredDescription": "Tu invitación a esta organización ha vencido. Pide a un administrador de la organización que te envíe una nueva o elige otra organización.",
+    "changeOrganizationFailed": "No se pudo cambiar de organización. Inténtalo de nuevo.",
+    "switchOrganizationFailed": "Te uniste, pero no se pudo cambiar a la organización. Elígela de la lista.",
+    "environmentsOf": "Entornos de {organization}",
+    "environmentSandbox": "Sandbox",
+    "environmentSandboxDetail": "Devnet · Tokens de prueba",
+    "environmentSandboxHostedDetail": "Devnet · {host}",
+    "environmentProduction": "Producción",
+    "environmentProductionDetail": "Mainnet · fondos reales",
+    "environmentProductionLockedDetail": "Mainnet · después de revisión",
+    "environmentProductionHostedDetail": "Registro de Mainnet · {host}",
+    "mainnetAccessAdminOnly": "Solo un administrador puede solicitar acceso a mainnet.",
+    "requestMainnetAccess": "Solicitar acceso",
+    "organizationSettings": "Configuración de la organización"
   },
   "dashboardShell": {
     "workspace": "Espacio de trabajo",
@@ -313,7 +359,10 @@
       "backToRecurringPayments": "Programaciones",
       "home": "Resumen",
       "backToHome": "Volver al resumen"
-    }
+    },
+    "readOnly": "Solo lectura",
+    "readOnlyEmptyNote": "Tienes acceso de solo lectura. Pide a un compañero que pueda hacer cambios que agregue el primero.",
+    "wallet": "Wallet"
   },
   "validation": {
     "allowlistValueRequired": "El valor de la Allowlist es obligatorio",
@@ -965,5 +1014,8 @@
     "justNow": "Ahora mismo",
     "minutesAgo": "hace {count} min",
     "hoursAgo": "hace {count} h"
+  },
+  "moduleMaturity": {
+    "beta": "Beta"
   }
 }
