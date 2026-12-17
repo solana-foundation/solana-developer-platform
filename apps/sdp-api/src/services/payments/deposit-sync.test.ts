@@ -1369,6 +1369,102 @@ describe("deposit sync coverage", () => {
     }
   );
 
+  it.each(["retry", "control"] as const)(
+    "keeps pending deposits when the worker without the account finishes last (%s)",
+    async (mode) => {
+      const system = <T>(work: () => Promise<T>) =>
+        runWithSystemDatabaseIdentity("test:deposit-sync", work);
+      const repo = createDepositSyncsRepository(env);
+      const due = () =>
+        system(() =>
+          repo.claimDue({
+            environment: "sandbox",
+            wantedSinceMs: 60_000,
+            staleBeforeMs: 60_000,
+            leaseMs: 60_000,
+            limit: 10,
+          })
+        );
+      const original = walletId;
+      await syncOnce();
+      const first = await system(() =>
+        repo.claimWallet({
+          environment: "sandbox",
+          custodyWalletId,
+          leaseMs: 60_000,
+          dueBeforeMs: null,
+        })
+      );
+      if (!first) throw new Error("first worker did not get a lease");
+      const { wallet: second } = await system(() =>
+        seedManagedCustodyWallet(getDb(env), {
+          organizationId: ORG,
+          projectId: PROJECT,
+          provider: "local",
+          publicKey: WALLET_ADDRESS,
+          id: "cwlt_00000000-0000-4000-8000-000000000000",
+        })
+      );
+      const expireRetry = () =>
+        system(() =>
+          getDb(env).execute(
+            "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
+            [second.id]
+          )
+        );
+      // The new reader saw the account, but its first transaction body was missing.
+      const ata = account(21);
+      walletId = second.walletId;
+      chain.tokenAccounts = [ata];
+      chain.history.set(ata, [{ signature: sig(11), err: null, slot: 1000n }]);
+      chain.missingOnce.add(sig(11));
+      chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
+      await syncOnce(second.id);
+      const pending = await system(() =>
+        getDb(env).queryOne<{ status: string; scan: WalletScan }>(
+          "SELECT status, scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+          [second.id]
+        )
+      );
+      expect(pending?.status).toBe("reading");
+      expect(pending?.scan).toHaveProperty(ata);
+      // The original worker's read runs after the close. Its later write knows only the owner.
+      chain.tokenAccounts = [];
+      chain.history.set(ata, [
+        { signature: sig(12), err: null, slot: 1001n },
+        { signature: sig(11), err: null, slot: 1000n },
+      ]);
+      chain.history.set(WALLET_ADDRESS, [{ signature: sig(12), err: null, slot: 1001n }]);
+      chain.movements.set(sig(12), []);
+      walletId = original;
+      await system(() => inSandboxScope(() => syncClaimedWallet(repo, first)));
+      expect((await syncRow())?.status).toBe("read");
+      walletId = second.walletId;
+      await expireRetry();
+      const claim = (await due()).find((c) => c.custodyWalletId === second.id);
+      if (!claim) throw new Error("missing first retry");
+      expect(claim.scan).toHaveProperty(ata);
+      if (mode === "retry") {
+        vi.mocked(solanaRpc.getSignaturesForAddress).mockRejectedValueOnce(new Error("rpc down"));
+        await system(() => inSandboxScope(() => syncClaimedWallet(repo, claim)));
+        await expireRetry();
+        const retry = (await due()).find((c) => c.custodyWalletId === second.id);
+        expect(retry).toBeDefined();
+        if (!retry) throw new Error("missing retry after RPC failure");
+        await system(() => inSandboxScope(() => syncClaimedWallet(repo, retry)));
+      } else {
+        await system(() => inSandboxScope(() => syncClaimedWallet(repo, claim)));
+      }
+      const payments = await system(() =>
+        getDb(env).queryMany<{ amount: string }>(
+          "SELECT amount FROM payment_transfers WHERE project_id=? AND signature=? AND observed_at IS NOT NULL",
+          [PROJECT, sig(11)]
+        )
+      );
+      expect(payments).toEqual([{ amount: "4" }]);
+    }
+  );
+
   /** A twin at the wallet's address with a higher id, so the wallet stays its reader. */
   async function twinRow(scan: WalletScan, status: WalletDepositSyncStatus): Promise<string> {
     return runWithSystemDatabaseIdentity("test:deposit-sync", async () => {

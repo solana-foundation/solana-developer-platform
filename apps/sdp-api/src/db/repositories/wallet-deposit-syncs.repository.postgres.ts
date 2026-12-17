@@ -177,8 +177,8 @@ function mergedTwinScans(row: "s" | "src", address: string, filter = "true"): st
 /**
  * Where a claimed row's scan starts. Twins at one address take turns reading it. A row with twin
  * rows written after it (they read the address since) merges in their scans, theirs winning per
- * scanned address, and takes the newest one's last full read and status; accounts only its own
- * scan names are kept. A changed address starts from its twins' scans, or over at `unread` when
+ * scanned address, and takes the newest one's last full read; accounts only its own scan names
+ * are kept. Its status stays its own when the newest twin's agrees, else `reading`. A changed address starts from its twins' scans, or over at `unread` when
  * there are none; otherwise a row keeps its own. With `chainChange` (binding one `?`, whether the
  * claim is a chain change) a read-through row reads `reading` until a sync finishes, adopted or
  * not, so a wake that stops part way stays due without a reader. `address` is the custody
@@ -189,8 +189,13 @@ function claimScanColumns(address: string, chainChange: boolean): string {
   const adopt = `EXISTS (SELECT 1 FROM wallet_deposit_syncs t
                   WHERE ${twinScope("s", address)} AND ${newer})`;
   const own = `CASE WHEN s.address = ${address} THEN s.scan ELSE '{}'::jsonb END`;
-  const base = `CASE WHEN ${adopt} THEN ${newestTwin("s", "status", address, newer)}
-                     WHEN s.address <> ${address} THEN 'unread' ELSE s.status END`;
+  const ownStatus = `CASE WHEN s.address = ${address} THEN s.status ELSE 'unread' END`;
+  // A merged scan holds both rows' work: it reads as the twin's status only when its own agrees,
+  // and as `reading` otherwise, so outstanding work stays due until a sync finishes it.
+  const twinStatus = newestTwin("s", "status", address, newer);
+  const base = `CASE WHEN ${adopt}
+                     THEN CASE WHEN ${ownStatus} = ${twinStatus} THEN ${ownStatus} ELSE 'reading' END
+                     ELSE ${ownStatus} END`;
   const status = chainChange
     ? `CASE WHEN ?::boolean AND ${base} = 'read' THEN 'reading' ELSE ${base} END`
     : base;
