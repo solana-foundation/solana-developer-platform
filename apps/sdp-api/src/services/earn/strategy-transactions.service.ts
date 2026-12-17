@@ -65,7 +65,7 @@ export interface StrategyTransactionScope {
 
 /**
  * Stamp a withdrawal build's payout swap on the movement it just recorded, in the same
- * transaction, so settlement can add the swap's input back (0313).
+ * transaction, so settlement can add the swap's input back (0314).
  */
 async function attachBuiltPayoutSwap(
   ledger: ReturnType<typeof createPostgresEarnMovementsRepository>,
