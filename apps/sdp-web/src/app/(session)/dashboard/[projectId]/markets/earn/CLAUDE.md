@@ -29,7 +29,7 @@ program creation and allocation configuration.
 Customers refreshes one project-scoped position summary from the tab row's
 read stamp, and `earn-customers-data.ts` derives every view from it. A row
 holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
-Held for customers and Breakdown show dollars, by one rule (`dollarTotal`): the
+Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
 USD stablecoin holdings added up and other currencies left out, Held saying so
 behind its (i). A strategy in another currency gets no slice and states its
 amount. Only an unread dollar position withholds Held, and then Breakdown
@@ -206,10 +206,9 @@ them (`termsUrl`). Timing answers live in Questions. Veda's
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label
 (`earnStrategyLiquidityLabel`, on Details, Strategies and the Embed picker)
-reads it as a lock, never T+N. The deposit section's Pay with lists the
-strategy's token, then each stablecoin the chosen wallet holds that Jupiter can
-swap in the same transaction (`walletFundingMints`), so neither the band nor
-Questions promises a swap.
+reads it as a lock, never T+N. Show Pay with only when deposit eligibility
+returns a route for a stablecoin the selected wallet can spend. Keep the
+strategy's token first. Only preparation simulates the user's actual deposit.
 
 ## Data and action seams
 
@@ -238,13 +237,16 @@ Questions promises a swap.
   accepts the submission (its status leaves `prepared`), the section hands it
   to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
   a refused submit, or one whose answer was lost, keeps the section open with
-  its error and its retry. A funding swap reads as the Route row:
-  the quoted output, then the encoded deposit amount, both from the current
-  action's `terms.swap`. Pair estimated shares with the deposit amount from the
-  same terms. For swaps use `terms.swap.depositAmount` since the quoted output
-  can include tokens that stay in the wallet. Only show quoted fees. The
-  fields come from `earn-transaction-fields.tsx`, which both sections share, so
-  keep them free of deposit logic.
+  its error and its retry. A funding swap reads as one Swap row naming the
+  token paid and the strategy's token (`EarnSwapRow`), then its Quoted rate,
+  `terms.swap.quotedOutput` over the deposit's input (`quotedSwapRate`).
+  Neither shows an amount, so the estimate row keeps `terms.swap.depositAmount`
+  beside any estimate, in shares or not and even without a quote. Never pair
+  it with the quoted output, which can include tokens that stay in the wallet.
+  Only show quoted fees, so a swap has no fee row: Jupiter's `/build` quotes no
+  fee and the API refuses a swap instruction that encodes one. The fields come
+  from `earn-transaction-fields.tsx`, which both sections share, so keep them
+  free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
   strategy, and changing it clears the amount, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so
@@ -268,9 +270,14 @@ Questions promises a swap.
 - Max, the available hint and the over-balance block read the wallet list's
   balances (`earn-deposit-funding.ts`); a balance that did not read blocks
   nothing, since the API checks what it builds. The list revalidates when the
-  section mounts once its 10 s dedupe has passed, so the section adds no read.
+  section mounts once its 10 s dedupe has passed. Never fetch balances again
+  for the picker. Unread balances leave only direct funding available.
   A read that takes away the token chosen under Pay with clears a typed amount,
   whose digits would otherwise count in the token that replaces it.
+  For the same wallet and strategy, keep a still-funded selection and its
+  amount across balance refreshes and failed or inconclusive route checks.
+  Swap Review waits for a verified route for the selected token. A refusal
+  removes the route. Failed checks retry with backoff while the form is open.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words.

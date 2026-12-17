@@ -22,7 +22,9 @@ and six WisdomTree onboarding operations:
   project's custody wallet and strategy. It shares live money-in admission and
   customer mapping; it never prepares or authorizes a transfer. `earn.read`,
   wallet bindings and actor/organization metered quotas apply. Provider
-  eligibility stays out of the pinned public OpenAPI contract.
+  eligibility stays out of the pinned public OpenAPI contract. Dashboard
+  route checks return verified mints in `swapMints` and inconclusive checks in
+  `unverifiedSwapMints` so the picker can hold the input until its next read.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 
@@ -167,6 +169,26 @@ On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
 
+The dashboard's deposit eligibility read sizes a sample compact transaction
+per requested funding mint. Keep the vault's fallback table on compact
+retries even for a single signer. Provider-executed wallets reserve their
+provider's extra bytes instead of adding a sponsor. Cache only availability
+per vault, mint, sponsorship mode and byte allowance. Never send customer
+addresses or balances to Jupiter for this check. Preparation still simulates
+the actual deposit. Read all routes' lookup tables in one batch. If a table
+is unreadable, leave only the routes that need it uncached for retry.
+
+With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
+`pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair
+without signing. Add `--sponsored` to model sponsorship where supported.
+An unavailable check exits nonzero. A route that cannot fit is a valid result.
+
+The picker previously made no route reads. A cache hit still adds none.
+Each missing source costs one Jupiter build. All sources share one vault
+build and one lookup-table batch. With a warm RPC pool, the mainnet check
+used two Solana requests for Jupiter Lend and three for Kamino or Veda.
+Veda's first compatibility check raised that to 28 per vault (PRO-2728).
+
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
 1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
@@ -248,7 +270,8 @@ boundary. An uncertain timeout never permits a second create.
 Owner-signed submissions verify every required signature and the complete
 prepared message. Deposit acceptance atomically commits exact signed bytes,
 execution acceptance and its critical audit intent. Audit failure cannot leave
-a sendable deposit. Exit auditing retains its best-effort posture.
+a sendable deposit. An exit stays queued if its acceptance record is missing.
+The minute sweep repairs the record from the original attempt.
 
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
@@ -334,6 +357,23 @@ Close a pending watch only on a finalized zero from a check started at least
 24 hours after the latest preparation. Retry failed checks.
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
+`observe-earn-owner-transactions` scans unsponsored owner deposits and
+instant withdrawals that land within 24 hours of preparation. Start the last
+history pass only after the finalized bank has passed the deadline. Share that
+bank read in the batch and use its slot as the history read's minimum context.
+Pin and complete the receipt against the exposed signing action. Read it with
+`corroborateFinalizedReceipts`, so two independent providers must agree on it.
+An RPC memo selects a candidate. Verify signatures over the prepared
+message with the landed blockhash. Require finalized share delivery for a
+deposit, or both the expected share debit and the owner's actual payout for a
+withdrawal. A receipt whose present token metadata or Kamino instructions
+disprove that delivery (or a credit under the floor) moves the scan to
+`held`: it is never read again, keeps its candidate and the holding's earnings
+withheld, and logs `sdp_api_earn_owner_transaction_held` once. Omitted metadata
+stays retryable, as does a contradiction with no landing time yet.
+The ledger writer consumes the build in the same transaction as
+the observation-only attempt and operation completion. Never enqueue or
+broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.
@@ -347,10 +387,12 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. Movements
-are recorded before broadcast, so anything the live value reflects has a row.
+`aggregatePositionLedgers` read per request, after every live read. SDP records
+movements before sending. A wallet broadcast can precede its observation.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement or an open queued request. A ledger change within
+movement, a pending wallet receipt or an open queued request. Compare net
+settled share units with the live balance after the settlement window. Group
+claims on the same holding before comparing summary balances. A change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
 withholds `earned` only: the balance may predate it. Only financial transitions
 move `updated_at`, so polling never flaps it. A position uses only its own
@@ -422,9 +464,10 @@ operation's post-submit cancellation barrier intact.
 
 Hastra release uses `release_current_redemption`, with explicit selection even
 when it is the only route. A bounded project/position lookup must find a known
-pending operator redemption before one live provider request read. This is
-consent to release the request current at execution, including a replacement;
-never describe it as cancelling a historical amount or cycle. Its canonical
+pending operator redemption. Bind consent to the live amount, creation time
+and authenticated creation signature. Recheck before signing or broadcasting.
+The provider instruction targets the reusable address, so an external broadcast
+can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its
 consumed attempt and PDA reservation fence competing SDP actions while pending.
 Complete only from its own finalized cancellation signature and provider
@@ -449,13 +492,12 @@ amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
 Keep the existing exact-byte signing and post-submit cancel/refresh barriers.
 
-A trusted operator can recover a finalized release with unreadable events
-through `earn:redemption-release:recover`, using exact accepted identifiers,
-independently verified evidence and an explicit attestation. The command checks
-its finalized successful receipt and commits evidence, completion, cooldown and
-audit atomically under a fresh worker claim. See
-`docs/ops/earn-redemption-release-recovery.md`. Automatic event verification
-remains required in the normal worker.
+Manual recovery of a finalized release with unreadable events requires an
+authenticated operator and a second reviewer for the exact request. The
+command alerts on-call before writing and verifies the finalized receipt.
+Both identities, evidence, completion and cooldown commit together under a
+fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
+The normal worker verifies provider events automatically.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

@@ -25,11 +25,9 @@ export function dashboardFlagsAt(releaseChannel: SdpReleaseChannel): DashboardFl
     custody: inChannel(releaseChannel, "custody"),
     dvp: inChannel(releaseChannel, "dvp"),
     earn: inChannel(releaseChannel, "earn"),
-    heliusRings: inChannel(releaseChannel, "helius_rings"),
     issuance: inChannel(releaseChannel, "issuance"),
     markets: inChannel(releaseChannel, "markets"),
     payments,
-    privateChannels: inChannel(releaseChannel, "private_channels"),
     // `isRampsEnabled`: Payments is on and the channel runs at least one provider.
     ramps: payments && rampProvidersInReleaseChannel(releaseChannel).length > 0,
     sandboxOnBeta: false,

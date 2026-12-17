@@ -172,7 +172,18 @@ describe("custody provider requests through Safe Proxy", () => {
     await expect(sending).rejects.toThrow("connection reset");
   });
 
-  it.each([200, 502, 504])(
+  it("distinguishes a catalogue failure before submission from a provider 503", async () => {
+    const error = "sdp_safe_proxy_asset_catalogue_unavailable";
+    const refused = await sendByok(Response.json({ error }, { status: 503 }));
+    await expect(refused.sending).rejects.toMatchObject({
+      fault: { kind: "refused_by_proxy", proxyCode: error },
+      httpStatus: 503,
+    });
+    const provider = await sendByok(fromProvider({ error }, { status: 503 }));
+    await expect(provider.sending).resolves.toEqual({ status: 503, body: { error } });
+  });
+
+  it.each([200, 502, 503, 504])(
     "reads any other answer of Safe Proxy's own, %i, as none",
     async (status) => {
       const { sending } = await sendByok(Response.json({ ok: true }, { status }));
@@ -186,6 +197,23 @@ describe("custody provider requests through Safe Proxy", () => {
 });
 
 describe("assertSafeProxyConfigured", () => {
+  it("needs outbound addresses at startup only on Cloud Run", () => {
+    expect(() => assertSafeProxyConfigured({ SDP_SAFE_PROXY_PORT: "8790" })).not.toThrow();
+    const cloud = {
+      K_SERVICE: "sdp-api",
+      SAFE_PROXY_URL: "https://safe-proxy.test",
+      SAFE_PROXY_CLOUD_RUN_AUDIENCE: "https://safe-proxy.test",
+    };
+    for (const value of [undefined, "192.0.2.10,invalid"]) {
+      expect(() =>
+        assertSafeProxyConfigured({ ...cloud, SAFE_PROXY_EGRESS_ADDRESSES: value })
+      ).toThrow(/SAFE_PROXY_EGRESS_ADDRESSES/);
+    }
+    expect(() =>
+      assertSafeProxyConfigured({ ...cloud, SAFE_PROXY_EGRESS_ADDRESSES: "192.0.2.10" })
+    ).not.toThrow();
+  });
+
   it.each([
     ["off Cloud Run without a port", { SDP_SAFE_PROXY_PORT: undefined }, /SDP_SAFE_PROXY_PORT/],
     [

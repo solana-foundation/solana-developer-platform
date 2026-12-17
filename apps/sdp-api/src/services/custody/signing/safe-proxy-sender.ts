@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
 import { currentDatabaseIdentity } from "@/db/identity";
+import { internalError } from "@/lib/errors";
 import type { Env } from "@/types/env";
 
 /**
@@ -60,7 +61,7 @@ export const SAFE_PROXY_ANSWER_MAX_BYTES = 64 * 1024;
 
 const localPortSchema = z.coerce.number().int().min(1).max(65_535);
 
-/** Safe Proxy's own refusals: nothing reached the provider. */
+/** These statuses prove the requested operation was never forwarded. */
 const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
 
 /**
@@ -111,9 +112,28 @@ export function safeProxyRoute(env: SafeProxyEnv, ownerId?: string): SafeProxyRo
   };
 }
 
-/** Fails start-up when this runtime cannot reach Safe Proxy. */
-export function assertSafeProxyConfigured(env: SafeProxyEnv): void {
+type EgressEnv = Pick<Env, "SAFE_PROXY_EGRESS_ADDRESSES">;
+const ipv4 = z.ipv4();
+
+/** The deployment's outbound addresses, in the order customers should see them. */
+export function safeProxyEgressAddresses(env: EgressEnv): string[] {
+  const addresses = env.SAFE_PROXY_EGRESS_ADDRESSES?.split(",").map((entry) => entry.trim());
+  if (
+    !addresses ||
+    addresses.some((address) => !ipv4.safeParse(address).success) ||
+    new Set(addresses).size !== addresses.length
+  ) {
+    throw internalError(
+      "SAFE_PROXY_EGRESS_ADDRESSES must be a comma-separated list of unique IPv4 addresses"
+    );
+  }
+  return addresses;
+}
+
+/** Local development needs the outbound addresses only when opening custody setup. */
+export function assertSafeProxyConfigured(env: SafeProxyEnv & EgressEnv): void {
   safeProxyRoute(env);
+  if (env.K_SERVICE !== undefined) safeProxyEgressAddresses(env);
 }
 
 /** The credential a request names; a managed request names none. */
@@ -145,17 +165,19 @@ function credentialHeaders(
 export const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
 
 /**
- * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
- * before forwarding (401, 403, 404, 413) proves the provider was never sent the request, and names
- * Safe Proxy's error code when its body carries one; any other answer of its own leaves that
- * unknown.
+ * A catalogue failure precedes a transfer POST. Other 503s, including responses from
+ * infrastructure, give no evidence about whether a mutation reached the provider.
  */
 async function proxyAnswer(response: Response): Promise<UnattributedCallError | null> {
   if (response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER) === "1") return null;
-  if (!REFUSED_BEFORE_PROVIDER.has(response.status)) {
+  const refused = REFUSED_BEFORE_PROVIDER.has(response.status);
+  if (!refused && response.status !== 503) {
     return new UnattributedCallError({ kind: "no_answer" }, response.status);
   }
   const proxyCode = await refusalCode(response);
+  if (!refused && proxyCode !== "sdp_safe_proxy_asset_catalogue_unavailable") {
+    return new UnattributedCallError({ kind: "no_answer" }, response.status);
+  }
   return new UnattributedCallError(
     proxyCode === null ? { kind: "refused_by_proxy" } : { kind: "refused_by_proxy", proxyCode },
     response.status

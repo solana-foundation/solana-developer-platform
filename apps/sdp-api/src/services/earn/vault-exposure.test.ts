@@ -1,7 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { EARN_VOLUME_CAP_EVALUATED_EVENT } from "@/runtime/money-path-events";
 
 const logEvent = vi.hoisted(() => vi.fn());
@@ -40,6 +39,14 @@ const {
   resolveVaultExposureCap,
   strategyTvlForExposure,
 } = await import("./vault-exposure");
+
+const figures = {
+  provider: "kamino" as const,
+  host_cluster: "devnet" as const,
+  environment: "sandbox" as const,
+  figures_status: "observed" as const,
+  metrics_observed_at: new Date().toISOString(),
+};
 
 const cap = { maxShareOfTvlBps: 1000, maxAbsolute: "5000000" };
 
@@ -176,8 +183,17 @@ describe("resolveVaultExposureCap", () => {
 
 describe("strategyTvlForExposure", () => {
   it("reads a numeric tvlUsd and rejects everything else", () => {
-    const row = (riskMetadata: EarnStrategyRiskMetadata) => ({ risk_metadata: riskMetadata });
+    const row = (riskMetadata: EarnStrategyRiskMetadata) => ({
+      ...figures,
+      risk_metadata: riskMetadata,
+    });
     expect(strategyTvlForExposure(row({ tvlUsd: 251_000_000 }))).toBe("251000000");
+    expect(
+      strategyTvlForExposure({
+        ...row({ tvlUsd: 12.5 }),
+        metrics_observed_at: "2020-01-01T00:00:00.000Z",
+      })
+    ).toBeNull();
     expect(strategyTvlForExposure(row({ tvlUsd: 12.5 }))).toBe("12.5");
     expect(strategyTvlForExposure(row({}))).toBeNull();
     expect(strategyTvlForExposure(row({ tvlUsd: "251000000" }))).toBeNull();
@@ -189,10 +205,10 @@ describe("strategyTvlForExposure", () => {
 
 describe("assessVaultExposure", () => {
   const strategy = {
-    provider: "kamino",
     provider_reference: CAPPED_VAULT,
     risk_metadata: {},
-  } satisfies Pick<EarnStrategyRow, "provider" | "provider_reference" | "risk_metadata">;
+    ...figures,
+  };
 
   beforeEach(() => {
     logEvent.mockClear();

@@ -339,7 +339,11 @@ describe("vault exposure cap: the ledger write gate", () => {
         assertVaultExposureWithinCap(
           env,
           {
-            provider: "kamino",
+            provider: "kamino" as const,
+            host_cluster: "devnet" as const,
+            environment: "sandbox" as const,
+            figures_status: "observed" as const,
+            metrics_observed_at: new Date().toISOString(),
             provider_reference: VAULT,
             risk_metadata: {},
           },

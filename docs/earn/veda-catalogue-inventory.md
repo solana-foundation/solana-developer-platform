@@ -19,7 +19,7 @@ something that establishes them.
 return, so the catalogue reports none and the dashboard renders "—" rather than
 a fabricated figure.
 
-- Fetched: `2026-11-19T14:47:42.717Z`
+- Fetched: `2026-12-16T19:54:59.568Z`
 - Declared deposit tokens: **USDC, OUSD** (`VEDA_DEPOSIT_TOKEN_SYMBOLS`)
 - Vaults configured across clusters: **3**
 - Clusters read: **2 of 2**
@@ -60,12 +60,12 @@ a fabricated figure.
 
 | Vault | Name | Base | Shelf | Deposit assets | Liquidity | Fees (platform/perf) | Flags |
 |---|---|---|---|---|---|---|---|
-| `7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy` | USDC PRIME | USDC | catalogued | USDC | delayed | 0 / 500 bps | restricted redemption |
-| `5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV` | OUSD PRIME | OUSD | catalogued | OUSD | delayed | 0 / 500 bps | restricted redemption |
+| `DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86` | USDC PRIME | USDC | catalogued | USDC | delayed | 0 / 500 bps | restricted redemption |
+| `r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC` | OUSD PRIME | OUSD | catalogued | OUSD | delayed | 0 / 500 bps | restricted redemption |
 
 #### Asset configuration, as the vault declares it
 
 | Vault | Asset | Deposits | Withdrawals | SDP fronts it |
 |---|---|---|---|---|
-| `7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy` | USDC | yes | yes | yes |
-| `5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV` | OUSD | yes | yes | yes |
+| `DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86` | USDC | yes | yes | yes |
+| `r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC` | OUSD | yes | yes | yes |

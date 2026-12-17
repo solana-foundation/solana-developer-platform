@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_OWNER_RECEIPT_STATUSES } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
 import { findEarnProviderId } from "@sdp/types/provider-access";
@@ -19,17 +20,23 @@ import {
   type DatabaseExecutor,
   getDb,
 } from "@/db/client";
+import { sqlLiteralList } from "@/db/postgres-utils";
 import {
   claimDiscoveredStrategyPosition,
   createPostgresEarnMovementsRepository,
   type EarnMovementRow,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
-import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type { OwnerTransactionScan } from "@/db/repositories/earn-owner-transaction-scans";
+import type {
+  EarnVaultWithdrawalMechanism,
+  EarnWalletWithdrawalRequestTransactionRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
 } from "@/db/repositories/earn-wallet-transactions.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
@@ -39,10 +46,11 @@ import {
   OPERATION_WORKER_BOUNDARY_MS,
   type OperationWorkerBudget,
 } from "./operation-worker-budget";
+import type { VerifiedOwnerTransaction } from "./owner-transaction-receipt";
 import { createVaultDeadline } from "./vault-deadline";
 import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
-import { recordVerifiedCustodyMovement } from "./vault-movement-reconciliation.service";
+import { recordVerifiedVaultMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
@@ -74,6 +82,16 @@ export type PreparedStrategySigningTarget = Pick<
 > & {
   movement: MovementOf<"earn">;
   swapFundedDeposit: boolean;
+  release?: Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "request_address"
+    | "release_creation_signature"
+    | "release_created_at"
+    | "release_amount"
+    | "intermediate_mint"
+    | "share_decimals"
+    | "asset_decimals"
+  >;
   mechanism?: EarnVaultWithdrawalMechanism;
 };
 
@@ -256,24 +274,25 @@ async function claimPreparedStrategyPosition(
   return claimed.id;
 }
 
+type StrategySubmission = StrategyTransactionScope & {
+  transactionId: string;
+  signedTransaction: string;
+  requestId: string;
+  userId: string | null;
+  apiKeyId: string | null;
+  broadcast?: boolean;
+  asyncExecutionId?: string;
+};
+
 /**
  * Verify, persist and broadcast one prepared strategy action. The source union
  * selects the existing ledger writer, preserving custody and owner claims.
  */
 export async function submitPreparedStrategyTransaction(
   env: Env,
-  input: StrategyTransactionScope & {
-    transactionId: string;
-    signedTransaction: string;
-    requestId: string;
-    userId: string | null;
-    apiKeyId: string | null;
-    broadcast?: boolean;
-    asyncExecutionId?: string;
-  }
+  input: StrategySubmission
 ): Promise<PreparedStrategyTransactionResult> {
   const built = await requirePreparedStrategyTransaction(env, input, input.transactionId);
-  const custodyWalletId = input.custodyWalletId;
   const signed = await verifyEarnTransactionSubmission(
     env,
     input,
@@ -281,6 +300,28 @@ export async function submitPreparedStrategyTransaction(
     input,
     built.direction === "deposit" ? "earn.deposit" : "earn.withdraw"
   );
+  const result = await recordStrategyTransaction(env, getDb(env), built, input, signed);
+  if (result.replayed || input.broadcast === false) return result;
+  const movement = await broadcastRecordedVaultMovement(env, {
+    operation: `strategy ${built.direction}`,
+    organizationId: input.organizationId,
+    deadline: createVaultDeadline(),
+    bytes: signed.bytes,
+    signature: signed.signature,
+    movement: result.movement,
+  });
+  return { ...result, movement };
+}
+
+/** The sole build consumer for submitted and independently verified transactions. */
+async function recordStrategyTransaction(
+  env: Env,
+  database: DatabaseClient,
+  built: EarnWalletTransactionRow,
+  input: Omit<StrategySubmission, "transactionId" | "signedTransaction">,
+  signed: Awaited<ReturnType<typeof verifyEarnTransactionSubmission>> | VerifiedOwnerTransaction
+): Promise<PreparedStrategyTransactionResult> {
+  const custodyWalletId = input.custodyWalletId;
   const fingerprint = createHash("sha256")
     .update(
       canonicalJson({
@@ -293,7 +334,7 @@ export async function submitPreparedStrategyTransaction(
     )
     .digest("hex");
 
-  const result = await getDb(env).transaction(async (executor) => {
+  return database.transaction(async (executor) => {
     const db = asTransactionalClient(executor);
     const locked = await db.queryOne<{ movement_id: string | null }>(
       `SELECT movement_id FROM earn_wallet_transactions
@@ -376,18 +417,16 @@ export async function submitPreparedStrategyTransaction(
               walletAddress: built.owner_address,
             });
     }
-    if (locked.movement_id !== null && locked.movement_id !== recorded.movement.id) {
-      throw conflict("Prepared strategy transaction was already consumed");
+    // The wallet ledger writer consumes its own build under the same lock.
+    if (custodyWalletId !== null) {
+      const consumed = await db.execute(
+        `UPDATE earn_wallet_transactions
+            SET movement_id = ?, consumed_at = sdp_iso_now(), updated_at = sdp_iso_now()
+          WHERE id = ? AND organization_id = ? AND movement_id IS NULL`,
+        [recorded.movement.id, built.id, input.organizationId]
+      );
+      if (consumed !== 1) throw conflict("Prepared strategy transaction was consumed concurrently");
     }
-    const consumed = await db.execute(
-      `UPDATE earn_wallet_transactions
-       SET movement_id = ?, consumed_at = COALESCE(consumed_at, sdp_iso_now()),
-           updated_at = sdp_iso_now()
-       WHERE id = ? AND organization_id = ?
-         AND (movement_id IS NULL OR movement_id = ?)`,
-      [recorded.movement.id, built.id, input.organizationId, recorded.movement.id]
-    );
-    if (consumed !== 1) throw conflict("Prepared strategy transaction was consumed concurrently");
     if (built.strategy_id !== null) {
       const linked = await db.execute(
         `UPDATE earn_positions SET strategy_id = ?
@@ -403,8 +442,14 @@ export async function submitPreparedStrategyTransaction(
       );
       if (linked !== 1) throw conflict("Position strategy identity changed");
     }
-    if (signed.finalizedExecution !== null) {
-      recorded.movement = await recordVerifiedCustodyMovement(env, ledger, recorded.movement);
+    const { finalizedExecution } = signed;
+    if (finalizedExecution !== null) {
+      recorded.movement = await recordVerifiedVaultMovement(
+        env,
+        ledger,
+        recorded.movement,
+        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined
+      );
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {
       await db.execute(
@@ -422,14 +467,85 @@ export async function submitPreparedStrategyTransaction(
     }
     return recorded;
   });
-  if (result.replayed || input.broadcast === false) return result;
-  const movement = await broadcastRecordedVaultMovement(env, {
-    operation: `strategy ${built.direction}`,
-    organizationId: input.organizationId,
-    deadline: createVaultDeadline(),
-    bytes: signed.bytes,
-    signature: signed.signature,
-    movement: result.movement,
+}
+
+/**
+ * Serialize with /submit after verification. Both transitions, the position,
+ * build consumption and the finalized movement commit together. No execution
+ * request, dispatch or intermediate sendable movement can become visible.
+ */
+export async function recordOwnerTransaction(
+  env: Env,
+  scan: OwnerTransactionScan,
+  built: EarnWalletTransactionRow,
+  verified: VerifiedOwnerTransaction
+) {
+  const scope = {
+    organizationId: scan.organization_id,
+    projectId: scan.project_id,
+    environment: scan.environment,
+  };
+  await getDb(env).transaction(async (tx) => {
+    const current = await tx.queryOne(
+      `UPDATE operations SET owner_scan_status = 'completed'
+        WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+          AND owner_scan_at = ? AND owner_scan_candidate_signature = ?
+          AND owner_scan_status IN (${sqlLiteralList(EARN_OWNER_RECEIPT_STATUSES)})
+          AND status = 'prepared' AND action_id = ?
+          AND build_ref ->> 'id' = ? AND next_action ->> 'type' = 'sign_transaction'
+          AND (claim_until IS NULL OR claim_until <= now()) RETURNING id`,
+      [
+        scan.id,
+        scope.organizationId,
+        scope.projectId,
+        scope.environment,
+        scan.lease,
+        verified.signature,
+        scan.action_id,
+        built.id,
+      ]
+    );
+    if (!current) return;
+    const db = asTransactionalClient(tx);
+    const operations = createOperationsRepository(db);
+    const claim = await operations.claimAction(scope, scan.id, {
+      actionId: scan.action_id,
+      version: scan.action_version,
+    });
+    const { attempt, operation } = claim;
+    // A concurrent /submit owns execution even before its worker starts.
+    if (attempt.executionRequestedAt !== null || attempt.signedTransaction !== null) {
+      await operations.release(scope, claim);
+      return;
+    }
+    if (
+      operation.nextAction?.type !== "sign_transaction" ||
+      operation.nextAction.transaction !== built.unsigned_transaction
+    )
+      throw conflict("Earn action changed during observation");
+    await operations.restrictToObservation(scope, claim);
+    const { movement } = await recordStrategyTransaction(
+      env,
+      db,
+      built,
+      {
+        ...scope,
+        custodyWalletId: null,
+        requestId: attempt.id,
+        broadcast: false,
+        userId: built.created_by,
+        apiKeyId: built.initiated_by_key_id,
+      },
+      verified
+    );
+    if (movement.status !== "finalized") throw conflict("Observed Earn transaction did not settle");
+    const result = {
+      resourceRef: { kind: "earn.movement", id: movement.id },
+      nextAction: null,
+      error: null,
+    };
+    await operations.transition(scope, claim, { ...result, status: "submitted" });
+    await operations.transition(scope, claim, { ...result, status: "completed" });
+    await operations.release(scope, claim);
   });
-  return { ...result, movement };
 }

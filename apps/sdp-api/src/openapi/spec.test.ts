@@ -166,21 +166,6 @@ describe("OpenAPI spec", () => {
     }
   });
 
-  it("documents API key and Clerk access for shared private-channel operations", () => {
-    const doc = createOpenApiDocument();
-    for (const [path, method] of [
-      ["/v1/private-channels/balance", "get"],
-      ["/v1/private-channels/verified-wallets", "get"],
-      ["/v1/private-channels/wallets/{walletId}/verify", "post"],
-      ["/v1/private-channels/verified-wallets/{pubkey}", "delete"],
-    ] as const) {
-      expect(doc.paths?.[path]?.[method]?.security).toEqual([
-        { apiKeyAuth: [] },
-        { clerkBearerAuth: [] },
-      ]);
-    }
-  });
-
   it("keeps a route's own 403 reasons after its action requirement", () => {
     const forbidden = forbiddenResponseSchema.parse(
       createOpenApiDocument().paths?.["/v1/wallets"]?.post?.responses?.["403"]
@@ -258,22 +243,6 @@ describe("OpenAPI spec", () => {
     const refreshPath = doc.paths?.["/v1/issuance/tokens/{tokenId}/supply/refresh"]?.post;
     expect(refreshPath).toBeDefined();
     expect(refreshPath?.operationId).toBe("refreshTokenSupply");
-  });
-
-  it("documents private-channel probe deployment addresses as a pair", () => {
-    const doc = createOpenApiDocument();
-    const probeSchema = getJsonSchema(
-      doc.paths?.["/v1/private-channels/instance-connection/probe"]?.post?.requestBody
-    );
-
-    expect(probeSchema.oneOf).toEqual([
-      { required: ["escrowProgramId", "escrowInstanceAddr"] },
-      {
-        not: {
-          anyOf: [{ required: ["escrowProgramId"] }, { required: ["escrowInstanceAddr"] }],
-        },
-      },
-    ]);
   });
 
   it.each(["experimental", "beta", "stable"] as const)(
@@ -804,6 +773,7 @@ describe("OpenAPI spec", () => {
     expect(managedOwner.properties.provider.enum).toEqual(["privy"]);
     expect(serialized).not.toContain("x-sdp-custody-mode");
     for (const path of [
+      "/internal/dashboard/custody/setup",
       "/internal/dashboard/custody/fireblocks/proposals",
       "/internal/dashboard/custody/fireblocks/proposals/{kind}/{proposalId}/cancel",
     ]) {

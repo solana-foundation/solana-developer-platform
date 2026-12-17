@@ -7,41 +7,19 @@ import {
 } from "./earn-decimal";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 
-/**
- * What one funding wallet can pay a deposit with, read from the wallet list's balances: the same
- * read the dialog shows as "available", so Max, the over-balance block and the hint never
- * disagree. Unreadable is not empty: a wallet whose balances did not read offers every funding
- * mint and gates nothing, since the API checks the transaction it builds.
- */
-
 type WalletBalances = Pick<EarnFundingWallet, "balances">;
 
 /**
- * The tokens a wallet may pay a deposit in: the strategy's own token first, always, then each
- * swap source the wallet holds. A balance that is not provably zero counts as held, so an
- * unparseable amount still offers its token.
- *
- * @param fundingMints - The strategy's funding mints, deposit mint first
- *   (`earnDepositFundingMints`).
- * @param wallet - The chosen wallet, undefined while none is chosen.
- * @param keep - A swap source offered whatever the wallet holds: the one a held request pays with.
- * @returns The mints to offer, in `fundingMints` order.
+ * Keep direct funding available even when balances are unread. Only check
+ * routes for tokens the wallet can spend, using the same balance as Max.
  */
 export function walletFundingMints(
   fundingMints: readonly string[],
-  wallet: WalletBalances | undefined,
-  keep?: string
+  wallet: WalletBalances | undefined
 ): readonly string[] {
-  const [depositMint, ...swapSources] = fundingMints;
-  if (depositMint === undefined) return [];
-  const balances = wallet?.balances;
-  if (balances === undefined) return fundingMints;
-  const held = new Set(
-    balances
-      .filter((balance) => compareUnsignedDecimals(balance.uiAmount, "0") !== 0)
-      .map((balance) => balance.mint)
+  return fundingMints.filter(
+    (mint, index) => index === 0 || isPositiveDecimal(walletSpendable(wallet, mint) ?? "0")
   );
-  return [depositMint, ...swapSources.filter((mint) => held.has(mint) || mint === keep)];
 }
 
 /**
@@ -50,22 +28,21 @@ export function walletFundingMints(
  * holding it, so the form shows what Submit sends until an edit lets the terms go. Otherwise it is
  * the token chosen while the wallet can pay in it, else the strategy's own.
  *
- * @param fundingMints - The strategy's funding mints, deposit mint first.
- * @param wallet - The chosen wallet, undefined while none is chosen.
- * @param entered - The token chosen under Pay with, and the one the amount was entered in.
+ * @param fundingMints - The wallet's candidate mints, deposit mint first.
+ * @param swapMints - Sources the picker can show while route checks run.
+ * @param chosen - The token picked or typed in.
  * @param held - Whether the section holds a request made from the amount.
  * @returns The mints to offer, deposit mint first, and the one paid with.
  */
 export function depositPayment(
   fundingMints: readonly string[],
-  wallet: WalletBalances | undefined,
-  entered: { readonly mint: string | null; readonly amountMint: string | null },
+  swapMints: readonly string[],
+  chosen: string | null,
   held: boolean
 ): { payableMints: readonly string[]; tokenMint: string | undefined } {
-  const kept = held ? (entered.amountMint ?? undefined) : undefined;
-  const payableMints = walletFundingMints(fundingMints, wallet, kept);
-  if (kept !== undefined) return { payableMints, tokenMint: kept };
-  const chosen = entered.mint;
+  const routable = new Set(swapMints);
+  const payableMints = fundingMints.filter((mint, index) => index === 0 || routable.has(mint));
+  if (held && chosen !== null && !payableMints.includes(chosen)) payableMints.push(chosen);
   return {
     payableMints,
     tokenMint: chosen !== null && payableMints.includes(chosen) ? chosen : payableMints[0],

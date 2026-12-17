@@ -30,7 +30,8 @@ const READ_AT = Date.parse("2026-12-08T12:00:00Z");
 const INTEGRATION = "/dashboard/markets/earn?tab=integration";
 const SHARED_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const SECOND_ADDRESS = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
-const HELD_EXCLUDES = "Excludes holdings not in dollar stablecoins.";
+const HELD_EXCLUDES =
+  "Includes funds deposited outside SDP. Excludes holdings in other currencies.";
 const WALLET_DID_NOT_ANSWER =
   "This wallet did not answer the last read. Its value is withheld rather than counted as zero.";
 const refresh = vi.fn(async () => {});
@@ -214,7 +215,10 @@ describe("Earn Customers", () => {
       screen.getByRole("button", { name: /full balance in that strategy.*deposits outside SDP/ })
     ).toBeTruthy();
     expect(reading("Open positions")).toBe("2");
-    expect(reading("Held for customers")).toBe("$13.04");
+    expect(reading("Wallet holdings")).toBe("$13.04");
+    expect(
+      screen.getByRole("button", { name: "Includes funds deposited outside SDP." })
+    ).toBeTruthy();
     // Strategies list the largest first, each amount by its ticker.
     const plus = screen.getByRole("button", { name: /^Plus USDC/ });
     const core = screen.getByRole("button", { name: /^Core USDC/ });
@@ -242,7 +246,7 @@ describe("Earn Customers", () => {
       ])
     );
 
-    expect(reading("Held for customers")).toBe("$5.91");
+    expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
       "Euro Yield1 wallet1 position0.004 EURC"
@@ -255,7 +259,7 @@ describe("Earn Customers", () => {
       "Core USDC1 wallet · 1 position$5.91100.0%",
       "Euro Yield1 wallet · 1 position0.004 EURC",
     ]);
-    // The ring's total is Held for customers: its center and Core's row.
+    // The ring's total is Wallet holdings: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);
   });
 
@@ -285,7 +289,7 @@ describe("Earn Customers", () => {
       ])
     );
 
-    expect(reading("Held for customers")).toBe("$5.91");
+    expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
@@ -308,7 +312,7 @@ describe("Earn Customers", () => {
       ])
     );
 
-    expect(reading("Held for customers")).toBe("—");
+    expect(reading("Wallet holdings")).toBe("—");
     expect(
       screen.getByRole("button", {
         name: "A dollar total requires positions denominated in dollar stablecoins.",
@@ -335,7 +339,7 @@ describe("Earn Customers", () => {
       ])
     );
 
-    expect(reading("Held for customers")).toBe("Could not read");
+    expect(reading("Wallet holdings")).toBe("Could not read");
     expect(reading("Customer wallets")).toBe("2");
     // The unread wallet sorts last.
     const rows = walletTable().getAllByRole("row");

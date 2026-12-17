@@ -117,8 +117,7 @@ export function withRequestTimeout(transport: RpcTransport, timeoutMs: number): 
 }
 
 /**
- * A client for one explicit endpoint outside the managed pool: a Private Channels gateway or a
- * Rings tenant connection. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
+ * A client for an explicit endpoint in integration tests. Cluster RPC goes through `createClusterRpc()` from `@sdp/rpc/factory`.
  *
  * @param endpointUrl - The complete endpoint URL.
  * @param options - Transport behaviour for the endpoint.
@@ -496,6 +495,8 @@ export async function getMinimumBalanceForRentExemption(
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface SignatureInfo {
+  /** RPC memo summary. Use only to shortlist receipts for verification. */
+  memo?: string | null;
   signature: Signature;
   slot: bigint;
   blockTime: bigint | null;
@@ -521,6 +522,7 @@ export async function getSignaturesForAddress(
     before?: Signature;
     until?: Signature;
     commitment?: "confirmed" | "finalized";
+    minContextSlot?: Slot;
   }
 ): Promise<SignatureInfo[]> {
   const response = await withTransientRpcRetry(() =>
@@ -530,12 +532,14 @@ export async function getSignaturesForAddress(
         ...(options?.before ? { before: options.before } : {}),
         ...(options?.until ? { until: options.until } : {}),
         commitment: options?.commitment ?? "confirmed",
+        minContextSlot: options?.minContextSlot,
       })
       .send()
   );
 
   return response.map((item) => ({
     signature: item.signature,
+    memo: item.memo ?? null,
     slot: item.slot,
     blockTime: item.blockTime ?? null,
     err: item.err ?? null,
@@ -1016,6 +1020,22 @@ export async function getTransaction(
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
+  const receipt = await getTransactionWithReceipt(rpc, signature, commitment);
+  return receipt?.parsed ?? null;
+}
+
+/** Parsed balance evidence and the original instruction groups from one RPC read. */
+export interface TransactionReceipt {
+  parsed: FetchedTransaction;
+  response: JsonParsedTransaction;
+}
+
+/** Preserve the RPC instruction groups when a provider needs its receipt too. */
+export async function getTransactionWithReceipt(
+  rpc: SolanaRpc,
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
+): Promise<TransactionReceipt | null> {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
@@ -1033,7 +1053,7 @@ export async function getTransaction(
     (group) => group.instructions ?? []
   );
 
-  return {
+  const parsed: FetchedTransaction = {
     slot: response.slot,
     blockTime: response.blockTime,
     signature,
@@ -1051,4 +1071,5 @@ export async function getTransaction(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
+  return { parsed, response };
 }

@@ -22,8 +22,7 @@ wallet, including Managed devnet wallets.
 Legacy transfer batches, recurring payments, Issuance, DvP and privacy workflows
 that require an immediate custody signature explicitly refuse Fireblocks until
 their domain workers adopt the async capability. Managed native payments also
-refuse the old signer route. These refusals are the accepted launch scope;
-Private Channels withdrawal signing is deferred and does not block launch.
+refuse the old signer route. These refusals are the accepted launch scope.
 
 ## Responsibilities
 
@@ -130,8 +129,9 @@ Finalized bytes, execution height, slot and block time are cached for accounting
 Queued redemptions reuse this verified creation evidence; they still read current closure
 history before reclaiming a request address. This removes one redundant finalized
 `getTransaction` per async creation/recovery and avoids dependence on pruned creation history.
-The initial receipt verification uses one transaction read and one inclusion-block read;
-cached verification uses neither. A current redemption release retains the event
+Earn verifies the transaction and its inclusion block with two independent RPC
+providers (two reads each). Reusing corroborated evidence costs zero reads.
+Legacy Earn receipts need fresh corroboration on their next use. A current redemption release retains the event
 logs on the first finalized read, saving a second transaction read at settlement.
 Missing required timestamps and missing or empty required event logs stay retryable.
 Live closure-history reads remain necessary.
@@ -157,8 +157,7 @@ local resubmission. Kora is never part of this path.
 Existing sign-only requests are recovery-only: read/cancel the original request,
 withhold late signatures and never replace unresolved work. Sync-only endpoints
 reject async-only wallets with `BAD_REQUEST` and
-`details.reason = async_custody_required`. Private Channels withdrawals target a
-separate gateway chain; their signing migration is outside this launch.
+`details.reason = async_custody_required`.
 
 ## Adding another async custodian
 

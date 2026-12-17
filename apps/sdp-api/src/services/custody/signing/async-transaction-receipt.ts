@@ -4,6 +4,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import type { CustodyFinalizedContext } from "@sdp/types/custody-async-transactions";
+import { MOVEMENTS } from "@sdp/types/movements";
 import {
   type Address,
   type AddressesByLookupTableAddress,
@@ -50,6 +51,7 @@ export async function verifiedAsyncTransactionReceipt(
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
   const complete = (context: CustodyFinalizedContext) =>
+    (MOVEMENTS[row.movement].module !== "earn" || context.corroborated === true) &&
     (evidence === "receipt" || context.blockTime !== null) &&
     (evidence !== "events" || (context.logs !== undefined && context.logs.length > 0));
   if (
@@ -94,7 +96,9 @@ export async function verifiedAsyncTransactionReceipt(
       `the receipt fee ${fresh.feeLamports} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
     );
   const { wire } = fresh;
-  const { blockHeight, context } = await fresh.finalizedContext(evidence);
+  const { blockHeight, context } = await fresh.finalizedContext(
+    row.finalized_context?.logs?.length ? "events" : evidence
+  );
   if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
   const recorded = await repository.verified(row, wire, blockHeight, context);
   if (recorded.verification_status !== "verified")
@@ -114,7 +118,8 @@ export async function verifiedAsyncTransactionReceipt(
 export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransactionRow) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
-  const rpc = createClusterRpc();
+  const corroborated = MOVEMENTS[row.movement].module === "earn";
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: corroborated });
   const receipt = await rpc
     .getTransaction(signature(row.signature), {
       commitment: "finalized",
@@ -185,6 +190,7 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
         slot: receipt.slot.toString(),
         blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
       };
+      if (corroborated) context.corroborated = true;
       if (evidence === "events" && logs?.length) context.logs = [...logs];
       return { blockHeight, context };
     },

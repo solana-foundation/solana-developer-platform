@@ -285,7 +285,14 @@
     "providerPrivyAppSecretDescription": "SDP never shows it again.",
     "privyPolicyGuidance": "Attach policies to your wallets in Privy and assign policy owners to control policy changes.",
     "privyPolicySetup": "Policy setup",
-    "privyIpAllowlistSetup": "IP allowlist setup",
+    "ipAllowlistSetup": "IP allowlist setup",
+    "outboundIpHint": "You can restrict API access to SDP’s outbound IP addresses in your provider’s settings.",
+    "showOutboundIps": "Show outbound IP addresses",
+    "outboundIp": "SDP’s outbound IP address",
+    "outboundIps": "SDP’s outbound IP addresses",
+    "privyAllowlist": "Add each address to your Privy app’s IP allowlist.",
+    "fireblocksAllowlist": "Add each address to the new Fireblocks API user’s IP allowlist.",
+    "outboundIpFailed": "Couldn’t load SDP’s outbound IP addresses.",
     "providerInitialWalletLabel": "First wallet name",
     "providerInitialWalletLabelDescription": "Names the first wallet SDP creates in this connection. Optional.",
     "apiKeyAdminDescription": "Admin includes custody and platform-level privileges. Developer excludes custody actions.",
@@ -741,14 +748,6 @@
       "earn": {
         "label": "Earn",
         "description": "Earn strategies, deposits, withdrawals and programs."
-      },
-      "private_channels": {
-        "label": "Private Channels",
-        "description": "Private channels and their movements."
-      },
-      "helius_rings": {
-        "label": "Helius Rings",
-        "description": "Rings wallets and operations."
       }
     },
     "providerFireblocksApiKey": "API user ID",
@@ -783,7 +782,7 @@
     "fireblocksVaultLabels": "SDP uses each Fireblocks vault name as its wallet label. You can rename wallets after connecting.",
     "fireblocksTestingTitle": "Before your first signing test",
     "fireblocksSigningRequirement": "SOL and USDC payments use Fireblocks transfers. Supported Earn operations use program calls. Fireblocks manages durable nonces, signs and broadcasts these calls. SDP verifies the result on Solana. Signer check is unavailable for this connection.",
-    "fireblocksIpRequirement": "If Fireblocks restricts API IP addresses, allow the SDP server’s public outbound IP. For local testing, use your network or VPN’s public IP.",
+    "fireblocksIpRequirement": "If you run SDP locally, use the public IP address of your network or VPN.",
     "fireblocksTestingInstructions": "Keep SOL in the source vault for fees and account rent, even when sending USDC. Start with a small payment. Developer Sandbox auto-approves transactions. In other workspaces, follow your Fireblocks policy and check any approval deadline in SDP.",
     "fireblocksSigningGuide": "Fireblocks program-call requirements",
     "fireblocksVaultsFailed": "Could not load vaults. Check your connection and try again.",

@@ -16,7 +16,7 @@
 #   MAX_HITS=200 <skill-dir>/scripts/scan-module.sh dvp > /tmp/dvp-scan.txt
 #
 # <module> is the kebab-case slug the module's directories use: dvp, issuance,
-# private-channels, helius-rings, earn. Extra paths add files the
+# earn. Extra paths add files the
 # naming convention misses (a shared job, a provider package, a shared page).
 set -uo pipefail
 
@@ -40,7 +40,7 @@ UPPER="${SNAKE^^}"
 IFS=- read -ra words <<<"$MODULE"
 CAMEL="${words[0]}"
 for w in "${words[@]:1}"; do CAMEL+="${w^}"; done
-# Tables use the singular too (private_channels, private_channel_instances).
+# Tables use the singular too (payments, payment_transfers).
 TABLE_PREFIX="${SNAKE%s}"
 INFRA="${SDP_INFRA_DIR:-$HOME/sdp-infra}"
 
@@ -81,14 +81,6 @@ case "$MODULE" in
     for p in kamino veda jupiter-lend hastra ondo wisdomtree; do add_existing pkg_paths "packages/sdp-$p/src"; done
     ;;
   issuance) add_existing api_paths "$API/routes/asset-profiles" ;;
-  private-channels)
-    add_existing api_paths "$API/cron/pending-withdrawals.ts" "$API/services/jobs/track-pending-withdrawals.ts"
-    add_existing pkg_paths packages/sdp-spc-escrow/src packages/sdp-spc-withdraw/src
-    ;;
-  helius-rings)
-    add_existing api_paths "$API/cron/rings-indexing.ts"
-    add_existing pkg_paths packages/sdp-helius-rings-sdk/src
-    ;;
 esac
 for p in "$@"; do
   case "$p" in
@@ -103,7 +95,7 @@ dedupe web_paths
 
 if [ "${#api_paths[@]}" -eq 0 ] && [ "${#pkg_paths[@]}" -eq 0 ] && [ "${#web_paths[@]}" -eq 0 ]; then
   echo "No files found for '$MODULE'. Use the slug its directories use (dvp, issuance," >&2
-  echo "private-channels, helius-rings, earn) or pass the module's paths." >&2
+  echo "earn) or pass the module's paths." >&2
   exit 2
 fi
 

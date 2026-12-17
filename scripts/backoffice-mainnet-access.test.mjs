@@ -19,6 +19,7 @@ function compose(t, changes) {
   const dir = mkdtempSync(join(tmpdir(), "mainnet-access-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
+  const summary = join(dir, "summary");
   const result = spawnSync("bash", [join(root, "scripts/ci/compose-mainnet-access-control.sh")], {
     encoding: "utf8",
     env: {
@@ -32,12 +33,16 @@ function compose(t, changes) {
       TICKET: "HOO-2427",
       RELEASE_SHA: "",
       GITHUB_OUTPUT: output,
-      GITHUB_STEP_SUMMARY: join(dir, "summary"),
+      GITHUB_STEP_SUMMARY: summary,
       ...changes,
     },
   });
   assert.ifError(result.error);
-  return { ...result, output: result.status === 0 ? readFileSync(output, "utf8") : "" };
+  return {
+    ...result,
+    output: result.status === 0 ? readFileSync(output, "utf8") : "",
+    summary: result.status === 0 ? readFileSync(summary, "utf8") : "",
+  };
 }
 
 const paymentExpiryInputs = {
@@ -60,16 +65,22 @@ const earnInputs = {
 for (const target of ["prod", "stage"]) {
   for (const action of ["pause", "resume"]) {
     test(`${target} Earn ${action} targets one catalogue scope`, (t) => {
+      const reason = "PRO-2762 drill: _USDC_Vault_";
       const result = compose(t, {
         ...earnInputs,
         TARGET: target,
         ACTION: action,
+        REASON: reason,
         PAUSE_RUN_ID: action === "resume" ? "100" : "",
       });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(
         result.output,
-        `args=earn-strategy|${action}|--environment|sandbox|--scope|veda|--operator|github:oncall|--reason|Customer asked to start over|--run-id|12345${action === "resume" ? "|--pause-run-id|100" : ""}\ngated=${target === "prod"}\nrelease_sha=\n`
+        `args=earn-strategy|${action}|--environment|sandbox|--scope|veda|--operator|github:oncall|--reason|${reason}|--run-id|12345${action === "resume" ? "|--pause-run-id|100" : ""}\ngated=${target === "prod"}\nrelease_sha=\n`
+      );
+      assert.match(
+        result.summary,
+        /\n {4}backoffice-ops [^\n]+\n\n\*\*Reason:\*\* PRO-2762 drill: \\_USDC\\_Vault\\_\n\n/
       );
     });
   }
@@ -154,6 +165,7 @@ for (const target of ["prod", "stage"]) {
         result.output,
         `args=payment-request-expiry|${action}\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
       );
+      assert.doesNotMatch(result.summary, /\*\*Reason:/);
     });
   }
 }
@@ -172,12 +184,16 @@ for (const target of ["prod", "stage"]) {
         new RegExp(`args=mainnet-access\\|${action}\\|--organization-id\\|org_drill`)
       );
       assert.match(result.output, new RegExp(`gated=${target === "prod" && action !== "status"}`));
-      if (action === "status") assert.doesNotMatch(result.output, /--operator|--country/);
-      else
+      if (action === "status") {
+        assert.doesNotMatch(result.output, /--operator|--country/);
+        assert.doesNotMatch(result.summary, /\*\*Reason:/);
+      } else {
         assert.match(
           result.output,
           /--operator\|github:oncall\|--reason\|Customer asked to start over\|--ticket\|HOO-2427/
         );
+        assert.match(result.summary, /\n\n\*\*Reason:\*\* Customer asked to start over\n\n/);
+      }
       if (action === "set-country") assert.match(result.output, /--country\|GB\|/);
     });
   }

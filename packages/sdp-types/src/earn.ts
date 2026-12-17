@@ -75,7 +75,7 @@ export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToke
  * The default is deliberately tight (2 bps): every supported pair is
  * USD-stable on both sides, so a healthy route clears well inside it and the
  * remainder left in the owner's wallet stays negligible. The ceiling is a
- * hard cap the API enforces (1..500): a stable-stable pair that needs more
+ * hard cap the API enforces (0..500): a stable-stable pair that needs more
  * than 5% tolerance is depegging, and moving money into a depegging token
  * silently is not a service.
  */
@@ -379,6 +379,54 @@ export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
   active: ["pending"],
   archived: EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } as const satisfies Record<EarnCustomerRouteStatus, readonly EarnCustomerRouteStatus[]>;
+
+/** Receipt retries resume the same pass, even across the 24-hour deadline. */
+export const EARN_OWNER_RECEIPT_STATUSES = ["receipt", "final_receipt", "awaiting_time"] as const;
+/** Held keeps a finalized receipt that contradicts the prepared delivery pinned for review. */
+export const EARN_OWNER_SCAN_STATUSES = [
+  "ready",
+  "paging",
+  "final_pass",
+  ...EARN_OWNER_RECEIPT_STATUSES,
+  "completed",
+  "held",
+] as const;
+export type EarnOwnerTransactionScanStatus = (typeof EARN_OWNER_SCAN_STATUSES)[number];
+/** A scan that never runs again: recorded, or held for review. */
+export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
+  "completed",
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
+export const EARN_OWNER_WITHHOLDING_STATUSES = [
+  ...EARN_OWNER_RECEIPT_STATUSES,
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+
+const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
+const finalReceipt = {
+  rejected: "final_pass",
+  verified: "completed",
+  contradicted: "held",
+} as const;
+export const EARN_OWNER_SCAN_TRANSITIONS = {
+  ready: { ...historyPage, deadline: "final_pass" },
+  paging: historyPage,
+  receipt: { rejected: "paging", verified: "completed", contradicted: "held" },
+  final_pass: {
+    more: "final_pass",
+    exhausted: "completed",
+    match: "final_receipt",
+    undated: "awaiting_time",
+  },
+  final_receipt: finalReceipt,
+  awaiting_time: finalReceipt,
+  completed: {},
+  held: {},
+} as const satisfies Record<
+  EarnOwnerTransactionScanStatus,
+  Record<string, EarnOwnerTransactionScanStatus>
+>;
 
 export const EARN_VAULT_MOVEMENT_STATUSES = [
   "pending",

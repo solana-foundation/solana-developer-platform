@@ -4,8 +4,9 @@ import {
   supportsVaultDepositQuote,
 } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
-import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -18,12 +19,11 @@ import {
   getSignatureFromTransaction,
   getTransactionDecoder,
   isSolanaError,
-  type SignatureBytes,
   SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
+  type Transaction,
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
-import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -39,7 +39,6 @@ import {
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
-  type JupiterSwapLeg,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
   withComputeUnitLimit,
@@ -58,7 +57,7 @@ import {
   type VaultSimulationReads,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
-import { assertVaultExposureWithinCap } from "./vault-exposure";
+import { assertVaultExposureWithinCap, type ExposureFigures } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import {
   rethrowVaultProviderFailure,
@@ -191,7 +190,7 @@ export type WalletDepositBuildInput = WalletBuildContext & {
   /** Vault address — the strategy's providerReference. */
   providerReference: string;
   /** Catalogue TVL used with the vault's exposure cap. */
-  riskMetadata: EarnStrategyRow["risk_metadata"];
+  exposureFigures: ExposureFigures;
   /** The wallet that will sign and own the shares. */
   ownerAddress: string;
   /**
@@ -299,7 +298,7 @@ export interface WalletDepositBuildResult {
   kind: "built";
   built: WalletBuiltTransaction;
   /** The swap leg composed into the transaction, when the build was swap-funded. */
-  swap?: JupiterSwapLeg;
+  swap?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -308,7 +307,7 @@ interface WalletDepositAttempt {
   plan: EarnVaultTransactionPlan;
   depositAmount: string;
   minSharesOut: string | null;
-  swapLeg?: JupiterSwapLeg;
+  swapLeg?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -349,7 +348,7 @@ async function buildDepositWithCompactRetry(
     if (swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError) {
       throw badRequest(
         "No supported swap route can fund this deposit. Choose a different funding token or use the strategy's deposit token.",
-        { reason: "atomic_swap_route_unavailable", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute, depositTokenMint: swapDepositMint }
       );
     }
     if (!tooLarge(error)) throw error;
@@ -357,11 +356,26 @@ async function buildDepositWithCompactRetry(
       throw badRequest(
         "This swap and strategy deposit cannot fit in one Solana transaction. " +
           "Fund the wallet with the strategy's deposit token and retry.",
-        { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.tooLarge, depositTokenMint: swapDepositMint }
       );
     }
     throw directDepositTooLarge(fee);
   }
+}
+
+/** The picker sizes the same compact binding that preparation retries. */
+export function bindSwapDeposit(
+  built: EarnVaultTransactionPlan,
+  swap: EarnSwapLeg,
+  transactionId: string,
+  compact: boolean
+): EarnVaultTransactionPlan {
+  return appendVaultRequestMemo(
+    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    "strategy-deposit",
+    transactionId,
+    { compact }
+  );
 }
 
 export async function buildWalletDepositTransaction(
@@ -424,7 +438,7 @@ export async function buildWalletDepositTransaction(
       return await fetchJupiterSwapLeg(env, deadline, {
         inputMint: input.swap.sourceTokenMint,
         outputMint: input.tokenMint,
-        sourceAmount: input.amount,
+        amount: input.amount,
         owner: input.ownerAddress,
         payer: rentPayer,
         sponsored,
@@ -432,7 +446,10 @@ export async function buildWalletDepositTransaction(
         ...(compact ? COMPACT_SWAP_ROUTE : undefined),
       });
     } catch (error) {
-      if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === EARN_DEPOSIT_SWAP_REFUSAL.noRoute
+      ) {
         throw badRequest(
           `${error.message} You can also fund the wallet with the strategy's deposit token.`,
           error.details
@@ -456,9 +473,8 @@ export async function buildWalletDepositTransaction(
     await assertVaultExposureWithinCap(
       env,
       {
-        provider: input.provider,
+        ...input.exposureFigures,
         provider_reference: input.providerReference,
-        risk_metadata: input.riskMetadata,
       },
       depositAmount
     );
@@ -485,16 +501,9 @@ export async function buildWalletDepositTransaction(
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
-        plan = appendVaultRequestMemo(
-          swapLeg
-            ? prependSwapLegToVaultPlan(built, swapLeg, {
-                includeFallbackTable: compact && fee.kind !== "wallet-pays",
-              })
-            : built,
-          "strategy-deposit",
-          transactionId,
-          { compact }
-        );
+        plan = swapLeg
+          ? bindSwapDeposit(built, swapLeg, transactionId, compact)
+          : appendVaultRequestMemo(built, "strategy-deposit", transactionId, { compact });
       }
     } catch (error) {
       if (
@@ -879,6 +888,25 @@ export async function verifySignedWalletTransaction(
     );
   }
 
+  const error = await walletSignatureError(built, decoded);
+  if (error) throw badRequest(error);
+
+  return {
+    bytes: signedBytes,
+    // Slot zero: the fee payer's signature when a partner fee payer is set,
+    // the owner's otherwise — either way the transaction's on-chain id.
+    signature: getSignatureFromTransaction(decoded),
+    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
+    // value is re-encoded from the verified bytes rather than trusted verbatim.
+    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
+  };
+}
+
+/** The same signer set and signature proof apply at submit and after finality. */
+export async function walletSignatureError(
+  built: Pick<EarnWalletTransactionRow, "id" | "owner_address" | "fee_payer">,
+  decoded: Transaction
+): Promise<string | null> {
   const ownerAddress = address(built.owner_address);
   if (decoded.signatures[ownerAddress] === undefined) {
     throw internalError(`Earn wallet build ${built.id} does not require its owner to sign`);
@@ -891,33 +919,18 @@ export async function verifySignedWalletTransaction(
           ? "fee-payer"
           : `${signerAddress}`;
     if (signature == null) {
-      throw badRequest(
-        signerAddress === built.fee_payer
-          ? "signedTransaction is missing the fee-payer signature; the fee payer co-signs before submit"
-          : `signedTransaction is missing the ${slotNoun} signature`
-      );
+      return signerAddress === built.fee_payer
+        ? "signedTransaction is missing the fee-payer signature; the fee payer co-signs before submit"
+        : `signedTransaction is missing the ${slotNoun} signature`;
     }
     // Sequential on purpose: at most two slots, and each failure names its
     // slot so a partner can tell its own co-signing bug from the customer's.
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded two-signer loop.
     const signerKey = await getPublicKeyFromAddress(address(signerAddress));
-    const validSignature = await verifySignature(
-      signerKey,
-      signature as SignatureBytes,
-      decoded.messageBytes
-    );
+    const validSignature = await verifySignature(signerKey, signature, decoded.messageBytes);
     if (!validSignature) {
-      throw badRequest(`signedTransaction carries an invalid ${slotNoun} signature`);
+      return `signedTransaction carries an invalid ${slotNoun} signature`;
     }
   }
-
-  return {
-    bytes: signedBytes,
-    // Slot zero: the fee payer's signature when a partner fee payer is set,
-    // the owner's otherwise — either way the transaction's on-chain id.
-    signature: getSignatureFromTransaction(decoded),
-    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
-    // value is re-encoded from the verified bytes rather than trusted verbatim.
-    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
-  };
+  return null;
 }

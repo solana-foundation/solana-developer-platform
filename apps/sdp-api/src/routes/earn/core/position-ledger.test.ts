@@ -3,12 +3,14 @@ import type { PositionLedgerTotals } from "@/db/repositories/earn-movements.repo
 import {
   combineSettledPrincipals,
   earnedFigures,
+  holdingPrincipal,
   readSettledPrincipals,
   settledPrincipal,
   settledPrincipalOf,
 } from "./position-ledger";
 
 const settled: PositionLedgerTotals = {
+  settledShares: "2",
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
   finalizedWithdrawals: "1.5",
@@ -26,7 +28,10 @@ const principal = (deposits: string, payouts: string, changedNearLiveRead: boole
 
 describe("Earn position ledger", () => {
   it("states a principal only while every movement is settled and valued", () => {
-    expect(settledPrincipal(settled)).toEqual(principal("4", "1.5", false));
+    expect(settledPrincipal(settled)).toEqual({
+      ...principal("4", "1.5", false),
+      settledShares: "2",
+    });
     for (const count of [
       "unvaluedDepositCount",
       "unvaluedWithdrawalCount",
@@ -36,9 +41,22 @@ describe("Earn position ledger", () => {
       expect(settledPrincipal({ ...settled, [count]: 1 })).toBeNull();
     }
     expect(settledPrincipal(undefined)).toBeNull();
-    expect(settledPrincipal({ ...settled, recentChangeCount: 2 })).toEqual(
-      principal("4", "1.5", true)
-    );
+    expect(settledPrincipal({ ...settled, recentChangeCount: 2 })).toEqual({
+      ...principal("4", "1.5", true),
+      settledShares: "2",
+    });
+  });
+
+  it("compares exact units per holding even when the value changes", () => {
+    const claim = settledPrincipal({ ...settled, settledShares: "2.000000001" });
+    expect(holdingPrincipal([claim], "2.0000000010")).toEqual(claim);
+    expect(holdingPrincipal([claim], "2")).toBeNull();
+    const exit = settledPrincipal({ ...settled, settledShares: "-0.000000001" });
+    expect(holdingPrincipal([claim, exit], "2")).toEqual(principal("8", "3", false));
+    expect(holdingPrincipal([claim], "2.000000002")).toBeNull();
+    expect(
+      holdingPrincipal([settledPrincipal({ ...settled, settledShares: null })], "2")
+    ).toBeNull();
   });
 
   it("derives signed figures from unsigned ledger sums", () => {
@@ -99,7 +117,7 @@ describe("Earn position ledger", () => {
     });
     expect(principals).toEqual(
       new Map([
-        ["tracked", principal("4", "1.5", false)],
+        ["tracked", { ...principal("4", "1.5", false), settledShares: "2" }],
         ["unread", null],
         ["imported", null],
         ["discovered", null],

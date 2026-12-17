@@ -94,6 +94,8 @@ export interface Env extends ManagedRpcEnv {
   // Start-up fails without the settings its runtime needs.
   SAFE_PROXY_URL?: string;
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
+  // Ordered IPv4 list for dashboard setup. Required at startup on Cloud Run.
+  SAFE_PROXY_EGRESS_ADDRESSES?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
@@ -107,8 +109,6 @@ export interface Env extends ManagedRpcEnv {
   CUSTODY_KMS_KEY_NAME?: string;
   CUSTODY_KMS_API_BASE_URL?: string;
   CUSTODY_KMS_METADATA_TOKEN_URL?: string;
-  SPC_CREDENTIAL_ENCRYPTION_KEY?: string; // For encrypting invited SPC user passwords
-  SPC_CREDENTIAL_KMS_KEY_NAME?: string; // Optional Cloud KMS key for SPC credential envelopes
   FRONTEND_URL?: string;
 
   // Clerk configuration
@@ -137,6 +137,7 @@ export interface Env extends ManagedRpcEnv {
    * `https://hooks.slack.com/…` URL, the deployment posts nothing; email is unaffected.
    */
   SDP_REQUESTS_SLACK_WEBHOOK_URL?: string;
+  SLACK_ALERT_WEBHOOK_URL?: string;
 
   // Allowlist configuration
   ALLOWLIST_ADMIN_KEY?: string;
@@ -217,18 +218,6 @@ export interface Env extends ManagedRpcEnv {
   KORA_PER_TRANSACTION_BUDGET_LAMPORTS?: string;
   KORA_SURFPOOL_SHIM?: string;
   KORA_SURFPOOL_ABL_REMOVE_TIMEOUT_MS?: string;
-
-  // Private Channels (SPC) feature gate — API routes + deposit/withdrawal cron.
-  PRIVATE_CHANNELS_ENABLED?: string;
-
-  // Comma-separated origins (`scheme://host[:port]`) a Private Channels gateway
-  // or auth URL may point at. Projects supply those URLs, so this is the list
-  // that decides where a probe is allowed to go; the public sandbox is approved
-  // without configuring anything. See services/private-channels/egress.ts.
-  PRIVATE_CHANNEL_EGRESS_ALLOWLIST?: string;
-
-  // Helius Rings feature gate — devnet-only shielded wallet API routes.
-  HELIUS_RINGS_ENABLED?: string;
 
   // Circle testnet faucet: sends devnet USDC and EURC to sandbox wallets. Needs a
   // mainnet-upgraded Circle account's API key; unset hides nothing but refuses those drips.

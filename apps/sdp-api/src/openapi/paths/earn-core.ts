@@ -126,8 +126,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       summary: direction === "deposit" ? "Prepare a deposit" : "Prepare a withdrawal",
       description:
         direction === "deposit"
-          ? "Prepares a deposit without signing or sending it. Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`."
-          : "Prepares a withdrawal. The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.",
+          ? "Prepares a deposit. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
+          : "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",
@@ -170,7 +170,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         400: {
           description:
             (direction === "deposit"
-              ? "Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`."
+              ? "Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`."
               : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`.") +
             " A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.",
           content: jsonContent(errorResponseSchema),

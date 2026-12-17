@@ -350,8 +350,6 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `issuance` | `issuance.read`, `issuance.manage`, `issuance.execute`, `issuance.enforce`, `issuance.authority` | Tokens, templates, asset profiles, and their on-chain actions |
 | `dvp` | `dvp.read`, `dvp.manage`, `dvp.execute` | Delivery-versus-payment trades |
 | `earn` | `earn.read`, `earn.manage`, `earn.execute` | Earn strategies, deposits, withdrawals and programs |
-| `private_channels` | `private_channels.read`, `private_channels.manage`, `private_channels.execute` | Private channel instances, channels and movements |
-| `helius_rings` | `helius_rings.read`, `helius_rings.manage`, `helius_rings.execute` | Helius Rings wallets, rings and operations |
 
 Some actions are never granted to a key, because keys are credentials, not administrators: key, member, organization, and project administration, and every provider, credential, or connection setup (`configure`). A create or update naming one is refused with `400`. So is a grant on a module this deployment doesn't run; a key that already holds one keeps it when an update sends it back.
 
@@ -1329,8 +1327,8 @@ wallet in the selected strategy. If the wallet holds two strategies and your
 project prepared a deposit only for the first, Customers shows only the first.
 Withdrawing from the second through SDP doesn't add it to Customers.
 
-The balance includes all funds in the selected strategy, including earlier
-deposits and funds added outside SDP. An existing balance can appear even if
+**Wallet holdings** includes all funds in the selected strategy, including
+earlier deposits and funds added outside SDP. An existing balance can appear even if
 the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
@@ -1342,9 +1340,12 @@ Once Earn sees a balance, Customers reads it live. A full withdrawal through
 any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
-For transaction history, submit the signed transaction through
-`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
-a deposit or add it to the API's tracked positions, cost basis or earnings.
+A balance alone can't establish cost basis or earnings. Use
+`POST /v1/operations/{operationId}/submit` for transaction history. Earn can
+also record a wallet-broadcast
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+after verifying the finalized transaction.
 
 ---
 
@@ -1737,9 +1738,14 @@ For a separate `feePayer`, use a signing wallet or omit the field.
 
 ### Funding swaps
 
-On mainnet, use USDC, USDG, PYUSD or USDT for deposits that settle in one
-transaction. Set `amount.mint` to the token you fund with. If it differs from the
-strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
+available and the deposit settles immediately. If a route check fails, the
+dashboard keeps your selected token and amount while it retries. You can
+review a swap deposit once SDP verifies the selected route.
+
+Set `amount.mint` to the token you pay with. If it differs from the strategy's
+deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
+an unsupported funding mint returns `400 BAD_REQUEST` with the supported mints.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 If either step fails on-chain, Solana rolls back both. Network fees can
@@ -1819,7 +1825,8 @@ signing and show them to anyone you ask to sign.
 - `terms.inputAmount` is the funding amount. For a swap-funded deposit,
   `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
   `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
-  must deliver at least that amount, and any excess stays in the wallet.
+  must deliver at least that amount, and any excess stays in the wallet. See
+  the [USDT to USDC example](/docs/earn/integration-details#fees-and-rates).
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
@@ -1844,10 +1851,35 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
+If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+save the signature and check the operation before submitting anything else.
+
 If the wallet never signs, no further call is needed.
 The operation stays `prepared` and still appears under `status=active`. Once
 the network passes its `lastValidBlockHeight`, the transaction can no longer
 land. You can then prepare a new deposit.
+
+## Broadcast from your wallet
+
+Use `/submit` for reliable tracking. If you send an owner-address deposit
+directly to Solana, **keep the SDP memo unchanged**, including its request ID
+or compact code. You can refresh the recent blockhash before signing for a
+direct broadcast. Keep every other part of the message intact. `/submit`
+requires the original blockhash too.
+
+SDP checks the wallet's finalized history for deposits that land within 24
+hours of preparation. The last scan and receipt retries can finish later.
+When the transaction delivers shares to the owner, SDP
+verifies the signatures, records the deposit and marks the operation
+`completed`. Check `result.signature` and `result.settledAmount`.
+
+Tracking is best effort. If history is unavailable or the message changed,
+the operation can stay `prepared` even after the deposit lands. Check your
+signature on Solana before retrying. Signing the same deposit again with a
+different blockhash can move funds twice. SDP records one deposit per
+preparation. This lookup covers unsponsored deposits that deliver shares in
+the same transaction. For an exit, see
+[broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 ## Track
 
@@ -1973,6 +2005,9 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
+A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
+principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
 Each position reports its earnings in its deposit token:
 
 - `costBasis` is the net principal: finalized deposits minus observed
@@ -1987,6 +2022,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
 - A deposit or payout amount isn't observed yet.
+- SDP is checking a matching prepared transaction in the wallet's history.
+- After settlement, the recorded shares are missing or differ from the wallet's
+  balance. This can happen after an untracked withdrawal or a share transfer.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable, and for 30
@@ -1995,13 +2033,10 @@ total carries both fields. They stay `null` while `summary.costBasisCoverage` is
 `unknown`, which means some position in the selection has no purchase history.
 A closed position leaves the totals, along with what it earned.
 
-SDP reads the wallet's whole balance in the strategy, so shares moved in or out
-of the wallet outside SDP shift `earned` by their value. Two positions on the
-same wallet and strategy each subtract their own `costBasis` from that balance.
-
-A summary total counts that balance once, against both positions' `costBasis`,
-so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
-3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
+A summary counts the wallet's balance in each strategy once. If two positions
+share a holding, SDP compares their combined shares with that balance. For
+example, positions with 3 and 2 shares can explain a balance of 5 together.
+The summary can show earnings even when neither position can on its own.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
@@ -2257,6 +2292,22 @@ retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
 replacement with a new `Idempotency-Key` after confirming the withdrawal
 never ran.
 
+### Broadcast an instant withdrawal
+
+Use `/submit` for reliable tracking. If the owner wallet broadcasts an
+unsponsored `direct` withdrawal, keep the memo and the rest of the prepared
+message intact. You can refresh the recent blockhash before signing.
+
+SDP checks finalized transactions that land within 24 hours of preparation.
+It verifies the prepared message, the shares taken from the owner, and the
+payout to the owner before it records the withdrawal. Check
+`result.signature` and `result.settledAmount` on the same operation. The
+last scan and receipt retries can finish later.
+
+Save the signature and check it on Solana before retrying or refreshing the
+operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+recoveries, and sponsored transactions.
+
 ### Track a queued request
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
@@ -2337,10 +2388,16 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
+If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+keep the SDP memo intact and save the signature. Tracking can take longer or
+miss a deposit. Check the signature before retrying.
+
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout.
+before signing. A recovery returns assets without a payout. The wallet can
+also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
 quoted `terms.providerFee` or queue discount. After delivery, show the
@@ -2451,8 +2508,12 @@ or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
-wallet already broadcast it, use the same signed bytes so SDP can track it.
-Never prepare a replacement just because the status is still `prepared`.
+wallet already broadcast a
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal),
+check the operation first. Only submit the same signed bytes, and only if
+the wallet kept the original message and blockhash. Never prepare a
+replacement just because the status is still `prepared`.
 
 ## Async custody execution
 
@@ -2571,10 +2632,13 @@ and select **Release current pending redemption** (`release_current_redemption`)
 with `/refresh`. This option can appear even with no free shares or
 intermediate tokens. An issuer freeze can still block it.
 
-**The release closes the request current at execution.** That includes a
-replacement created after review. You can't target an earlier request or
-guarantee an unlocked amount. The transaction removes the provider's burn
-delegation if present and leaves other delegates unchanged.
+Review the pending redemption's amount and creation time in `terms.description`.
+SDP checks the request again before signing or broadcasting. If the operation
+says the release needs a fresh review, prepare a new withdrawal and select the
+release again. The onchain instruction closes the request at the owner's
+reusable address. If you hold signed bytes, discard them when the request
+changes. The release revokes the provider's burn delegation if present and
+pays no USDC.
 
 | Operation | Verified result |
 | --- | --- |
@@ -2673,10 +2737,19 @@ with a funding swap qualifies separately. Sponsorship covers the Solana
 network fee and eligible account rent for the whole transaction. Swap trading
 fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
-For a funding swap, compare `terms.inputAmount` with
-`terms.swap.quotedOutput` to show the quoted conversion. Show
-`terms.swap.depositAmount` as the amount the transaction sets aside for the
-deposit. A better-than-minimum swap leaves the excess in the wallet.
+For example, a customer pays 100 USDT into a USDC vault. Show these amounts
+from the same prepared deposit before asking them to confirm.
+
+| What the customer sees | Prepared field | Example |
+| --- | --- | --- |
+| Pay with | `terms.inputAmount` | 100 USDT |
+| Quoted swap output | `terms.swap.quotedOutput` | 99.9097 USDC |
+| Amount set aside for the deposit | `terms.swap.depositAmount` | 99.889719 USDC |
+
+Divide the quoted output by the input for the **quoted rate**. Here,
+1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the transaction sets
+aside 99.889719 USDC for the deposit. If the swap fills at the quote, the
+extra 0.019981 USDC stays in the customer's wallet.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate as unknown value. Keep the holding visible;
@@ -15912,7 +15985,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Query parameters
 
-- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `private_channels`, `issuance`, `rings`
+- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
 
 - **`kind`** · `string`
 
@@ -16050,38 +16123,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`moduleStatus`** · `string` · required · one of `creating`, `create_failed`, `created`, `partially_funded`, `funded`, `settled`, `cancelled`, `rejected`, `expired`, `closed_unknown`
 
-      - **module: "private_channels"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `private_channels`
-
-        - **`kind`** · `string` · required · one of `transfer`, `deposit`, `withdraw`
-
-        - **`moduleStatus`** · `string` · required · one of `pending`, `submitted`, `confirmed`, `settled`, `failed`
-
       - **module: "issuance"**
 
         - **`id`** · `string` · required
@@ -16113,38 +16154,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
         - **`kind`** · `string` · required · one of `mint`, `burn`, `freeze`, `unfreeze`, `seize`, `force_burn`, `update_authority`, `pause`, `unpause`, `deploy`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`
-
-      - **module: "rings"**
-
-        - **`id`** · `string` · required
-
-        - **`moduleId`** · `string` · required
-
-        - **`status`** · `string` · required · one of `pending`, `succeeded`, `failed`, `canceled`
-
-        - **`organizationId`** · `string` · required
-
-        - **`projectId`** · `string | null` · required
-
-        - **`custodyWalletId`** · `string | null` · required
-
-        - **`custodyWalletLabel`** · `string | null` · required
-
-        - **`token`** · `string | null` · required
-
-        - **`amount`** · `string | null` · required
-
-        - **`counterpartyId`** · `string | null` · required
-
-        - **`signature`** · `string | null` · required
-
-        - **`createdAt`** · `string` · required · format `date-time`
-
-        - **`module`** · `string` · required · always `rings`
-
-        - **`kind`** · `string` · required · one of `shield`, `transfer_registered`, `transfer_anonymous`, `withdraw`, `merge`, `timelock_create`, `timelock_settle`, `zone_create`, `ring_exit`, `ring_entry`
-
-        - **`moduleStatus`** · `string` · required · one of `draft`, `preparing`, `approval_required`, `proving`, `ready_to_sign`, `submitted`, `indexing`, `completed`, `failed`, `voided`
 
     - **`nextCursor`** · `string | null` · required
 
@@ -35643,7 +35652,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -36089,7 +36098,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -36251,13 +36260,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a deposit
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
-> Prepares a deposit without signing or sending it.
+> Prepares a deposit.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/deposit`
 
-Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
+Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36693,7 +36702,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -36996,13 +37005,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal.
+> Prepares a withdrawal net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.
+For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -41136,10 +41145,20 @@ If prompted, choose an account. For example, Privy offers these options.
 
 With SDP's account, enter a **Wallet label** and click **Create wallet**.
 
-With your own Privy account, check the **Credential label** and enter
-your **Privy app ID** and **Privy app secret**. Add a **Wallet label**
-and click **Connect and create wallet**. SDP verifies the credentials
-before creating the wallet.
+With your own Privy account, use a separate Privy app for SDP.
+
+1. On the setup screen, click **Show outbound IP addresses**. Copy each address
+   to the app's [IP allowlist](https://docs.privy.io/security/implementation-guide/ip-allowlist)
+   before you enter the app secret. Use only the addresses shown for this deployment.
+2. Enter the **App ID** and **App secret** from Privy. Check the **Connection name**
+   and **Wallet label**, then click **Connect and create wallet**.
+   SDP verifies the credentials before creating the wallet.
+3. Attach a [wallet policy](https://docs.privy.io/controls/policies/create-a-policy)
+   in Privy to limit what each wallet can sign. Assign a policy owner to control changes.
+
+The allowlist blocks requests that use a stolen app secret from other IP addresses.
+SDP customers share outbound addresses, so the allowlist can't distinguish between them.
+Use the wallet policy to control which transactions the wallet can sign.
 
 ![Privy provider setup with example credentials and a masked secret](/images/go-to-mainnet/04-connect-privy.png)
 
@@ -44254,9 +44273,12 @@ workspace. A Testnet workspace can't be connected.
    Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**.
    Have the workspace owner approve it; wait until active.
 
-   For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
-   get SDP's outbound IPs from the SDP team. Have an authorized operator add them
-   under **⋯ → Allowlist IP address** before continuing.
+   In the API user registration step in SDP, click **Show outbound IP addresses**.
+   Have the workspace owner copy each address to the new API user's
+   [IP allowlist](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys)
+   under **⋯ → Allowlist IP address** before loading vaults.
+   The allowlist blocks requests from other addresses. SDP customers share
+   outbound addresses, so use Fireblocks policies to control transfers and signing.
 
 3. **Import vaults in SDP.** Copy **API User (ID)** into SDP. Click **Load vaults**,
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access

@@ -6,10 +6,11 @@ import { describeError, logEvent } from "@/runtime/money-path-events";
 import { reconcileEarnProviderOrders } from "@/services/earn/provider-settlement.service";
 import {
   reconcileEarnVaultMovementBatch,
-  repairUnvaluedKaminoDeposits,
+  repairUnvaluedDeposits,
   repairUnvaluedWithdrawalPayouts,
 } from "@/services/earn/vault-movement-reconciliation.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
+import { repairEarnAcceptanceAudits } from "@/services/operation-execution-audit.service";
 import type { Env } from "@/types/env";
 
 const OUTBOX_BATCH_SIZE = 256;
@@ -94,6 +95,7 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
   const queuedRun = Promise.allSettled([
     reconcileEarnVaultQueuedWithdrawals(env),
     reconcileEarnProviderOrders(env),
+    repairEarnAcceptanceAudits(env, environment),
   ]).then((results) => {
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
@@ -107,7 +109,7 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
   let movements: Awaited<ReturnType<typeof ledger.claimUnsettledVaultMovements>>;
   let stats: Awaited<ReturnType<typeof reconcileEarnVaultMovementBatch>>;
   let payoutRepair: Awaited<ReturnType<typeof repairUnvaluedWithdrawalPayouts>>;
-  let depositRepair: Awaited<ReturnType<typeof repairUnvaluedKaminoDeposits>>;
+  let depositRepair: Awaited<ReturnType<typeof repairUnvaluedDeposits>>;
   let backlogStats: Awaited<ReturnType<typeof ledger.getUnsettledVaultMovementStats>>;
   try {
     ledger = createPostgresEarnMovementsRepository(getDb(env));
@@ -119,7 +121,7 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
     // Second chance for withdrawal payouts the settlement could not observe;
     // a failed history read must not understate `totalWithdrawn` forever.
     payoutRepair = await repairUnvaluedWithdrawalPayouts(env);
-    depositRepair = await repairUnvaluedKaminoDeposits(env);
+    depositRepair = await repairUnvaluedDeposits(env);
     backlogStats = await ledger.getUnsettledVaultMovementStats({ environment });
   } catch (movementPipelineFailure) {
     const queuedWithdrawalFailure = await queuedRun;

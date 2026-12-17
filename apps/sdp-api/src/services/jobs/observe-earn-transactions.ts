@@ -158,7 +158,7 @@ export async function observeEarnTransactions(
       ),
     ];
     const scannedCount = targets.length;
-    const rpc = createClusterRpc({ timeoutMs: 2_000 });
+    const rpc = createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2_000 });
     statusReadFailed = true;
     const statuses = await getSignatureStatuses(rpc, signatures, {
       searchTransactionHistory: true,

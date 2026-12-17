@@ -169,10 +169,7 @@ export function createPostgresUnifiedTransactionsRepository(
       }
       const where = clauses.join(" AND ");
       const fetchLimit = input.limit + 1;
-      const window =
-        order === "instant"
-          ? storedTimestampPageWindowSql("unified_transactions", "created_at", where)
-          : "";
+      const window = order === "instant" ? storedTimestampPageWindowSql("created_at", where) : "";
       const statement = `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions
         WHERE ${where} ${window} ORDER BY ${orderKey} DESC, module DESC, id DESC LIMIT ?`;
       const result =

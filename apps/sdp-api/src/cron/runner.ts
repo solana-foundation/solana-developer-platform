@@ -18,6 +18,7 @@ import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
 import { earnCustomerRoutesCron } from "@/cron/earn-customer-routes";
 import { earnMetricsRefreshCron } from "@/cron/earn-metrics-refresh";
+import { observeOwnerTransactionsCron } from "@/cron/earn-owner-transactions";
 import { earnVaultMovementsCron } from "@/cron/earn-vault-movements";
 import { fireblocksProposalsCron } from "@/cron/fireblocks-proposals";
 import { idempotencyKeyPruneCron } from "@/cron/idempotency-keys";
@@ -25,16 +26,13 @@ import { operationsCron } from "@/cron/operations";
 import { paymentRequestsCron } from "@/cron/payment-requests";
 import { paymentRequestsExpiryCron } from "@/cron/payment-requests-expiry";
 import { paymentRequestsHotCron } from "@/cron/payment-requests-hot";
-import { pendingDepositsCron } from "@/cron/pending-deposits";
 import { pendingTransfersCron } from "@/cron/pending-transfers";
-import { pendingWithdrawalsCron } from "@/cron/pending-withdrawals";
 import { providerCredentialSecretCleanupCron } from "@/cron/provider-credential-secret-cleanup";
 import { rampDeliveriesCron } from "@/cron/ramp-deliveries";
 import { rampTransferStatusesCron } from "@/cron/ramp-transfer-statuses";
 import { rampTransfersCron } from "@/cron/ramp-transfers";
 import { custodyProposalsCron } from "@/cron/reconcile-custody-proposals";
 import { recurringPaymentsCron } from "@/cron/recurring-payments";
-import { ringsIndexingCron } from "@/cron/rings-indexing";
 import { secretRetirementsCron } from "@/cron/secret-retirements";
 import { slackDailyGrowthCron } from "@/cron/slack-daily-growth";
 import { sponsorshipBudgetsCron } from "@/cron/sponsorship-budgets";
@@ -84,9 +82,6 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   rampTransferStatusesCron,
   earnVaultMovementsCron,
   dvpTradesCron,
-  ringsIndexingCron,
-  pendingDepositsCron,
-  pendingWithdrawalsCron,
   deletedOrganizationSecretsCron,
   secretRetirementsCron,
   providerCredentialSecretCleanupCron,
@@ -96,6 +91,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   earnCatalogueSyncCron,
   earnMetricsRefreshCron,
   earnCustomerRoutesCron,
+  observeOwnerTransactionsCron,
   earnCompositionsRefreshCron,
   adminAlertEmailsCron,
   slackDailyGrowthCron,

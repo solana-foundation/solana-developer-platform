@@ -48,7 +48,7 @@ export interface CustomerStrategyRow {
   positionCount: number;
   walletCount: number;
   holding: CustomerHolding;
-  /** Its part of Held for customers, by the same rule. */
+  /** Its part of Wallet holdings, by the same rule. */
   dollars: CustomerDollarTotal;
   /** The largest wallet first, unread wallets last. */
   wallets: readonly CustomerWalletRow[];
@@ -93,7 +93,7 @@ function isOtherCurrency(tokenMint: string): boolean {
 }
 
 /**
- * The largest first and unread last: by the dollar part, by the rule Held for customers follows,
+ * The largest first and unread last: by the dollar part, by the rule Wallet holdings follows,
  * then by what a row holds in other currencies, so a strategy in one still leads with its
  * largest wallets, then by `tieBreak`.
  */

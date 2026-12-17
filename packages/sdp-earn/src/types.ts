@@ -1139,7 +1139,7 @@ export interface EarnVaultParRedemptionProvider extends EarnVaultDirectProvider 
   buildParRedemptionCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultParRedemptionCancelInput
-  ): Promise<EarnVaultTransactionPlan>;
+  ): Promise<EarnVaultTransactionPlan & { redemptionAmount: string }>;
   readParRedemptionRequest(
     ctx: EarnRuntimeContext,
     input: EarnVaultParRedemptionRequestReadInput

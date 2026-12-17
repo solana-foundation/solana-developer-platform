@@ -304,9 +304,11 @@ Money moves through provider-specific execution packages: `@sdp/kamino`,
 `@sdp/wisdomtree` and `@sdp/plume`. The core API prepares one operation for
 either owner model.
 For custody, the worker uses the organization's configured signer and tracks
-its provider's signing process before broadcast. For an owner address, the
-caller signs the exact prepared transaction and submit queues those bytes for
-the worker.
+its provider's signing process before broadcast. For an owner address,
+`/submit` queues the exact signed transaction for the worker. If the wallet
+broadcasts a deposit itself, Earn can recover it from a finalized receipt.
+See the [owner transaction checks](../../apps/sdp-api/src/routes/earn/CLAUDE.md#positions-and-provider-reads).
+
 Both use the same builders, which take the owner as a parameter and never sign.
 Those packages depend on this one, never the reverse: the hourly catalogue cron
 must not load a chain SDK it never calls.
@@ -386,8 +388,10 @@ address Veda named rather than to anything a stranger could create.
 
 `VEDA_DEPLOYMENTS.devnet` pins Veda's confirmed Test Vault programs and vault
 state, measured on chain. `VEDA_DEPLOYMENTS["mainnet-beta"]` pins the USDC
-PRIME (id 4) and OUSD PRIME (id 5) vaults Veda supplied for SDP (PRO-1777), each
-pinned to one asset in `VEDA_MAINNET_VAULTS`. Sandbox therefore carries one
+PRIME (id 0) and OUSD PRIME (id 1) vaults Veda redeployed for SDP in December
+2026 (PRO-1960), each pinned to one asset in `VEDA_MAINNET_VAULTS`. Veda named
+the vaults; their programs and ids were read from chain, so a replacement
+vault can bring a new program set. Sandbox therefore carries one
 fundable Veda row and production two. See `packages/sdp-veda/CLAUDE.md` for the
 measured addresses and execution notes.
 

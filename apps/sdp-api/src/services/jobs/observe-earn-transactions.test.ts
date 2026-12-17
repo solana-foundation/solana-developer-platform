@@ -23,6 +23,7 @@ import {
   reconcileEarnVaultQueuedWithdrawals,
 } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import {
+  enableCorroboratingTestRpc,
   epochInfoResult,
   installClusterRpcResponder,
   signatureStatusesRead,
@@ -30,7 +31,7 @@ import {
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
-import { syntheticSignature } from "@/test/helpers/parsed-transactions";
+import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -204,6 +205,7 @@ async function seedQueuedAction() {
 }
 
 function finalized() {
+  answerQueuedTransaction();
   rpc.respondSignatureStatuses(() => ({
     slot: 50,
     confirmations: null,
@@ -232,6 +234,7 @@ function queuedEvents(
 }
 
 function answerQueuedTransaction(onRead?: () => void) {
+  enableCorroboratingTestRpc();
   rpc.respond("getTransaction", ({ params }) => {
     onRead?.();
     return {
@@ -239,7 +242,7 @@ function answerQueuedTransaction(onRead?: () => void) {
         slot: 50,
         blockTime: 1_700_000_000,
         transaction: {
-          message: { accountKeys: [], instructions: [] },
+          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
           signatures: [String(params[0])],
         },
         meta: {
@@ -777,11 +780,21 @@ describe("shared Earn transaction observation", () => {
     await Promise.all(Array.from({ length: 6 }, () => seedWithdrawal()));
     const queued = await seedQueuedAction();
     finalized();
-    decodeEvents.mockResolvedValue(queuedEvents(queued.request));
+    const queuedProjection = deferred<void>();
+    decodeEvents.mockImplementation(async () => {
+      queuedProjection.resolve();
+      return queuedEvents(queued.request);
+    });
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(startedAt);
-    answerQueuedTransaction(() => vi.setSystemTime(startedAt + 4_001));
+    const readReceipt = solanaRpc.getTransactionWithReceipt;
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockImplementation(async (...args) => {
+      const receipt = await readReceipt(...args);
+      await queuedProjection.promise;
+      vi.setSystemTime(startedAt + 4_001);
+      return receipt;
+    });
     await observe();
     expect(
       (

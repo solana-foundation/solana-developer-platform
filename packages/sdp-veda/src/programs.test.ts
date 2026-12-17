@@ -21,7 +21,7 @@ describe("vedaClusterConfig", () => {
     expect(String(devnet.vaultProgramAddress)).toBe("ASN8Cz36kQSZf2ZrgUbRShaKUpN4CJoTGdv6C5uMsy3J");
     const mainnet = vedaClusterConfig("mainnet-beta");
     expect(String(mainnet.vaultProgramAddress)).toBe(
-      "9TWFuaFP1pvx698ANRpiGBHqi6zrTFBQoXwqaAmfd5Jp"
+      "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc"
     );
     expect(mainnet.vaultStateAddresses.map(String)).toEqual(
       vedaDeployment("mainnet-beta")?.vaultStateAddresses
