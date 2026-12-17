@@ -7,9 +7,11 @@ import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
+  address,
   generateKeyPair,
   getAddressDecoder,
   getAddressFromPublicKey,
+  getBase64Decoder,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
@@ -23,6 +25,12 @@ import {
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
+import {
+  AccountState,
+  findAssociatedTokenPda,
+  getTokenEncoder,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import {
@@ -63,7 +71,6 @@ const resolveVaultWithdrawClient = vi.hoisted(() => vi.fn());
 const simulateVaultPlan = vi.hoisted(() => vi.fn());
 const broadcastVaultTransaction = vi.hoisted(() => vi.fn());
 const fetchJupiterSwapLeg = vi.hoisted(() => vi.fn());
-const readPayoutBalanceFloor = vi.hoisted(() => vi.fn());
 
 // RPC boundary for the expiry gate and the audit's independently finalized
 // transaction: each cluster's pool, reached through the real factory.
@@ -80,12 +87,6 @@ const RPC_UNREACHABLE = {
 vi.mock("./jupiter-swap.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./jupiter-swap.service")>()),
   fetchJupiterSwapLeg,
-}));
-
-// The balance read is the one RPC stage; the assertion instruction stays REAL.
-vi.mock("./payout-balance-check", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./payout-balance-check")>()),
-  readPayoutBalanceFloor,
 }));
 
 vi.mock("./execution-registry", async (importOriginal) => ({
@@ -580,8 +581,6 @@ beforeEach(async () => {
   vi.clearAllMocks();
   fetchJupiterSwapLeg.mockReset();
   simulateVaultPlan.mockReset();
-  readPayoutBalanceFloor.mockReset();
-  readPayoutBalanceFloor.mockResolvedValue(null);
   ownerKeyPair = await generateKeyPair();
   ownerAddress = await getAddressFromPublicKey(ownerKeyPair.publicKey);
 
@@ -2244,6 +2243,50 @@ describe("wallet withdrawals", () => {
     const PAYOUT_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
     const payoutSwap = { mint: PAYOUT_MINT, inputAmount: "9.5", slippageBps: 2 };
 
+    /** The owner's deposit-token account, as the cluster answers the build's balance read. */
+    async function ownerTokenAccount(atoms: bigint | null): Promise<string> {
+      const [account] = await findAssociatedTokenPda({
+        owner: address(ownerAddress),
+        mint: address(TOKEN_MINT),
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+      });
+      const data =
+        atoms === null
+          ? null
+          : getTokenEncoder().encode({
+              mint: address(TOKEN_MINT),
+              owner: address(ownerAddress),
+              amount: atoms,
+              delegate: null,
+              state: AccountState.Initialized,
+              isNative: null,
+              delegatedAmount: 0n,
+              closeAuthority: null,
+            });
+      clusterRpc.respond("getAccountInfo", () => ({
+        result: {
+          context: { slot: 1 },
+          value:
+            data === null
+              ? null
+              : {
+                  data: [getBase64Decoder().decode(data), "base64"],
+                  executable: false,
+                  lamports: 2_039_280,
+                  owner: TOKEN_PROGRAM_ADDRESS,
+                  rentEpoch: 0,
+                  space: data.length,
+                },
+        },
+      }));
+      return account;
+    }
+
+    beforeEach(async () => {
+      // Most cases: the owner holds none of the deposit token, so no balance check.
+      await ownerTokenAccount(null);
+    });
+
     function payoutLeg(overrides: Record<string, unknown> = {}) {
       return {
         instructions: [
@@ -2326,20 +2369,14 @@ describe("wallet withdrawals", () => {
 
     it("ends with a check that the owner's deposit-token balance is back where it started", async () => {
       const positionId = await seedWalletPosition();
-      const tokenAccount = "So11111111111111111111111111111111111111112";
-      readPayoutBalanceFloor.mockResolvedValue({ tokenAccount, atoms: 5_000_000n });
+      const tokenAccount = await ownerTokenAccount(5_000_000n);
       fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
       simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
 
       await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }));
 
-      // Read once, before either route width.
-      expect(readPayoutBalanceFloor).toHaveBeenCalledTimes(1);
-      expect(readPayoutBalanceFloor).toHaveBeenCalledWith(
-        expect.anything(),
-        ownerAddress,
-        TOKEN_MINT
-      );
+      // One account read, before either route width.
+      expect(clusterRpc.calls.filter(({ method }) => method === "getAccountInfo")).toHaveLength(1);
       // Limit, exit, swap, balance check, memo.
       const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
       const check = final.instructions[3];
@@ -2369,10 +2406,7 @@ describe("wallet withdrawals", () => {
       },
     ])("refuses a vault that pays under its quote when $scenario", async ({ logs }) => {
       const positionId = await seedWalletPosition();
-      readPayoutBalanceFloor.mockResolvedValue({
-        tokenAccount: "So11111111111111111111111111111111111111112",
-        atoms: 1n,
-      });
+      await ownerTokenAccount(1n);
       fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
       simulateVaultPlan.mockResolvedValue({
         ok: false,

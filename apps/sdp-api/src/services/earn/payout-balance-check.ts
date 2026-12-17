@@ -1,8 +1,8 @@
-import { address } from "@solana/kit";
-import { fetchMaybeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
 import type { EarnVaultInstruction } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
+import { address } from "@solana/kit";
+import { fetchMaybeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
 import { internalError } from "@/lib/errors";
 import { requireEarnSwapMintMetadata } from "./jupiter-swap.service";
 import type { VaultDeadline } from "./vault-deadline";

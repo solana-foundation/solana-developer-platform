@@ -1,11 +1,7 @@
-import { address, getBase64Decoder } from "@solana/kit";
-import {
-  AccountState,
-  findAssociatedTokenPda,
-  getTokenEncoder,
-} from "@solana-program/token";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { address, getBase64Decoder } from "@solana/kit";
+import { AccountState, findAssociatedTokenPda, getTokenEncoder } from "@solana-program/token";
 import { describe, expect, it } from "vitest";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import {
