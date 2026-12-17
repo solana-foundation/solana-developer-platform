@@ -3,6 +3,7 @@
 import { Button } from "@sdp/ui/button";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { ExternalLinkIcon } from "lucide-react";
+import { useState } from "react";
 import useSWRImmutable from "swr/immutable";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
@@ -16,12 +17,23 @@ const guides = {
 
 export function CustodyAllowlist({ provider }: { provider: keyof typeof guides }) {
   const t = useTranslations();
+  const [requested, setRequested] = useState(false);
   const { data, error, isValidating, mutate } = useSWRImmutable(
-    custodyQueryKeys.setup(),
+    requested ? custodyQueryKeys.setup() : null,
     fetchCustodySetup,
     { shouldRetryOnError: false }
   );
 
+  if (!requested) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm leading-5 text-secondary">{t("DashboardCustody.outboundIpHint")}</p>
+        <Button type="button" variant="secondary" size="sm" onClick={() => setRequested(true)}>
+          {t("DashboardCustody.showOutboundIps")}
+        </Button>
+      </div>
+    );
+  }
   if (error) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-sm">

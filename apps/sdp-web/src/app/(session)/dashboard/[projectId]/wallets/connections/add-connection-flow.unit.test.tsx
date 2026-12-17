@@ -107,6 +107,7 @@ it("lands on the new connection once it verifies", async () => {
   const user = userEvent.setup();
   renderFlow();
 
+  await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
   expect(await screen.findByText("192.0.2.10")).toBeTruthy();
   await fillAndSubmit(user);
 
@@ -165,8 +166,6 @@ it("blocks leaving during a completion retry and releases it after a refusal", a
 it("holds Fireblocks' Connect and verify until a vault is chosen, and names the Project", async () => {
   setPageRequest("/dashboard/prj_test_sandbox/integrations/fireblocks/connections/new");
   stubDashboardFetch((request) => {
-    if (request.path === "/api/dashboard/custody/setup")
-      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
     if (request.path !== "/api/dashboard/fireblocks/csr") {
       throw new Error(`Unexpected dashboard request: ${request.path}`);
     }

@@ -141,6 +141,9 @@ describe("ByokCredentialForm", () => {
     async (provider) => {
       const user = userEvent.setup();
       renderForm(provider);
+      expect(screen.queryByText("192.0.2.10")).toBeNull();
+      expect(fetch).not.toHaveBeenCalledWith("/api/dashboard/custody/setup", expect.anything());
+      await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
       for (const address of ["192.0.2.10", "192.0.2.20"]) {
         expect(await screen.findByText(address)).toBeTruthy();
         await user.click(screen.getByRole("button", { name: `Copy ${address}` }));
@@ -159,8 +162,10 @@ describe("ByokCredentialForm", () => {
       .fn()
       .mockResolvedValueOnce(dashboardDataResponse(200, { egressAddresses: [] }))
       .mockResolvedValueOnce(dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] }));
-    stubDashboardFetch(read);
+    const fetchMock = stubDashboardFetch(read);
     renderForm();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
     await screen.findByText(/Couldn’t load SDP’s outbound IP addresses/);
     await user.type(screen.getByLabelText("App ID"), "app_123");
     expect(screen.getByRole("button", { name: "Connect and verify" })).toHaveProperty(

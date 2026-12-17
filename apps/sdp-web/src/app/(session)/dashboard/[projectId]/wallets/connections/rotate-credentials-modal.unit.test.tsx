@@ -202,7 +202,7 @@ describe("rotation recovery", () => {
       );
       const onClose = vi.fn();
       const view = render(modal(onClose));
-      expect(await screen.findByText("192.0.2.10")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Show outbound IP addresses" })).toBeTruthy();
       await submitCredentials();
       await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1));
 
@@ -536,6 +536,8 @@ it("rotates Fireblocks credentials using a generated key reference and the pinne
   await waitFor(() =>
     expect(screen.getByLabelText("API user ID")).toHaveProperty("disabled", false)
   );
+  await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
+  expect(await screen.findByText("192.0.2.10")).toBeTruthy();
   await user.type(screen.getByLabelText("API user ID"), "next-api-user");
   await user.click(screen.getByRole("button", { name: "Load vaults" }));
   await user.click(await screen.findByRole("radio", { name: /Treasury/ }));

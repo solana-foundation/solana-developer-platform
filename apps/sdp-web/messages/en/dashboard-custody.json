@@ -286,6 +286,8 @@
     "privyPolicyGuidance": "Attach policies to your wallets in Privy and assign policy owners to control policy changes.",
     "privyPolicySetup": "Policy setup",
     "ipAllowlistSetup": "IP allowlist setup",
+    "outboundIpHint": "You can restrict API access to SDP’s outbound IP addresses in your provider’s settings.",
+    "showOutboundIps": "Show outbound IP addresses",
     "outboundIp": "SDP’s outbound IP address",
     "outboundIps": "SDP’s outbound IP addresses",
     "privyAllowlist": "Add each address to your Privy app’s IP allowlist.",
