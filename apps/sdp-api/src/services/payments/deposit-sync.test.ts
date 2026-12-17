@@ -1276,6 +1276,94 @@ describe("deposit sync coverage", () => {
     expect(await recordedDeposits()).toEqual([]);
   });
 
+  it.each(["returning", "new", "same"] as const)(
+    "resumes the last discovered account with a %s reader after handoff",
+    async (reader) => {
+      await syncOnce();
+      const originalWalletId = walletId;
+      const connect = (id: string) =>
+        runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+          seedManagedCustodyWallet(getDb(env), {
+            organizationId: ORG,
+            projectId: PROJECT,
+            id,
+            provider: "local",
+            publicKey: WALLET_ADDRESS,
+          })
+        );
+      const deactivate = (id: string) =>
+        runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+          getDb(env).execute("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?", [id])
+        );
+      // The lowest active wallet id reads the address. For a new third connection,
+      // make the first two readers sort in chronological order.
+      if (reader === "new") await deactivate(custodyWalletId);
+      const second = await connect(
+        reader === "new"
+          ? "cwlt_ffffffff-ffff-4fff-bfff-ffffffffffff"
+          : "cwlt_00000000-0000-4000-8000-000000000000"
+      );
+      const ata = account(21);
+      walletId = second.wallet.walletId;
+      chain.tokenAccounts = [ata];
+      chain.history.set(ata, [{ signature: sig(11), err: null, slot: 1000n }]);
+      chain.missingOnce.add(sig(11));
+      chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
+      await syncOnce(second.wallet.id);
+      const pending = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+        getDb(env).queryOne<{ status: string; scan: object }>(
+          "SELECT status, scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+          [second.wallet.id]
+        )
+      );
+      expect(pending?.status).toBe("reading");
+      expect(pending?.scan).toHaveProperty(ata);
+      // Only the close is in the owner's signature history. The deposit body is now available.
+      chain.tokenAccounts = [];
+      chain.history.set(ata, [
+        { signature: sig(12), err: null, slot: 1001n },
+        { signature: sig(11), err: null, slot: 1000n },
+      ]);
+      chain.history.set(WALLET_ADDRESS, [{ signature: sig(12), err: null, slot: 1001n }]);
+      chain.movements.set(sig(12), []);
+      let active = custodyWalletId;
+      if (reader === "same") {
+        active = second.wallet.id;
+        await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+          getDb(env).execute(
+            "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
+            [active]
+          )
+        );
+      } else {
+        await deactivate(second.wallet.id);
+        walletId = originalWalletId;
+        if (reader === "new") {
+          const third = await connect("cwlt_44444444-4444-4444-8444-444444444444");
+          active = third.wallet.id;
+          walletId = third.wallet.walletId;
+        }
+      }
+      chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
+      await syncOnce(active);
+      const state = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+        requestDepositSync(createDepositSyncsRepository(env), {
+          organizationId: ORG,
+          projectId: PROJECT,
+          custodyWalletId: active,
+        })
+      );
+      expect(state.status).toBe("current");
+      const payments = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+        getDb(env).queryMany<{ amount: string }>(
+          "SELECT amount FROM payment_transfers WHERE project_id=? AND signature=? AND observed_at IS NOT NULL",
+          [PROJECT, sig(11)]
+        )
+      );
+      expect(payments).toEqual([{ amount: "4" }]);
+    }
+  );
+
   it("retains a discovered account that closes after the very first body is unavailable", async () => {
     const ata = account(0);
     chain.tokenAccounts = [ata];

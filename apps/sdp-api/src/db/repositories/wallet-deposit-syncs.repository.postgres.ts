@@ -140,14 +140,34 @@ function statusIn(column: string, statuses: readonly string[]): { sql: string; v
 }
 
 /**
- * A claim taken for a wallet whose address changed starts its scan over at `unread`: the old
- * address's coverage is not the new one's. `current` is the custody wallet's address now, and
- * `s` the sync row.
+ * One column of the sync row another wallet of the project keeps at `address`, the one written
+ * most recently: the furthest any reader of the address has got. `s` is the row being claimed.
  */
-function resetOnAddressChange(current: "cw.public_key"): string {
-  return `scan = CASE WHEN s.address = ${current} THEN s.scan ELSE '{}'::jsonb END,
-       status = CASE WHEN s.address = ${current} THEN s.status ELSE 'unread' END,
-       address = ${current}`;
+function newestTwin(column: "scan" | "synced_at" | "status" | "updated_at", address: string) {
+  return `(SELECT t.${column} FROM wallet_deposit_syncs t
+          WHERE t.organization_id = s.organization_id AND t.project_id = s.project_id
+            AND t.environment = s.environment AND t.address = ${address}
+            AND t.custody_wallet_id <> s.custody_wallet_id
+          ORDER BY t.updated_at DESC, t.custody_wallet_id
+          LIMIT 1)`;
+}
+
+/**
+ * Where a claimed row's scan starts. Twins at one address take turns reading it, so a reader
+ * whose row is older than a twin's (it read the address before the twin took over) takes the
+ * twin's scan, last full read and status, rather than its own older checkpoint. Otherwise a
+ * changed address starts over at `unread` (its old coverage is not the new one's) and an
+ * unchanged one keeps its own. `address` is the custody wallet's address now; `keptStatus` the
+ * status a row that keeps its own scan leaves.
+ */
+function claimScanColumns(address: string, keptStatus: string): string {
+  const adopt = `(${newestTwin("updated_at", address)} > s.updated_at
+       OR (s.address <> ${address} AND ${newestTwin("updated_at", address)} IS NOT NULL))`;
+  return `scan = CASE WHEN ${adopt} THEN ${newestTwin("scan", address)}
+                     WHEN s.address = ${address} THEN s.scan ELSE '{}'::jsonb END,
+       synced_at = CASE WHEN ${adopt} THEN ${newestTwin("synced_at", address)} ELSE s.synced_at END,
+       status = CASE WHEN ${adopt} THEN ${newestTwin("status", address)} ELSE ${keptStatus} END,
+       address = ${address}`;
 }
 
 /**
@@ -174,8 +194,8 @@ const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
 
 /**
  * What a new sync row starts from: the scan and last full read of another wallet of the project
- * at the same address (a twin that synced it before going inactive), most recently synced first,
- * else nothing. Starting over, or forgetting that the address finished its first full read, would
+ * at the same address (a twin that synced it before going inactive), the one written most
+ * recently, else nothing. Starting over, or forgetting that the address finished its first full read, would
  * cap it at a first sync's history and skip older deposits. Joined as `inherited` to `src`, the
  * row being inserted.
  */
@@ -184,7 +204,7 @@ const INHERITED_SYNC_JOIN = `LEFT JOIN LATERAL (
           WHERE t.organization_id = src.organization_id AND t.project_id = src.project_id
             AND t.environment = src.environment AND t.address = src.public_key
             AND t.custody_wallet_id <> src.custody_wallet_id
-          ORDER BY t.synced_at DESC NULLS LAST, t.custody_wallet_id
+          ORDER BY t.updated_at DESC, t.custody_wallet_id
           LIMIT 1) inherited ON true`;
 
 /**
@@ -507,7 +527,10 @@ export function createPostgresWalletDepositSyncsRepository(
            UPDATE wallet_deposit_syncs s
               SET lease_token = gen_random_uuid()::text,
                   lease_until = now() + make_interval(secs => ?::double precision / 1000),
-                  ${resetOnAddressChange("cw.public_key")},
+                  ${claimScanColumns(
+                    "cw.public_key",
+                    "CASE WHEN s.address = cw.public_key THEN s.status ELSE 'unread' END"
+                  )},
                   updated_at = now()
              FROM due JOIN custody_wallets cw ON cw.id = due.custody_wallet_id
             WHERE s.custody_wallet_id = due.custody_wallet_id
@@ -553,9 +576,7 @@ export function createPostgresWalletDepositSyncsRepository(
              FROM wallet src ${INHERITED_SYNC_JOIN}
            ON CONFLICT (custody_wallet_id) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  status = ${CLAIM_STATUS},
-                  scan = CASE WHEN s.address = EXCLUDED.address THEN s.scan ELSE '{}'::jsonb END,
-                  address = EXCLUDED.address,
+                  ${claimScanColumns("EXCLUDED.address", CLAIM_STATUS)},
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
               -- A wallet backing off after a failure waits out its retry, whatever woke it.
