@@ -1,3 +1,4 @@
+import { FIREBLOCKS_SUPPORTED_ASSETS_PATH } from "@sdp/types/fireblocks";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
@@ -5,7 +6,7 @@ import {
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type HonoRequest, type MiddlewareHandler } from "hono";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "@/credentials/failures";
 import {
   credentialFromPayload,
@@ -14,7 +15,11 @@ import {
 } from "@/credentials/payload";
 import type { CredentialStore } from "@/credentials/store";
 import type { AllowedEndpoint } from "@/endpoints/endpoint";
-import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS } from "@/endpoints/fireblocks";
+import { FireblocksAssets } from "@/endpoints/fireblocks/assets";
+import {
+  FIREBLOCKS_GENERATED_KEY_ENDPOINTS,
+  FIREBLOCKS_TRANSFER,
+} from "@/endpoints/fireblocks/routes";
 import { matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
@@ -127,13 +132,60 @@ function credentialSource(
   return { mode: "byok", stored: "generated_key", ref: credentialRef, apiKey: parsed.data };
 }
 
-export function forwardRoutes(options: {
+interface ForwardOptions {
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
   credentialStore: CredentialStore;
   providerTimeoutMs: number;
-}): Hono<AppEnv> {
+}
+
+function loadCredential(
+  options: ForwardOptions,
+  source: CredentialSource,
+  provider: SafeProxyProvider,
+  cluster: SolanaCluster,
+  requestLogEntry: RequestLogEntry
+) {
+  switch (source.mode) {
+    case "managed":
+      return platformCredential(provider, options.credentials);
+    case "byok":
+      return byokCredential(source, provider, cluster, options.credentialStore, requestLogEntry);
+    default: {
+      const unreachable: never = source;
+      return unreachable;
+    }
+  }
+}
+
+async function forwardHeaders(
+  req: HonoRequest,
+  endpoint: AllowedEndpoint,
+  credential: ProviderCredential,
+  target: string,
+  body: string
+) {
+  const headers = new Headers();
+  for (const name of endpoint.requestHeaders) {
+    const value = req.header(name);
+    if (value !== undefined) headers.set(name, value);
+  }
+  if (body !== "") headers.set("content-type", "application/json");
+  const auth = await authHeaders(credential, target, body);
+  for (const [name, value] of Object.entries(auth)) headers.set(name, value);
+
+  return headers;
+}
+
+function catalogueTicket(assets: FireblocksAssets, credential: ProviderCredential, target: string) {
+  return credential.provider === "fireblocks" && target === FIREBLOCKS_SUPPORTED_ASSETS_PATH
+    ? assets.ticket()
+    : null;
+}
+
+export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  const assets = new FireblocksAssets();
 
   app.all("/:provider/:cluster/*", bodyWithinLimit, options.caller, async (c) => {
     const requestLogEntry = c.get("requestLogEntry");
@@ -170,35 +222,33 @@ export function forwardRoutes(options: {
       throw forbidden("provider_not_in_release_channel");
     }
     if (!endpoint.callers.includes(caller)) throw forbidden("caller_not_allowed");
-    let credential: ProviderCredential;
-    switch (source.mode) {
-      case "managed":
-        credential = platformCredential(match.provider, options.credentials);
-        break;
-      case "byok":
-        credential = await byokCredential(
-          source,
-          match.provider,
-          match.cluster,
-          options.credentialStore,
-          requestLogEntry
-        );
-        break;
-      default: {
-        const unreachable: never = source;
-        return unreachable;
+    const credential = await loadCredential(
+      options,
+      source,
+      match.provider,
+      match.cluster,
+      requestLogEntry
+    );
+    const workspace = {
+      host: match.host,
+      cluster: match.cluster,
+      versionRef: source.mode === "byok" ? source.ref : null,
+    };
+    const signal = AbortSignal.timeout(options.providerTimeoutMs);
+    if (endpoint === FIREBLOCKS_TRANSFER) {
+      if (credential.provider !== "fireblocks" || match.transferAssetId === undefined) {
+        throw forbidden("body_not_allowed");
       }
+      await assets.requireTransferAsset(
+        workspace,
+        credential,
+        match.transferAssetId,
+        options.providerTimeoutMs
+      );
     }
 
-    const headers = new Headers();
-    for (const name of endpoint.requestHeaders) {
-      const value = c.req.header(name);
-      if (value !== undefined) headers.set(name, value);
-    }
-    if (body !== "") headers.set("content-type", "application/json");
-    const auth = await authHeaders(credential, target, body);
-    for (const [name, value] of Object.entries(auth)) headers.set(name, value);
-
+    const headers = await forwardHeaders(c.req, endpoint, credential, target, body);
+    const ticket = catalogueTicket(assets, credential, target);
     let answer: Response;
     try {
       answer = await fetch(`https://${match.host}${target}`, {
@@ -206,7 +256,7 @@ export function forwardRoutes(options: {
         headers,
         body: body === "" ? null : body,
         redirect: "manual",
-        signal: AbortSignal.timeout(options.providerTimeoutMs),
+        signal,
       });
     } catch {
       throw badGateway();
@@ -215,7 +265,9 @@ export function forwardRoutes(options: {
     const answerHeaders = new Headers({ [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" });
     const contentType = answer.headers.get("content-type");
     if (contentType !== null) answerHeaders.set("content-type", contentType);
-    return new Response(answer.body, { status: answer.status, headers: answerHeaders });
+    const answerBody =
+      ticket === null ? answer.body : await assets.observe(workspace, ticket, answer);
+    return new Response(answerBody, { status: answer.status, headers: answerHeaders });
   });
 
   return app;

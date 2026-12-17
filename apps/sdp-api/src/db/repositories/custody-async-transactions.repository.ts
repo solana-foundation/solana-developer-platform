@@ -274,7 +274,8 @@ export class CustodyAsyncTransactionsRepository {
             finalized_context ->> 'slot' = ? AND
             (finalized_context ->> 'blockTime' IS NULL OR finalized_context ->> 'blockTime' = ?)
             AND (NULLIF(finalized_context -> 'logs', '[]'::jsonb) IS NULL OR finalized_context -> 'logs' = ?::jsonb)
-            AND ((finalized_context ->> 'blockTime' IS NULL AND ?::text IS NOT NULL)
+            AND ((finalized_context ->> 'corroborated' IS NULL AND ?::boolean)
+              OR (finalized_context ->> 'blockTime' IS NULL AND ?::text IS NOT NULL)
               OR (NULLIF(finalized_context -> 'logs', '[]'::jsonb) IS NULL AND NULLIF(?::jsonb, '[]'::jsonb) IS NOT NULL))))))`,
       [
         transaction,
@@ -287,6 +288,7 @@ export class CustodyAsyncTransactionsRepository {
         finalizedContext.slot,
         finalizedContext.blockTime,
         JSON.stringify(finalizedContext.logs) ?? null,
+        finalizedContext.corroborated === true,
         finalizedContext.blockTime,
         JSON.stringify(finalizedContext.logs) ?? null,
       ]

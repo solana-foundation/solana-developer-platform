@@ -30,6 +30,11 @@ sdp-infra seeds every app secret with), is unset. So a deployment can mount
 every slot, and a provider joins the pool when its URL is filled in Doppler. A
 filled slot on the wrong host still fails the pool (`not_configured`).
 
+Managed deployments that serve Earn, including private preview, must configure
+two distinct provider slots with different hostnames per admitted cluster.
+Startup checks configuration before listening. Settlement still requires two
+matching responses at runtime.
+
 ## Outbound pool
 
 `apps/sdp-api/src/runtime/outbound-dispatcher.ts` installs one undici `Agent`
@@ -136,8 +141,22 @@ commitment and the slot.
 and genesis probes included, for a client handed to a helper that sends without
 a signal. It takes behaviour only, never a cluster or URL: the client wraps the
 scope's memoized pool transport, so failover, cooldowns and genesis proofs stay
-shared, and it is memoized per deadline and pool. A caller that sends itself
+shared, and it is memoized per deadline, receipt mode and pool. A caller that sends itself
 passes `abortSignal` to `.send()` instead.
+
+Earn settlement uses `createClusterRpc({ corroborateFinalizedReceipts: true })`.
+Finalized transaction and block reads require two matching results from
+distinct provider slots and hosts. Receipts compare identity, execution result,
+balances, logs and instruction evidence in their requested encoding, with
+display fields and compute metrics excluded (`receiptEvidence` in
+`settlement-evidence.ts`). json and base64 receipts also compare loaded
+lookup-table addresses, and base64 compares the whole wire transaction. A new
+encoding on a corroborated read needs its own projection there: unprojected,
+every field must match, and a newer RPC version's extra field stalls
+settlement. Confirmed address history compares ordered
+signatures, slots and errors when identifying a redemption cycle. The first
+two reads run in parallel. While agreement is pending, one more provider
+starts every 150 ms. Agreement cancels outstanding reads and timers.
 
 ## Earn's URL helpers (transitional, HOO-1881)
 

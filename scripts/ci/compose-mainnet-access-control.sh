@@ -66,6 +66,9 @@ if [[ "${TARGET}" == "prod" && "${ACTION}" != "status" ]]; then gated=true; fi
 echo "gated=${gated}" >> "${GITHUB_OUTPUT}"
 echo "release_sha=${release_sha}" >> "${GITHUB_OUTPUT}"
 printf 'Target: %s\n\n    backoffice-ops %s\n' "${TARGET}" "${args[*]}" >> "${GITHUB_STEP_SUMMARY}"
+if [[ "${ACTION}" != status && -n "${REASON}" ]]; then
+  printf '\n**Reason:** %s\n\n' "${REASON//_/\\_}" >> "${GITHUB_STEP_SUMMARY}"
+fi
 if [[ -n "${release_sha}" ]]; then
   printf '\nReviewed release: %s\n' "${release_sha}" >> "${GITHUB_STEP_SUMMARY}"
 fi

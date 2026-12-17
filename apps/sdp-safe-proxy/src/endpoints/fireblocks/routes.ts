@@ -1,8 +1,14 @@
+import { FIREBLOCKS_SUPPORTED_ASSETS_PATH } from "@sdp/types/fireblocks";
 import { isAddress } from "@solana/addresses";
 import { z } from "zod";
-import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
+import {
+  type AllowedEndpoint,
+  digits,
+  type ProviderDeclaration,
+  token,
+} from "@/endpoints/endpoint";
 
-const ASSET = z.enum(["SOL", "SOL_TEST"]);
+export const FIREBLOCKS_NATIVE_ASSET = z.enum(["SOL", "SOL_TEST"]);
 const VAULT_SOURCE = z.looseObject({ type: z.literal("VAULT_ACCOUNT"), id: digits });
 
 // Safe Proxy deploys before the API. Accept all positive decimal spellings the API validates.
@@ -14,7 +20,7 @@ const DECIMAL_AMOUNT = z
 const readVaultAddresses: AllowedEndpoint = {
   method: "GET",
   path: "/v1/vault/accounts/{vault}/{asset}/addresses_paginated",
-  parameters: { vault: digits, asset: ASSET },
+  parameters: { vault: digits, asset: FIREBLOCKS_NATIVE_ASSET },
   query: ["limit"],
   callers: ["api", "cron"],
   requestHeaders: [],
@@ -40,7 +46,7 @@ const readVault: AllowedEndpoint = {
 
 const listSupportedAssets: AllowedEndpoint = {
   method: "GET",
-  path: "/v1/supported_assets",
+  path: FIREBLOCKS_SUPPORTED_ASSETS_PATH,
   parameters: {},
   query: [],
   callers: ["api", "cron"],
@@ -95,7 +101,7 @@ const createVault: AllowedEndpoint = {
 const activateVaultAsset: AllowedEndpoint = {
   method: "POST",
   path: "/v1/vault/accounts/{vault}/{asset}",
-  parameters: { vault: digits, asset: ASSET },
+  parameters: { vault: digits, asset: FIREBLOCKS_NATIVE_ASSET },
   query: [],
   callers: ["api"],
   requestHeaders: ["idempotency-key"],
@@ -130,7 +136,7 @@ const signProgramCall: AllowedEndpoint = {
     .transform((body) => ({ vault: body.source.id })),
 };
 
-const createTransfer: AllowedEndpoint = {
+export const FIREBLOCKS_TRANSFER: AllowedEndpoint = {
   method: "POST",
   path: "/v1/transactions",
   parameters: {},
@@ -151,7 +157,7 @@ const createTransfer: AllowedEndpoint = {
       treatAsGrossAmount: z.literal(false),
       note: z.string(),
     })
-    .transform((body) => ({ vault: body.source.id })),
+    .transform((body) => ({ vault: body.source.id, transferAssetId: body.assetId })),
 };
 
 const readActivePolicy: AllowedEndpoint = {
@@ -176,7 +182,7 @@ const endpoints: readonly AllowedEndpoint[] = [
   activateVaultAsset,
   cancelTransaction,
   signProgramCall,
-  createTransfer,
+  FIREBLOCKS_TRANSFER,
   readActivePolicy,
 ];
 
