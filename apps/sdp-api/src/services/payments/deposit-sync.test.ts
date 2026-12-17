@@ -4,12 +4,17 @@
  */
 
 import * as solanaRpc from "@sdp/rpc/solana";
+import type { WalletDepositSyncStatus } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
+import {
+  type WalletScan,
+  walletScanSchema,
+} from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import {
   DEPOSIT_SYNC_WANTED_CHANNEL,
   depositSyncWantedSchema,
@@ -1365,7 +1370,7 @@ describe("deposit sync coverage", () => {
   );
 
   /** A twin at the wallet's address with a higher id, so the wallet stays its reader. */
-  async function twinRow(scan: object, status: string): Promise<string> {
+  async function twinRow(scan: WalletScan, status: WalletDepositSyncStatus): Promise<string> {
     return runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
       const db = getDb(env);
       const twin = await seedManagedCustodyWallet(db, {
@@ -1398,9 +1403,11 @@ describe("deposit sync coverage", () => {
     chain.history.set(ata, [{ signature: sig(41), err: null, slot: 1000n }]);
     chain.missingOnce.add(sig(41));
     await syncOnce();
-    const own = (await syncRow())?.scan as Record<string, unknown>;
+    const own = walletScanSchema.parse((await syncRow())?.scan);
     expect(own).toHaveProperty(ata);
-    const twinScan = { [WALLET_ADDRESS]: own[WALLET_ADDRESS] };
+    const ownerState = own[WALLET_ADDRESS];
+    if (ownerState === undefined) throw new Error("the owner was not scanned");
+    const twinScan: WalletScan = { [WALLET_ADDRESS]: ownerState };
     await afterResumeDelay();
     await twinRow(twinScan, "read");
 
@@ -1422,7 +1429,7 @@ describe("deposit sync coverage", () => {
     setHistory([sig(1)]);
     chain.movements.set(sig(1), []);
     await syncOnce();
-    await twinRow((await syncRow())?.scan ?? {}, "read");
+    await twinRow(walletScanSchema.parse((await syncRow())?.scan), "read");
 
     const repo = createDepositSyncsRepository(env);
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
