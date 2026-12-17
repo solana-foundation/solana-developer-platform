@@ -247,7 +247,14 @@ async function verifyDeposit(env: Env, entry: (typeof cases)[number]) {
       tokenMint,
       shareMint,
       label: entry.provider,
-      riskMetadata: {},
+      exposureFigures: {
+        provider: entry.provider,
+        host_cluster: "mainnet-beta",
+        environment: "production",
+        figures_status: "awaiting_metrics",
+        metrics_observed_at: null,
+        risk_metadata: {},
+      },
       amount: INPUT_AMOUNT,
       slippageBps: 50,
       swap: { sourceTokenMint: source.mint, slippageBps: 50 },
@@ -340,8 +347,8 @@ await runInEnvironmentClusterScope("production", async () => {
   const rpc = createClusterRpc();
   assert.equal(await rpc.getGenesisHash().send(), GENESIS_HASH_BY_CLUSTER[MAINNET]);
   const slot = await rpc.getSlot().send();
-  // Lazy clones can carry an upstream slot slightly ahead of the fork.
-  await cheat("surfnet_timeTravel", [{ absoluteSlot: Number(slot) + 10_000 }]);
+  // Let lazy clones catch up without jumping an hour past live swap prices.
+  await cheat("surfnet_timeTravel", [{ absoluteSlot: Number(slot) + 45 }]);
 
   const postgres = await new PostgreSqlContainer("postgres:16-alpine")
     .withDatabase("earn_swap_fork_test")

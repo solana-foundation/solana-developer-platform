@@ -69,10 +69,10 @@ export interface PreparedStrategyWithdrawalChoice {
   recovery?: EarnVaultWithdrawalRequestRow;
   /** Reuse only the live proof from this call's choice planning. Never store it. */
   recoveryProof?: EarnVaultQueuedWithdrawalRequestLookup;
-  /** The owner authorizes the current request at execution, including replacements. */
+  /** The selected build records the live redemption amount and creation signature. */
   currentRedemptionRelease?: {
     request: EarnVaultWithdrawalRequestRow;
-    plan: EarnVaultTransactionPlan;
+    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
   };
 }
 
@@ -240,7 +240,7 @@ async function prepareCurrentRedemptionReleaseChoice(
     request.share_mint !== position.shareMint
   )
     throw conflict("Pending redemption does not match the withdrawal strategy");
-  let plan: EarnVaultTransactionPlan;
+  let plan: EarnVaultTransactionPlan & { redemptionAmount: string };
   try {
     plan = await client.buildParRedemptionCancel(earnRuntime(env), {
       providerReference: position.vaultAddress,
@@ -685,11 +685,17 @@ export async function prepareCurrentRedemptionRelease(
   env: Env,
   input: QueuedStrategyPreparation & {
     request: EarnVaultWithdrawalRequestRow;
-    plan: EarnVaultTransactionPlan;
+    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
   }
-): Promise<PreparedQueuedStrategyTransaction> {
+): Promise<PreparedQueuedStrategyTransaction & { description: string }> {
   requirePreparationSource(input);
-  return prepared(await buildCurrentRedemptionRelease(env, input));
+  const row = await buildCurrentRedemptionRelease(env, input);
+  if (!row.release_created_at || !row.release_amount || !row.release_creation_signature)
+    throw conflict("The pending redemption has no reviewable creation evidence");
+  return {
+    ...prepared(row),
+    description: `Release the pending redemption of ${row.release_amount} wYLDS created at ${row.release_created_at}. This revokes the burn delegation and pays no USDC.`,
+  };
 }
 
 /** Recover exactly the stored build under the operation's authorized source. */

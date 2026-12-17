@@ -382,6 +382,13 @@ export function returnedShares(operation: Operation): string | undefined {
     : undefined;
 }
 
+/** What the deposit pays with. Older operations carry the input only in their intent. */
+export function depositInputAmount(operation: Pick<Operation, "intent" | "terms">) {
+  return operation.intent.kind === "earn.deposit"
+    ? (operation.terms.inputAmount ?? operation.intent.amount)
+    : undefined;
+}
+
 /**
  * An open request names its input. After settlement use only the proven token amount.
  * Returned shares and released redemptions are never a withdrawal payout.
@@ -392,7 +399,7 @@ export function movementTokenAmount(
   const { intent, status } = operation;
   if (intent.kind === "earn.withdraw" && movementRecoveryRoute(operation)) return undefined;
   if (isSettlementOperationStatus(status)) return deliveredAmount(operation);
-  if (intent.kind === "earn.deposit") return operation.terms.inputAmount ?? intent.amount;
+  if (intent.kind === "earn.deposit") return depositInputAmount(operation);
   return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
     ? intent.amount
     : undefined;
@@ -434,8 +441,8 @@ export function formatMovementTickerAmount(
       ? `${movementAmountSign(operation)}${formatReviewTokenQuantity(delivered, locale)}`
       : "—";
   }
-  if (intent.kind === "earn.deposit" && terms.inputAmount) {
-    return formatReviewTokenQuantity(terms.inputAmount, locale);
-  }
-  return formatIntentAmount(intent, locale, t);
+  const depositInput = depositInputAmount(operation);
+  return depositInput
+    ? formatReviewTokenQuantity(depositInput, locale)
+    : formatIntentAmount(intent, locale, t);
 }

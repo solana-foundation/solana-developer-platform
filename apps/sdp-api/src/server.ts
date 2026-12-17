@@ -21,10 +21,8 @@ import { parseDatabaseEnv } from "@/db/database-env";
 import { assertClerkConfigured, warmClerkSigningKeys } from "@/lib/clerk-token";
 import { assertSdpReleaseChannelConfigured } from "@/lib/feature-flags";
 import { resolveGatewayIdentityConfig } from "@/lib/gateway-identity";
-import {
-  assertProjectEnvironmentsConfig,
-  productionProjectsAllowed,
-} from "@/lib/production-entitlement";
+import { isEarnServed } from "@/lib/private-preview";
+import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import { getDeploymentMode, getProcessEnv } from "@/lib/runtime-env";
 import { extraAllowedOrigins } from "@/middleware/cors";
 import { createNodeExecutionContext, NodeBackgroundRunner } from "@/runtime/background-node";
@@ -103,14 +101,11 @@ function shouldShutdownOnUnhandledRejection(): boolean {
 // and reach branches that gate dev-only behaviour on `ENVIRONMENT === "production"`.
 const ALLOWED_ENVIRONMENTS: ReadonlySet<string> = new Set(["development", "production"]);
 
-/**
- * The clusters this deployment serves: both, unless it admits no production project, which
- * serves devnet alone and mounts no mainnet RPC.
- */
+/** The RPC pools needed by the project environments this deployment serves. */
 function servedClusters(env: Env): SolanaCluster[] {
-  return SDP_ENVIRONMENTS.filter(
-    (environment) => environment !== "production" || productionProjectsAllowed(env)
-  ).map((environment) => CLUSTER_BY_SDP_ENVIRONMENT[environment]);
+  return SDP_ENVIRONMENTS.filter((environment) => environmentAllowed(env, environment)).map(
+    (environment) => CLUSTER_BY_SDP_ENVIRONMENT[environment]
+  );
 }
 
 export function assertRequiredEnv(env: Env): void {
@@ -149,7 +144,9 @@ export function assertRequiredEnv(env: Env): void {
       // Managed stage and prod run ENVIRONMENT=production on Cloud Run, where Kora admits
       // only IAM invokers; managed dev reaches Kora without an identity token.
       assertKoraConfigured(env, { requireCloudRunAudience: env.ENVIRONMENT === "production" });
-      assertManagedRpcConfigured(servedClusters(env));
+      assertManagedRpcConfigured(servedClusters(env), {
+        corroborateFinalizedReceipts: isEarnServed(env),
+      });
       return;
     case "local":
       // Off Cloud Run, Kora is reached without an identity token.

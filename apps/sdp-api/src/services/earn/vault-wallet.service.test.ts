@@ -178,7 +178,14 @@ function depositInput(overrides: Partial<WalletDepositBuildInput> = {}): WalletD
     provider: "kamino",
     strategyId: "strategy_ext_test",
     providerReference: VAULT,
-    riskMetadata: {},
+    exposureFigures: {
+      provider: "kamino" as const,
+      host_cluster: "devnet" as const,
+      environment: "sandbox" as const,
+      figures_status: "observed" as const,
+      metrics_observed_at: new Date().toISOString(),
+      risk_metadata: {},
+    },
     ownerAddress,
     tokenMint: TOKEN_MINT,
     shareMint: SHARE_MINT,
@@ -495,7 +502,7 @@ describe("shared asynchronous strategy ledger writer", () => {
         asyncTransactionFingerprint(decode(built.unsigned_transaction)),
         signature,
         signed,
-        JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
+        JSON.stringify({ corroborated: true, slot: "1500", blockTime: "1710000000" }),
       ]
     );
     const reserve = reserveAsyncEarnDeposit(
@@ -814,12 +821,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         },
       ],
       lookupTableAddresses: [],
-      sourceAmount: "25",
       quotedAmount: "24.99",
       minOutAmount: "24.8",
       priceImpactPct: "0.0001",
       routeLabels: ["Whirlpool"],
-      slippageBps: 50,
       ...overrides,
     };
   }
@@ -857,7 +862,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     await expect(
       buildWalletDepositTransaction(
         enforcedCapEnv,
-        swapDepositInput({ riskMetadata: { tvlUsd: 247 } })
+        swapDepositInput({
+          exposureFigures: { ...depositInput().exposureFigures, risk_metadata: { tvlUsd: 247 } },
+        })
       )
     ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
 
@@ -974,7 +981,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     // At 10% of TVL the floor fits exactly, while the funding amount would exceed the cap.
     const result = await buildWalletDepositTransaction(
       enforcedCapEnv,
-      swapDepositInput({ riskMetadata })
+      swapDepositInput({
+        exposureFigures: { ...depositInput().exposureFigures, risk_metadata: riskMetadata },
+      })
     );
 
     // The provider built for the FLOOR, not the request's source amount.
@@ -988,7 +997,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect.objectContaining({
         inputMint: SOURCE_MINT,
         outputMint: TOKEN_MINT,
-        sourceAmount: "25",
+        amount: "25",
         owner: ownerAddress,
         slippageBps: 50,
       })
@@ -1196,7 +1205,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-    expect(prepared.lookupTables).toEqual([]);
+    expect(prepared.lookupTables).toEqual([VAULT]);
     const instructionData = prepared.instructions.map((instruction: { data: string }) =>
       Buffer.from(instruction.data, "base64").toString("utf8")
     );
@@ -1216,7 +1225,12 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     });
 
     await expect(
-      buildWalletDepositTransaction(enforcedCapEnv, swapDepositInput({ riskMetadata }))
+      buildWalletDepositTransaction(
+        enforcedCapEnv,
+        swapDepositInput({
+          exposureFigures: { ...depositInput().exposureFigures, risk_metadata: riskMetadata },
+        })
+      )
     ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);

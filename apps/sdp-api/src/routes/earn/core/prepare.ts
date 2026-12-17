@@ -374,10 +374,7 @@ async function prepareDepositAction(
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
     throw internalError("Strategy has no deposit asset identity");
-  const swap = resolveDepositSwapRequest(
-    { sourceTokenMint: intent.amount.mint, swapSlippageBps: intent.slippageBps },
-    tokenMint
-  );
+  const swap = resolveDepositSwapRequest(intent.amount.mint, tokenMint, intent.slippageBps);
   if (swap === null) assertStrategyTokenAmount(intent.amount, "deposit");
   const policy = earnDepositSlippagePolicy(provider, actor.environment, strategy.host_cluster);
   const signing = await strategySigning(c, resolved, "earn.deposit", provider, swap !== null);
@@ -386,7 +383,7 @@ async function prepareDepositAction(
     provider,
     strategyId: strategy.id,
     providerReference: strategy.provider_reference,
-    riskMetadata: strategy.risk_metadata,
+    exposureFigures: strategy,
     ownerAddress: source.ownerAddress,
     tokenMint,
     shareMint: strategy.share_mint,
@@ -694,8 +691,7 @@ async function buildRecoveryAction(
     terms.inputAmount = null;
     terms.estimate = null;
     terms.minimum = null;
-    terms.description =
-      "Release the wallet's current pending redemption at execution, including any replacement request. Available wYLDS stays in the wallet; this does not return PRIME or pay USDC.";
+    terms.description = built.description;
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (selected.recovery === undefined) throw internalError("Escrow recovery request is missing");

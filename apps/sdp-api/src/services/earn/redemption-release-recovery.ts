@@ -12,8 +12,10 @@ import {
   type OperationAttempt,
 } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
 import type { Env } from "@/types/env";
+import { alertRecoveryUse, verifyRecoveryApproval } from "./redemption-release-approval";
 import { readFinalizedTransaction } from "./strategy-redemption-release.service";
 
 /** Deliberate operator attestation, never supplied by a public operation request. */
@@ -25,7 +27,6 @@ export const redemptionReleaseRecoverySchema = z.strictObject({
   transactionId: z.string().trim().min(1),
   attemptId: z.string().trim().min(1),
   signature: z.string().trim().min(1),
-  operator: z.string().trim().min(1).max(128),
   reason: z.string().trim().min(1).max(500),
   ticket: z.string().trim().min(1).max(128),
   evidence: z.string().url().startsWith("https://").max(2_000),
@@ -56,7 +57,6 @@ export function parseRedemptionReleaseRecoveryArgs(
       "transaction-id": { type: "string" },
       "attempt-id": { type: "string" },
       signature: { type: "string" },
-      operator: { type: "string" },
       reason: { type: "string" },
       ticket: { type: "string" },
       evidence: { type: "string" },
@@ -77,7 +77,6 @@ export function parseRedemptionReleaseRecoveryArgs(
     transactionId: values["transaction-id"],
     attemptId: values["attempt-id"],
     signature: values.signature,
-    operator: values.operator,
     reason: values.reason,
     ticket: values.ticket,
     evidence: values.evidence,
@@ -117,11 +116,31 @@ function requireAcceptedRelease(
 export async function recoverCurrentRedemptionRelease(
   env: Env,
   rawInput: RedemptionReleaseRecoveryInput,
+  credential: { runId: string; token: string },
   readReceipt: ReceiptReader = (value) =>
-    readFinalizedTransaction(createClusterRpc({ timeoutMs: 2_000 }), value)
+    readFinalizedTransaction(
+      createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2_000 }),
+      value
+    )
 ): Promise<{ operationId: string; status: "completed"; replayed: boolean }> {
   const input = redemptionReleaseRecoverySchema.parse(rawInput);
   signature(input.signature);
+  const approval = await verifyRecoveryApproval(input, credential.runId, credential.token).catch(
+    async (error: unknown) => {
+      await alertRecoveryUse(env, input, null);
+      throw error;
+    }
+  );
+  await alertRecoveryUse(env, input, approval);
+  getLogger().warn(
+    {
+      event: "earn_redemption_release_recovery",
+      operationId: input.operationId,
+      environment: input.environment,
+      ...approval,
+    },
+    "Approved redemption recovery invoked"
+  );
   const scope = {
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -194,7 +213,7 @@ export async function recoverCurrentRedemptionRelease(
           transactionId: input.transactionId,
           attemptId: input.attemptId,
           signature: input.signature,
-          operator: input.operator,
+          ...approval,
           reason: input.reason,
           ticket: input.ticket,
           evidence: input.evidence,

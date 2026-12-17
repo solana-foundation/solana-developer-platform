@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import type { AppContext } from "@/routes/earn/context";
-import type { AuditIntent, AuditLogEntry } from "./audit.service";
+import { type AuditIntent, type AuditLogEntry, AuditService } from "./audit.service";
 import { acceptOperationExecution } from "./operation-execution-audit.service";
 
 const mocks = vi.hoisted(() => ({
@@ -21,12 +21,6 @@ vi.mock("@/db/repositories/operations.repository", () => ({
     getAttempt: mocks.getAttempt,
   }),
 }));
-vi.mock("./audit.service", () => ({
-  AuditService: class {
-    beginCriticalWithin = mocks.begin;
-    completeCritical = mocks.complete;
-  },
-}));
 vi.mock("@/runtime/logger", () => ({ getLogger: () => ({ error: mocks.error }) }));
 
 const scope: OperationScope = {
@@ -39,6 +33,8 @@ let claim: OperationClaim;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementation(mocks.begin);
+  vi.spyOn(AuditService.prototype, "logWithin").mockImplementation(mocks.complete);
   claim = {
     operation: {
       id: "operation",
@@ -52,9 +48,9 @@ beforeEach(() => {
     recoveryRequired: false,
     firstExecutionClaim: false,
   } as OperationClaim;
-  mocks.query.mockResolvedValue(null);
+  mocks.query.mockResolvedValueOnce({ id: "attempt" }).mockResolvedValue(null);
   mocks.link.mockResolvedValue(true);
-  mocks.complete.mockResolvedValue(true);
+  mocks.complete.mockImplementation((_c, work) => work({ queryOne: mocks.query }));
   mocks.begin.mockImplementation(
     async (_c, entry: AuditLogEntry, link: (tx: unknown, id: string) => Promise<boolean>) => {
       const inserted = await link({}, "intent");
@@ -68,26 +64,20 @@ describe("operation execution audit admission", () => {
     await acceptOperationExecution(context, scope, claim);
     expect(mocks.queue).not.toHaveBeenCalled();
     expect(mocks.link).toHaveBeenCalledWith({}, scope, claim, "intent", undefined);
-    expect(mocks.complete).toHaveBeenCalledWith(
-      context,
-      expect.objectContaining({
-        id: "intent",
-        entry: expect.objectContaining({
-          action: "submit",
-          resourceType: "earn_operation",
-          resourceId: "operation",
-          apiKeyId: "key",
-        }),
-      }),
-      {
-        metadata: {
-          executionStage: "accepted",
-          operationStatus: "queued",
-          sideEffectsPerformedByRequest: false,
-          settlementObserved: false,
-        },
-      }
-    );
+    const outcome = await mocks.complete.mock.results[0]?.value;
+    expect(outcome.entry).toMatchObject({
+      action: "submit",
+      resourceType: "earn_operation",
+      resourceId: "operation",
+      apiKeyId: "key",
+      metadata: {
+        auditIntentId: "intent",
+        executionStage: "accepted",
+        operationStatus: "queued",
+        sideEffectsPerformedByRequest: false,
+        settlementObserved: false,
+      },
+    });
   });
 
   it("never queues a deposit when its audit intent cannot persist", async () => {
@@ -104,7 +94,7 @@ describe("operation execution audit admission", () => {
     "keeps withdrawals queued and identifies the attempt when audit %s fails",
     async (stage) => {
       claim.operation.kind = "earn.withdraw";
-      mocks[stage].mockRejectedValue(new Error("audit unavailable"));
+      mocks[stage].mockReset().mockRejectedValue(new Error("audit unavailable"));
       await expect(acceptOperationExecution(context, scope, claim)).resolves.toBeUndefined();
       expect(mocks.queue).toHaveBeenCalledExactlyOnceWith(scope, claim, undefined);
       expect(mocks.queue.mock.invocationCallOrder[0]).toBeLessThan(
@@ -122,19 +112,15 @@ describe("operation execution audit admission", () => {
     }
   );
 
-  it("preserves withdrawal acceptance when the audit service reports a missing outcome", async () => {
-    claim.operation.kind = "earn.withdraw";
-    mocks.complete.mockResolvedValue(false);
-    await expect(acceptOperationExecution(context, scope, claim)).resolves.toBeUndefined();
-    expect(mocks.queue).toHaveBeenCalledTimes(1);
-    expect(mocks.link).toHaveBeenCalledTimes(1);
-    expect(mocks.complete).toHaveBeenCalledTimes(1);
-    // AuditService already emits audit_critical_outcome_persistence_failed.
-    expect(mocks.error).not.toHaveBeenCalled();
+  it("leaves an already sealed attempt alone on replay", async () => {
+    mocks.query.mockReset().mockResolvedValue(null);
+    await acceptOperationExecution(context, scope, claim);
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    expect((await mocks.complete.mock.results[0]?.value)?.entry).toBeNull();
   });
 
   it("never reports accepted deposit execution as refused when only the outcome read fails", async () => {
-    mocks.query.mockRejectedValue(new Error("audit outcome read unavailable"));
+    mocks.query.mockReset().mockRejectedValue(new Error("audit outcome read unavailable"));
     await expect(acceptOperationExecution(context, scope, claim)).resolves.toBeUndefined();
     expect(mocks.link).toHaveBeenCalledTimes(1);
     expect(mocks.error).toHaveBeenCalledTimes(1);
@@ -145,7 +131,7 @@ describe("operation execution audit admission", () => {
     mocks.getAttempt.mockResolvedValue({ auditIntentId: "existing-intent" });
     mocks.query.mockResolvedValue({ present: 1 });
     await acceptOperationExecution(context, scope, claim);
-    expect(mocks.complete).not.toHaveBeenCalled();
+    expect((await mocks.complete.mock.results[0]?.value)?.entry).toBeNull();
     expect(mocks.query).toHaveBeenCalledWith(expect.any(String), [
       scope.organizationId,
       claim.operation.id,

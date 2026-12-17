@@ -73,9 +73,11 @@ import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
+import { parseBackofficeCommand, runBackofficeCommand } from "@/services/backoffice-ops";
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as depositEligibility from "@/services/earn/deposit-eligibility";
+import * as swapRoutes from "@/services/earn/deposit-swap-routes";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -273,6 +275,7 @@ function planFlowWithdrawal(
         currentRedemptionRelease: {
           request,
           plan: {
+            redemptionAmount: "9",
             cluster: "devnet" as const,
             instructions: [],
             lookupTables: [],
@@ -466,12 +469,10 @@ beforeEach(async () => {
     const swap = input.swap && {
       instructions: [],
       lookupTableAddresses: [],
-      sourceAmount: input.amount,
       quotedAmount: "9.99",
       minOutAmount: "9.98",
       priceImpactPct: "0",
       routeLabels: [],
-      slippageBps: input.swap.slippageBps,
     };
     return {
       kind: "built",
@@ -633,7 +634,7 @@ async function seedMainnetTvl(tvlUsd: number) {
 }
 
 async function seedAdmittedMainnetStrategy() {
-  await seedMainnetTvl(10_000_000);
+  const reference = await seedMainnetTvl(10_000_000);
   // An undeclared jurisdiction would independently block the worker.
   await getDb(env).execute(
     `UPDATE organizations
@@ -645,12 +646,26 @@ async function seedAdmittedMainnetStrategy() {
   vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
   vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
   vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+  return reference;
 }
 
-async function pauseStrategy() {
-  await getDb(env).execute(
-    "UPDATE earn_strategies SET status = 'paused' WHERE id = ? AND status = 'active'",
-    [strategyId]
+function changeStrategyPause(operation: "pause" | "resume") {
+  const command = parseBackofficeCommand([
+    "earn-strategy",
+    operation,
+    "--scope",
+    strategyId,
+    "--environment",
+    "production",
+    "--operator",
+    "github:oncall",
+    "--reason",
+    "Stage drill",
+    "--run-id",
+    ...(operation === "pause" ? ["100"] : ["101", "--pause-run-id", "100"]),
+  ]);
+  return runWithSystemDatabaseIdentity("script:backoffice-ops", () =>
+    runBackofficeCommand(env, command)
   );
 }
 
@@ -1166,6 +1181,46 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
+  it("checks requested swap mints only for an eligible dashboard wallet", async () => {
+    await seedAdmittedMainnetStrategy();
+    const walletId = await seedOperationCustodyWallet("swap_routes", "production");
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt},${pyusd}`;
+    const check = vi
+      .spyOn(swapRoutes, "checkDepositSwapRoutes")
+      .mockResolvedValue({ swapMints: [usdt], unavailable: [pyusd] });
+    const verdict = vi
+      .spyOn(depositEligibility, "readVaultDepositEligibility")
+      .mockResolvedValue({ eligible: true });
+    const dashboard = () =>
+      app.request(
+        `/v1/${path}`,
+        { headers: clerkHeaders(tenant.token, tenant.project.id) },
+        requestEnv
+      );
+    const response = await dashboard();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).data).toEqual({
+      eligible: true,
+      swapMints: [usdt],
+      unverifiedSwapMints: [pyusd],
+    });
+    expect(check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        depositMint: TOKEN,
+        execution: { mode: "sync" },
+        requested: [usdt, pyusd],
+      })
+    );
+    expect((await (await request(path)).json()).data).toEqual({ eligible: true });
+    verdict.mockResolvedValue({ eligible: false });
+    expect((await (await dashboard()).json()).data).toEqual({ eligible: false });
+    expect(check).toHaveBeenCalledOnce();
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
   it("shows a verified freeze only to the dashboard session for the custody wallet", async () => {
     const walletId = await seedOperationCustodyWallet("frozen_fund");
     const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`;
@@ -1355,12 +1410,16 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
 
+    await expectHoldingCanWithdraw(reference);
+  });
+
+  async function expectHoldingCanWithdraw(reference: string) {
     const positionId = generateEarnPositionId();
     await getDb(env).execute(
       `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
       kind, owner_address, strategy_id, strategy_reference, vault_address, share_mint,
       token_mint, label, activated_at)
-      VALUES (?, ?, ?, 'production', 'kamino', 'vault_direct', ?, ?, ?, ?, ?, ?, 'Small vault holding', sdp_iso_now())`,
+      VALUES (?, ?, ?, 'production', 'kamino', 'vault_direct', ?, ?, ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [
         positionId,
         tenant.org.id,
@@ -1378,15 +1437,15 @@ describe("Earn core operation HTTP flow", () => {
       "earn/withdraw",
       "POST",
       { positionId, amount: { kind: "shares", value: "10" } },
-      "small-vault-withdrawal"
+      "existing-holding-withdrawal"
     );
     expect(withdrawal.status, await withdrawal.clone().text()).toBe(202);
     expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
-  });
+  }
 
   it("hides a paused strategy until the operator resumes deposits", async () => {
-    await seedAdmittedMainnetStrategy();
-    await pauseStrategy();
+    const reference = await seedAdmittedMainnetStrategy();
+    await changeStrategyPause("pause");
     const path = "earn/discovery?provider=kamino&includeCatalogueOnly=true";
     const hidden = await request(path);
     expect(await hidden.json()).toMatchObject({ data: { strategies: [], total: 0 } });
@@ -1397,10 +1456,8 @@ describe("Earn core operation HTTP flow", () => {
     });
     expect(mocks.build).not.toHaveBeenCalled();
 
-    await getDb(env).execute(
-      "UPDATE earn_strategies SET status = 'active' WHERE id = ? AND status = 'paused'",
-      [strategyId]
-    );
+    await expectHoldingCanWithdraw(reference);
+    await changeStrategyPause("resume");
     const visible = await request(path);
     expect(await visible.json()).toMatchObject({
       data: { strategies: [{ id: strategyId, capabilities: { deposit: true } }], total: 1 },
@@ -1417,7 +1474,7 @@ describe("Earn core operation HTTP flow", () => {
     },
     {
       change: "an operator pause",
-      apply: pauseStrategy,
+      apply: () => changeStrategyPause("pause"),
       details: { status: "paused" },
     },
   ];
@@ -2246,6 +2303,8 @@ describe("Earn core operation HTTP flow", () => {
             feePayer: build.fee_payer,
             action: build.action,
             build,
+            description:
+              "Release the pending redemption of 9 wYLDS created at 2026-11-30T00:00:00.000Z.",
           } satisfies Awaited<ReturnType<typeof prepareCurrentRedemptionRelease>>;
         }
       );

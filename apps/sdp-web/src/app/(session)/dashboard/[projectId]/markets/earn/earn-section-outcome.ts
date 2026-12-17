@@ -10,6 +10,7 @@ import {
 } from "./earn-format";
 import {
   deliveredAmount,
+  depositInputAmount,
   type EarnMovementWord,
   earnMovementStatus,
   isEarnMovement,
@@ -87,15 +88,13 @@ export function earnDepositOutcome(
   operation: Operation,
   context: EarnOutcomeContext
 ): EarnSectionOutcome | undefined {
-  if (!isEarnMovement(operation) || operation.intent.kind !== "earn.deposit") return undefined;
+  const input = depositInputAmount(operation);
+  if (!isEarnMovement(operation) || !input) return undefined;
   const { locale, t } = context;
   const { word } = earnMovementStatus(operation);
   const swap = operation.terms.swap;
   if (word === "depositing") {
-    const paid = formatReviewTokenQuantity(
-      operation.terms.inputAmount ?? operation.intent.amount,
-      locale
-    );
+    const paid = formatReviewTokenQuantity(input, locale);
     return {
       tone: "pending",
       title: swap

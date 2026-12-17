@@ -24,6 +24,17 @@ const CLUSTER_RPC_URLS = {
   "mainnet-beta": "https://mainnet-beta.cluster-rpc.sdp.test",
 } as const satisfies Record<SolanaCluster, string>;
 
+const SECOND_CLUSTER_RPC_URLS = {
+  devnet: "https://devnet.second-cluster-rpc.sdp.test",
+  "mainnet-beta": "https://mainnet-beta.second-cluster-rpc.sdp.test",
+} as const;
+
+/** Add independent test nodes for paths that corroborate chain evidence. */
+export function enableCorroboratingTestRpc() {
+  vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", SECOND_CLUSTER_RPC_URLS.devnet);
+  vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", SECOND_CLUSTER_RPC_URLS["mainnet-beta"]);
+}
+
 const MANAGED_POOL_ENV = {
   ...BLANK_MANAGED_POOL_ENV,
   SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL: CLUSTER_RPC_URLS.devnet,
@@ -73,7 +84,11 @@ export interface ClusterRpcStub {
  * @throws Error when the URL is not a cluster test endpoint.
  */
 function clusterForUrl(endpointUrl: string): SolanaCluster {
-  const cluster = SOLANA_CLUSTERS.find((candidate) => CLUSTER_RPC_URLS[candidate] === endpointUrl);
+  const cluster = SOLANA_CLUSTERS.find(
+    (candidate) =>
+      CLUSTER_RPC_URLS[candidate] === endpointUrl ||
+      SECOND_CLUSTER_RPC_URLS[candidate] === endpointUrl
+  );
   if (cluster === undefined) {
     throw new Error(`Unexpected fetch to ${endpointUrl} under the cluster RPC stub`);
   }
@@ -526,11 +541,15 @@ export function systemAccountInfoResult(slot: number, lamports: number): JsonRpc
  * @param client - The RPC client a spied helper received.
  * @returns The cluster it serves, or undefined when it is no cluster scope's client.
  */
-export function clusterOfRpcClient(client: SolanaRpc): SolanaCluster | undefined {
+export function clusterOfRpcClient(
+  client: SolanaRpc,
+  options?: Parameters<typeof createClusterRpc>[0]
+): SolanaCluster | undefined {
   const environment = SDP_ENVIRONMENTS.find(
     (candidate) =>
-      runInClusterScope({ projectId: null, environment: candidate }, () => createClusterRpc()) ===
-      client
+      runInClusterScope({ projectId: null, environment: candidate }, () =>
+        createClusterRpc(options)
+      ) === client
   );
   return environment === undefined ? undefined : CLUSTER_BY_SDP_ENVIRONMENT[environment];
 }

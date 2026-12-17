@@ -185,10 +185,12 @@ remain unresolved.
 
 A tracked Hastra position with a known pending operator redemption can offer
 `release_current_redemption` through the same withdrawal flow. It requires an
-explicit choice even when it is the only option. The caller reviews consent to
-release whichever owner redemption is current when the transaction executes,
-including a replacement created after preparation. The instruction has no
-amount or cycle argument, so a preparation-time check cannot narrow that scope.
+explicit choice even when it is the only option. The terms show the live
+amount and creation time. Before signing or broadcasting, SDP checks the
+owner's request and its authenticated creation signature again. A new creation
+needs fresh consent, even at the same amount. The instruction targets a reusable
+address. A customer holding signed bytes can submit them independently, and
+the account can change after SDP's last check.
 
 The bounded lookup stays within the position's project and uses its latest
 recorded pending request to locate the provider account. The new canonical
@@ -222,14 +224,15 @@ own finalized cancellation transaction and authenticated provider evidence.
 Its result is `settlementOutcome="recovered"` with `settledAmount=null`, with
 no payout movement. A PDA-scoped reservation excludes other SDP release or
 redemption attempts while execution is unresolved. It does not stop the owner
-or provider from replacing the onchain request, which the reviewed scope
-explicitly permits. Issuer freezes can still prevent release.
+or provider from replacing the onchain request after the final check. Issuer
+freezes can still prevent release.
 
 If this exact transaction finalized successfully but its provider events stay
 unreadable, an operator can use the [audited recovery tool](../ops/earn-redemption-release-recovery.md).
-It requires independent release evidence and an explicit attestation, verifies
-the accepted signature's finalized receipt, and commits the evidence,
-completion and cooldown atomically with the audit record. It creates no token
+A second named reviewer approves the exact request. The command authenticates
+the operator, alerts on-call, and verifies the accepted signature's finalized
+receipt with two providers. Both identities, the evidence, completion and
+cooldown commit together. It creates no token
 amount or financial payout. Ordinary automatic verification is unchanged.
 
 Source authorization, exact-byte signing, idempotency, retries and post-submit
@@ -276,11 +279,26 @@ not weaken the async lifecycle for new actions.
   Internal cleanup never gives a caller post-submission cancellation authority.
   Observation-only attempts can never regain broadcast authority.
 - Deposit acceptance atomically commits signed bytes, execution acceptance and
-  its critical audit intent. Exit auditing retains its best-effort posture.
+  its critical audit intent. Withdrawals keep their queue position during an
+  audit outage. The minute sweep repairs missing acceptance records from the
+  original attempt and pages on persistent failures.
+- Finalized settlement receipts require agreement from two independently
+  configured RPC providers. Missing or conflicting evidence keeps the operation
+  unresolved. A normal receipt costs two concurrent reads (previously one).
+  The withdrawal payout and Kamino deposit decoders reuse that same evidence.
+- Vault exposure is evaluated in shadow mode. A breach emits telemetry and
+  permits the deposit.
+  See [ADR 0004](../decisions/0004-earn-volume-caps.md) for stale TVL handling.
 - An exposure-cap refusal restricts signed deposits to observation and reports
   `DEPOSIT_REFUSED`, final only after proven nonexecution. Already observed
   deposits reach the ledger even when current caps or exposure reads refuse
   new deposits.
+- SDP on-call can pause one strategy or all current strategies for a provider
+  across projects in the database. Newly indexed strategies need a separate
+  pause.
+- A partner authenticates each customer and checks their wallet mapping before
+  reads or execution. The API key scopes access to the project. See the
+  [Embedded Yield guide](../../apps/sdp-docs/content/docs/guides/embedded-yield.mdx).
 - The movement ledger and provider requests remain the authority for settlement.
   Operation status does not manufacture settled amounts or acquisition history.
 
@@ -476,10 +494,9 @@ parent migration. Reusing a released Hastra address requires that cleanup. The
 global PDA lock and durable lease remain the concurrency authority.
 Index retirement assigns no financial outcome to historical requests.
 
-See the [threat model](https://www.notion.so/422d36dad52d81e2bcf2cbd62c8e4622) and
-[integration guide](../../apps/sdp-docs/content/docs/earn/integration-details.mdx).
-Provider sandbox execution, signed-in browser verification and security review
-remain release gates. Local tests do not establish those external outcomes.
+See the [integration guide](../../apps/sdp-docs/content/docs/earn/integration-details.mdx)
+for the partner-facing contract. Release approval also requires provider
+sandbox execution and signed-in browser verification.
 
 Worker summaries and alert budgets are documented in
 [Earn worker health](../ops/earn-worker-health.md).

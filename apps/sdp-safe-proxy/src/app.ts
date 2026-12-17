@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { credentialRoutes } from "./credentials/routes";
 import type { CredentialStore } from "./credentials/store";
-import { forwardRoutes } from "./endpoints/routes";
+import { forwardRoutes } from "./endpoints/forward";
 import { internal, notFound, serviceUnavailable } from "./errors";
 import { type AppEnv, logRequest } from "./middleware";
 import type { ProviderCredentials } from "./provider-auth";
