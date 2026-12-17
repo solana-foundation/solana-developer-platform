@@ -65,6 +65,8 @@ function mockApi() {
       Response.json({ error: { message: "Completion is unavailable." } }, { status: 403 })
     );
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+    if (String(url) === "/api/dashboard/custody/setup")
+      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
     if (String(url).endsWith("/custody/provider-credentials")) return submit();
     if (String(url).endsWith("/custody/connections/cconn_new/complete-installation"))
       return complete();
@@ -105,6 +107,7 @@ it("lands on the new connection once it verifies", async () => {
   const user = userEvent.setup();
   renderFlow();
 
+  expect(await screen.findByText("192.0.2.10")).toBeTruthy();
   await fillAndSubmit(user);
 
   await waitFor(() =>
@@ -162,6 +165,8 @@ it("blocks leaving during a completion retry and releases it after a refusal", a
 it("holds Fireblocks' Connect and verify until a vault is chosen, and names the Project", async () => {
   setPageRequest("/dashboard/prj_test_sandbox/integrations/fireblocks/connections/new");
   stubDashboardFetch((request) => {
+    if (request.path === "/api/dashboard/custody/setup")
+      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
     if (request.path !== "/api/dashboard/fireblocks/csr") {
       throw new Error(`Unexpected dashboard request: ${request.path}`);
     }

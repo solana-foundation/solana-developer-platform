@@ -9,7 +9,6 @@ import { I18nProvider } from "@/i18n/provider";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
-  sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { FreshSWRCache } from "@/test/swr";
@@ -37,6 +36,17 @@ function signingKeyId(container: HTMLElement): string {
   if (!(input instanceof HTMLInputElement)) throw new Error("No signing key field");
   return input.value;
 }
+function stubRegistration(answer: () => Response | Promise<Response>) {
+  const registration = vi.fn(answer);
+  stubDashboardFetch(({ path }) => {
+    if (path === "/api/dashboard/custody/setup")
+      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
+    if (path === "/api/dashboard/fireblocks/csr") return registration();
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  return registration;
+}
+
 beforeEach(() => {
   ready.mockReset();
   pending.mockReset();
@@ -49,19 +59,17 @@ afterEach(() => {
 });
 
 it("reads the registration once when a route render hands the provider new messages", async () => {
-  const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { csr: null }));
+  const fetchMock = stubRegistration(() => dashboardDataResponse(200, { csr: null }));
   const view = render(fields(getMessages("en")), { wrapper: FreshSWRCache });
   await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false));
   view.rerender(fields({ ...getMessages("en") }));
   await act(async () => {});
-  expect(sentDashboardRequests(fetchMock)).toEqual([
-    { path: "/api/dashboard/fireblocks/csr", method: "GET", idempotencyKey: null, body: undefined },
-  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it("tells the host it is not ready, and pending only while the read is in flight", async () => {
   const answer = Promise.withResolvers<Response>();
-  stubDashboardFetch(() => answer.promise);
+  stubRegistration(() => answer.promise);
   render(fields(getMessages("en")), { wrapper: FreshSWRCache });
   expect(ready).toHaveBeenCalledWith(false);
   expect(pending).toHaveBeenLastCalledWith(true);
@@ -76,7 +84,7 @@ it.each([
   // The route streams sdp-api's envelope; a bare body means the answer was not read as sent.
   ["a body outside the data envelope", () => Response.json({ csr: pendingCsr(86_400_000) })],
 ])("shows a failed read for %s and settles pending", async (_case, answer) => {
-  const fetchMock = stubDashboardFetch(answer);
+  const fetchMock = stubRegistration(answer);
   render(fields(getMessages("en")), { wrapper: FreshSWRCache });
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
@@ -90,7 +98,7 @@ it.each([
 it("marks a registration that expires while the form is open and withdraws it", async () => {
   // Only the clock and timeouts are faked; time still passes, so the read and RTL's waits settle.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
-  stubDashboardFetch(() => dashboardDataResponse(200, { csr: pendingCsr(60_000) }));
+  stubRegistration(() => dashboardDataResponse(200, { csr: pendingCsr(60_000) }));
   const { container } = render(fields(getMessages("en")), { wrapper: FreshSWRCache });
   await screen.findByRole("button", { name: "Download CSR" });
   expect(signingKeyId(container)).toBe("fbcsr_test");
@@ -127,7 +135,7 @@ it("offers a new registration, not the cached one, when the read after a remount
     .fn<() => Response>()
     .mockReturnValueOnce(dashboardDataResponse(200, { csr: pendingCsr(86_400_000) }))
     .mockReturnValueOnce(dashboardErrorResponse(503, "Upstream unavailable"));
-  stubDashboardFetch(() => read());
+  stubRegistration(() => read());
   const view = render(fields(getMessages("en")), { wrapper: FreshSWRCache });
   await screen.findByRole("button", { name: "Download CSR" });
   expect(signingKeyId(view.container)).toBe("fbcsr_test");

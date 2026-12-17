@@ -804,6 +804,7 @@ describe("OpenAPI spec", () => {
     expect(managedOwner.properties.provider.enum).toEqual(["privy"]);
     expect(serialized).not.toContain("x-sdp-custody-mode");
     for (const path of [
+      "/internal/dashboard/custody/setup",
       "/internal/dashboard/custody/fireblocks/proposals",
       "/internal/dashboard/custody/fireblocks/proposals/{kind}/{proposalId}/cancel",
     ]) {

@@ -204,6 +204,9 @@ beforeEach(() => {
   inventoryRead.mockClear();
   // Fireblocks' fields read the project's registration CSR on mount; none is open yet.
   dashboardFetch = stubDashboardFetch((request) => {
+    if (request.path === "/api/dashboard/custody/setup") {
+      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
+    }
     if (request.path === "/api/dashboard/fireblocks/csr") {
       return dashboardDataResponse(200, { csr: null });
     }
@@ -603,6 +606,8 @@ describe("whose account", () => {
     typeLabel("Treasury");
     fireEvent.click(managedAnswer());
 
+    expect(sentDashboardRequests(dashboardFetch)).toEqual([]);
+    expect(screen.queryByText("IP allowlist setup")).toBeNull();
     expect(within(createdWith()).getByText("SDP's Privy account")).toBeTruthy();
     expect(footerHint()).toBe("No wallet policy in SDP's Privy account.");
     expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();
@@ -769,7 +774,15 @@ describe("whose account", () => {
     for (let settle = 0; settle < 5; settle += 1) {
       await act(async () => {});
     }
-    expect(sentDashboardRequests(dashboardFetch)).toEqual([
+    expect(
+      sentDashboardRequests(dashboardFetch).sort((a, b) => a.path.localeCompare(b.path))
+    ).toEqual([
+      {
+        path: "/api/dashboard/custody/setup",
+        method: "GET",
+        idempotencyKey: null,
+        body: undefined,
+      },
       {
         path: "/api/dashboard/fireblocks/csr",
         method: "GET",

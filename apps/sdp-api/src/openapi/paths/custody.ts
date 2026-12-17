@@ -40,6 +40,25 @@ const walletCreateKeyHeaders = declaredIdempotencyHeaders({
 export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
   registry.registerPath({
     method: "get",
+    path: "/internal/dashboard/custody/setup",
+    tags: ["Wallets"],
+    summary: "Get custody setup details",
+    operationId: "getCustodySetup",
+    description:
+      "Returns this deployment’s outbound IP addresses for provider allowlists. Requires a dashboard session, a project and wallets.configure.",
+    security: [{ clerkBearerAuth: [] }],
+    responses: {
+      200: {
+        description: "Distinct IPv4 addresses in configuration order.",
+        content: jsonContent(
+          z.object({ data: z.object({ egressAddresses: z.array(z.ipv4()).min(1) }) })
+        ),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 500]),
+    },
+  });
+  registry.registerPath({
+    method: "get",
     path: "/internal/dashboard/custody/fireblocks/proposals",
     tags: ["Wallets"],
     summary: "List this wallet's Fireblocks proposals",

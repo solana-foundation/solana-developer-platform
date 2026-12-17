@@ -134,6 +134,8 @@ function mockApi() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "/api/dashboard/custody/setup")
+        return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
       if (String(url).endsWith("/rotate")) {
         return rotation(String(url), init);
       }
@@ -200,6 +202,7 @@ describe("rotation recovery", () => {
       );
       const onClose = vi.fn();
       const view = render(modal(onClose));
+      expect(await screen.findByText("192.0.2.10")).toBeTruthy();
       await submitCredentials();
       await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1));
 

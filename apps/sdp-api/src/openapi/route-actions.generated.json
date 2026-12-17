@@ -18,6 +18,7 @@
   "GET /internal/dashboard/custody/fireblocks/csr": "wallets.configure",
   "GET /internal/dashboard/custody/fireblocks/proposals": "wallets.configure",
   "GET /internal/dashboard/custody/providers": "wallets.configure",
+  "GET /internal/dashboard/custody/setup": "wallets.configure",
   "GET /internal/dashboard/fireblocks/destination-eligibility": "wallets.read",
   "GET /internal/dashboard/helius-rings/connections": "helius_rings.configure",
   "GET /internal/dashboard/wallets/:_/balance-stream": "wallets.read",

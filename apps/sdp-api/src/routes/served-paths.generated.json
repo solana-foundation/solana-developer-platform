@@ -8,6 +8,7 @@
   "/internal/dashboard/custody/fireblocks": "prefix",
   "/internal/dashboard/custody/provider-credentials": "prefix",
   "/internal/dashboard/custody/providers": "prefix",
+  "/internal/dashboard/custody/setup": "prefix",
   "/internal/dashboard/fireblocks": "prefix",
   "/internal/dashboard/helius-rings": "prefix",
   "/internal/dashboard/network": "prefix",
