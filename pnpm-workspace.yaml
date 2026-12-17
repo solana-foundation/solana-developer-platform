@@ -4,9 +4,9 @@ packages:
 
 catalog:
   # Kit 7: what kora, subscriptions and the @solana-program clients already peer; @solana/pay is the holdout, covered by peerDependencyRules. Surfpool 1.9 peers Kit 8 only for its optional `./kit` entry, which this repo does not import.
-  "@solana-program/system": 0.14.1
-  "@solana-program/token": 0.16.1
-  "@solana-program/token-2022": 0.17.0
+  "@solana-program/system": 0.16.0
+  "@solana-program/token": 0.18.0
+  "@solana-program/token-2022": 0.20.2
   "@solana/addresses": 7.1.1
   "@solana/codecs": 7.1.1
   "@solana/keys": 7.1.1
