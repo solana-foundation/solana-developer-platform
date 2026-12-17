@@ -12,7 +12,6 @@ import {
 import {
   earnDepositSlippagePolicy,
   earnStrategyParticipation,
-  earnWithdrawSlippageFloor,
   findEarnProviderId,
 } from "@sdp/types/provider-access";
 import type { EarnStrategyRow, ListEarnStrategiesInput } from "@/db/repositories/earn.repository";
@@ -26,6 +25,7 @@ import {
   areEarnFiguresFresh,
   earnFigureFreshnessCutoffs,
 } from "@/services/earn/strategy-figure-freshness";
+import { earnWithdrawFloor } from "@/services/earn/withdraw-floor";
 import type { Env } from "@/types/env";
 import { pageWindow } from "./handlers/shared";
 
@@ -111,13 +111,17 @@ export function earnShelfAdmission(row: ShelfAdmissionRow, nowMs = Date.now()): 
 export function mapToEarnStrategy(
   row: EarnStrategyRow,
   environment: SdpEnvironment,
-  env: Pick<Env, "EARN_HASTRA_DEX_EXIT_ENABLED" | "JUPITER_SWAP_API_KEY"> & EarnVaultSponsorshipEnv
+  env: Pick<
+    Env,
+    "EARN_HASTRA_DEX_EXIT_ENABLED" | "EARN_WITHDRAW_BALANCE_FLOOR_ENABLED" | "JUPITER_SWAP_API_KEY"
+  > &
+    EarnVaultSponsorshipEnv
 ): EarnStrategy {
   const depositSlippage = earnDepositSlippagePolicy(row.provider, environment, row.host_cluster);
   const withdrawalSlippage =
     row.provider === "hastra" && !isEarnHastraDexExitConfigured(env)
       ? null
-      : earnWithdrawSlippageFloor(row.provider);
+      : (earnWithdrawFloor(env, row.provider)?.tolerance ?? null);
   const fundable = isClusterFundableInEnvironment(row.host_cluster, environment);
   return {
     ...earnStrategyParticipation(row.provider),

@@ -203,6 +203,12 @@ export interface EarnProviderDescriptor {
    */
   readonly withdrawSlippageFloor: EarnSlippageFloor | null;
   /**
+   * A payout floor for an exit whose program takes none (`withdrawSlippageFloor: null`):
+   * SDP appends a balance check that fails the transaction unless the owner's deposit-token
+   * account gains at least the floor. Applied only where the API enables it.
+   */
+  readonly withdrawBalanceFloor: EarnSlippageFloor | null;
+  /**
    * Clusters where the provider has a deployment SDP can execute against,
    * DERIVED from the provider's own program or deployment table so the two can
    * never disagree. Filling `VEDA_DEPLOYMENTS["mainnet-beta"]` (PRO-1777)
@@ -238,6 +244,7 @@ const UNIMPLEMENTED_PROVIDER = {
   depositSlippageFloor: null,
   depositFloorSupport: "enforceable",
   withdrawSlippageFloor: null,
+  withdrawBalanceFloor: null,
   deployedClusters: [],
 } as const satisfies EarnProviderDescriptor;
 
@@ -267,6 +274,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
     withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    withdrawBalanceFloor: null,
     deployedClusters: deployedClusters(VEDA_DEPLOYMENTS),
   },
   upshift: {
@@ -313,7 +321,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // floor the build would be rejected for.
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
+    // Kamino's kvault withdraw takes only a share amount, so its floor is a balance check.
     withdrawSlippageFloor: null,
+    withdrawBalanceFloor: { defaultToleranceBps: 10 },
     deployedClusters: deployedClusters(KAMINO_KVAULT_PROGRAM_IDS),
   },
   jupiter_lend: {
@@ -337,6 +347,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
     withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    withdrawBalanceFloor: null,
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
@@ -372,6 +383,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     depositFloorSupport: "enforceable",
     // The exit is the reverse market swap; same floor contract as the deposit.
     withdrawSlippageFloor: { defaultToleranceBps: 50 },
+    withdrawBalanceFloor: null,
     deployedClusters: deployedClusters(ONDO_DEPLOYMENTS),
   },
   hastra: {
@@ -410,6 +422,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // second leg is a live Jupiter market swap. Its builder requires this bound
     // on final USDC output; runtime surfaces hide it while that rail is off.
     withdrawSlippageFloor: { defaultToleranceBps: 50 },
+    withdrawBalanceFloor: null,
     deployedClusters: deployedClusters(HASTRA_DEPLOYMENTS),
   },
   wisdomtree: {
@@ -439,6 +452,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     depositSlippageFloor: null,
     depositFloorSupport: "unsupported",
     withdrawSlippageFloor: null,
+    withdrawBalanceFloor: null,
     // Registered but deliberately not depositable until the organization model
     // and provider-order settlement are release-ready. Mainnet identities live
     // in `wisdomtree-programs.ts`; this is the money-in admission gate.
@@ -463,6 +477,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     depositSlippageFloor: null,
     depositFloorSupport: "unsupported",
     withdrawSlippageFloor: null,
+    withdrawBalanceFloor: null,
     deployedClusters: [],
   },
 } as const satisfies Record<EarnProviderId, EarnProviderDescriptor>;
@@ -599,6 +614,11 @@ export function earnDepositSlippagePolicy(
 /** Exit slippage-floor policy for an OPEN provider string — fails closed to none. */
 export function earnWithdrawSlippageFloor(provider: string): EarnSlippageFloor | null {
   return earnProviderDescriptor(provider)?.withdrawSlippageFloor ?? null;
+}
+
+/** The balance-check payout floor for an OPEN provider string — fails closed to none. */
+export function earnWithdrawBalanceFloor(provider: string): EarnSlippageFloor | null {
+  return earnProviderDescriptor(provider)?.withdrawBalanceFloor ?? null;
 }
 
 /**

@@ -11,7 +11,6 @@ import {
   generateKeyPair,
   getAddressDecoder,
   getAddressFromPublicKey,
-  getBase64Decoder,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
@@ -25,12 +24,7 @@ import {
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
-import {
-  AccountState,
-  findAssociatedTokenPda,
-  getTokenEncoder,
-  TOKEN_PROGRAM_ADDRESS,
-} from "@solana-program/token";
+import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import {
@@ -44,6 +38,7 @@ import { asyncTransactionFingerprint } from "@/services/custody/signing/async-tr
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
+import { ownerTokenBalanceReply } from "@/test/helpers/owner-token-balance";
 import {
   expectProjectScoped,
   type SeededDefaultProjects,
@@ -2239,47 +2234,117 @@ describe("wallet withdrawals", () => {
     });
   });
 
+  /** The owner's deposit-token account, as the cluster answers the build's balance read. */
+  async function answerOwnerTokenBalance(atoms: bigint | null): Promise<string> {
+    const [account] = await findAssociatedTokenPda({
+      owner: address(ownerAddress),
+      mint: address(TOKEN_MINT),
+      tokenProgram: TOKEN_PROGRAM_ADDRESS,
+    });
+    clusterRpc.respond("getMultipleAccounts", () =>
+      ownerTokenBalanceReply({ mint: TOKEN_MINT, owner: ownerAddress, atoms })
+    );
+    return account;
+  }
+
+  describe("balance-check payout floor", () => {
+    beforeEach(() => {
+      env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED = "true";
+      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
+    });
+    afterEach(() => {
+      delete env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED;
+    });
+
+    it("checks the owner gains at least the floor, since the exit can't take one", async () => {
+      const positionId = await seedWalletPosition();
+      const tokenAccount = await answerOwnerTokenBalance(2_000_000n);
+
+      const built = await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { minAmountOut: "9.5" })
+      );
+
+      // The exit gets no floor of its own; the plan ends exit, balance check, memo.
+      expect(buildVaultWithdrawal.mock.calls[0]?.[1]).not.toHaveProperty("minAmountOut");
+      const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+      const check = final.instructions.at(-2);
+      expect(check.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
+      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
+      // Amount >= 2_000_000 already held + 9_500_000 floor = 11_500_000 (u64 LE).
+      expect([...Buffer.from(check.data, "base64")]).toEqual([
+        9, 4, 2, 0xe0, 0x79, 0xaf, 0, 0, 0, 0, 0, 4,
+      ]);
+      expect(Buffer.from(final.instructions.at(-1).data, "base64").toString("utf8")).toMatch(
+        /^sdp:earn:strategy-withdrawal:/
+      );
+      expect(
+        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
+      ).toHaveLength(1);
+      expect(built.min_shares_out).toBe("9.5");
+    });
+
+    it("checks the floor alone when the owner has no deposit-token account yet", async () => {
+      const positionId = await seedWalletPosition();
+      await answerOwnerTokenBalance(null);
+
+      await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { minAmountOut: "9.5" })
+      );
+
+      const check = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan.instructions.at(-2);
+      // Amount >= 9_500_000 (u64 LE).
+      expect([...Buffer.from(check.data, "base64")]).toEqual([
+        9, 4, 2, 0x60, 0xf5, 0x90, 0, 0, 0, 0, 0, 4,
+      ]);
+    });
+
+    it("refuses when the exit would pay under its floor now", async () => {
+      const positionId = await seedWalletPosition();
+      await answerOwnerTokenBalance(0n);
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "custom program error",
+        raw: '{"InstructionError":[1,{"Custom":6400}]}',
+        logs: [`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`],
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { minAmountOut: "9.5" }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("less than this withdrawal's minimum"),
+      });
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("reads nothing and adds no check for an exit with no floor", async () => {
+      const positionId = await seedWalletPosition();
+
+      await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
+
+      const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+      expect(
+        final.instructions.some(
+          (instruction: { programAddress: string }) =>
+            instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
+        )
+      ).toBe(false);
+      expect(
+        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
+      ).toHaveLength(0);
+    });
+  });
+
   describe("payout swap", () => {
     const PAYOUT_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
     const payoutSwap = { mint: PAYOUT_MINT, inputAmount: "9.5", slippageBps: 2 };
 
     /** The owner's deposit-token account, as the cluster answers the build's balance read. */
     async function ownerTokenAccount(atoms: bigint | null): Promise<string> {
-      const [account] = await findAssociatedTokenPda({
-        owner: address(ownerAddress),
-        mint: address(TOKEN_MINT),
-        tokenProgram: TOKEN_PROGRAM_ADDRESS,
-      });
-      const data =
-        atoms === null
-          ? null
-          : getTokenEncoder().encode({
-              mint: address(TOKEN_MINT),
-              owner: address(ownerAddress),
-              amount: atoms,
-              delegate: null,
-              state: AccountState.Initialized,
-              isNative: null,
-              delegatedAmount: 0n,
-              closeAuthority: null,
-            });
-      clusterRpc.respond("getAccountInfo", () => ({
-        result: {
-          context: { slot: 1 },
-          value:
-            data === null
-              ? null
-              : {
-                  data: [getBase64Decoder().decode(data), "base64"],
-                  executable: false,
-                  lamports: 2_039_280,
-                  owner: TOKEN_PROGRAM_ADDRESS,
-                  rentEpoch: 0,
-                  space: data.length,
-                },
-        },
-      }));
-      return account;
+      return answerOwnerTokenBalance(atoms);
     }
 
     beforeEach(async () => {
@@ -2376,7 +2441,9 @@ describe("wallet withdrawals", () => {
       await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }));
 
       // One account read, before either route width.
-      expect(clusterRpc.calls.filter(({ method }) => method === "getAccountInfo")).toHaveLength(1);
+      expect(
+        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
+      ).toHaveLength(1);
       // Limit, exit, swap, balance check, memo.
       const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
       const check = final.instructions[3];

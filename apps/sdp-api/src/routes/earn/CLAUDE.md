@@ -191,6 +191,16 @@ change, so `token_amount_settled` stays the full exit
 (migration 0314), and `payout_swap_settled` records what the swap delivered.
 Settlement records both or neither, so the repair sweep (which retries rows
 with no `token_amount_settled`) also retries an unread swap delivery.
+An exit whose program takes no payout floor (Kamino: `withdrawBalanceFloor` in
+`provider-access.ts`, 10 bps) gets one from SDP instead behind
+`EARN_WITHDRAW_BALANCE_FLOOR_ENABLED` (off by default; `earnWithdrawFloor` in
+`services/earn/withdraw-floor.ts`): discovery publishes its `withdrawalSlippage`,
+the plan quotes `terms.minimum`, and the build appends a Lighthouse check that the
+owner's deposit-token account ends at least at what it held plus that minimum
+(one `getMultipleAccounts` per preparation: the mint and both possible accounts).
+A simulation that fails it is a 400. Turn it on only once every Kora config that
+sponsors Kamino withdrawals allows Lighthouse. With a payout swap the swap's own
+check applies instead; its input already exceeds the minimum.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
 preparation and the position read's `suggestedPayoutMint`: an older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so

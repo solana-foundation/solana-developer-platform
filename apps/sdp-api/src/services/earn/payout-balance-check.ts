@@ -1,10 +1,10 @@
 import type { EarnVaultInstruction } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
+import { parseTokenAmount } from "@sdp/solana/amount";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
-import { fetchMaybeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
+import { address, fetchEncodedAccounts } from "@solana/kit";
+import { decodeMint, decodeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
 import { internalError } from "@/lib/errors";
-import { requireEarnSwapMintMetadata } from "./jupiter-swap.service";
 import type { VaultDeadline } from "./vault-deadline";
 
 /**
@@ -50,28 +50,74 @@ export function failedBalanceCheck(logs: readonly string[]): boolean {
   return logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`));
 }
 
+/** The owner's account of a token, what it holds (0 when it doesn't exist yet), and the mint's scale. */
+export interface OwnerTokenBalance {
+  tokenAccount: string;
+  atoms: bigint;
+  decimals: number;
+}
+
 /**
- * The owner's deposit-token account and what it holds before the withdrawal, so a payout
- * swap can be held to spending no more than the exit paid. One account read. A missing or
- * empty account returns null: the swap then has nothing else of the owner's to spend.
+ * The owner's associated account of `tokenMint` and its balance before a withdrawal. One
+ * round trip: the mint and the owner's account under either token program, together; the
+ * mint's program picks which one is theirs.
  */
-export async function readPayoutBalanceFloor(
+export async function readOwnerTokenBalance(
   deadline: VaultDeadline,
   owner: string,
   tokenMint: string
-): Promise<{ tokenAccount: string; atoms: bigint } | null> {
-  const { tokenProgram } = requireEarnSwapMintMetadata(tokenMint, "deposit token");
-  const program = address(SPL_TOKEN_PROGRAMS[tokenProgram]);
-  const [tokenAccount] = await findAssociatedTokenPda({
-    owner: address(owner),
-    mint: address(tokenMint),
-    tokenProgram: program,
-  });
-  const account = await deadline.run("Reading the owner's deposit-token balance", () =>
-    fetchMaybeToken(createClusterRpc(), tokenAccount, { commitment: "confirmed" })
+): Promise<OwnerTokenBalance> {
+  const mint = address(tokenMint);
+  const programs = [SPL_TOKEN_PROGRAMS["spl-token"], SPL_TOKEN_PROGRAMS["token-2022"]];
+  const accounts = await Promise.all(
+    programs.map(async (program) => {
+      const [pda] = await findAssociatedTokenPda({
+        owner: address(owner),
+        mint,
+        tokenProgram: address(program),
+      });
+      return pda;
+    })
   );
-  if (!account.exists || account.data.amount === 0n) return null;
-  if (account.programAddress !== program || account.data.mint !== tokenMint)
+  const [mintAccount, ...tokenAccounts] = await deadline.run(
+    "Reading the owner's deposit-token balance",
+    () => fetchEncodedAccounts(createClusterRpc(), [mint, ...accounts], { commitment: "confirmed" })
+  );
+  if (mintAccount === undefined || !mintAccount.exists)
+    throw internalError("The deposit token's mint account is missing");
+  const index = programs.indexOf(mintAccount.programAddress as (typeof programs)[number]);
+  if (index === -1) throw internalError("The deposit token's mint is not a token program mint");
+  const { decimals } = decodeMint(mintAccount).data;
+  const tokenAccount = accounts[index] as (typeof accounts)[number];
+  const held = tokenAccounts[index];
+  if (held === undefined || !held.exists) return { tokenAccount, atoms: 0n, decimals };
+  const account = decodeToken(held);
+  if (held.programAddress !== mintAccount.programAddress || account.data.mint !== tokenMint)
     throw internalError("The owner's deposit-token account is not the expected token account");
-  return { tokenAccount, atoms: account.data.amount };
+  return { tokenAccount, atoms: account.data.amount, decimals };
+}
+
+/**
+ * What the owner holds of the deposit token before the withdrawal, so a payout swap can be held
+ * to spending no more than the exit paid. A missing or empty account returns null: the swap
+ * then has nothing else of the owner's to spend.
+ */
+export function payoutSwapBalanceFloor(
+  balance: OwnerTokenBalance
+): { tokenAccount: string; atoms: bigint } | null {
+  return balance.atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms: balance.atoms };
+}
+
+/**
+ * A plain exit's payout floor as a balance check: the owner's account must end with what it held
+ * plus `minAmountOut`, the least the exit may pay.
+ */
+export function payoutFloorBalance(
+  balance: OwnerTokenBalance,
+  minAmountOut: string
+): { tokenAccount: string; atoms: bigint } {
+  return {
+    tokenAccount: balance.tokenAccount,
+    atoms: balance.atoms + parseTokenAmount(minAmountOut, balance.decimals),
+  };
 }

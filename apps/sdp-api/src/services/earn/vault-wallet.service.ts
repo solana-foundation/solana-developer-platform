@@ -48,7 +48,9 @@ import {
 } from "./jupiter-swap.service";
 import {
   failedBalanceCheck,
-  readPayoutBalanceFloor,
+  payoutFloorBalance,
+  payoutSwapBalanceFloor,
+  readOwnerTokenBalance,
   tokenBalanceAtLeastInstruction,
 } from "./payout-balance-check";
 import { earnRuntime } from "./runtime";
@@ -78,6 +80,7 @@ import {
   tokenShortfallProgram,
 } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
+import { earnWithdrawFloor } from "./withdraw-floor";
 
 async function quotePreparedStrategyDeposit(
   client: NonNullable<ReturnType<typeof resolveVaultDirectClient>>,
@@ -730,7 +733,7 @@ export function payoutSwapUnavailable(
   });
 }
 
-/** The plan, ending with a check that the owner's deposit-token balance is back to `floor`. */
+/** The plan, ending with a check that the owner's deposit-token account holds at least `floor`. */
 function withBalanceCheck(
   plan: EarnVaultTransactionPlan,
   floor: { tokenAccount: string; atoms: bigint } | null
@@ -743,6 +746,36 @@ function withBalanceCheck(
       tokenBalanceAtLeastInstruction(floor.tokenAccount, floor.atoms),
     ],
   };
+}
+
+/**
+ * The withdrawal's balance check, if it gets one. An exit whose program takes no payout floor
+ * (Kamino) gets its minimum as a check that the owner gains at least that much; a payout swap's
+ * check holds the owner to what they already held, so the swap spends only what the exit paid,
+ * never their own balance. The owner's balance is read once, and only when a check needs it.
+ */
+async function withdrawalBalanceFloor(
+  env: Env,
+  deadline: ReturnType<typeof createVaultDeadline>,
+  input: WalletWithdrawalBuildInput
+): Promise<{
+  checksFloor: boolean;
+  programMinAmountOut: string | undefined;
+  balanceFloor: { tokenAccount: string; atoms: bigint } | null;
+}> {
+  const minAmountOut = input.minAmountOut;
+  const checksFloor =
+    minAmountOut !== undefined &&
+    earnWithdrawFloor(env, input.provider)?.enforcedBy === "balance_check";
+  const programMinAmountOut = checksFloor ? undefined : minAmountOut;
+  if (input.payoutSwap === undefined && !checksFloor)
+    return { checksFloor, programMinAmountOut, balanceFloor: null };
+  const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
+  const balanceFloor =
+    input.payoutSwap !== undefined || minAmountOut === undefined
+      ? payoutSwapBalanceFloor(balance)
+      : payoutFloorBalance(balance, minAmountOut);
+  return { checksFloor, programMinAmountOut, balanceFloor };
 }
 
 export async function buildWalletWithdrawalTransaction(
@@ -778,12 +811,11 @@ export async function buildWalletWithdrawalTransaction(
   const payoutSwap = input.payoutSwap;
   // The swap leg the current plan carries, refetched with each route width.
   let swapLeg: EarnSwapLeg | undefined;
-  // What the owner already holds of the deposit token. The transaction ends with a check that
-  // they still hold it, so the swap can spend only what the exit paid, never their own balance.
-  const balanceFloor =
-    payoutSwap === undefined
-      ? null
-      : await readPayoutBalanceFloor(deadline, input.ownerAddress, input.tokenMint);
+  const { checksFloor, programMinAmountOut, balanceFloor } = await withdrawalBalanceFloor(
+    env,
+    deadline,
+    input
+  );
 
   const buildSwap = async (compact: boolean): Promise<EarnSwapLeg | undefined> => {
     if (payoutSwap === undefined) return undefined;
@@ -819,17 +851,16 @@ export async function buildWalletWithdrawalTransaction(
         owner: input.ownerAddress,
         shares: input.shares,
         redemptionMode: input.redemptionMode,
-        ...(input.minAmountOut === undefined ? {} : { minAmountOut: input.minAmountOut }),
+        ...(programMinAmountOut === undefined ? {} : { minAmountOut: programMinAmountOut }),
         ...(rentPayer === undefined ? {} : { rentPayer }),
         ...(rentRefundTo === undefined ? {} : { rentRefundTo }),
       });
-      const composed =
+      const composed = withBalanceCheck(
         swapLeg === undefined
           ? built
-          : withBalanceCheck(
-              appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact }),
-              balanceFloor
-            );
+          : appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact }),
+        balanceFloor
+      );
       return appendVaultRequestMemo(composed, "strategy-withdrawal", transactionId, { compact });
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet withdrawal");
@@ -847,14 +878,14 @@ export async function buildWalletWithdrawalTransaction(
     // same gap as an invariant breach; here the caller chose the floor, so it
     // is the caller's 400. A floor the plan echoes differently stays the
     // shared internal check below.
-    if (input.minAmountOut !== undefined && candidate.accepted?.minAmountOut === undefined) {
+    if (programMinAmountOut !== undefined && candidate.accepted?.minAmountOut === undefined) {
       throw badRequest(
         `minAmountOut is not supported for ${input.provider} exits: the vault's withdraw ` +
           "instruction takes only a share amount, so no floor can be enforced on chain. " +
           "Omit minAmountOut; withdrawalSlippage is null for this strategy."
       );
     }
-    requireAcceptedWithdrawalPlan(candidate, input);
+    requireAcceptedWithdrawalPlan(candidate, { ...input, minAmountOut: programMinAmountOut });
   };
 
   const refuseSimulation = (simulation: VaultSimulationFailure): never => {
@@ -870,6 +901,11 @@ export async function buildWalletWithdrawalTransaction(
         tokenShortfallProgram(simulation.logs) === JUPITER_AGGREGATOR_PROGRAM_ID)
     )
       throw payoutSwapUnavailable("short_payout", payoutSwap.mint, input.tokenMint);
+    // The exit would pay under its floor right now.
+    if (checksFloor && simulation.fault === "caller" && failedBalanceCheck(simulation.logs))
+      throw badRequest(
+        "The vault would pay less than this withdrawal's minimum. Prepare it again for a fresh quote."
+      );
     if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
       throw new WithdrawalTokenShortfall(
         `Vault withdrawal simulation failed: ${simulation.error}`,

@@ -145,6 +145,28 @@ beforeEach(() => {
   resolve.mockReturnValue(queued);
 });
 
+describe("a direct exit's payout floor", () => {
+  const kamino = { ...position, provider: "kamino" };
+
+  it("quotes no minimum for Kamino while the balance check is off", async () => {
+    resolve.mockReturnValue(direct);
+    const selection = prepared(await route({ position: kamino, shares: "2" }));
+    expect(selection.choice.option.minimum).toBeNull();
+  });
+
+  it("quotes Kamino's minimum from its balance-check tolerance once it is on", async () => {
+    resolve.mockReturnValue(direct);
+    env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED = "true";
+    try {
+      const selection = prepared(await route({ position: kamino, shares: "2" }));
+      // 10 less 10 bps.
+      expect(selection.choice.option.minimum).toEqual({ mint: "token", value: "9.99" });
+    } finally {
+      delete env.EARN_WITHDRAW_BALANCE_FLOOR_ENABLED;
+    }
+  });
+});
+
 describe("shared strategy withdrawal routes", () => {
   it("prepares the instant exit and lists the queue beside it, quoting each once", async () => {
     const selection = prepared(await route({ position, shares: "2" }));
