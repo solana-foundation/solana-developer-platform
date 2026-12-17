@@ -79,6 +79,7 @@ import * as meteredQuota from "@/middleware/metered-quota";
 import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
+import * as moneyPathEvents from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import { parseBackofficeCommand, runBackofficeCommand } from "@/services/backoffice-ops";
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
@@ -1023,14 +1024,11 @@ describe("Earn customer balances", () => {
     };
 
     await expectFigures("9.75", "0.25");
-    // A matched withdrawal with a missing payout also withholds earnings when
-    // the live share read still shows the pre-withdrawal balance.
+    // A matched withdrawal whose receipt omits token metadata also withholds
+    // earnings when the live share read still shows the pre-withdrawal balance.
     clusterRpc.answer("getTransaction", {
       ...receipt,
-      meta: {
-        ...receipt.meta,
-        postTokenBalances: [receipt.meta.postTokenBalances[0], receipt.meta.preTokenBalances[1]],
-      },
+      meta: { ...receipt.meta, preTokenBalances: null, postTokenBalances: null },
     });
     await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     await expectFigures(null, null);
@@ -1287,6 +1285,123 @@ describe("Earn customer balances", () => {
       expect(await unfinishedCounts()).toEqual(
         timely ? { positions: 1, movements: 1 } : { positions: 0, movements: 0 }
       );
+    }
+  );
+
+  /** A finalized receipt never changes: hold it pinned, alert once, never read it again. */
+  async function expectHeld(operationId: string, signature: string) {
+    const db = getDb(env);
+    const events = vi.spyOn(moneyPathEvents, "logEvent");
+    await observe();
+    expect(
+      await db.queryOne(
+        "SELECT owner_scan_status, owner_scan_candidate_signature FROM operations WHERE id = ?",
+        [operationId]
+      )
+    ).toEqual({ owner_scan_status: "held", owner_scan_candidate_signature: signature });
+    expect(
+      events.mock.calls.filter(([, { event }]) => event === "sdp_api_earn_owner_transaction_held")
+    ).toEqual([["error", expect.objectContaining({ operation_id: operationId })]]);
+    await db.execute("UPDATE operations SET owner_scan_at = now() WHERE id = ?", [operationId]);
+    const reads = clusterRpc.calls.length;
+    await observe();
+    expect(clusterRpc.calls).toHaveLength(reads);
+    // The claim skips it instead of leasing it again.
+    expect(
+      await db.queryOne("SELECT owner_scan_at <= now() AS due FROM operations WHERE id = ?", [
+        operationId,
+      ])
+    ).toEqual({ due: true });
+  }
+
+  it.each([
+    "no share credit",
+    "a credit under the floor",
+    "a Kamino receipt that disagrees",
+  ] as const)(
+    "holds a finalized owner deposit with %s instead of retrying it",
+    async (contradiction) => {
+      const { operation, entry, receipt } = await externalDeposit(false);
+      if (contradiction === "no share credit")
+        clusterRpc.answer("getTransaction", {
+          ...receipt,
+          meta: { ...receipt.meta, postTokenBalances: receipt.meta.preTokenBalances },
+        });
+      if (contradiction === "a credit under the floor")
+        await getDb(env).execute("UPDATE earn_wallet_transactions SET min_shares_out = '9.5'");
+      if (contradiction === "a Kamino receipt that disagrees")
+        vi.spyOn(kaminoReceipts, "parseKaminoDepositReceipt").mockReturnValue({
+          amount: "9.75",
+          sharesOut: "8",
+        });
+      await expectHeld(operation.id, entry.signature);
+      expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    }
+  );
+
+  it.each(["a different share debit", "no payout"] as const)(
+    "holds a finalized owner withdrawal with %s and keeps its earnings withheld",
+    async (contradiction) => {
+      const { operation, entry, receipt } = await externalWithdrawal();
+      await getDb(env).execute(
+        "UPDATE earn_movements SET updated_at = sdp_format_timestamp(now() - interval '1 minute')"
+      );
+      const expectFigures = async (costBasis: string | null, earned: string | null) => {
+        expect(await (await dashboard()).json()).toMatchObject({
+          data: { summary: { totalsByToken: [{ costBasis, earned }] } },
+        });
+      };
+      await expectFigures("9.75", "0.25");
+      const [debit, payout] = receipt.meta.postTokenBalances;
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: {
+          ...receipt.meta,
+          postTokenBalances:
+            contradiction === "no payout"
+              ? [debit, receipt.meta.preTokenBalances[1]]
+              : [{ ...debit, uiTokenAmount: { amount: "6000000000", decimals: 9 } }, payout],
+        },
+      });
+      await expectHeld(operation.id, entry.signature);
+      // The live read is unchanged, so only the held receipt withholds them.
+      await expectFigures(null, null);
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    }
+  );
+
+  it.each([true, false])(
+    "dates an undated contradiction before holding it (in window: %s)",
+    async (timely) => {
+      const { entry, receipt } = await externalDeposit(false);
+      const db = getDb(env);
+      await db.execute(
+        "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), owner_scan_at = now()"
+      );
+      const contradicted = {
+        ...receipt,
+        meta: { ...receipt.meta, postTokenBalances: receipt.meta.preTokenBalances },
+      };
+      clusterRpc.answer("getTransaction", contradicted);
+      // It may have landed after the deadline, so it is neither held nor recorded yet.
+      await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
+      expect(
+        await db.queryOne(
+          "SELECT owner_scan_status, owner_scan_candidate_signature FROM operations"
+        )
+      ).toEqual({
+        owner_scan_status: "awaiting_time",
+        owner_scan_candidate_signature: entry.signature,
+      });
+      clusterRpc.answer("getTransaction", {
+        ...contradicted,
+        blockTime: Math.floor(Date.now() / 1000) - (timely ? 600 : 0),
+      });
+      await db.execute("UPDATE operations SET owner_scan_at = now()");
+      await observe();
+      expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
+        owner_scan_status: timely ? "held" : "final_pass",
+      });
     }
   );
 

@@ -366,7 +366,12 @@ Pin and complete the receipt against the exposed signing action. Read it with
 An RPC memo selects a candidate. Verify signatures over the prepared
 message with the landed blockhash. Require finalized share delivery for a
 deposit, or both the expected share debit and the owner's actual payout for a
-withdrawal. The ledger writer consumes the build in the same transaction as
+withdrawal. A receipt whose present token metadata or Kamino instructions
+disprove that delivery (or a credit under the floor) moves the scan to
+`held`: it is never read again, keeps its candidate and the holding's earnings
+withheld, and logs `sdp_api_earn_owner_transaction_held` once. Omitted metadata
+stays retryable, as does a contradiction with no landing time yet.
+The ledger writer consumes the build in the same transaction as
 the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.

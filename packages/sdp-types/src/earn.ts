@@ -382,21 +382,27 @@ export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
 
 /** Receipt retries resume the same pass, even across the 24-hour deadline. */
 export const EARN_OWNER_RECEIPT_STATUSES = ["receipt", "final_receipt", "awaiting_time"] as const;
+/** Held keeps a finalized receipt that contradicts the prepared delivery pinned for review. */
 export const EARN_OWNER_SCAN_STATUSES = [
   "ready",
   "paging",
   "final_pass",
   ...EARN_OWNER_RECEIPT_STATUSES,
   "completed",
+  "held",
 ] as const;
 export type EarnOwnerTransactionScanStatus = (typeof EARN_OWNER_SCAN_STATUSES)[number];
 
 const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
-const finalReceipt = { rejected: "final_pass", verified: "completed" } as const;
+const finalReceipt = {
+  rejected: "final_pass",
+  verified: "completed",
+  contradicted: "held",
+} as const;
 export const EARN_OWNER_SCAN_TRANSITIONS = {
   ready: { ...historyPage, deadline: "final_pass" },
   paging: historyPage,
-  receipt: { rejected: "paging", verified: "completed" },
+  receipt: { rejected: "paging", verified: "completed", contradicted: "held" },
   final_pass: {
     more: "final_pass",
     exhausted: "completed",
@@ -406,6 +412,7 @@ export const EARN_OWNER_SCAN_TRANSITIONS = {
   final_receipt: finalReceipt,
   awaiting_time: finalReceipt,
   completed: {},
+  held: {},
 } as const satisfies Record<
   EarnOwnerTransactionScanStatus,
   Record<string, EarnOwnerTransactionScanStatus>

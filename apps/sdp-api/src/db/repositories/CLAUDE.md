@@ -70,7 +70,10 @@ raw build or a replay. Balance reads cannot create a position or movement.
 Independent deposit scans follow each prepared operation, including earlier
 builds on the same watch. Only a verified finalized receipt consumes a build.
 Pin a matching signature before reading its receipt so retries survive missing
-history pages. Neither the cursor nor the lease wakes an execution worker.
+history pages. A finalized receipt that contradicts its build ends the scan as
+`held`, never claimed again; it stays pinned, and
+`PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
+Neither the cursor nor the lease wakes an execution worker.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
