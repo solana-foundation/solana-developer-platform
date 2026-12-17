@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.91.1](https://github.com/solana-foundation/solana-developer-platform/compare/v0.91.0...v0.91.1) (2026-12-17)
+
+### Bug Fixes
+
+* **i18n:** load homepage translations and restrict release catalog writes ([#3305](https://github.com/solana-foundation/solana-developer-platform/pull/3305)) ([885dcc1](https://github.com/solana-foundation/solana-developer-platform/commit/885dcc129b665dd5f19b2aa881989c26605b99b2))
+
 ## [0.91.0](https://github.com/solana-foundation/solana-developer-platform/compare/v0.90.0...v0.91.0) (2026-12-17)
 
 ### ⚠ BREAKING CHANGES
