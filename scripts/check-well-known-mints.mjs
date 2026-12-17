@@ -99,6 +99,16 @@ function findProblems(account, mint, tokenProgram) {
   return problems;
 }
 
+const declaredMints = Object.entries(WELL_KNOWN_TOKENS).flatMap(([key, token]) =>
+  Object.keys(token.mints ?? {}).map((cluster) => `${key} on ${cluster}`)
+);
+// An empty catalogue would let the whole sweep pass without reading the chain
+// — a clean result cannot tell a compliant catalogue from an unscanned one.
+// Fail closed if the export stops matching.
+if (declaredMints.length === 0) {
+  throw new Error("the well-known token catalogue declares no mints; nothing to check.");
+}
+
 const failures = [];
 let verified = 0;
 
