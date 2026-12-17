@@ -1621,27 +1621,23 @@ describe("exact transfer validation", () => {
     mockExactCandidate();
     vi.mocked(observedTransfers.readInboundAmountAt).mockRestore();
     // Model both RPC encodings for one transaction. The reference is on the second credit only.
-    const raw = asRpcJson(
-      await transferWithFeeResponse({
-        mint,
-        reference: address(request.reference),
-        gross: 10_000_000n,
-        fee: 50_000n,
-        received: 10_940_000n,
-        feeUnstated: true,
-        second: true,
-      })
-    );
+    const response = await transferWithFeeResponse({
+      mint,
+      reference: address(request.reference),
+      gross: 10_000_000n,
+      fee: 50_000n,
+      received: 10_940_000n,
+      feeUnstated: true,
+      second: true,
+    });
+    const raw = asRpcJson(response);
     const owner = address(TEST_CUSTODY_PUBLIC_KEY);
     const [dest] = await findAssociatedTokenPda({
       owner,
       mint,
       tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
     });
-    // This fixture has one signature, preceded by the one-byte signature count.
-    const keys = getCompiledTransactionMessageDecoder().decode(
-      Buffer.from(raw.transaction[0], "base64").subarray(65)
-    ).staticAccounts;
+    const keys = decodeTransactionFromRpcResponse(response).compiledMessage.staticAccounts;
     const authority = syntheticAddress(338);
     const parsed = {
       ...raw,
@@ -2141,6 +2137,7 @@ describe("settlement with recorded deposits", () => {
       scan: {},
       leaseToken: "lease_cleanup",
       failures: 0,
+      syncedAt: null,
     });
 
     expect((await listInboundTransfers()).map((row) => row.amount).sort()).toEqual(["0.25", "1.5"]);

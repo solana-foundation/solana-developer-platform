@@ -105,9 +105,10 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    at least its newest 200 signatures and back at least 24 hours, so the
    viewer's whole day is covered; once an address has been read, later
    intervals are read in full. Older history is not imported. A wallet reads
-   `current` only once every token account has been read through within the
-   last two minutes, so a wallet with more than one sync's accounts stays part
-   read until it has rotated through them. A token account missing from the
+   `current` only once every token account has been read through since the
+   wallet's last full read, so a wallet with more than one sync's accounts
+   stays part read until it has rotated through them, however far apart the
+   passes run. A token account missing from the
    owner's open accounts is still read, first, until a read finishes a minute
    after it went missing (the open-account read is `confirmed`, the history
    `finalized`), then dropped.

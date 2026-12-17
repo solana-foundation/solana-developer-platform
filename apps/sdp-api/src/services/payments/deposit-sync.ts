@@ -221,7 +221,7 @@ async function scanWallet(
   const nowMs = Date.now();
   // A token account closed since it was last read can hold deposits its owner's history does not
   // name, and the open-account read runs at `confirmed`, ahead of the finalized history. So a
-  // closed account stays in the scan, marked `closedAt`, until a read finishes `closedSettleMs`
+  // closed account stays in the scan as `closed`, from `closedAt`, until a read finishes `closedSettleMs`
   // after it closed; then it is dropped. One that opens again is an open account once more.
   const open = new Set((await getSplTokenAccountAddresses(rpc, owner)).map(String));
   const scan = trackClosedAccounts(claim.scan, String(owner), open, nowMs);
@@ -252,10 +252,10 @@ async function scanWallet(
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
   }
-  // Current only once every token account has been read through, each within the freshness
-  // window: a wallet with more accounts than one sync reads stays part read until it has rotated
-  // through all of them.
-  if (tokenAccounts.some((account) => !isFresh(run.scan[account], nowMs))) complete = false;
+  // Current only once every token account has been read through in this round, since the
+  // wallet's last full read: a wallet with more accounts than one sync reads stays part read
+  // until it has rotated through all of them, however long the passes take.
+  if (!roundRead(run.scan, tokenAccounts, claim.syncedAt)) complete = false;
   const settled = dropSettledClosedAccounts(run.scan);
   if (settled !== run.scan) {
     run.scan = settled;
@@ -276,16 +276,28 @@ function isReadThrough(state: AddressScan | undefined): boolean {
   return state?.stage === "current";
 }
 
-/** Read through, and last finished within `currentWithinMs`. */
-function isFresh(state: AddressScan | undefined, nowMs: number): boolean {
-  if (state?.stage !== "current") return false;
-  const checkedAtMs = parseStoredTimestamp(state.checkedAt);
-  return !Number.isNaN(checkedAtMs) && nowMs - checkedAtMs < DEPOSIT_SYNC_LIMITS.currentWithinMs;
+/**
+ * Whether every account was read through after the wallet's last full read (`syncedAt`), or at
+ * all before its first: one round of the rotation. A round finishes when its last account is
+ * read, not within a fixed window, so passes a minute apart still complete it.
+ */
+export function roundRead(
+  scan: WalletScan,
+  accounts: readonly string[],
+  syncedAt: Date | null
+): boolean {
+  return accounts.every((account) => {
+    const state = scan[account];
+    if (state?.stage !== "current") return false;
+    if (syncedAt === null) return true;
+    const checkedAtMs = parseStoredTimestamp(state.checkedAt);
+    return !Number.isNaN(checkedAtMs) && checkedAtMs > syncedAt.getTime();
+  });
 }
 
 /**
- * The scan with each token account missing from `open` marked `closedAt` (when first missed), and
- * the mark cleared from one open again.
+ * The scan with each token account missing from `open` marked `closed` (from when first missed),
+ * and one open again marked `open`.
  */
 export function trackClosedAccounts(
   scan: WalletScan,
@@ -298,9 +310,13 @@ export function trackClosedAccounts(
     if (account === owner) {
       next[account] = state;
     } else if (open.has(account)) {
-      next[account] = { ...state, closedAt: undefined };
+      next[account] = { ...state, account: "open", closedAt: null };
     } else {
-      next[account] = { ...state, closedAt: state.closedAt ?? new Date(nowMs).toISOString() };
+      next[account] = {
+        ...state,
+        account: "closed",
+        closedAt: state.closedAt ?? new Date(nowMs).toISOString(),
+      };
     }
   }
   return next;
@@ -309,7 +325,9 @@ export function trackClosedAccounts(
 /** The scan without closed accounts read through at least `closedSettleMs` after they closed. */
 export function dropSettledClosedAccounts(scan: WalletScan): WalletScan {
   const settled = Object.entries(scan).filter(([, state]) => {
-    if (state.stage !== "current" || state.closedAt === undefined) return false;
+    if (state.stage !== "current" || state.account !== "closed" || state.closedAt === null) {
+      return false;
+    }
     const closedAtMs = parseStoredTimestamp(state.closedAt);
     const checkedAtMs = parseStoredTimestamp(state.checkedAt);
     return checkedAtMs - closedAtMs >= DEPOSIT_SYNC_LIMITS.closedSettleMs;
@@ -328,13 +346,22 @@ const FIRST_INTERVAL: ReadingAddressScan = {
   first: true,
   read: 0,
   checkedAt: null,
+  account: "open",
+  closedAt: null,
 };
 
 /** Where a sync starts an address: its part-read interval, or a new one above `until`. */
 function intervalToRead(state: AddressScan | undefined): ReadingAddressScan {
   if (state === undefined) return FIRST_INTERVAL;
   if (state.stage === "reading") return state;
-  return { ...FIRST_INTERVAL, until: state.until, first: false, checkedAt: state.checkedAt };
+  return {
+    ...FIRST_INTERVAL,
+    until: state.until,
+    first: false,
+    checkedAt: state.checkedAt,
+    account: state.account,
+    closedAt: state.closedAt,
+  };
 }
 
 /**
@@ -346,7 +373,7 @@ export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[
   const rank = (account: string): number => {
     const state = scan[account];
     if (state === undefined) return 1;
-    if (state.closedAt !== undefined) return 0;
+    if (state.account === "closed") return 0;
     return isReadThrough(state) ? 2 : 0;
   };
   // An address never checked, or with a time that does not parse, counts as the oldest.
@@ -434,7 +461,7 @@ async function scanAddress(
 
     const next = nextAddressScan(state, page, taken.length, gap !== -1, Date.now());
     if (next === null) return "unfinished";
-    run.scan = { ...run.scan, [account]: { ...next.state, closedAt: run.scan[account]?.closedAt } };
+    run.scan = { ...run.scan, [account]: next.state };
     state = intervalToRead(next.state);
     if (!(await repo.commitPage({ claim, deposits, scan: run.scan }))) return "lost";
     run.deposits += deposits.length;
@@ -476,7 +503,13 @@ export function nextAddressScan(
         (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures && reachedBack)));
   return done
     ? {
-        state: { stage: "current", until: upper, checkedAt: new Date(nowMs).toISOString() },
+        state: {
+          stage: "current",
+          until: upper,
+          checkedAt: new Date(nowMs).toISOString(),
+          account: state.account,
+          closedAt: state.closedAt,
+        },
         done,
       }
     : {
@@ -488,6 +521,8 @@ export function nextAddressScan(
           first: state.first,
           read,
           checkedAt: state.checkedAt,
+          account: state.account,
+          closedAt: state.closedAt,
         },
         done,
       };

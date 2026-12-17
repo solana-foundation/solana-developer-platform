@@ -270,6 +270,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
           scan: {},
           leaseToken: "",
           failures: 0,
+          syncedAt: null,
         })
       )
     );

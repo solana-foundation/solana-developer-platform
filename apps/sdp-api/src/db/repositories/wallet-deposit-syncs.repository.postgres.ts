@@ -23,8 +23,9 @@ import { type ObservedMovementRecord, observedMovementInsert } from "./observed-
  * read covers every deposit of the viewer's day. `checkedAt` is when an interval of the address
  * last finished: a wallet with more token accounts than one sync reads takes the least recently
  * checked first. Once an address has a state it is read in full, even when its first interval
- * found nothing. `closedAt` is when a token account was first missing from the owner's open
- * accounts: it is read until a read finishes `closedSettleMs` after that, then dropped.
+ * found nothing. `account` says whether a token account is among the owner's open accounts;
+ * a `closed` one keeps `closedAt`, when it was first missed, and is read until a read finishes
+ * `closedSettleMs` after that, then dropped. A state written before these fields reads `open`.
  */
 /** An address with an interval part read, or its first interval not yet started. */
 export const readingAddressScanSchema = z.object({
@@ -35,7 +36,8 @@ export const readingAddressScanSchema = z.object({
   first: z.boolean(),
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
-  closedAt: z.string().optional(),
+  account: z.enum(["open", "closed"]).default("open"),
+  closedAt: z.string().nullable().default(null),
 });
 export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
 
@@ -44,7 +46,8 @@ export const currentAddressScanSchema = z.object({
   stage: z.literal("current"),
   until: z.string().nullable(),
   checkedAt: z.string(),
-  closedAt: z.string().optional(),
+  account: z.enum(["open", "closed"]).default("open"),
+  closedAt: z.string().nullable().default(null),
 });
 
 export const addressScanSchema = z.discriminatedUnion("stage", [
@@ -68,6 +71,8 @@ export interface ClaimedWalletSync {
   scan: WalletScan;
   leaseToken: string;
   failures: number;
+  /** When the wallet's last full read finished; null before its first. */
+  syncedAt: Date | null;
 }
 
 /** One deposit to record: an inbound movement into a custody wallet, by instruction. */
@@ -96,6 +101,7 @@ const claimedRowSchema = z.object({
   scan: walletScanSchema,
   lease_token: z.string(),
   failures: z.coerce.number(),
+  synced_at: z.union([z.null(), z.coerce.date()]),
 });
 
 function toClaimed(row: unknown): ClaimedWalletSync {
@@ -110,6 +116,7 @@ function toClaimed(row: unknown): ClaimedWalletSync {
     scan: parsed.scan,
     leaseToken: parsed.lease_token,
     failures: parsed.failures,
+    syncedAt: parsed.synced_at,
   };
 }
 
@@ -165,7 +172,7 @@ const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_
 
 /** Columns a claim returns: the sync row with its custody wallet's current address and wallet. */
 const CLAIM_RETURNING = `s.custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
-       s.environment, s.address, s.scan, s.lease_token, s.failures`;
+       s.environment, s.address, s.scan, s.lease_token, s.failures, s.synced_at`;
 
 /** How a sync hands its wallet back: read through, stopped part way, or failed. */
 export const syncReleaseOutcomeSchema = z.discriminatedUnion("kind", [
@@ -588,12 +595,15 @@ export function createPostgresWalletDepositSyncsRepository(
         }
         case "synced": {
           const from = statusIn("status", WALLET_DEPOSIT_SYNC_TRANSITIONS.read);
+          // From the worker's clock, like each account's `checkedAt`: the next round counts an
+          // account read only after this instant, so the two must not come from different clocks.
           await db.execute(
             `UPDATE wallet_deposit_syncs
                 SET lease_token = NULL, lease_until = NULL, failures = 0, retry_at = NULL,
-                    last_error = NULL, status = 'read', synced_at = now(), updated_at = now()
+                    last_error = NULL, status = 'read', synced_at = ?::timestamptz,
+                    updated_at = now()
               WHERE custody_wallet_id = ? AND lease_token = ? AND ${from.sql}`,
-            [claim.custodyWalletId, claim.leaseToken, ...from.values]
+            [new Date().toISOString(), claim.custodyWalletId, claim.leaseToken, ...from.values]
           );
           return;
         }

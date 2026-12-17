@@ -28,6 +28,7 @@ import {
   DEPOSIT_SYNC_LIMITS,
   nextAddressScan,
   requestDepositSync,
+  roundRead,
   syncClaimedWallet,
   toDeposit,
   tokenAccountsToScan,
@@ -834,12 +835,14 @@ describe("deposit sync coverage", () => {
       "@/db/repositories/wallet-deposit-syncs.repository.postgres"
     );
     const scan = walletScanSchema.parse(saved?.scan);
-    for (const state of Object.values(scan))
-      state.checkedAt = new Date(Date.now() - 3600000).toISOString();
+    // One instant for both, from one clock: the accounts were last read in the round that
+    // finished an hour ago.
+    const hourAgo = new Date(Date.now() - 3600000).toISOString();
+    for (const state of Object.values(scan)) state.checkedAt = hourAgo;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=now()-interval '1 hour' WHERE custody_wallet_id=?",
-        [JSON.stringify(scan), custodyWalletId]
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
+        [JSON.stringify(scan), hourAgo, custodyWalletId]
       )
     );
     chain.history.set(chain.tokenAccounts[24], [{ signature: sig(123), err: null, slot: 2000n }]);
@@ -1091,6 +1094,8 @@ describe("deposit sync scan position", () => {
     first: true,
     read: 100,
     checkedAt: null,
+    account: "open" as const,
+    closedAt: null,
   };
 
   it("keeps a first read going until it reaches back a day", () => {
@@ -1104,7 +1109,13 @@ describe("deposit sync scan position", () => {
   });
 
   it("takes token accounts part read, then never read, then least recently checked", () => {
-    const done = (checkedAt: string) => ({ stage: "current" as const, until: sig(1), checkedAt });
+    const done = (checkedAt: string) => ({
+      stage: "current" as const,
+      until: sig(1),
+      checkedAt,
+      account: "open" as const,
+      closedAt: null,
+    });
     const scan = {
       [account(1)]: done("2026-12-16T10:00:00.000Z"),
       [account(2)]: done("2026-12-16T09:00:00.000Z"),
@@ -1116,6 +1127,8 @@ describe("deposit sync scan position", () => {
         first: false,
         read: 0,
         checkedAt: "2026-12-16T08:00:00.000Z",
+        account: "open" as const,
+        closedAt: null,
       },
     };
     expect(tokenAccountsToScan(scan, [account(1), account(2), account(3), account(4)])).toEqual([
@@ -1126,8 +1139,36 @@ describe("deposit sync scan position", () => {
     ]);
   });
 
+  it("finishes a round once every account is read after the last full read, however long it took", () => {
+    const syncedAt = new Date("2026-12-16T10:00:00.000Z");
+    const read = (checkedAt: string) => ({
+      stage: "current" as const,
+      until: sig(1),
+      checkedAt,
+      account: "open" as const,
+      closedAt: null,
+    });
+    // Passes minutes apart: the first account read 3 minutes before the last.
+    const rotated = {
+      [account(1)]: read("2026-12-16T10:01:00.000Z"),
+      [account(2)]: read("2026-12-16T10:04:00.000Z"),
+    };
+    expect(roundRead(rotated, [account(1), account(2)], syncedAt)).toBe(true);
+    // One account last read in the previous round keeps the round open.
+    const stale = { ...rotated, [account(2)]: read("2026-12-16T09:59:00.000Z") };
+    expect(roundRead(stale, [account(1), account(2)], syncedAt)).toBe(false);
+    // Before the first full read, read through once is enough.
+    expect(roundRead(stale, [account(1), account(2)], null)).toBe(true);
+  });
+
   it("orders checks by instant, an unreadable time first", () => {
-    const done = (checkedAt: string) => ({ stage: "current" as const, until: sig(1), checkedAt });
+    const done = (checkedAt: string) => ({
+      stage: "current" as const,
+      until: sig(1),
+      checkedAt,
+      account: "open" as const,
+      closedAt: null,
+    });
     const scan = {
       // 09:30 UTC, later than 09:00Z although its text sorts first.
       [account(1)]: done("2026-12-16T08:30:00.000-01:00"),
