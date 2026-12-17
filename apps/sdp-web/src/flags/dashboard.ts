@@ -1,6 +1,6 @@
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import { sandboxOnBeta } from "@/flags";
-import { dvp, earn, heliusRings, issuance, markets, privateChannels } from "@/flags/modules";
+import { dvp, earn, issuance, markets } from "@/flags/modules";
 import {
   deploymentReleaseChannel,
   isModuleInDeploymentReleaseChannel,
@@ -11,11 +11,9 @@ export type DashboardFlags = {
   custody: boolean;
   dvp: boolean;
   earn: boolean;
-  heliusRings: boolean;
   issuance: boolean;
   markets: boolean;
   payments: boolean;
-  privateChannels: boolean;
   ramps: boolean;
   /** The workspace switcher links to the hosted sandbox (the `sandbox-on-beta` flag). */
   sandboxOnBeta: boolean;
@@ -37,33 +35,20 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
   const [
     dvpEnabled,
     earnEnabled,
-    heliusRingsEnabled,
     issuanceEnabled,
     marketsEnabled,
-    privateChannelsEnabled,
     rampsEnabled,
     sandboxOnBetaEnabled,
-  ] = await Promise.all([
-    dvp(),
-    earn(),
-    heliusRings(),
-    issuance(),
-    markets(),
-    privateChannels(),
-    isRampsEnabled(),
-    sandboxOnBeta(),
-  ]);
+  ] = await Promise.all([dvp(), earn(), issuance(), markets(), isRampsEnabled(), sandboxOnBeta()]);
 
   return {
     // Custody and Payments are `stable` and have no flag of their own: the release channel alone decides (HOO-1956).
     custody: isModuleInDeploymentReleaseChannel("custody"),
     dvp: dvpEnabled,
     earn: earnEnabled,
-    heliusRings: heliusRingsEnabled,
     issuance: issuanceEnabled,
     markets: marketsEnabled,
     payments: isModuleInDeploymentReleaseChannel("payments"),
-    privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
     sandboxOnBeta: sandboxOnBetaEnabled,
     releaseChannel: deploymentReleaseChannel(),

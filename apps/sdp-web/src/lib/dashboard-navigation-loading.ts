@@ -4,7 +4,6 @@ export const DASHBOARD_SIDE_NAV_HREFS = {
   issuance: "/dashboard/issuance",
   payments: "/dashboard/payments",
   markets: "/dashboard/markets",
-  heliusRings: "/dashboard/helius-rings",
   apiKeys: "/dashboard/api-keys",
   settings: "/dashboard/settings",
   integrations: "/dashboard/integrations",
@@ -66,8 +65,6 @@ export type DashboardLoadingRoute =
   | "feedback"
   | "integrations"
   | "integration-detail"
-  | "private-channels-setup"
-  | "helius-rings"
   | "allowlist";
 
 function normalizePathname(pathname: string): string {
@@ -156,14 +153,7 @@ export function resolveDashboardLoadingRoute(rawPathname: string): DashboardLoad
   const operationsRoute = resolveOperationsLoadingRoute(pathname);
   if (operationsRoute) return operationsRoute;
 
-  if (pathname === DASHBOARD_SIDE_NAV_HREFS.heliusRings) return "helius-rings";
   if (pathname === "/dashboard/integrations") return "integrations";
-  if (pathname === "/dashboard/integrations/private-channels/setup") {
-    return "private-channels-setup";
-  }
-  if (pathname.startsWith("/dashboard/integrations/private-channels")) {
-    return "integration-detail";
-  }
   if (/^\/dashboard\/integrations\/[^/]+$/.test(pathname)) return "integration-detail";
   if (pathname === "/dashboard/allowlist") return "allowlist";
 

@@ -32,8 +32,6 @@ export const SDP_MODULES = [
   "markets",
   "earn",
   "dvp",
-  "private_channels",
-  "helius_rings",
 ] as const;
 
 export type SdpModule = (typeof SDP_MODULES)[number];
@@ -64,8 +62,6 @@ export const SDP_MODULE_MATURITY = {
   issuance: "experimental",
   earn: "beta",
   dvp: "experimental",
-  private_channels: "experimental",
-  helius_rings: "experimental",
 } as const satisfies Record<Exclude<SdpModule, "custody" | "ramps" | "markets">, SdpReleaseChannel>;
 
 /**

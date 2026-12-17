@@ -22,8 +22,7 @@ wallet, including Managed devnet wallets.
 Legacy transfer batches, recurring payments, Issuance, DvP and privacy workflows
 that require an immediate custody signature explicitly refuse Fireblocks until
 their domain workers adopt the async capability. Managed native payments also
-refuse the old signer route. These refusals are the accepted launch scope;
-Private Channels withdrawal signing is deferred and does not block launch.
+refuse the old signer route. These refusals are the accepted launch scope.
 
 ## Responsibilities
 
@@ -158,8 +157,7 @@ local resubmission. Kora is never part of this path.
 Existing sign-only requests are recovery-only: read/cancel the original request,
 withhold late signatures and never replace unresolved work. Sync-only endpoints
 reject async-only wallets with `BAD_REQUEST` and
-`details.reason = async_custody_required`. Private Channels withdrawals target a
-separate gateway chain; their signing migration is outside this launch.
+`details.reason = async_custody_required`.
 
 ## Adding another async custodian
 
