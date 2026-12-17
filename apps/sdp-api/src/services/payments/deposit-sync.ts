@@ -244,12 +244,11 @@ async function scanWallet(
       ...Object.keys(scan).filter((account) => account !== String(owner)),
     ]),
   ];
-  // A token account found once the owner's first interval is done reads its whole history: it
-  // was opened (or became recordable) after the first sync, so the first sync's cap would skip
-  // deposits nothing else records. The cap holds only while the wallet is on its first sync.
-  const ownerState = claim.scan[String(owner)];
-  const firstSync =
-    ownerState === undefined || (ownerState.stage === "reading" && ownerState.first);
+  // A token account found after the wallet's first full read reads its whole history: it was
+  // opened (or became recordable) since, so the first sync's cap would skip deposits nothing
+  // else records. The cap holds until the first full read, however many passes its rotation
+  // takes, and again for an address whose scan started over (its owner has no state).
+  const firstSync = claim.syncedAt === null || claim.scan[String(owner)] === undefined;
   const addresses = [String(owner), ...tokenAccountsToScan(scan, tokenAccounts)];
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.

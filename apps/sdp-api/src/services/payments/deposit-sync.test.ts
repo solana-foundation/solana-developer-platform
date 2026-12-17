@@ -887,6 +887,38 @@ describe("deposit sync coverage", () => {
     expect((await syncRow())?.status).toBe("read");
   });
 
+  // The first sync can take several passes to rotate through every account: an account first
+  // reached on a later pass of it keeps the first sync's cap.
+  it("keeps the first sync's cap for accounts reached on its later passes", async () => {
+    chain.tokenAccounts = Array.from({ length: MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 1 }, (_, n) =>
+      account(n)
+    );
+    chain.unlisted = "empty";
+    try {
+      await syncOnce();
+      const saved = await savedScan();
+      const skipped = chain.tokenAccounts.filter((tokenAccount) => !(tokenAccount in saved));
+      expect(skipped).toHaveLength(1);
+      chain.history.set(
+        skipped[0],
+        Array.from({ length: 250 }, (_, n) => ({
+          signature: sig(3_000 + n),
+          err: null,
+          slot: BigInt(6_000 - n),
+        }))
+      );
+      const oldest = sig(3_249);
+      chain.movements.set(oldest, [deposit(oldest, "0", "9")]);
+      await afterResumeDelay();
+      await syncOnce();
+    } finally {
+      chain.unlisted = "no-body";
+    }
+
+    expect(await recordedDeposits()).toEqual([]);
+    expect((await syncRow())?.status).toBe("read");
+  });
+
   it("reads no token account in a mint it would not record", async () => {
     const junk = Array.from({ length: MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 6 }, (_, n) =>
       account(100 + n)
