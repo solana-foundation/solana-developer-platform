@@ -8,23 +8,14 @@ import {
 const ALL_ON: TransactionModuleFlags = {
   dvp: true,
   earn: true,
-  heliusRings: true,
   issuance: true,
   markets: true,
   payments: true,
-  privateChannels: true,
 };
 
 describe("enabledTransactionModules", () => {
   it("lists every module when every area is on", () => {
-    expect(enabledTransactionModules(ALL_ON)).toEqual([
-      "payments",
-      "earn",
-      "dvp",
-      "private_channels",
-      "issuance",
-      "rings",
-    ]);
+    expect(enabledTransactionModules(ALL_ON)).toEqual(["payments", "earn", "dvp", "issuance"]);
   });
 
   it("lists only Payments when every other area is off", () => {
@@ -33,10 +24,8 @@ describe("enabledTransactionModules", () => {
         ...ALL_ON,
         dvp: false,
         earn: false,
-        heliusRings: false,
         issuance: false,
         markets: false,
-        privateChannels: false,
       })
     ).toEqual(["payments"]);
   });
@@ -44,9 +33,7 @@ describe("enabledTransactionModules", () => {
   it("hides Earn and DvP without Markets, as the sidebar does", () => {
     expect(enabledTransactionModules({ ...ALL_ON, markets: false })).toEqual([
       "payments",
-      "private_channels",
       "issuance",
-      "rings",
     ]);
   });
 });

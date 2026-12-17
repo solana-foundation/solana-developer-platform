@@ -98,24 +98,6 @@ export function assertSdpReleaseChannelConfigured(env: Pick<Env, "SDP_RELEASE_CH
   resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL);
 }
 
-export function isPrivateChannelsEnabled(
-  env: Pick<Env, "PRIVATE_CHANNELS_ENABLED" | "SDP_RELEASE_CHANNEL">
-): boolean {
-  return (
-    isModuleAvailable(env, "private_channels", SDP_RAMP_PROVIDER_MATURITY) &&
-    isTruthyFlag(env.PRIVATE_CHANNELS_ENABLED)
-  );
-}
-
-export function isHeliusRingsEnabled(
-  env: Pick<Env, "HELIUS_RINGS_ENABLED" | "SDP_RELEASE_CHANNEL">
-): boolean {
-  return (
-    isModuleAvailable(env, "helius_rings", SDP_RAMP_PROVIDER_MATURITY) &&
-    isTruthyFlag(env.HELIUS_RINGS_ENABLED)
-  );
-}
-
 export function isEarnEnabled(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
   return isModuleAvailable(env, "earn", SDP_RAMP_PROVIDER_MATURITY);
 }

@@ -17,7 +17,6 @@ import {
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import { describe, expect, it } from "vitest";
-import type { Env } from "@/types/env";
 import {
   assertSdpReleaseChannelConfigured,
   isCustodyProviderAvailable,
@@ -26,26 +25,7 @@ import {
   isEarnHastraDexExitEnabled,
   isEarnPayoutSwapConfigured,
   isEarnVaultSponsorshipEnabled,
-  isHeliusRingsEnabled,
-  isPrivateChannelsEnabled,
 } from "./feature-flags";
-
-// The channel with every module, so these cases exercise each flag on its own.
-const EXPERIMENTAL = { SDP_RELEASE_CHANNEL: "experimental" } as const;
-
-describe("isPrivateChannelsEnabled", () => {
-  it.each([undefined, "", "false", "0", "off"])("is disabled when the flag is %s", (flag) => {
-    expect(isPrivateChannelsEnabled({ ...EXPERIMENTAL, PRIVATE_CHANNELS_ENABLED: flag })).toBe(
-      false
-    );
-  });
-
-  it.each(["1", "true", " TRUE ", "yes", "on"])("honors the opt-in value %s", (flag) => {
-    expect(isPrivateChannelsEnabled({ ...EXPERIMENTAL, PRIVATE_CHANNELS_ENABLED: flag })).toBe(
-      true
-    );
-  });
-});
 
 describe("isCustodyProviderAvailable", () => {
   const nonByokCustodyProviders = CUSTODY_PROVIDERS.filter(
@@ -267,8 +247,6 @@ describe("release channels", () => {
         "markets",
         "earn",
         "dvp",
-        "private_channels",
-        "helius_rings",
       ],
       beta: ["custody", "payments", "recurring_payments", "markets", "earn"],
       stable: ["custody", "payments", "recurring_payments"],
@@ -320,17 +298,6 @@ describe("release channels", () => {
     expect(isModuleInReleaseChannel("stable", "ramps", stripeInBeta)).toBe(false);
     expect(isRampProviderInReleaseChannel("beta", "stripe", stripeInBeta)).toBe(true);
     expect(isRampProviderInReleaseChannel("beta", "moonpay", stripeInBeta)).toBe(false);
-  });
-
-  it("keeps release-channel-excluded modules off in stable even with every flag on", () => {
-    const env = {
-      SDP_RELEASE_CHANNEL: " stable ",
-      PRIVATE_CHANNELS_ENABLED: "true",
-      HELIUS_RINGS_ENABLED: "true",
-    } as Env;
-
-    expect(isPrivateChannelsEnabled(env)).toBe(false);
-    expect(isHeliusRingsEnabled(env)).toBe(false);
   });
 });
 

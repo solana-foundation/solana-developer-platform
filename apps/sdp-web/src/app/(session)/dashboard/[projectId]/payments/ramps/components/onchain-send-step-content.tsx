@@ -8,10 +8,8 @@ import { Combobox } from "@sdp/ui/combobox";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
-import { ArrowUpRightIcon, LandmarkIcon, PlusIcon } from "lucide-react";
-import Link from "next/link";
+import { LandmarkIcon, PlusIcon } from "lucide-react";
 import { useMemo } from "react";
-import { PRIVATE_CHANNELS_OVERVIEW_PATH } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-routes";
 import { NewSolanaAddressForm } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/new-solana-address-form";
 import { isFireblocksByokWallet } from "@/app/(session)/dashboard/[projectId]/payments/fireblocks-wallet";
 import {
@@ -21,19 +19,10 @@ import {
 import type { OnchainSendWizard } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-onchain-send-wizard";
 import { walletComboboxOptions } from "@/app/(session)/dashboard/[projectId]/payments/ramps/wallet-options";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useProjectHref } from "@/lib/use-dashboard-project";
 import { ContactCombobox, type ContactControls } from "./contact-combobox";
 import { FireblocksTransferPolicy } from "./fireblocks-transfer-policy";
 import { OnchainSendResult } from "./onchain-send-result";
 import { AmountFields, SourceWalletField } from "./payment-form-fields";
-
-/** Whether this project can send privately, for the "Send privately" row; null hides it. */
-export interface PrivateSendStatus {
-  /** The Private Channels feature is on. */
-  enabled: boolean;
-  /** The project has an active private channel instance. */
-  connected: boolean;
-}
 
 export type OnchainSendContactControls = ContactControls;
 
@@ -44,7 +33,6 @@ interface StepProps {
   counterpartyName: string;
   /** The contact picker at the top of the details step; omitted when the contact is fixed. */
   contact?: OnchainSendContactControls;
-  privateSend?: PrivateSendStatus | null;
   /** Switches the payment to a bank payout through a provider. */
   onPayByBank?: () => void;
 }
@@ -76,48 +64,6 @@ function DestinationOptions(wizard: OnchainSendWizard) {
       label: account.label ? `${account.label} · ${short}` : short,
     };
   });
-}
-
-/**
- * The design's "Send privately" row. A transfer from this form cannot be private (the transfer
- * API has no such option; private sends go member to member through Private Channels), so the
- * row never offers a working checkbox: without a connected channel it explains why and links
- * to set one up; with one it points there instead.
- */
-function PrivateSendOption({ status }: { status: PrivateSendStatus | null }) {
-  const t = useTranslations();
-  const href = useProjectHref();
-  if (status === null || !status.enabled) {
-    return null;
-  }
-  return (
-    <div className="flex items-start gap-3">
-      {status.connected ? null : (
-        <input
-          type="checkbox"
-          disabled
-          aria-describedby="private-send-reason"
-          aria-label={t("DashboardPayments.payForm.sendPrivately")}
-          className="mt-0.5 size-4 shrink-0 cursor-not-allowed rounded-control-inner border border-border-strong bg-surface-raised"
-        />
-      )}
-      <div className="min-w-0 space-y-1">
-        <p className="text-body text-secondary">{t("DashboardPayments.payForm.sendPrivately")}</p>
-        <p id="private-send-reason" className="text-meta text-secondary">
-          {status.connected
-            ? t("DashboardPayments.payForm.privateChannelConnected")
-            : t("DashboardPayments.payForm.noPrivateChannel")}
-        </p>
-        <Link
-          href={href(PRIVATE_CHANNELS_OVERVIEW_PATH)}
-          className="inline-flex items-center gap-1 text-body font-medium text-primary hover:underline"
-        >
-          {t("DashboardPayments.payForm.openPrivateChannels")}
-          <ArrowUpRightIcon className="size-4" aria-hidden="true" />
-        </Link>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -334,14 +280,13 @@ function MemoField({ wizard }: { wizard: OnchainSendWizard }) {
   );
 }
 
-function DetailsStep({ wizard, contact, privateSend, onPayByBank }: StepProps) {
+function DetailsStep({ wizard, contact, onPayByBank }: StepProps) {
   return (
     <div className="space-y-6">
       <DestinationFields wizard={wizard} contact={contact} onPayByBank={onPayByBank} />
       <PaySourceWalletField wizard={wizard} />
       <PayAmountFields wizard={wizard} />
       <MemoField wizard={wizard} />
-      <PrivateSendOption status={privateSend ?? null} />
       <FireblocksTransferPolicy
         enabled={
           isFireblocksByokWallet(wizard.selectedWallet) && !wizard.submitting && !wizard.finished

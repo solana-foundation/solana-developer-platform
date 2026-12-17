@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_RING_NAME, RING_NAME_PATTERN } from "@sdp/helius-rings/constants";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { env } from "@/test/helpers/env";
@@ -128,22 +127,21 @@ describe("0072_helius_rings_project_rings schema", () => {
     await expect(insertRing({ id: "hrr_2", ...b, name: "treasury" })).resolves.toBeDefined();
   });
 
-  it("agrees with RING_NAME_PATTERN on the slug shape, and refuses the reserved word", async () => {
+  it("enforces the slug shape and refuses the reserved word", async () => {
     const { organizationId, projectId } = await seedProject("ring_name_shape");
-    // The SQL CHECK is a hand copy of the TS pattern, so the candidates are
-    // judged by the exported constant: drift between the two fails this test
-    // instead of shipping.
-    const candidates = [
+    const invalid = [
       "Treasury", // uppercase
       "-treasury", // leading hyphen
       "treasury-", // trailing hyphen
       "a".repeat(33), // over 32 chars
+    ];
+    const valid = [
       "a".repeat(32), // at the limit
       "a", // single char
       "0ring", // leading digit
       "usdc-payroll-2",
     ];
-    for (const [index, name] of candidates.entries()) {
+    for (const [index, name] of [...invalid, ...valid].entries()) {
       // A distinct program id per candidate, or the accepted names would trip
       // UNIQUE(project_id, ring_program_id) instead of exercising the CHECK.
       const insert = () =>
@@ -154,21 +152,20 @@ describe("0072_helius_rings_project_rings schema", () => {
           name,
           ringProgramId: `RingProgram${index + 1}11111111111111111111111111111`,
         });
-      if (RING_NAME_PATTERN.test(name)) {
+      if (valid.includes(name)) {
         await expect(insert()).resolves.toBeDefined();
       } else {
         await expectSqlstate(insert, CHECK_VIOLATION);
       }
     }
     // Reserved independently of shape: "default" names the default pool.
-    expect(RING_NAME_PATTERN.test(DEFAULT_RING_NAME)).toBe(true);
     await expectSqlstate(
       () =>
         insertRing({
           id: "hrr_default",
           organizationId,
           projectId,
-          name: DEFAULT_RING_NAME,
+          name: "default",
           ringProgramId: "RingProgram911111111111111111111111111111111",
         }),
       CHECK_VIOLATION

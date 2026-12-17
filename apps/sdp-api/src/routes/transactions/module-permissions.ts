@@ -16,9 +16,7 @@ export const UNIFIED_TRANSACTION_MODULE_ACTIONS = {
   payments: "transactions.read",
   earn: "earn.read",
   dvp: "dvp.read",
-  private_channels: "private_channels.read",
   issuance: "issuance.read",
-  rings: "helius_rings.read",
 } as const satisfies Record<UnifiedTransactionModule, Action>;
 
 /**

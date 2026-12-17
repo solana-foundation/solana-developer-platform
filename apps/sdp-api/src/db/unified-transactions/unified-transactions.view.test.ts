@@ -11,14 +11,12 @@ import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 
 const PROJECT = "prj_unified_view";
 const CUSTODY_WALLET = "cwlt_unified_view";
-const RINGS_CONNECTION = "hrconn_unified_view";
 const CREATED_AT = "2026-09-15T10:00:00.000Z";
 
 async function seedBase(): Promise<void> {
@@ -47,27 +45,6 @@ async function seedBase(): Promise<void> {
     walletId: "wallet_unified_view",
     publicKey: "UnifiedViewWallet111",
   });
-  const stored = testSecretManagerCredential("pcred_hr_unified_view");
-  await db
-    .prepare(
-      `INSERT INTO provider_credentials
-         (id, organization_id, project_id, provider, label, scope, source, secret_ref,
-          secret_version_ref, status, created_by)
-       VALUES ('pcred_hr_unified_view', ?, ?, 'helius_rings', 'Unified view', 'project',
-               'stored', ?, ?, 'active', ?)`
-    )
-    .bind(TEST_ORG.id, PROJECT, stored.secretRef, stored.secretVersionRef, TEST_USER.id)
-    .run();
-  await db
-    .prepare(
-      `INSERT INTO helius_rings_connections
-         (id, organization_id, project_id, name, provider_credential_id,
-          provider_credential_scope_key, status, is_default, activated_at, created_by)
-       VALUES (?, ?, ?, 'Unified view', 'pcred_hr_unified_view', ?, 'active', TRUE,
-               sdp_iso_now(), ?)`
-    )
-    .bind(RINGS_CONNECTION, TEST_ORG.id, PROJECT, PROJECT, TEST_USER.id)
-    .run();
 }
 
 async function assertProjectedStatus<M extends UnifiedTransactionModule>(
@@ -113,19 +90,6 @@ async function seedPayment(status: string): Promise<string> {
   return id;
 }
 
-async function seedPrivateChannel(status: string): Promise<string> {
-  const id = `pcd_status_${status}`;
-  await getDb(env).execute(
-    `INSERT INTO private_channel_deposits
-       (id, organization_id, project_id, instance_id, wallet_id, depositor, recipient,
-        mint, amount, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'instance', 'wallet_unified_view', 'depositor', 'recipient',
-             'USDCMint', '1', ?, ?, ?)`,
-    [id, TEST_ORG.id, PROJECT, status, CREATED_AT, CREATED_AT]
-  );
-  return id;
-}
-
 async function seedIssuance(status: string): Promise<string> {
   await getDb(env).execute(
     `INSERT INTO issued_tokens
@@ -165,42 +129,6 @@ async function seedDvp(status: string): Promise<string> {
     [tradeId, TEST_ORG.id, PROJECT, CUSTODY_WALLET, `signature-${status}`]
   );
   return `${tradeId}:fund:a`;
-}
-
-async function seedRings(status: string): Promise<string> {
-  const walletId = "rings_wallet_unified";
-  await getDb(env).execute(
-    `INSERT INTO helius_rings_wallets
-       (id, organization_id, project_id, sdp_wallet_id, name)
-     VALUES (?, ?, ?, ?, 'Unified')
-     ON CONFLICT (id) DO NOTHING`,
-    [walletId, TEST_ORG.id, PROJECT, CUSTODY_WALLET]
-  );
-  const id = `rings_status_${status}`;
-  const failed = status === "failed" || status === "voided";
-  await getDb(env).execute(
-    `INSERT INTO helius_rings_operations
-       (id, organization_id, project_id, wallet_id, rings_connection_id, op_type, state,
-        asset_mint, amount_raw, intent_key, failure_code, failure_message, retryable,
-        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'transfer_anonymous', ?, ?, '1000000', ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      TEST_ORG.id,
-      PROJECT,
-      walletId,
-      RINGS_CONNECTION,
-      status,
-      wellKnownMint("USDC", "devnet"),
-      `intent-${status}`,
-      failed ? "proof_failed" : null,
-      failed ? "failed fixture" : null,
-      failed ? false : null,
-      CREATED_AT,
-      CREATED_AT,
-    ]
-  );
-  return id;
 }
 
 async function seedEarn(status: string): Promise<string> {
@@ -257,9 +185,7 @@ const seeders = {
   payments: seedPayment,
   earn: seedEarn,
   dvp: seedDvp,
-  private_channels: seedPrivateChannel,
   issuance: seedIssuance,
-  rings: seedRings,
 } as const satisfies Record<UnifiedTransactionModule, (status: string) => Promise<string>>;
 
 describe("unified_transactions view (postgres)", () => {
@@ -281,16 +207,6 @@ describe("unified_transactions view (postgres)", () => {
         await assertProjectedStatus(module, id, status);
       }
     }
-  });
-
-  it("projects a stranded approval_required Rings row as failed, not pending", async () => {
-    const id = await seedRings("approval_required");
-    const row = await getDb(env).queryOne<{ status: string; module_status: string }>(
-      `SELECT status, module_status FROM unified_transactions
-       WHERE organization_id = ? AND project_id = ? AND module = 'rings' AND id = ?`,
-      [TEST_ORG.id, PROJECT, id]
-    );
-    expect(row).toEqual({ status: "failed", module_status: "failed" });
   });
 
   async function seedVaultWithdrawal(id: string, tokenAmountSettled: string | null) {
@@ -382,9 +298,7 @@ describe("unified_transactions view (postgres)", () => {
     const constrained = [
       ["payments", "payment_transfers_status_check"],
       ["dvp", "dvp_trades_status_check"],
-      ["private_channels", "private_channel_deposits_status_check"],
       ["issuance", "issuance_transactions_status_check"],
-      ["rings", "helius_rings_operations_state_check"],
     ] as const satisfies readonly (readonly [UnifiedTransactionModule, string])[];
     for (const [module, constraint] of constrained) {
       const row = await getDb(env).queryOne<{ definition: string }>(
@@ -465,13 +379,5 @@ describe("unified_transactions view (postgres)", () => {
         custody_wallet_id: null,
       },
     ]);
-
-    const ringsId = await seedRings("draft");
-    const ringsAmount = await getDb(env).queryOne<{ amount_matches: boolean }>(
-      "SELECT amount::numeric = 1::numeric AS amount_matches FROM unified_transactions WHERE module = 'rings' AND id = ?",
-      [ringsId]
-    );
-    if (ringsAmount === null) throw new Error("missing Rings amount fixture");
-    expect(ringsAmount.amount_matches).toBe(true);
   });
 });

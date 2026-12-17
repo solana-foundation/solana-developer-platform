@@ -11,7 +11,7 @@ import {
 /**
  * Browser-side durability for an IDEMPOTENCY KEY, per request fingerprint: the
  * machinery behind every dashboard key holder (HOO-1918). The Earn vault
- * deposit and exits, Private Channels movements, Payments transfers and
+ * deposit and exits, Payments transfers and
  * batches, `dashboard-fetch`'s per-action keys and the per-input values of
  * {@link createActionMemo} (server-action keys, frozen payment-request
  * expiries) all keep their keys here, under one rule (`answerRetiresKey`).

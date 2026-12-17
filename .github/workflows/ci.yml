@@ -541,12 +541,6 @@ jobs:
       - name: Scripts tests
         run: pnpm test:scripts
 
-      # Runs here rather than in the Module Boundaries job because it parses
-      # TypeScript with the compiler's own parser, and that job installs no
-      # dependencies.
-      - name: Check SecretRef serialization
-        run: pnpm check:secretref-serialization
-
       - name: Check UI flow matrix
         run: pnpm check:ui-flow-coverage
 
@@ -828,7 +822,7 @@ jobs:
         include:
           - name: Kora / Live Smoke
             provider: kora
-            test_files: src/tests/kora.test.ts src/tests/kora-flow.test.ts src/tests/kora-earn-sponsorship.test.ts src/tests/private-channels.test.ts src/tests/private-channels-deposit.test.ts
+            test_files: src/tests/kora.test.ts src/tests/kora-flow.test.ts src/tests/kora-earn-sponsorship.test.ts
             rpc_provider: alchemy
             custody_provider: privy
           - name: Surfpool / Issuance Core

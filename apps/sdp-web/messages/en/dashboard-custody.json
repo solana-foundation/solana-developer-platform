@@ -741,14 +741,6 @@
       "earn": {
         "label": "Earn",
         "description": "Earn strategies, deposits, withdrawals and programs."
-      },
-      "private_channels": {
-        "label": "Private Channels",
-        "description": "Private channels and their movements."
-      },
-      "helius_rings": {
-        "label": "Helius Rings",
-        "description": "Rings wallets and operations."
       }
     },
     "providerFireblocksApiKey": "API user ID",
