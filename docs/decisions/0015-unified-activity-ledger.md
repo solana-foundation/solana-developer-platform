@@ -87,8 +87,12 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    a wake already due, so a wallet that keeps changing is still read); the wake marks the
    wallet `reading`, so a wake that fails or stops part way stays due for the
    cron.
-   Every claim takes a lease, and every page commit checks it, so two
-   workers never sync one wallet at once.
+   Sync state is one row per address of a project
+   (`wallet_deposit_syncs`, 0317): custody wallets at one address (two
+   connections to one key) share its scan, lease and last full read, and the
+   lowest-id active one records its deposits. Every claim takes the address's
+   lease, and every page commit checks it, so two workers never sync one
+   address at once.
 6. **Each address is scanned between two signatures.** For the wallet and
    up to 24 of its token accounts in a mint a deposit is recorded in (well
    known on the cluster, or the project's own; accounts in any other mint are
@@ -109,11 +113,7 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    at least 24 hours, so the viewer's whole day is covered. A token account
    found after that (opened since, or in a mint that became recordable) is
    read all the way back, and once an address has been read, later intervals
-   are read in full. Twin wallets take turns reading an address, and their
-   workers can overlap: a reader with twin rows written since its own merges
-   their scans into its own (theirs win per address; no account any of them
-   found is dropped) and takes the newest one's last full read and status, a
-   chain change still leaving it `reading`. Older history is not
+   are read in full. Older history is not
    imported. Every token account found is saved to the scan before any of its
    history is read, so one that closes before its first page still gets read. A wallet reads
    `current` only once every token account has been read through since the

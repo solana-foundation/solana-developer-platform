@@ -127,9 +127,10 @@ async function seed(): Promise<{ busyWallet: string; signatures: string[] }> {
     });
     // Every wallet in the environment is wanted and stale.
     await db.execute(
-      `INSERT INTO wallet_deposit_syncs (custody_wallet_id, organization_id, project_id, environment,
-         address, wanted_at, synced_at)
-       SELECT id, organization_id, project_id, 'sandbox', public_key, now(), now() - interval '5 minutes'
+      `INSERT INTO wallet_deposit_syncs (organization_id, project_id, environment, address,
+         wanted_at, synced_at)
+       SELECT DISTINCT organization_id, project_id, 'sandbox', public_key, now(),
+              now() - interval '5 minutes'
          FROM custody_wallets WHERE organization_id LIKE 'org_perf%'`,
       []
     );
@@ -288,14 +289,14 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
     await system(() =>
       plan(
         "claimDue candidates",
-        `SELECT s.custody_wallet_id FROM wallet_deposit_syncs s
+        `SELECT s.address FROM wallet_deposit_syncs s
           WHERE s.environment = 'sandbox' AND s.wanted_at IS NOT NULL
             AND s.wanted_at > now() - interval '10 minutes'
             AND (s.synced_at IS NULL OR s.synced_at < now() - interval '1 minute'
                  OR EXISTS (SELECT 1 FROM jsonb_each(s.scan) e WHERE e.value->>'upper' IS NOT NULL))
             AND (s.retry_at IS NULL OR s.retry_at <= now())
             AND (s.lease_until IS NULL OR s.lease_until < now())
-          ORDER BY s.synced_at NULLS FIRST, s.custody_wallet_id LIMIT 12`,
+          ORDER BY s.synced_at NULLS FIRST, s.address LIMIT 12`,
         []
       )
     );

@@ -4,17 +4,12 @@
  */
 
 import * as solanaRpc from "@sdp/rpc/solana";
-import type { WalletDepositSyncStatus } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
-import {
-  type WalletScan,
-  walletScanSchema,
-} from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import {
   DEPOSIT_SYNC_WANTED_CHANNEL,
   depositSyncWantedSchema,
@@ -113,7 +108,7 @@ async function syncOnce(woken: string = custodyWalletId): Promise<void> {
 async function afterResumeDelay(): Promise<void> {
   await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
     getDb(env).execute(
-      "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
+      "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
       [custodyWalletId]
     )
   );
@@ -130,7 +125,7 @@ async function syncRow() {
     }>(
       `SELECT status, failures, scan, synced_at,
               (EXTRACT(EPOCH FROM retry_at - now()) * 1000)::integer AS resumes_in_ms
-         FROM wallet_deposit_syncs WHERE custody_wallet_id = ?`,
+         FROM wallet_deposit_syncs WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)`,
       [custodyWalletId]
     )
   );
@@ -296,7 +291,7 @@ describe("deposit sync", () => {
         [ORG, PROJECT, custodyWalletId, walletId, SENDER, WALLET_ADDRESS, USDC, tx]
       );
       await getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = NULL WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = NULL WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       );
     });
@@ -321,7 +316,7 @@ describe("deposit sync", () => {
     expect(await recordedDeposits()).toHaveLength(DEPOSIT_SYNC_LIMITS.pageSize * pages);
     const state = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).queryOne<{ scan: Record<string, { until: string; upper: string | null }> }>(
-        "SELECT scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+        "SELECT scan FROM wallet_deposit_syncs WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       )
     );
@@ -474,7 +469,7 @@ describe("deposit sync", () => {
       // Synced 90 s ago: due again, so named again, but still read as current.
       await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
         getDb(env).execute(
-          "UPDATE wallet_deposit_syncs SET status = 'read', synced_at = now() - interval '90 seconds' WHERE custody_wallet_id = ?",
+          "UPDATE wallet_deposit_syncs SET status = 'read', synced_at = now() - interval '90 seconds' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
           [custodyWalletId]
         )
       );
@@ -484,7 +479,7 @@ describe("deposit sync", () => {
       // Synced just now: nothing to wake.
       await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
         getDb(env).execute(
-          "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE custody_wallet_id = ?",
+          "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
           [custodyWalletId]
         )
       );
@@ -534,7 +529,7 @@ describe("deposit sync", () => {
     const wanted = () =>
       system(() =>
         getDb(env).queryMany<{ custody_wallet_id: string }>(
-          "SELECT custody_wallet_id FROM wallet_deposit_syncs WHERE project_id = ? ORDER BY wanted_at DESC",
+          "SELECT (SELECT cw.id FROM custody_wallets cw WHERE cw.organization_id = s.organization_id AND cw.project_id = s.project_id AND cw.public_key = s.address ORDER BY cw.id LIMIT 1) AS custody_wallet_id FROM wallet_deposit_syncs s WHERE project_id = ? ORDER BY wanted_at DESC",
           [PROJECT]
         )
       );
@@ -542,7 +537,7 @@ describe("deposit sync", () => {
     const first = (await wanted())[0]?.custody_wallet_id;
     await system(() =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [first]
       )
     );
@@ -582,9 +577,9 @@ describe("deposit sync", () => {
     await system(() =>
       getDb(env).execute(
         `UPDATE wallet_deposit_syncs
-            SET synced_at = now() - CASE WHEN custody_wallet_id = ? THEN interval '0 s'
+            SET synced_at = now() - CASE WHEN address = (SELECT public_key FROM custody_wallets WHERE id = ?) THEN interval '0 s'
                                          ELSE interval '5 s' END,
-                status = CASE WHEN custody_wallet_id = ? THEN 'reading' ELSE 'read' END
+                status = CASE WHEN address = (SELECT public_key FROM custody_wallets WHERE id = ?) THEN 'reading' ELSE 'read' END
           WHERE project_id = ?`,
         [second.id, second.id, PROJECT]
       )
@@ -614,7 +609,7 @@ describe("deposit sync", () => {
       (
         await system(() =>
           getDb(env).queryOne<{ xmin: string }>(
-            "SELECT xmin::text FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+            "SELECT xmin::text FROM wallet_deposit_syncs WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
             [custodyWalletId]
           )
         )
@@ -627,7 +622,7 @@ describe("deposit sync", () => {
 
     await system(() =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET wanted_at = now() - interval '2 minutes' WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET wanted_at = now() - interval '2 minutes' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       )
     );
@@ -685,7 +680,7 @@ describe("deposit sync", () => {
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
         `UPDATE wallet_deposit_syncs SET scan = '{"${WALLET_ADDRESS}": {"until": 7}}'::jsonb
-          WHERE custody_wallet_id = ?`,
+          WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)`,
         [custodyWalletId]
       )
     );
@@ -763,7 +758,7 @@ describe("deposit sync coverage", () => {
     // One wallet syncs the address for both, whichever one a wake or a read names.
     const rows = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).queryMany<{ custody_wallet_id: string }>(
-        "SELECT custody_wallet_id FROM wallet_deposit_syncs WHERE organization_id = ?",
+        "SELECT (SELECT cw.id FROM custody_wallets cw WHERE cw.organization_id = s.organization_id AND cw.project_id = s.project_id AND cw.public_key = s.address ORDER BY cw.id LIMIT 1) AS custody_wallet_id FROM wallet_deposit_syncs s WHERE organization_id = ?",
         [ORG]
       )
     );
@@ -862,7 +857,7 @@ describe("deposit sync coverage", () => {
     for (const state of Object.values(scan)) if (state.stage !== "found") state.checkedAt = hourAgo;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [JSON.stringify(scan), hourAgo, custodyWalletId]
       )
     );
@@ -897,7 +892,7 @@ describe("deposit sync coverage", () => {
     for (const state of Object.values(scan)) if (state.stage !== "found") state.checkedAt = hourAgo;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [JSON.stringify(scan), hourAgo, custodyWalletId]
       )
     );
@@ -1219,7 +1214,7 @@ describe("deposit sync coverage", () => {
         );
       }
       await db.execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = NULL WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = NULL WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       );
     });
@@ -1252,7 +1247,7 @@ describe("deposit sync coverage", () => {
         [custodyWalletId]
       );
       await db.execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       );
       await db.execute(
@@ -1317,7 +1312,7 @@ describe("deposit sync coverage", () => {
       await syncOnce(second.wallet.id);
       const pending = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
         getDb(env).queryOne<{ status: string; scan: object }>(
-          "SELECT status, scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+          "SELECT status, scan FROM wallet_deposit_syncs WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
           [second.wallet.id]
         )
       );
@@ -1332,14 +1327,10 @@ describe("deposit sync coverage", () => {
       chain.history.set(WALLET_ADDRESS, [{ signature: sig(12), err: null, slot: 1001n }]);
       chain.movements.set(sig(12), []);
       let active = custodyWalletId;
+      // The address's one row waits out the part-read sync's resume delay, whoever reads next.
+      await afterResumeDelay();
       if (reader === "same") {
         active = second.wallet.id;
-        await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-          getDb(env).execute(
-            "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
-            [active]
-          )
-        );
       } else {
         await deactivate(second.wallet.id);
         walletId = originalWalletId;
@@ -1369,144 +1360,60 @@ describe("deposit sync coverage", () => {
     }
   );
 
-  it.each(["retry", "control"] as const)(
-    "keeps pending deposits when the worker without the account finishes last (%s)",
-    async (mode) => {
-      const system = <T>(work: () => Promise<T>) =>
-        runWithSystemDatabaseIdentity("test:deposit-sync", work);
-      const repo = createDepositSyncsRepository(env);
-      const due = () =>
-        system(() =>
-          repo.claimDue({
-            environment: "sandbox",
-            wantedSinceMs: 60_000,
-            staleBeforeMs: 60_000,
-            leaseMs: 60_000,
-            limit: 10,
-          })
-        );
-      const original = walletId;
-      await syncOnce();
-      const first = await system(() =>
-        repo.claimWallet({
-          environment: "sandbox",
-          custodyWalletId,
-          leaseMs: 60_000,
-          dueBeforeMs: null,
-        })
-      );
-      if (!first) throw new Error("first worker did not get a lease");
-      const { wallet: second } = await system(() =>
-        seedManagedCustodyWallet(getDb(env), {
-          organizationId: ORG,
-          projectId: PROJECT,
-          provider: "local",
-          publicKey: WALLET_ADDRESS,
-          id: "cwlt_00000000-0000-4000-8000-000000000000",
-        })
-      );
-      const expireRetry = () =>
-        system(() =>
-          getDb(env).execute(
-            "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
-            [second.id]
-          )
-        );
-      // The new reader saw the account, but its first transaction body was missing.
-      const ata = account(21);
-      walletId = second.walletId;
-      chain.tokenAccounts = [ata];
-      chain.history.set(ata, [{ signature: sig(11), err: null, slot: 1000n }]);
-      chain.missingOnce.add(sig(11));
-      chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
-      await syncOnce(second.id);
-      const pending = await system(() =>
-        getDb(env).queryOne<{ status: string; scan: WalletScan }>(
-          "SELECT status, scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
-          [second.id]
-        )
-      );
-      expect(pending?.status).toBe("reading");
-      expect(pending?.scan).toHaveProperty(ata);
-      // The original worker's read runs after the close. Its later write knows only the owner.
-      chain.tokenAccounts = [];
-      chain.history.set(ata, [
-        { signature: sig(12), err: null, slot: 1001n },
-        { signature: sig(11), err: null, slot: 1000n },
-      ]);
-      chain.history.set(WALLET_ADDRESS, [{ signature: sig(12), err: null, slot: 1001n }]);
-      chain.movements.set(sig(12), []);
-      walletId = original;
-      await system(() => inSandboxScope(() => syncClaimedWallet(repo, first)));
-      expect((await syncRow())?.status).toBe("read");
-      walletId = second.walletId;
-      await expireRetry();
-      const claim = (await due()).find((c) => c.custodyWalletId === second.id);
-      if (!claim) throw new Error("missing first retry");
-      expect(claim.scan).toHaveProperty(ata);
-      if (mode === "retry") {
-        vi.mocked(solanaRpc.getSignaturesForAddress).mockRejectedValueOnce(new Error("rpc down"));
-        await system(() => inSandboxScope(() => syncClaimedWallet(repo, claim)));
-        await expireRetry();
-        const retry = (await due()).find((c) => c.custodyWalletId === second.id);
-        expect(retry).toBeDefined();
-        if (!retry) throw new Error("missing retry after RPC failure");
-        await system(() => inSandboxScope(() => syncClaimedWallet(repo, retry)));
-      } else {
-        await system(() => inSandboxScope(() => syncClaimedWallet(repo, claim)));
-      }
-      const payments = await system(() =>
-        getDb(env).queryMany<{ amount: string }>(
-          "SELECT amount FROM payment_transfers WHERE project_id=? AND signature=? AND observed_at IS NOT NULL",
-          [PROJECT, sig(11)]
-        )
-      );
-      expect(payments).toEqual([{ amount: "4" }]);
-    }
-  );
-
-  /** A twin at the wallet's address with a higher id, so the wallet stays its reader. */
-  async function twinRow(scan: WalletScan, status: WalletDepositSyncStatus): Promise<string> {
-    return runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
-      const db = getDb(env);
-      const twin = await seedManagedCustodyWallet(db, {
+  // Workers for two wallets at one address never overlap: the address has one lease.
+  it("refuses a twin's claim while another worker holds the address", async () => {
+    await syncOnce();
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const held = await system(() =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+    expect(held).not.toBeNull();
+    const twin = await system(() =>
+      seedManagedCustodyWallet(getDb(env), {
         organizationId: ORG,
         projectId: PROJECT,
-        id: "cwlt_ffffffff-ffff-4fff-bfff-ffffffffffff",
+        id: "cwlt_00000000-0000-4000-8000-000000000000",
         provider: "local",
         publicKey: WALLET_ADDRESS,
-      });
-      await db.execute(
-        `INSERT INTO wallet_deposit_syncs
-           (custody_wallet_id, organization_id, project_id, environment, address, scan, status,
-            synced_at, updated_at)
-         VALUES (?, ?, ?, 'sandbox', ?, ?::jsonb, ?, now(), now())`,
-        [twin.wallet.id, ORG, PROJECT, WALLET_ADDRESS, JSON.stringify(scan), status]
-      );
-      await db.execute(
-        "UPDATE wallet_deposit_syncs SET updated_at = now() - interval '1 minute' WHERE custody_wallet_id = ?",
-        [custodyWalletId]
-      );
-      return twin.wallet.id;
-    });
-  }
+      })
+    );
 
-  // Workers for two wallets at one address can overlap: the newer row need not know every
-  // account the older one found, so a claim merges the scans rather than replacing its own.
-  it("keeps an account only its own scan names when it takes up a newer twin scan", async () => {
+    const refused = await system(() =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId: twin.wallet.id,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+    expect(refused).toBeNull();
+  });
+
+  // Two connections to one key share the address's one sync row: whichever reads it continues the
+  // same scan, and neither keeps a copy of its own to fall behind.
+  it("keeps one sync row for twin wallets at one address", async () => {
     const ata = account(31);
     chain.tokenAccounts = [ata];
     chain.history.set(ata, [{ signature: sig(41), err: null, slot: 1000n }]);
     chain.missingOnce.add(sig(41));
     await syncOnce();
-    const own = walletScanSchema.parse((await syncRow())?.scan);
-    expect(own).toHaveProperty(ata);
-    const ownerState = own[WALLET_ADDRESS];
-    if (ownerState === undefined) throw new Error("the owner was not scanned");
-    const twinScan: WalletScan = { [WALLET_ADDRESS]: ownerState };
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        id: "cwlt_00000000-0000-4000-8000-000000000000",
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      })
+    );
     await afterResumeDelay();
-    await twinRow(twinScan, "read");
-
     const repo = createDepositSyncsRepository(env);
     const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       repo.claimWallet({
@@ -1517,27 +1424,13 @@ describe("deposit sync coverage", () => {
       })
     );
 
+    // The lower id reads it now, from the scan the first wallet left.
+    expect(claim?.custodyWalletId).toBe(twin.wallet.id);
     expect(claim?.scan).toHaveProperty(ata);
-    expect(claim?.scan).toHaveProperty(WALLET_ADDRESS);
-  });
-
-  it("reads a chain change as reading when it takes up a read-through twin", async () => {
-    setHistory([sig(1)]);
-    chain.movements.set(sig(1), []);
-    await syncOnce();
-    await twinRow(walletScanSchema.parse((await syncRow())?.scan), "read");
-
-    const repo = createDepositSyncsRepository(env);
-    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      repo.claimWallet({
-        environment: "sandbox",
-        custodyWalletId,
-        leaseMs: 60_000,
-        dueBeforeMs: null,
-      })
+    const rows = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryMany("SELECT 1 FROM wallet_deposit_syncs WHERE organization_id = ?", [ORG])
     );
-
-    expect((await syncRow())?.status).toBe("reading");
+    expect(rows).toHaveLength(1);
   });
 
   it("retains a discovered account that closes after the very first body is unavailable", async () => {
@@ -1587,7 +1480,7 @@ describe("deposit sync coverage", () => {
     closed.closedAt = new Date(Date.now() - 70000).toISOString();
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET scan=?::jsonb WHERE custody_wallet_id=?",
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [JSON.stringify(scan), custodyWalletId]
       )
     );
@@ -1625,7 +1518,7 @@ describe("deposit sync coverage", () => {
     walletId = twin.wallet.walletId;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '120 days' WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '120 days' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       )
     );
@@ -1669,7 +1562,7 @@ describe("deposit sync coverage", () => {
         [custodyWalletId]
       );
       await db.execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE custody_wallet_id = ?",
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [custodyWalletId]
       );
       await db.execute(

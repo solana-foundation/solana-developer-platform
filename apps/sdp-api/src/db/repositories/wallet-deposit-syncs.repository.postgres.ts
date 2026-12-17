@@ -73,7 +73,10 @@ export type AddressScan = z.infer<typeof addressScanSchema>;
 export const walletScanSchema = z.record(z.string(), addressScanSchema);
 export type WalletScan = z.infer<typeof walletScanSchema>;
 
-/** A wallet a worker holds, with the address and wallet ids its custody wallet has now. */
+/**
+ * An address a worker holds, with the custody wallet that reads it now: the lowest id among the
+ * project's active custody wallets at the address, under which its deposits are recorded.
+ */
 export interface ClaimedWalletSync {
   custodyWalletId: string;
   walletId: string;
@@ -81,11 +84,10 @@ export interface ClaimedWalletSync {
   projectId: string;
   environment: SdpEnvironment;
   address: string;
-  /** Empty when the wallet's address changed since the last scan: the claim starts it over. */
   scan: WalletScan;
   leaseToken: string;
   failures: number;
-  /** When the wallet's last full read finished; null before its first. */
+  /** When the address's last full read finished; null before its first. */
   syncedAt: Date | null;
 }
 
@@ -139,82 +141,13 @@ function statusIn(column: string, statuses: readonly string[]): { sql: string; v
   return { sql: `${column} IN (${buildInClause(statuses.length)})`, values: [...statuses] };
 }
 
-/**
- * The rows other wallets of the project keep at `address`, as `t`: a condition on `t`. `row` is
- * the sync row being claimed (`s`) or inserted (`src`, whose address column is `public_key`).
- */
-function twinScope(row: "s" | "src", address: string): string {
-  return `t.organization_id = ${row}.organization_id AND t.project_id = ${row}.project_id
-            AND t.environment = ${row}.environment AND t.address = ${address}
-            AND t.custody_wallet_id <> ${row}.custody_wallet_id`;
-}
-
-/** One column of the twin row at `address` that `filter` keeps and was written most recently. */
-function newestTwin(
-  row: "s" | "src",
-  column: "synced_at" | "status",
-  address: string,
-  filter = "true"
-): string {
-  return `(SELECT t.${column} FROM wallet_deposit_syncs t
-          WHERE ${twinScope(row, address)} AND ${filter}
-          ORDER BY t.updated_at DESC, t.custody_wallet_id DESC
-          LIMIT 1)`;
-}
-
-/**
- * The scans of the twin rows at `address` that `filter` keeps, merged per scanned address with
- * the most recently written row winning; null when they name none. Workers for two wallets at one
- * address can overlap, so the newest row need not know every account an older one found: merging
- * keeps them all. Reading an address again costs RPC; dropping one can lose its deposits.
- */
-function mergedTwinScans(row: "s" | "src", address: string, filter = "true"): string {
-  return `(SELECT jsonb_object_agg(e.key, e.value ORDER BY t.updated_at, t.custody_wallet_id)
-           FROM wallet_deposit_syncs t CROSS JOIN LATERAL jsonb_each(t.scan) e
-          WHERE ${twinScope(row, address)} AND ${filter})`;
-}
-
-/**
- * Where a claimed row's scan starts. Twins at one address take turns reading it. A row with twin
- * rows written after it (they read the address since) merges in their scans, theirs winning per
- * scanned address, and takes the newest one's last full read; accounts only its own scan names
- * are kept. Its status stays its own when the newest twin's agrees, else `reading`. A changed address starts from its twins' scans, or over at `unread` when
- * there are none; otherwise a row keeps its own. With `chainChange` (binding one `?`, whether the
- * claim is a chain change) a read-through row reads `reading` until a sync finishes, adopted or
- * not, so a wake that stops part way stays due without a reader. `address` is the custody
- * wallet's address now.
- */
-function claimScanColumns(address: string, chainChange: boolean): string {
-  const newer = `(t.updated_at > s.updated_at OR s.address <> ${address})`;
-  const adopt = `EXISTS (SELECT 1 FROM wallet_deposit_syncs t
-                  WHERE ${twinScope("s", address)} AND ${newer})`;
-  const own = `CASE WHEN s.address = ${address} THEN s.scan ELSE '{}'::jsonb END`;
-  const ownStatus = `CASE WHEN s.address = ${address} THEN s.status ELSE 'unread' END`;
-  // A merged scan holds both rows' work: it reads as the twin's status only when its own agrees,
-  // and as `reading` otherwise, so outstanding work stays due until a sync finishes it.
-  const twinStatus = newestTwin("s", "status", address, newer);
-  const base = `CASE WHEN ${adopt}
-                     THEN CASE WHEN ${ownStatus} = ${twinStatus} THEN ${ownStatus} ELSE 'reading' END
-                     ELSE ${ownStatus} END`;
-  const status = chainChange
-    ? `CASE WHEN ?::boolean AND ${base} = 'read' THEN 'reading' ELSE ${base} END`
-    : base;
-  return `scan = CASE WHEN ${adopt}
-                     THEN ${own} || COALESCE(${mergedTwinScans("s", address, newer)}, '{}'::jsonb)
-                     ELSE ${own} END,
-       synced_at = CASE WHEN ${adopt} THEN ${newestTwin("s", "synced_at", address, newer)}
-                        ELSE s.synced_at END,
-       status = ${status},
-       address = ${address}`;
-}
-
 /** Wake notifications name at most this many wallets each, far under the 8000-byte payload cap. */
 const WAKE_BATCH_SIZE = 50;
 
 /**
  * Two active custody wallets of a project can share an address (two connections to one key).
- * One of them, the lowest id, syncs the address for both: `cw` is that one when no active twin
- * with a lower id shares its address.
+ * They share its sync row; the lowest id reads it, and its deposits are recorded under that one:
+ * `cw` is that one when no active twin with a lower id shares its address.
  */
 const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
          SELECT 1 FROM custody_wallets twin
@@ -222,20 +155,8 @@ const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
             AND twin.public_key = cw.public_key AND twin.status = 'active' AND twin.id < cw.id)`;
 
 /**
- * What a new sync row starts from: the scans of the other wallets of the project at the same
- * address (twins that read it before), merged (`mergedTwinScans`), and the last full read of the
- * one written most recently; nothing when there are none. Starting over, or forgetting that the
- * address finished its first full read, would cap it at a first sync's history and skip older
- * deposits. Joined as `inherited` to `src`, the row being inserted.
- */
-const INHERITED_SYNC_JOIN = `LEFT JOIN LATERAL (
-         SELECT ${mergedTwinScans("src", "src.public_key")} AS scan,
-                ${newestTwin("src", "synced_at", "src.public_key")} AS synced_at
-       ) inherited ON true`;
-
-/**
- * The active custody wallets of a project in an environment, as sync rows would name them: one
- * per address (`FIRST_OF_ADDRESS_SQL`).
+ * The active custody wallets of a project in an environment, one per address
+ * (`FIRST_OF_ADDRESS_SQL`): the addresses a read covers, each with the wallet that reads it.
  */
 const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_id, cw.project_id,
        p.environment, cw.public_key
@@ -245,9 +166,21 @@ const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_
    AND cw.public_key IS NOT NULL AND LENGTH(cw.public_key) BETWEEN 32 AND 44
    AND ${FIRST_OF_ADDRESS_SQL}`;
 
-/** Columns a claim returns: the sync row with its custody wallet's current address and wallet. */
-const CLAIM_RETURNING = `s.custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
+/** The custody wallet that reads sync row `s`'s address now, as `cw`. */
+const READER_JOIN = `JOIN custody_wallets cw ON cw.organization_id = s.organization_id
+        AND cw.project_id = s.project_id AND cw.public_key = s.address
+        AND cw.status = 'active' AND ${FIRST_OF_ADDRESS_SQL}`;
+
+/** Columns a claim returns: the sync row, with the custody wallet that reads it (`READER_JOIN`). */
+const CLAIM_RETURNING = `cw.id AS custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
        s.environment, s.address, s.scan, s.lease_token, s.failures, s.synced_at`;
+
+/** A claim's sync row, by its key: bind `rowKey(claim)`. */
+const ROW_KEY = "organization_id = ? AND project_id = ? AND address = ?";
+
+function rowKey(claim: ClaimedWalletSync): string[] {
+  return [claim.organizationId, claim.projectId, claim.address];
+}
 
 /** How a sync hands its wallet back: read through, stopped part way, or failed. */
 export const syncReleaseOutcomeSchema = z.discriminatedUnion("kind", [
@@ -259,8 +192,8 @@ export type SyncReleaseOutcome = z.infer<typeof syncReleaseOutcomeSchema>;
 
 export interface WalletDepositSyncsRepository {
   /**
-   * Ask for fresh deposits on a project's wallets: each gets a sync row, wanted now. Reads no
-   * chain and returns how fresh the recorded deposits are.
+   * Ask for fresh deposits on a project's wallets: each address gets a sync row, wanted now.
+   * Reads no chain and returns how fresh the recorded deposits are.
    */
   markWanted(params: {
     organizationId: string;
@@ -272,8 +205,9 @@ export interface WalletDepositSyncsRepository {
     maxWallets: number;
   }): Promise<DepositSyncState>;
   /**
-   * Claim wallets that are due, oldest sync first, each under a new lease: wanted ones, and any
-   * with history still to read, whoever started it.
+   * Claim addresses that are due, oldest sync first, each under a new lease: wanted ones, and any
+   * with history still to read, whoever started it. An address no active custody wallet holds
+   * is never claimed.
    */
   claimDue(params: {
     environment: SdpEnvironment;
@@ -283,8 +217,8 @@ export interface WalletDepositSyncsRepository {
     limit: number;
   }): Promise<ClaimedWalletSync[]>;
   /**
-   * Claim the wallet that syncs the woken wallet's address (itself, or a twin at the same
-   * address), creating its sync row; null when another worker holds it.
+   * Claim the woken wallet's address, creating its sync row; null when another worker holds it
+   * or no active custody wallet of the project holds the address.
    */
   claimWallet(params: {
     environment: SdpEnvironment;
@@ -320,9 +254,9 @@ export interface WalletDepositSyncsRepository {
    */
   release(params: { claim: ClaimedWalletSync; outcome: SyncReleaseOutcome }): Promise<void>;
   /**
-   * Delete this wallet's recorded deposits whose transaction an SDP operation recorded since,
+   * Delete the address's recorded deposits whose transaction an SDP operation recorded since,
    * so the operation is the one row for it. Covers every deposit recorded since a week before
-   * the wallet's last finished sync, however long ago that was. Returns how many were deleted.
+   * the address's last finished sync, however long ago that was. Returns how many were deleted.
    */
   deleteClaimedDeposits(claim: ClaimedWalletSync): Promise<number>;
 }
@@ -431,7 +365,7 @@ export function createPostgresWalletDepositSyncsRepository(
 ): WalletDepositSyncsRepository {
   return {
     async markWanted(params) {
-      // One wallet names its address: the twin that syncs it is marked.
+      // One wallet names its address.
       const walletFilter =
         params.custodyWalletId === undefined
           ? ""
@@ -441,59 +375,56 @@ export function createPostgresWalletDepositSyncsRepository(
       const values: unknown[] = [params.organizationId, params.projectId];
       if (params.custodyWalletId !== undefined) values.push(params.custodyWalletId);
       const unfinished = statusIn("w.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
-      // The wallets least recently synced first, so a project with more wallets than one read
-      // marks has every wallet marked in turn. A wallet that is due is named on the worker
-      // channel in the same statement, so its sync starts within seconds, not at the next tick.
+      // The addresses least recently synced first, so a project with more wallets than one read
+      // marks has every address marked in turn. An address that is due is named on the worker
+      // channel (by the wallet that reads it) in the same statement, so its sync starts within
+      // seconds, not at the next tick.
       const row = await db.queryOne<{ pending: boolean; synced_at: string | null }>(
         `WITH covered AS (
            ${PROJECT_WALLETS_SQL} ${walletFilter}
          ),
-         -- The wallets this read marks; freshness is judged over every wallet it covers, so a
-         -- wallet outside the batch still part way through a read keeps the answer updating.
+         -- The addresses this read marks; freshness is judged over every address it covers, so
+         -- one outside the batch still part way through a read keeps the answer updating.
          wallets AS (
            SELECT * FROM covered c
             ORDER BY (SELECT s.synced_at FROM wallet_deposit_syncs s
-                       WHERE s.custody_wallet_id = c.custody_wallet_id)
-                     NULLS FIRST, c.custody_wallet_id
+                       WHERE s.organization_id = c.organization_id
+                         AND s.project_id = c.project_id AND s.address = c.public_key)
+                     NULLS FIRST, c.public_key
             LIMIT ?
          ),
          wanted AS (
            INSERT INTO wallet_deposit_syncs
-             (custody_wallet_id, organization_id, project_id, environment, address, wanted_at,
-              scan, synced_at)
-           SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
-                  src.public_key, now(), COALESCE(inherited.scan, '{}'::jsonb),
-                  inherited.synced_at
-             FROM wallets src ${INHERITED_SYNC_JOIN}
-           ON CONFLICT (custody_wallet_id) DO UPDATE SET wanted_at = now()
+             (organization_id, project_id, environment, address, wanted_at)
+           SELECT organization_id, project_id, environment, public_key, now() FROM wallets
+           ON CONFLICT (organization_id, project_id, address) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
                 OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
-           RETURNING custody_wallet_id, address, synced_at, status
+           RETURNING address, synced_at, status
          ),
-         -- A wallet wanted within the minute is not written again; the statement reads it as
+         -- An address wanted within the minute is not written again; the statement reads it as
          -- it stood before.
          marked AS (
-           SELECT custody_wallet_id, address, synced_at, status FROM wanted
+           SELECT address, synced_at, status FROM wanted
            UNION ALL
-           SELECT s.custody_wallet_id, s.address, s.synced_at, s.status
-             FROM wallet_deposit_syncs s JOIN covered USING (custody_wallet_id)
-            WHERE NOT EXISTS (SELECT 1 FROM wanted WHERE wanted.custody_wallet_id = s.custody_wallet_id)
+           SELECT s.address, s.synced_at, s.status
+             FROM wallet_deposit_syncs s
+             JOIN covered c ON c.organization_id = s.organization_id
+              AND c.project_id = s.project_id AND c.public_key = s.address
+            WHERE NOT EXISTS (SELECT 1 FROM wanted WHERE wanted.address = s.address)
          ),
          judged AS (
            SELECT c.custody_wallet_id, w.synced_at, c.environment,
                   EXISTS (SELECT 1 FROM wallets b WHERE b.custody_wallet_id = c.custody_wallet_id)
                     AS marked_now,
-                  (w.synced_at IS NULL
-                   OR w.address IS DISTINCT FROM c.public_key
-                   OR ${unfinished.sql}
-                  ) AS unfinished,
+                  (w.synced_at IS NULL OR ${unfinished.sql}) AS unfinished,
                   (w.synced_at IS NULL
                    OR w.synced_at < now() - make_interval(secs => ?::double precision / 1000)
                   ) AS due,
                   (w.synced_at IS NULL
                    OR w.synced_at < now() - make_interval(secs => ?::double precision / 1000)
                   ) AS stale
-             FROM covered c LEFT JOIN marked w USING (custody_wallet_id)
+             FROM covered c LEFT JOIN marked w ON w.address = c.public_key
          ),
          woken AS (
            SELECT pg_notify(?, json_build_object(
@@ -533,19 +464,21 @@ export function createPostgresWalletDepositSyncsRepository(
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
       const rows = await db.queryMany(
         `WITH due AS (
-           SELECT s.custody_wallet_id FROM wallet_deposit_syncs s
-             JOIN custody_wallets cw ON cw.id = s.custody_wallet_id AND cw.status = 'active'
+           SELECT s.organization_id, s.project_id, s.address FROM wallet_deposit_syncs s
             WHERE s.environment = ?
+              AND EXISTS (SELECT 1 FROM custody_wallets held
+                           WHERE held.organization_id = s.organization_id
+                             AND held.project_id = s.project_id
+                             AND held.public_key = s.address AND held.status = 'active')
               -- Wanted and due, or with history still to read whoever started it: a chain
               -- change whose last sync stopped part way is not left for a reader to find.
               AND ((s.wanted_at > now() - make_interval(secs => ?::double precision / 1000)
                     AND (s.synced_at IS NULL
-                         OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)
-                         OR s.address <> cw.public_key))
+                         OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)))
                    OR ${unfinished.sql})
               AND (s.retry_at IS NULL OR s.retry_at <= now())
               AND (s.lease_until IS NULL OR s.lease_until < now())
-            ORDER BY s.synced_at NULLS FIRST, s.custody_wallet_id
+            ORDER BY s.synced_at NULLS FIRST, s.address
             LIMIT ?
             FOR UPDATE OF s SKIP LOCKED
          ),
@@ -553,15 +486,13 @@ export function createPostgresWalletDepositSyncsRepository(
            UPDATE wallet_deposit_syncs s
               SET lease_token = gen_random_uuid()::text,
                   lease_until = now() + make_interval(secs => ?::double precision / 1000),
-                  ${claimScanColumns("cw.public_key", false)},
                   updated_at = now()
-             FROM due JOIN custody_wallets cw ON cw.id = due.custody_wallet_id
-            WHERE s.custody_wallet_id = due.custody_wallet_id
+             FROM due
+            WHERE s.organization_id = due.organization_id AND s.project_id = due.project_id
+              AND s.address = due.address
            RETURNING s.*
          )
-         SELECT ${CLAIM_RETURNING}
-           FROM claimed s
-           JOIN custody_wallets cw ON cw.id = s.custody_wallet_id`,
+         SELECT ${CLAIM_RETURNING} FROM claimed s ${READER_JOIN}`,
         [
           params.environment,
           params.wantedSinceMs,
@@ -576,43 +507,41 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async claimWallet(params) {
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
+      // A chain change on an address read through reads `reading` until a sync finishes, so a
+      // wake that fails or stops part way stays due without a reader.
       const row = await db.queryOne(
-        `WITH wallet AS (
-           SELECT cw.id AS custody_wallet_id, cw.organization_id, cw.project_id, p.environment,
-                  cw.public_key
+        `WITH address AS (
+           SELECT me.organization_id, me.project_id, p.environment, me.public_key
              FROM custody_wallets me
-             JOIN custody_wallets cw ON cw.organization_id = me.organization_id
-              AND cw.project_id = me.project_id AND cw.public_key = me.public_key
-             JOIN projects p ON p.id = cw.project_id AND p.organization_id = cw.organization_id
-            WHERE me.id = ? AND p.environment = ? AND cw.status = 'active'
-              AND LENGTH(cw.public_key) BETWEEN 32 AND 44
-              AND ${FIRST_OF_ADDRESS_SQL}
+             JOIN projects p ON p.id = me.project_id AND p.organization_id = me.organization_id
+            WHERE me.id = ? AND p.environment = ?
+              AND LENGTH(me.public_key) BETWEEN 32 AND 44
+              AND EXISTS (SELECT 1 FROM custody_wallets held
+                           WHERE held.organization_id = me.organization_id
+                             AND held.project_id = me.project_id
+                             AND held.public_key = me.public_key AND held.status = 'active')
          ),
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
-             (custody_wallet_id, organization_id, project_id, environment, address,
-              lease_token, lease_until, scan, synced_at)
-           SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
-                  src.public_key, gen_random_uuid()::text,
-                  now() + make_interval(secs => ?::double precision / 1000),
-                  COALESCE(inherited.scan, '{}'::jsonb), inherited.synced_at
-             FROM wallet src ${INHERITED_SYNC_JOIN}
-           ON CONFLICT (custody_wallet_id) DO UPDATE
+             (organization_id, project_id, environment, address, lease_token, lease_until)
+           SELECT organization_id, project_id, environment, public_key, gen_random_uuid()::text,
+                  now() + make_interval(secs => ?::double precision / 1000)
+             FROM address
+           ON CONFLICT (organization_id, project_id, address) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  ${claimScanColumns("EXCLUDED.address", true)},
+                  status = CASE WHEN ?::boolean AND s.status = 'read' THEN 'reading'
+                                ELSE s.status END,
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
-              -- A wallet backing off after a failure waits out its retry, whatever woke it.
+              -- An address backing off after a failure waits out its retry, whatever woke it.
               AND (s.retry_at IS NULL OR s.retry_at <= now())
               AND (?::double precision IS NULL
                    OR s.synced_at IS NULL
                    OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)
-                   OR ${unfinished.sql}
-                   OR s.address <> EXCLUDED.address)
+                   OR ${unfinished.sql})
            RETURNING *
          )
-         SELECT ${CLAIM_RETURNING}
-           FROM upserted s JOIN custody_wallets cw ON cw.id = s.custody_wallet_id`,
+         SELECT ${CLAIM_RETURNING} FROM upserted s ${READER_JOIN}`,
         [
           params.custodyWalletId,
           params.environment,
@@ -638,17 +567,17 @@ export function createPostgresWalletDepositSyncsRepository(
       return db.transaction(async (tx) => {
         const held = await tx.queryOne(
           `SELECT 1 AS held FROM wallet_deposit_syncs
-            WHERE custody_wallet_id = ? AND lease_token = ? AND lease_until > now()
+            WHERE ${ROW_KEY} AND lease_token = ? AND lease_until > now()
             FOR UPDATE`,
-          [claim.custodyWalletId, claim.leaseToken]
+          [...rowKey(claim), claim.leaseToken]
         );
         if (held === null) return false;
         await insertDeposits(tx, claim, deposits);
         await tx.execute(
           `UPDATE wallet_deposit_syncs
               SET scan = ?::jsonb, updated_at = now()
-            WHERE custody_wallet_id = ? AND lease_token = ?`,
-          [JSON.stringify(scan), claim.custodyWalletId, claim.leaseToken]
+            WHERE ${ROW_KEY} AND lease_token = ?`,
+          [JSON.stringify(scan), ...rowKey(claim), claim.leaseToken]
         );
         return true;
       });
@@ -662,8 +591,8 @@ export function createPostgresWalletDepositSyncsRepository(
                 SET lease_token = NULL, lease_until = NULL, failures = failures + 1,
                     retry_at = now() + make_interval(secs => LEAST(?::integer, 15 * power(2, LEAST(failures, 10))::integer)),
                     last_error = LEFT(?, 500), updated_at = now()
-              WHERE custody_wallet_id = ? AND lease_token = ?`,
-            [MAX_BACKOFF_SECONDS, outcome.error, claim.custodyWalletId, claim.leaseToken]
+              WHERE ${ROW_KEY} AND lease_token = ?`,
+            [MAX_BACKOFF_SECONDS, outcome.error, ...rowKey(claim), claim.leaseToken]
           );
           return;
         case "partial": {
@@ -675,8 +604,8 @@ export function createPostgresWalletDepositSyncsRepository(
                     status = 'reading',
                     retry_at = now() + make_interval(secs => ?::double precision / 1000),
                     updated_at = now()
-              WHERE custody_wallet_id = ? AND lease_token = ? AND ${from.sql}`,
-            [outcome.resumeAfterMs, claim.custodyWalletId, claim.leaseToken, ...from.values]
+              WHERE ${ROW_KEY} AND lease_token = ? AND ${from.sql}`,
+            [outcome.resumeAfterMs, ...rowKey(claim), claim.leaseToken, ...from.values]
           );
           return;
         }
@@ -689,8 +618,8 @@ export function createPostgresWalletDepositSyncsRepository(
                 SET lease_token = NULL, lease_until = NULL, failures = 0, retry_at = NULL,
                     last_error = NULL, status = 'read', synced_at = ?::timestamptz,
                     updated_at = now()
-              WHERE custody_wallet_id = ? AND lease_token = ? AND ${from.sql}`,
-            [new Date().toISOString(), claim.custodyWalletId, claim.leaseToken, ...from.values]
+              WHERE ${ROW_KEY} AND lease_token = ? AND ${from.sql}`,
+            [new Date().toISOString(), ...rowKey(claim), claim.leaseToken, ...from.values]
           );
           return;
         }
@@ -702,7 +631,7 @@ export function createPostgresWalletDepositSyncsRepository(
     async deleteClaimedDeposits(claim) {
       // An operation records its signature within minutes of the chain, so a deposit recorded a
       // week before the last finished sync is not waiting for one. Measured from that sync, not
-      // from now, so a wallet nobody read for a month is still cleaned up when it is next read.
+      // from now, so an address nobody read for a month is still cleaned up when it is next read.
       return db.execute(
         `DELETE FROM payment_transfers pt
           WHERE pt.organization_id = ? AND pt.project_id = ?
@@ -710,7 +639,8 @@ export function createPostgresWalletDepositSyncsRepository(
             AND (pt.custody_wallet_id = ? OR pt.destination_address = ?)
             AND pt.observed_at IS NOT NULL
             AND pt.observed_at > COALESCE(
-                  (SELECT s.synced_at FROM wallet_deposit_syncs s WHERE s.custody_wallet_id = ?),
+                  (SELECT s.synced_at FROM wallet_deposit_syncs s
+                    WHERE s.organization_id = ? AND s.project_id = ? AND s.address = ?),
                   now()) - interval '7 days'
             AND NOT EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id)
             AND (EXISTS (
@@ -729,7 +659,7 @@ export function createPostgresWalletDepositSyncsRepository(
           claim.projectId,
           claim.custodyWalletId,
           claim.address,
-          claim.custodyWalletId,
+          ...rowKey(claim),
           claim.organizationId,
           claim.environment,
           claim.address,

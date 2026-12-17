@@ -1,17 +1,18 @@
--- One row per custody wallet: where its deposit scan stands, whether a reader
--- wants it fresh, and which worker holds it.
+-- One row per wallet address of a project: where its deposit scan stands,
+-- whether a reader wants it fresh, and which worker holds it. Every custody
+-- wallet of the project at the address (two connections to one key) shares the
+-- row, so they never keep two scans of one address.
 CREATE TABLE wallet_deposit_syncs (
-    custody_wallet_id TEXT PRIMARY KEY REFERENCES custody_wallets (id) ON DELETE CASCADE,
     organization_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     environment TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
-    -- The address the scan state belongs to; a different address starts over.
+    -- The wallet address the row scans.
     address TEXT NOT NULL CHECK (LENGTH(address) BETWEEN 32 AND 44),
     -- Per scanned address: the last signature read through, and an unfinished
     -- interval's newest signature and continuation.
     scan JSONB NOT NULL DEFAULT '{}'::jsonb,
-    -- unread: no full read yet, or the address changed; reading: an interval is
-    -- part read; read: the last sync read every interval through.
+    -- unread: no full read yet; reading: an interval is part read; read: the
+    -- last sync read every interval through.
     status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'reading', 'read')),
     wanted_at TIMESTAMPTZ,
     synced_at TIMESTAMPTZ,
@@ -22,6 +23,7 @@ CREATE TABLE wallet_deposit_syncs (
     last_error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (organization_id, project_id, address),
     CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
     FOREIGN KEY (project_id, organization_id) REFERENCES projects (id, organization_id)
         ON DELETE CASCADE

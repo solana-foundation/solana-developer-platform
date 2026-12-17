@@ -42,7 +42,7 @@ async function list(query = "") {
 
 async function wantedWallets(): Promise<string[]> {
   const rows = await getDb(env).queryMany<{ custody_wallet_id: string }>(
-    "SELECT custody_wallet_id FROM wallet_deposit_syncs WHERE project_id = ? AND wanted_at IS NOT NULL",
+    "SELECT (SELECT cw.id FROM custody_wallets cw WHERE cw.organization_id = s.organization_id AND cw.project_id = s.project_id AND cw.public_key = s.address ORDER BY cw.id LIMIT 1) AS custody_wallet_id FROM wallet_deposit_syncs s WHERE project_id = ? AND wanted_at IS NOT NULL",
     [TEST_PROJECT.id]
   );
   return rows.map((row) => row.custody_wallet_id);

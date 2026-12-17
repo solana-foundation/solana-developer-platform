@@ -156,7 +156,7 @@ function faulty(
         if (fault === "crash") throw new Error("worker crashed");
         await system(() =>
           getDb(env).execute(
-            "UPDATE wallet_deposit_syncs SET lease_token = 'stolen' WHERE custody_wallet_id = ?",
+            "UPDATE wallet_deposit_syncs SET lease_token = 'stolen' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
             [custodyWalletId]
           )
         );
@@ -173,7 +173,7 @@ async function sync(fault: Fault = "none", afterPages = 0): Promise<void> {
   await system(() =>
     getDb(env).execute(
       `UPDATE wallet_deposit_syncs SET lease_token = NULL, lease_until = NULL, retry_at = NULL
-        WHERE custody_wallet_id = ?`,
+        WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)`,
       [custodyWalletId]
     )
   );
@@ -207,7 +207,7 @@ async function scanState(): Promise<
 > {
   const row = await system(() =>
     getDb(env).queryOne<{ scan: Record<string, { until: string | null; upper: string | null }> }>(
-      "SELECT scan FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
+      "SELECT scan FROM wallet_deposit_syncs WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
       [custodyWalletId]
     )
   );
