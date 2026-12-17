@@ -11,7 +11,7 @@ import type { Env } from "@/types/env";
  * Only Slack's own webhook host: the URL is a deployment secret, and anything else (a
  * `placeholder`, another host) means this deployment posts nothing.
  */
-const webhookUrlSchema = z
+export const webhookUrlSchema = z
   .string()
   .trim()
   .pipe(z.url({ protocol: /^https$/, hostname: /^hooks\.slack\.com$/, abort: true }))

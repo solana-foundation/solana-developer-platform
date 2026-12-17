@@ -28,7 +28,10 @@ import {
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type { OwnerTransactionScan } from "@/db/repositories/earn-owner-transaction-scans";
-import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type {
+  EarnVaultWithdrawalMechanism,
+  EarnWalletWithdrawalRequestTransactionRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -79,6 +82,16 @@ export type PreparedStrategySigningTarget = Pick<
 > & {
   movement: MovementOf<"earn">;
   swapFundedDeposit: boolean;
+  release?: Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "request_address"
+    | "release_creation_signature"
+    | "release_created_at"
+    | "release_amount"
+    | "intermediate_mint"
+    | "share_decimals"
+    | "asset_decimals"
+  >;
   mechanism?: EarnVaultWithdrawalMechanism;
 };
 

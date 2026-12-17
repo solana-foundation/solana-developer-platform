@@ -44,9 +44,14 @@ For a separate `feePayer`, use a signing wallet or omit the field.
 
 ### Funding swaps
 
-On mainnet, use USDC, USDG, PYUSD or USDT for deposits that settle in one
-transaction. Set `amount.mint` to the token you fund with. If it differs from the
-strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
+available and the deposit settles immediately. If a route check fails, the
+dashboard keeps your selected token and amount while it retries. You can
+review a swap deposit once SDP verifies the selected route.
+
+Set `amount.mint` to the token you pay with. If it differs from the strategy's
+deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
+an unsupported funding mint returns `400 BAD_REQUEST` with the supported mints.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 If either step fails on-chain, Solana rolls back both. Network fees can
@@ -126,7 +131,8 @@ signing and show them to anyone you ask to sign.
 - `terms.inputAmount` is the funding amount. For a swap-funded deposit,
   `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
   `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
-  must deliver at least that amount, and any excess stays in the wallet.
+  must deliver at least that amount, and any excess stays in the wallet. See
+  the [USDT to USDC example](/docs/earn/integration-details#fees-and-rates).
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.

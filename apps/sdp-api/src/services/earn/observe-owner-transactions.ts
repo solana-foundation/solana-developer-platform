@@ -3,7 +3,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   getChainHeight,
   getSignaturesForAddress,
-  getTransactionReceipt,
+  getTransactionWithReceipt,
   type SignatureInfo,
   type TransactionReceipt,
 } from "@sdp/rpc/solana";
@@ -83,7 +83,7 @@ export async function observeOwnerTransactions(env: Env) {
     !isEarnEnabled(env)
   );
   if (!scans.length) return;
-  const rpc = createClusterRpc({ timeoutMs: 2_000 });
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2_000 });
   const pages = oncePerBatch<SignatureInfo[]>();
   const receipts = oncePerBatch<TransactionReceipt | null>();
   const finalBanks = oncePerBatch<{ slot: Slot; blockTime: bigint | null }>();
@@ -207,7 +207,7 @@ export async function observeOwnerTransactions(env: Env) {
       (await waitsForEarlierDeposit(db, scan, built, slot))
     )
       return null;
-    const receipt = await receipts(id, () => getTransactionReceipt(rpc, id, "finalized"));
+    const receipt = await receipts(id, () => getTransactionWithReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerReceipt(
         "Missing finalized transaction for Earn owner transaction candidate"

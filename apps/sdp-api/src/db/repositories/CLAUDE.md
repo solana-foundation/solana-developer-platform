@@ -71,7 +71,7 @@ Independent deposit scans follow each prepared operation, including earlier
 builds on the same watch. Only a verified finalized receipt consumes a build.
 Pin a matching signature before reading its receipt so retries survive missing
 history pages. Neither the cursor nor the lease wakes an execution worker.
-A full pass has searched through `owner_scan_until_slot` (0313), its head's
+A full pass has searched through `owner_scan_until_slot` (0316), its head's
 slot. It only grows, and a pass the previous image finished leaves it behind.
 `waitsForEarlierDeposit` reuses the claim's eligibility, so only a deposit scan
 that can still run holds back a withdrawal from discovered shares.
@@ -147,7 +147,7 @@ Things that will bite:
   prioritize rows with no recorded reconciliation attempt, then rotate retries
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
   Fixed-input atomic deposits use the same claim to repair missing shares
-  from finalized receipts (0307), including async custody and older rows.
+  from finalized receipts (0315), including async custody and older rows.
   Only the provider-order reconciler can establish a later delivery.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.

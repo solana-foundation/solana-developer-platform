@@ -12,8 +12,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
  *
  * The share check compares deposit-token units with the last stored USD TVL
  * (`risk_metadata.tvlUsd`). This assumes a dollar peg. Other assets would
- * need price conversion. Refresh cadence varies by provider and admission
- * imposes no age limit.
+ * need price conversion. Only fresh figures count toward the TVL share.
  */
 export interface VaultExposureCap {
   /** Maximum share of the vault's TVL for net deposits, in basis points. */

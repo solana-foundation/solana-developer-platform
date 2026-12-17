@@ -869,7 +869,7 @@ export class HastraVaultDirectClient
   async buildParRedemptionCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultParRedemptionCancelInput
-  ): Promise<EarnVaultTransactionPlan> {
+  ): Promise<EarnVaultTransactionPlan & { redemptionAmount: string }> {
     const owner = publicKey("owner", input.owner, "REDEMPTION_REFUSED");
     const request = publicKey("requestAddress", input.requestAddress, "REDEMPTION_REFUSED");
     return this.withRuntime(
@@ -917,6 +917,7 @@ export class HastraVaultDirectClient
           "REDEMPTION_REFUSED"
         );
         return {
+          redemptionAmount: formatAtoms(decoded.amount),
           cluster: runtime.cluster,
           instructions: [
             await createAssociatedTokenInstruction(owner, owner, wylds),

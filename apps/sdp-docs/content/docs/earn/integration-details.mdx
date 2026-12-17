@@ -153,10 +153,13 @@ and select **Release current pending redemption** (`release_current_redemption`)
 with `/refresh`. This option can appear even with no free shares or
 intermediate tokens. An issuer freeze can still block it.
 
-**The release closes the request current at execution.** That includes a
-replacement created after review. You can't target an earlier request or
-guarantee an unlocked amount. The transaction removes the provider's burn
-delegation if present and leaves other delegates unchanged.
+Review the pending redemption's amount and creation time in `terms.description`.
+SDP checks the request again before signing or broadcasting. If the operation
+says the release needs a fresh review, prepare a new withdrawal and select the
+release again. The onchain instruction closes the request at the owner's
+reusable address. If you hold signed bytes, discard them when the request
+changes. The release revokes the provider's burn delegation if present and
+pays no USDC.
 
 | Operation | Verified result |
 | --- | --- |
@@ -255,10 +258,19 @@ with a funding swap qualifies separately. Sponsorship covers the Solana
 network fee and eligible account rent for the whole transaction. Swap trading
 fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
-For a funding swap, compare `terms.inputAmount` with
-`terms.swap.quotedOutput` to show the quoted conversion. Show
-`terms.swap.depositAmount` as the amount the transaction sets aside for the
-deposit. A better-than-minimum swap leaves the excess in the wallet.
+For example, a customer pays 100 USDT into a USDC vault. Show these amounts
+from the same prepared deposit before asking them to confirm.
+
+| What the customer sees | Prepared field | Example |
+| --- | --- | --- |
+| Pay with | `terms.inputAmount` | 100 USDT |
+| Quoted swap output | `terms.swap.quotedOutput` | 99.9097 USDC |
+| Amount set aside for the deposit | `terms.swap.depositAmount` | 99.889719 USDC |
+
+Divide the quoted output by the input for the **quoted rate**. Here,
+1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the transaction sets
+aside 99.889719 USDC for the deposit. If the swap fills at the quote, the
+extra 0.019981 USDC stays in the customer's wallet.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate as unknown value. Keep the holding visible;

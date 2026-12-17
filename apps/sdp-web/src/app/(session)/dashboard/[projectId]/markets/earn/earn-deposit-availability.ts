@@ -1,10 +1,9 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { earnSwapSourceTokens } from "@sdp/types/earn";
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
+import { earnDepositSwapMints } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
   earnDepositStyle,
-  earnProviderDepositSettlement,
   isVaultDirectDepositEnabled,
   type ProviderAvailabilityEntry,
 } from "@sdp/types/provider-access";
@@ -44,12 +43,9 @@ function offersVaultDeposit(
 export function earnDepositFundingMints(strategy: EarnDepositFundingStrategy): readonly string[] {
   const depositMint = strategy.depositMints[0];
   if (!strategy.fundable || !offersVaultDeposit(strategy) || depositMint === undefined) return [];
-  if (earnProviderDepositSettlement(strategy.provider) !== "atomic") return [depositMint];
-
-  const swapSources = earnSwapSourceTokens(strategy.hostCluster);
   return [
     depositMint,
-    ...swapSources.map(({ mint }) => mint).filter((mint) => mint !== depositMint),
+    ...earnDepositSwapMints(strategy.hostCluster, strategy.provider, depositMint),
   ];
 }
 

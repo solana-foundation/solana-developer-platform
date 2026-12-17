@@ -1021,18 +1021,18 @@ export async function getTransaction(
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
-  const receipt = await getTransactionReceipt(rpc, signature, commitment);
+  const receipt = await getTransactionWithReceipt(rpc, signature, commitment);
   return receipt?.parsed ?? null;
 }
 
 /** Parsed balance evidence and the original instruction groups from one RPC read. */
 export interface TransactionReceipt {
-  raw: JsonParsedTransaction;
   parsed: FetchedTransaction;
+  response: JsonParsedTransaction;
 }
 
-/** Fetch once when a provider parser and token balance checks need the same receipt. */
-export async function getTransactionReceipt(
+/** Preserve the RPC instruction groups when a provider needs its receipt too. */
+export async function getTransactionWithReceipt(
   rpc: SolanaRpc,
   signature: Signature,
   commitment: "confirmed" | "finalized"
@@ -1040,16 +1040,21 @@ export async function getTransactionReceipt(
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
-  if (!response) return null;
+
+  if (!response) {
+    return null;
+  }
+
   if (response.transaction.signatures?.[0] !== signature) {
     throw new TransactionSignatureMismatchError();
   }
+
   const topLevel = response.transaction.message.instructions ?? [];
   const inner = (response.meta?.innerInstructions ?? []).flatMap(
     (group) => group.instructions ?? []
   );
 
-  const parsed = {
+  const parsed: FetchedTransaction = {
     slot: response.slot,
     blockTime: response.blockTime,
     signature,
@@ -1067,5 +1072,5 @@ export async function getTransactionReceipt(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
-  return { raw: response, parsed };
+  return { parsed, response };
 }

@@ -2,15 +2,16 @@ import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-pr
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { deployment } from "@/deployment";
+import { FIREBLOCKS } from "@/endpoints/fireblocks/routes";
+import { PRIVY } from "@/endpoints/privy/routes";
 import {
   type AllowedEndpoint,
+  type EndpointBody,
   type EndpointResource,
   type EndpointResourceName,
   endpointResourceNameSchema,
   type ProviderDeclaration,
 } from "./endpoint";
-import { FIREBLOCKS } from "./fireblocks";
-import { PRIVY } from "./privy";
 
 export const PROVIDER_DECLARATIONS = {
   fireblocks: FIREBLOCKS,
@@ -33,6 +34,7 @@ export type MatchResult =
       host: string;
       endpoint: AllowedEndpoint;
       resource: EndpointResource;
+      transferAssetId: string | undefined;
     }
   | {
       allowed: false;
@@ -124,7 +126,7 @@ function hasKeysEqualIgnoringCase(value: z.infer<typeof jsonSchema>): boolean {
   return new Set(keys).size !== keys.length || Object.values(value).some(hasKeysEqualIgnoringCase);
 }
 
-function namedInBody(rule: z.ZodType<EndpointResource>, body: string): EndpointResource | null {
+function namedInBody(rule: z.ZodType<EndpointBody>, body: string): EndpointBody | null {
   let parsed: z.infer<typeof jsonSchema>;
   try {
     parsed = jsonSchema.parse(JSON.parse(body));
@@ -161,13 +163,15 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   for (const endpoint of candidates) {
     const inBody = endpoint.body === undefined ? {} : namedInBody(endpoint.body, request.body);
     if (inBody === null) continue;
+    const { transferAssetId, ...resource } = inBody;
     return {
       allowed: true,
       provider: provider.data,
       cluster,
       host,
       endpoint,
-      resource: { ...namedInPath(endpoint, segments), ...inBody },
+      resource: { ...namedInPath(endpoint, segments), ...resource },
+      transferAssetId,
     };
   }
   return { allowed: false, code: "body_not_allowed" };
