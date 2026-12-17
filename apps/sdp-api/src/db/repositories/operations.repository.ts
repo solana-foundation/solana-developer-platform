@@ -714,7 +714,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           WHERE movement.organization_id = ? AND movement.environment = ?
             AND movement.position_id = ? AND movement.direction = 'deposit'
             AND movement.status = 'finalized'
-          ORDER BY movement.created_at DESC, movement.id DESC
+          ORDER BY sdp_try_parse_timestamp(movement.created_at) DESC, movement.id DESC
           LIMIT ?`,
         [input.organizationId, input.environment, input.positionId, input.limit]
       );
