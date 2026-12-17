@@ -1108,12 +1108,12 @@ async function observeWithdrawalPayout(
       owner: receiver,
     });
     const delivered = "reason" in payout ? null : payout.delta;
+    // Both amounts or neither: the repair sweep retries only rows whose exit amount is
+    // unknown, so recording the exit alone would leave the payout unknown for good.
+    if (!delivered || delivered.baseUnits <= 0n) return null;
     return {
       tokenAmountSettled: formatDecimalAmount(withdrawn, delta.decimals),
-      payoutSwapSettled:
-        delivered && delivered.baseUnits > 0n
-          ? formatDecimalAmount(delivered.baseUnits, delivered.decimals)
-          : null,
+      payoutSwapSettled: formatDecimalAmount(delivered.baseUnits, delivered.decimals),
     };
   } catch (error) {
     getLogger().warn(

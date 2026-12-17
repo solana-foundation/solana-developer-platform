@@ -7,6 +7,7 @@ import {
   isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
+  operationPayoutMint,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
@@ -366,12 +367,17 @@ export function movementSettlement(operation: Operation) {
   return operation.kind;
 }
 
-/** A delivered amount requires both a completed movement and evidence of the delivery. */
-export function deliveredAmount(operation: Pick<Operation, "status" | "result">) {
+/**
+ * A delivered amount requires both a completed movement and evidence of the delivery. A
+ * withdrawal that swapped its payout delivered the swap's output, not the exit's deposit
+ * token; while that output is unknown, so is the delivery.
+ */
+export function deliveredAmount(operation: Pick<Operation, "status" | "result" | "intent">) {
   const { result } = operation;
-  return operation.status === "completed" && result?.settlementOutcome === "delivered"
-    ? (result.settledAmount ?? undefined)
-    : undefined;
+  if (operation.status !== "completed" || result?.settlementOutcome !== "delivered")
+    return undefined;
+  if (operationPayoutMint(operation) !== undefined) return result.settledPayout ?? undefined;
+  return result.settledAmount ?? undefined;
 }
 
 /** A release makes the intermediate token available. It never returns shares. */

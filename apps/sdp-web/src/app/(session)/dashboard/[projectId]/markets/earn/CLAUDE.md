@@ -270,7 +270,9 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
   those fields for this tab. A failed payout withdrawal's outcome suggests
   retrying in the deposit token: the vault paid under its quote and the
-  transaction's balance check failed it as a whole.
+  transaction's balance check failed it as a whole. A completed payout
+  withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
+  unknown while it is. The suggestion is read again each time the form mounts.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.

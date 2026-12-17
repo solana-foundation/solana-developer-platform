@@ -806,10 +806,7 @@ async function buildSelectedWithdrawalAction(
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
-  const swapInput =
-    payout === null
-      ? null
-      : payoutSwapInput(terms, position.token_mint);
+  const swapInput = payout === null ? null : payoutSwapInput(terms, position.token_mint);
   if (payout !== null && swapInput === null)
     throw payoutSwapUnavailable("no_route", payout.mint, position.token_mint);
   const signing = await strategySigning(c, resolved, "earn.withdraw", provider, payout !== null);

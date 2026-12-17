@@ -36,7 +36,10 @@ Protocol-specific builders and ledger repositories remain shared domain code.
 Use `operationSuccess` for every operation response. The API ships before web,
 so dashboard sessions omit hidden quote fields before idempotency stores the
 response. API keys receive the available inline quote. Keep this projection
-until every supported proxy strips these fields for older tabs.
+until every supported proxy strips these fields for older tabs. A stored
+dashboard body replays through `operationReplayBody` (`idempotent`'s
+`replayBody`), which drops the payout swap's fields for a retry that no longer
+advertises `payout-terms`; the key and its outcome are unchanged.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
@@ -186,6 +189,8 @@ outcome for a payout withdrawal suggests retrying in the deposit token. The
 build stores the swap's input; settlement adds it back to the deposit-token
 change, so `token_amount_settled` stays the full exit
 (migration 0313), and `payout_swap_settled` records what the swap delivered.
+Settlement records both or neither, so the repair sweep (which retries rows
+with no `token_amount_settled`) also retries an unread swap delivery.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
 preparation and the position read's `suggestedPayoutMint`: an older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so

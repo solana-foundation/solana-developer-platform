@@ -1518,6 +1518,22 @@ describe("payout stablecoin", () => {
     });
   });
 
+  it("reads the suggestion again when the form reopens, since a later deposit can change it", async () => {
+    const read = vi
+      .spyOn(earnDashboardClient, "position")
+      .mockResolvedValue(detail("position-reopened", USDT));
+    const props = { strategy: mainnet, initialPosition: position({ id: "position-reopened" }) };
+    const first = renderWithdraw(props);
+    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    first.unmount();
+
+    // A USDC-funded deposit landed since: deposits no longer share one funding token.
+    read.mockResolvedValue(detail("position-reopened", null));
+    renderWithdraw(props);
+    expect(await screen.findByRole("button", { name: "Receive as: USDC" })).toBeDefined();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("pays in the position's token until another is chosen", async () => {
     const user = userEvent.setup();
     vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));

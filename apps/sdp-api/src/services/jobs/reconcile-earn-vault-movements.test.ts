@@ -794,6 +794,34 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
         payout_swap_settled: "0.9998",
       });
     });
+
+    it("records neither amount until the swap's delivery is readable, so repair retries both", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The deposit-token change is readable, the USDT delivery is not.
+      const partial = landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800");
+      partial.postTokenBalances = partial.postTokenBalances.filter(({ mint }) => mint !== USDT);
+      getTransaction.mockResolvedValue(partial);
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
+    });
   });
 
   it("counts a new destination account from zero at the mint's full precision", async () => {

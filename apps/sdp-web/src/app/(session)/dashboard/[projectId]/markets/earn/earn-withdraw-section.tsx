@@ -612,7 +612,8 @@ function useEarnPayoutChoice({
 
 /**
  * Whether the deployment offers payout swaps, and the stablecoin SDP suggests (the one every
- * recorded deposit was swapped from), read once per position from its detail. The detail
+ * recorded deposit was swapped from), read from the position's detail each time the withdrawal
+ * form opens, since a later deposit can change it. The detail
  * leaves `suggestedPayoutMint` out where payout swaps aren't offered. Undefined until it reads,
  * when it fails, or with no position to ask about; the withdrawal then pays in the position's
  * token, with no menu.
@@ -630,7 +631,14 @@ function useEarnPayoutSuggestion(
         suggested: suggestedPayoutMint ?? undefined,
       };
     },
-    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
+    // One reader, read on mount only: no dedupe window, so reopening the form within seconds
+    // of closing it still reads the current suggestion.
+    {
+      revalidateOnFocus: false,
+      revalidateOnMount: true,
+      dedupingInterval: 0,
+      shouldRetryOnError: false,
+    }
   );
   return data ?? undefined;
 }

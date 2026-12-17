@@ -9,6 +9,7 @@ import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
+import { operationReplayBody } from "@/routes/operations/response";
 import type { Env } from "@/types/env";
 import { getEarnDepositEligibility } from "./core/deposit-eligibility";
 import { getEarnPosition } from "./core/position-detail";
@@ -66,6 +67,7 @@ earn.post(
     serverErrors: "rerun",
     committedServerErrors: "store",
     recovery: "record",
+    replayBody: operationReplayBody,
   }),
   replayFromRecord(findEarnPreparationReplay),
   meteredQuota({ name: "earn-provider-read", actorMax: 60, orgMax: 240 }),
@@ -82,6 +84,7 @@ earn.post(
     serverErrors: "rerun",
     committedServerErrors: "store",
     recovery: "record",
+    replayBody: operationReplayBody,
   }),
   replayFromRecord(findEarnPreparationReplay),
   prepareEarnWithdrawal

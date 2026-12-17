@@ -497,6 +497,38 @@ describe("earnWithdrawOutcome", () => {
       expected: confirmed("24.9 USDC"),
     },
     {
+      name: "a payout withdrawal names what the swap delivered, not the deposit token",
+      operation: withdrawal(routed(DIRECT), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({
+          settledAmount: SETTLED,
+          settledPayout: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.88" },
+          settlementOutcome: "delivered",
+        }),
+      }),
+      expected: confirmed("24.88 USDT"),
+    },
+    {
+      name: "a payout withdrawal whose swap delivery is unknown claims no amount",
+      operation: withdrawal(routed(DIRECT), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: unavailable,
+    },
+    {
       name: "instant, landed with a settled amount but no delivery, does not claim the amount asked",
       operation: withdrawal(routed(DIRECT), {
         status: "completed",

@@ -92,6 +92,13 @@ export interface IdempotencyOptions {
    * under any of them can answer a retry across a rename or canonical-form
    * change instead of returning 422. Canonicalizers must be pure.
    */
+  /**
+   * Rewrites a stored body before it is replayed, for a route whose response format
+   * follows a request header the fingerprint leaves out (the operation features a
+   * dashboard tab advertises). It changes only what the replay shows, never the key's
+   * outcome. Must be pure.
+   */
+  replayBody?: (c: Context<{ Bindings: Env }>, body: string) => string;
   previousForms?: {
     canonicalize?: (body: JsonValue) => JsonValue;
     /** The full `METHOD /path` string, exactly as {@link idempotencyOperation} built it. */
@@ -180,14 +187,19 @@ function toJsonValue(value: unknown): JsonValue {
   );
 }
 
-function replay(c: Context<{ Bindings: Env }>, stored: StoredIdempotentResponse): Response {
+function replay(
+  c: Context<{ Bindings: Env }>,
+  stored: StoredIdempotentResponse,
+  replayBody: IdempotencyOptions["replayBody"]
+): Response {
   const headers = { ...stored.headers, [IDEMPOTENT_REPLAYED_HEADER]: "true" };
   if (stored.body === null) {
     // SAFETY: a status read back from a response the app itself produced.
     return c.body(null, stored.status as StatusCode, headers);
   }
+  const body = replayBody === undefined ? stored.body : replayBody(c, stored.body);
   // SAFETY: as above; a stored body means the status carries content.
-  return c.body(stored.body, stored.status as ContentfulStatusCode, headers);
+  return c.body(body, stored.status as ContentfulStatusCode, headers);
 }
 
 /**
@@ -409,7 +421,7 @@ export async function runIdempotency(
   switch (claim.kind) {
     case "completed":
       logOutcome(operation, idempotencyKey, "replayed");
-      return replay(c, claim.response);
+      return replay(c, claim.response, options.replayBody);
     case "mismatch":
       logOutcome(operation, idempotencyKey, "reused");
       throw new AppError("IDEMPOTENCY_KEY_REUSED");
