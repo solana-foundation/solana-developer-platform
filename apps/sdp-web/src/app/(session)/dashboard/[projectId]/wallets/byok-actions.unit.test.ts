@@ -43,6 +43,8 @@ function apiError(status: number, message: string): Error {
 
 function submitForm(): FormData {
   const formData = new FormData();
+  formData.set("provider", "privy");
+  formData.set("signingMode", "automated");
   formData.set("idempotencyKey", "key_test");
   formData.set("credentialLabel", "Production app");
   formData.set("appId", "app_test");
@@ -245,6 +247,16 @@ describe("submitPrivyCredentialAction outcome classification", () => {
     expect(client.fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["provider", "signingMode"])(
+    "refuses missing %s before contacting custody",
+    async (field) => {
+      const form = submitForm();
+      form.delete(field);
+      expect(await submitPrivyCredentialAction(form)).toMatchObject({ status: "invalid" });
+      expect(client.fetch).not.toHaveBeenCalled();
+    }
+  );
+
   // The browser's key rides on the stored credential, the one write a retry must not repeat;
   // the completion is lease-guarded and carries none.
   it("stores the credential under the browser's key, then runs the connection completion", async () => {
@@ -266,6 +278,7 @@ describe("submitPrivyCredentialAction outcome classification", () => {
         body: {
           provider: "privy",
           walletLabel: "Ops",
+          signingMode: "automated",
           fields: {
             credentialLabel: "Production app",
             scope: "project",

@@ -4,7 +4,7 @@ import {
   PROVIDER_POLICY_STATUSES,
 } from "@sdp/types/custody";
 import { z } from "zod";
-import { CUSTODY_MODE_GATE } from "@/openapi/release-channel-values";
+import { CUSTODY_MODE_GATE, CUSTODY_PROVIDER_GATE } from "@/openapi/release-channel-values";
 import {
   connectionWalletOwnerSchema as connectionWalletOwnerSchemaBase,
   createManagedWalletSchema as createManagedWalletSchemaBase,
@@ -12,6 +12,7 @@ import {
   signerCheckSchema as signerCheckSchemaBase,
   updateWalletSchema as updateWalletSchemaBase,
 } from "@/routes/custody/schemas";
+import { walletSigningFields } from "@/services/custody/wallet-signing-mode";
 import { isoDateTimeSchema, solanaAddressSchema, walletIdParamSchema, withOpenApi } from "./base";
 
 export const signerCheckRequestSchema = withOpenApi(signerCheckSchemaBase, {
@@ -36,6 +37,20 @@ const managedWalletOwnerOpenApiSchema = managedWalletOwnerSchemaBase
 const connectionWalletOwnerOpenApiSchema = connectionWalletOwnerSchemaBase
   .omit({ provider: true })
   .extend({
+    signingMode: withOpenApi(
+      walletSigningFields.signingMode.meta({ [CUSTODY_PROVIDER_GATE]: "privy" }),
+      {
+        description:
+          "Requested signing mode for a Privy BYOK wallet. Omit to keep provider defaults. Approval requires a transfer wallet and prevents recurring payments and direct signing. Automated requests remain subject to provider controls.",
+      }
+    ),
+    privyOwnerId: withOpenApi(
+      walletSigningFields.privyOwnerId.meta({ [CUSTODY_PROVIDER_GATE]: "privy" }),
+      {
+        description:
+          "Required only for Privy approval wallets. The ID of the customer reviewer quorum that will own the wallet.",
+      }
+    ),
     connectionId: withOpenApi(connectionWalletOwnerSchemaBase.shape.connectionId, {
       description: "Custody Connection (BYOK) that owns the new wallet.",
       example: "cconn_123",
@@ -104,6 +119,16 @@ const custodyWalletBaseSchema = z.object({
     example: "cconn_example",
   }),
   provider: orgCustodyProviderSchema.optional(),
+  signingMode: withOpenApi(
+    walletSigningFields.signingMode.meta({
+      [CUSTODY_MODE_GATE]: "byok",
+      [CUSTODY_PROVIDER_GATE]: "privy",
+    }),
+    {
+      description:
+        "Signing mode requested for this wallet, when set. The provider still decides whether to allow each operation.",
+    }
+  ),
   isRuntimeExecutionAllowed: z.boolean().openapi({
     description:
       "Whether SDP currently permits attempting runtime execution through this wallet's owner. This is request-time admission, not Provider health or a success guarantee.",

@@ -1,10 +1,13 @@
 "use server";
 
+import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { getTranslations } from "@/i18n/server";
 import { parseErrorMessage } from "@/lib/api-error";
 import { apiErrorReason } from "@/lib/idempotency";
 import { createSdpApiClient, requestProjectHref } from "@/lib/sdp-api";
+import { readWalletSigning } from "./wallet-signing-schema";
 
 interface SafeProviderCredential {
   id: string;
@@ -148,9 +151,31 @@ async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResul
   return { status: "retry_unknown", connectionId };
 }
 
+const requiredText = z.string().trim().min(1);
+const optionalLabel = z
+  .string()
+  .trim()
+  .transform((label) => (label.length === 0 ? undefined : label))
+  .optional();
+const credentialForm = z.object({
+  idempotencyKey: requiredText,
+  credentialLabel: requiredText,
+  walletLabel: optionalLabel,
+  connectionId: requiredText.optional(),
+});
+const privyFields = z.object({
+  appId: requiredText,
+  appSecret: z.string().refine((value) => value.trim().length > 0),
+});
+const fireblocksFields = z.object({
+  apiKey: requiredText,
+  signingKeyId: requiredText,
+  vaultAccountId: requiredText,
+});
+
 function readVaultSelection(
   formData: FormData,
-  provider: string,
+  provider: ByokCustodyProvider,
   fields: Record<string, string | undefined>
 ) {
   const ids =
@@ -160,7 +185,8 @@ function readVaultSelection(
       ids.length <= 20 &&
       ids.every((id) => /^\d{1,100}$/.test(id)) &&
       new Set(ids).size === ids.length &&
-      (ids.length === 0 || ids.includes(fields.vaultAccountId ?? "")),
+      (ids.length === 0 ||
+        (fields.vaultAccountId !== undefined && ids.includes(fields.vaultAccountId))),
     payload: ids.length ? { fireblocksVaultAccountIds: ids } : {},
   };
 }
@@ -182,33 +208,25 @@ export async function submitPrivyCredentialAction(
 ): Promise<PrivyByokSubmitResult> {
   const t = await getTranslations();
 
-  const idempotencyKey = String(formData.get("idempotencyKey") ?? "").trim();
-  const credentialLabel = String(formData.get("credentialLabel") ?? "").trim();
-  const provider = String(formData.get("provider") ?? "privy");
+  const values = Object.fromEntries(formData);
+  const provider = formData.get("provider");
   if (provider !== "privy" && provider !== "fireblocks")
     return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };
-  const fields =
-    provider === "fireblocks"
-      ? {
-          apiKey: String(formData.get("apiKey") ?? "").trim(),
-          signingKeyId: String(formData.get("signingKeyId") ?? "").trim(),
-          vaultAccountId: String(formData.get("vaultAccountId") ?? "").trim(),
-        }
-      : {
-          appId: String(formData.get("appId") ?? "").trim(),
-          appSecret: String(formData.get("appSecret") ?? ""),
-        };
+  const form = credentialForm.safeParse(values);
+  const credential = (provider === "fireblocks" ? fireblocksFields : privyFields).safeParse(values);
+  const signing = readWalletSigning(formData, provider === "privy");
+  if (!form.success || !credential.success || !signing.success)
+    return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };
+  const {
+    idempotencyKey,
+    credentialLabel,
+    walletLabel,
+    connectionId: replaceConnectionId,
+  } = form.data;
+  const fields = credential.data;
   const selection = readVaultSelection(formData, provider, fields);
   if (!selection.valid)
     return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };
-  const walletLabel = String(formData.get("walletLabel") ?? "").trim();
-  const replaceConnectionId = String(formData.get("connectionId") ?? "").trim();
-
-  // Trimmed-empty fields pass the browser's `required` check but are known
-  // rejects before any request leaves — `invalid`, never the replay path.
-  if (!idempotencyKey || !credentialLabel || Object.values(fields).some((value) => !value.trim())) {
-    return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };
-  }
 
   const client = await createSdpApiClient();
 
@@ -223,7 +241,8 @@ export async function submitPrivyCredentialAction(
       headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({
         provider,
-        ...(walletLabel ? { walletLabel } : {}),
+        walletLabel,
+        ...signing.data,
         ...selection.payload,
         // Credentials always bind to the calling project; the API no longer
         // accepts an organization scope for stored custody credentials.

@@ -29,6 +29,7 @@ import {
   sdpApiAnswer,
 } from "@/lib/sdp-api";
 import { isKnownCustodyProvider, type KnownCustodyProvider } from "./provider-catalog";
+import { readWalletSigning } from "./wallet-signing-schema";
 
 function getString(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -139,7 +140,15 @@ async function createCustodyWalletForProvider(formData: FormData): Promise<strin
   // same provider. Sending both would leave the API to guess, so the explicit
   // choice wins and `provider` is dropped.
   const connectionId = getOptionalString(formData, "connectionId");
-  const target = connectionId ? { connectionId } : { provider: requireCustodyProvider(formData) };
+  const provider = requireCustodyProvider(formData);
+  const signing = readWalletSigning(
+    formData,
+    connectionId !== undefined &&
+      provider === "privy" &&
+      (purpose === undefined || purpose === "transfer")
+  );
+  if (!signing.success) throw new Error("Invalid wallet signing settings");
+  const target = connectionId ? { connectionId, ...signing.data } : { provider };
 
   const client = await createSdpApiClient();
   const { wallet } = await client.fetch<CustodyWalletResponse>("/v1/wallets", {

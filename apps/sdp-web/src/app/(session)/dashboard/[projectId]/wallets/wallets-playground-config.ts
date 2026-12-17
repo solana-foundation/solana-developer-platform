@@ -174,8 +174,28 @@ export function buildWalletsPlaygroundEndpointConfigs({
           "provider",
           t("DashboardCustody.playgroundProviderField"),
           t("DashboardCustody.provider"),
-          providerOptions
+          providerOptions,
+          false
         ),
+        {
+          key: "connectionId",
+          label: t("DashboardCustody.connectionIdLabel"),
+          placeholder: "cconn_…",
+          description: t("DashboardCustody.playgroundSigningHint"),
+        },
+        {
+          key: "signingMode",
+          label: t("DashboardCustody.signingMode"),
+          kind: "select",
+          options: [
+            { value: "automated", label: t("DashboardCustody.signingAutomated") },
+            { value: "approval_required", label: t("DashboardCustody.signingApproval") },
+          ],
+        },
+        {
+          key: "privyOwnerId",
+          label: t("DashboardCustody.signingQuorum"),
+        },
         {
           key: "label",
           label: t("DashboardCustody.playgroundLabelField"),

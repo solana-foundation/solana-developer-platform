@@ -35,7 +35,13 @@ export function privyExternalWalletPath(externalId: string): string {
   return `/wallets/ext_wal_${encodeURIComponent(externalId)}`;
 }
 
-export function privyCreateWalletBody(externalId: string | null) {
+export function privyCreateWalletBody(externalId: string | null, ownerId?: string) {
+  if (ownerId)
+    return {
+      chain_type: "solana",
+      owner_id: ownerId,
+      ...(externalId && { external_id: externalId }),
+    };
   return externalId ? { chain_type: "solana", external_id: externalId } : { chain_type: "solana" };
 }
 
@@ -44,11 +50,15 @@ export const privyWalletRecordSchema = z
   .object({
     id: z.string().nullish(),
     address: z.string().nullish(),
+    owner_id: z.string().nullish(),
+    additional_signers: z.array(z.unknown()).optional(),
     archived_at: z.unknown().optional(),
     chain_type: z.string().nullish(),
     external_id: z.string().nullish(),
   })
   .transform((wallet) => ({
+    ownerId: wallet.owner_id,
+    additionalSigners: wallet.additional_signers,
     walletId: wallet.id ?? undefined,
     address: wallet.address ?? undefined,
     externalId: wallet.external_id ?? undefined,

@@ -60,6 +60,10 @@ import {
   assertWalletMovementAdmitted,
   type SignerCredentialBinding,
 } from "@/services/custody/signing/signer-admission";
+import {
+  validateSigningSetup,
+  type WalletSigningSetup,
+} from "@/services/custody/wallet-signing-mode";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderEntitled,
@@ -109,7 +113,7 @@ export interface ManagedScope {
   provider: CustodyProvider;
 }
 
-interface RuntimeWallet {
+interface RuntimeWallet extends WalletSigningSetup {
   walletId: string;
   publicKey: Address;
   purpose: CustodyWalletPurpose | null;
@@ -152,6 +156,7 @@ function isProposingTarget(
 }
 
 export type CustodyRuntimeWalletProjection = {
+  signingMode?: WalletSigningSetup["signingMode"];
   id: string;
   provider: CustodyProvider;
   isRuntimeExecutionAllowed: boolean;
@@ -186,6 +191,7 @@ export type CustodyRuntimeTargetQuery =
     };
 
 export interface CreatedCustodyConnectionWallet {
+  signingMode?: WalletSigningSetup["signingMode"];
   id: string;
   custodyConnectionId: string;
   isRuntimeExecutionAllowed: true;
@@ -236,6 +242,8 @@ interface ConnectionOwnerRow extends CustodyConnectionRuntimeAvailabilityFacts {
 }
 
 interface ConnectionWalletRow extends ConnectionOwnerRow {
+  signing_mode: WalletSigningSetup["signingMode"] | null;
+  privy_owner_id: string | null;
   wallet_id: string;
   wallet_public_key: string;
   wallet_purpose: string | null;
@@ -540,17 +548,19 @@ export class CustodyRuntimeTargets {
     return matches[0] ?? null;
   }
 
-  async createConnectionWallet(params: {
-    auditContext: Context<{ Bindings: Env }>;
-    creationReason: "wallet_api" | "dvp_settlement_authority";
-    organizationId: string;
-    projectId: string;
-    connectionId: string;
-    label?: string;
-    purpose: CustodyWalletPurpose;
-    /** A keyed request's recovery point: sent to Privy and recorded on the row. */
-    idempotency?: CustodyWalletIdempotency | null;
-  }): Promise<CreatedCustodyConnectionWallet> {
+  async createConnectionWallet(
+    params: WalletSigningSetup & {
+      auditContext: Context<{ Bindings: Env }>;
+      creationReason: "wallet_api" | "dvp_settlement_authority";
+      organizationId: string;
+      projectId: string;
+      connectionId: string;
+      label?: string;
+      purpose: CustodyWalletPurpose;
+      /** A keyed request's recovery point: sent to Privy and recorded on the row. */
+      idempotency?: CustodyWalletIdempotency | null;
+    }
+  ): Promise<CreatedCustodyConnectionWallet> {
     const target = await this.resolveConnection(
       params.organizationId,
       params.projectId,
@@ -559,6 +569,7 @@ export class CustodyRuntimeTargets {
     if (!target) {
       throw notFound("Custody Connection");
     }
+    validateSigningSetup(target.provider, params, params.purpose);
     assertCustodyProviderCanCreateWallet(target.provider);
     this.assertTargetInReleaseChannel(target);
     if (!target.isRuntimeAvailable) {
@@ -601,6 +612,7 @@ export class CustodyRuntimeTargets {
           organizationId: target.organizationId,
           projectId: target.projectId,
           idempotencyKey: requestId,
+          privyOwnerId: params.privyOwnerId,
           externalId: requestId === null ? null : privyWalletExternalId(requestId),
           displayName: `sdp-${target.projectId}`,
           label: params.label === undefined ? null : params.label,
@@ -629,6 +641,8 @@ export class CustodyRuntimeTargets {
         publicKey: provisioned.address,
         label: params.label,
         purpose: params.purpose,
+        signingMode: params.signingMode,
+        privyOwnerId: params.privyOwnerId,
         idempotency: params.idempotency ?? null,
       });
     } catch (error) {
@@ -694,6 +708,8 @@ export class CustodyRuntimeTargets {
         reason: "async_custody_required",
         provider: target.provider,
       });
+    if (target.wallet.signingMode === "approval_required")
+      throw conflict("This wallet requires provider approval. Use a direct transfer.");
     const decide = await this.admitWalletRecord(target, {
       organizationId,
       projectId,
@@ -1487,6 +1503,8 @@ export class CustodyRuntimeTargets {
       publicKey: string;
       label?: string;
       purpose: CustodyWalletPurpose;
+      signingMode?: WalletSigningSetup["signingMode"];
+      privyOwnerId?: string;
       idempotency: CustodyWalletIdempotency | null;
     }
   ): Promise<CreatedCustodyConnectionWallet> {
@@ -1548,10 +1566,10 @@ export class CustodyRuntimeTargets {
         `INSERT INTO custody_wallets (
            id, custody_connection_id, organization_id, project_id,
            provider, environment, wallet_id, public_key, label, purpose, status,
-           idempotency_request_id, idempotency_fingerprint, updated_at
+           signing_mode,privy_owner_id,idempotency_request_id, idempotency_fingerprint, updated_at
          )
          SELECT ?, connection.id, connection.organization_id, connection.project_id,
-                connection.provider, project.environment, ?, ?, ?, ?, 'active', ?, ?, sdp_iso_now()
+                connection.provider, project.environment, ?, ?, ?, ?, 'active', ?, ?, ?, ?, sdp_iso_now()
            FROM custody_connections connection
            JOIN projects project ON project.id = connection.project_id
           WHERE connection.id = ?
@@ -1562,6 +1580,8 @@ export class CustodyRuntimeTargets {
           wallet.publicKey,
           wallet.label ?? null,
           wallet.purpose,
+          wallet.signingMode ?? null,
+          wallet.privyOwnerId ?? null,
           wallet.idempotency?.requestId ?? null,
           wallet.idempotency?.fingerprint ?? null,
           target.connectionId,
@@ -1576,6 +1596,7 @@ export class CustodyRuntimeTargets {
         custodyConnectionId: target.connectionId,
         isRuntimeExecutionAllowed: true,
         walletId: created.wallet_id,
+        ...(wallet.signingMode && { signingMode: wallet.signingMode }),
         publicKey: created.public_key,
         label: created.label,
         purpose: created.purpose,
@@ -1680,6 +1701,8 @@ export class CustodyRuntimeTargets {
     return {
       ...this.mapConnectionOwnerTarget(row),
       wallet: {
+        signingMode: row.signing_mode ?? undefined,
+        privyOwnerId: row.privy_owner_id ?? undefined,
         walletId: row.wallet_id,
         publicKey: row.wallet_public_key as Address,
         purpose: parseWalletPurpose(row.wallet_purpose),
@@ -1701,7 +1724,7 @@ export class CustodyRuntimeTargets {
     return this.db.queryMany<OperationalWalletRow>(
       `SELECT 'managed' AS owner_kind,
               w.id AS wallet_record_id, w.provider,
-              w.wallet_id, w.public_key AS wallet_public_key,
+              w.wallet_id, w.signing_mode,w.privy_owner_id,w.public_key AS wallet_public_key,
               w.label AS wallet_label, w.purpose AS wallet_purpose,
               w.created_at AS wallet_created_at,
               NULL::text AS connection_id, NULL::text AS organization_id,
@@ -1716,7 +1739,7 @@ export class CustodyRuntimeTargets {
        UNION ALL
        SELECT 'connection' AS owner_kind,
               w.id AS wallet_record_id, c.provider,
-              w.wallet_id, w.public_key AS wallet_public_key,
+              w.wallet_id, w.signing_mode,w.privy_owner_id,w.public_key AS wallet_public_key,
               w.label AS wallet_label, w.purpose AS wallet_purpose,
               w.created_at AS wallet_created_at,
               c.id AS connection_id, c.organization_id, c.project_id,
@@ -1766,6 +1789,7 @@ export class CustodyRuntimeTargets {
     return {
       id: row.wallet_record_id,
       custodyConnectionId: row.connection_id,
+      ...(row.signing_mode && { signingMode: row.signing_mode }),
       provider,
       isRuntimeExecutionAllowed:
         this.isConnectionRuntimeAvailable(row) && isCustodyProviderEntitled(availability, provider),
@@ -1891,7 +1915,7 @@ function connectionTargetSelect(): string {
   return `SELECT c.id AS connection_id, c.organization_id, c.project_id, c.provider,
                  c.status AS connection_status, c.last_check_status,
                  pc.status AS credential_status, c.provider_account_fingerprint,
-                 w.wallet_id,
+                 w.wallet_id,w.signing_mode,w.privy_owner_id,
                  w.public_key AS wallet_public_key,
                  w.purpose AS wallet_purpose,
                  w.status AS wallet_status

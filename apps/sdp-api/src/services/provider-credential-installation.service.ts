@@ -52,6 +52,7 @@ import { destroySecretVersion, queueOrphanedSecretVersion } from "@/services/sec
 import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
 import {
   getPendingFireblocksVaultIds,
+  getPendingSigning,
   getPendingWalletLabel,
   type InstallationConnectionState,
   ProviderCredentialStore,
@@ -825,6 +826,7 @@ async function executeCompletionMode(
 ): Promise<ProviderOutcome> {
   if (account.provider === "fireblocks")
     return completeFireblocksInstallation(context, target, credential, account, leaseToken);
+  const privyOwnerId = getPendingSigning(target.setup_metadata)?.privyOwnerId;
   const externalId = `sdp_${target.id}`;
   const fingerprint = account.credentialFingerprint;
   if (target.provider_account_fingerprint && target.provider_account_fingerprint !== fingerprint) {
@@ -832,7 +834,7 @@ async function executeCompletionMode(
   }
   const sender = await providerCheckSender(context.c.env, { provider: "privy", credential });
   if (mode === "reconcile_only") {
-    return lookupProviderWallet(externalId, sender);
+    return lookupProviderWallet(externalId, sender, privyOwnerId);
   }
 
   const validation = await checkPrivyCredential(sender);
@@ -874,6 +876,7 @@ async function executeCompletionMode(
         projectId: context.projectId,
         idempotencyKey: `sdp_install_${target.id}`,
         externalId,
+        privyOwnerId,
         displayName: `sdp-${context.projectId}`,
         label: null,
       },
@@ -885,9 +888,13 @@ async function executeCompletionMode(
   }
 }
 
-async function lookupProviderWallet(externalId: string, sender: Sender): Promise<ProviderOutcome> {
+async function lookupProviderWallet(
+  externalId: string,
+  sender: Sender,
+  privyOwnerId?: string
+): Promise<ProviderOutcome> {
   try {
-    const wallet = await findPrivyWalletByExternalId(sender, externalId);
+    const wallet = await findPrivyWalletByExternalId(sender, externalId, privyOwnerId);
     return wallet
       ? {
           kind: "success",
@@ -940,6 +947,7 @@ async function persistSuccess(
         connectionId: target.id,
         leaseToken,
         providerWalletId: wallet.walletId,
+        signing: getPendingSigning(target.setup_metadata),
         publicKey: wallet.address,
         label: getPendingWalletLabel(target.setup_metadata) ?? wallet.label,
         additionalWallets,

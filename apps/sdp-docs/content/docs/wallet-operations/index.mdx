@@ -16,6 +16,13 @@ Create a custody wallet, check its balances, and use API key grants to control w
 
 See the [Wallets API reference](/docs/reference/api/wallets) for request and response details.
 
+## Signing mode
+
+A Privy BYOK wallet can report the signing mode requested when it was created. An
+`approval_required` wallet cannot sign directly or fund a recurring payment.
+An `automated` wallet can request direct signatures, subject to the provider’s
+rules. An omitted mode keeps the existing provider behavior.
+
 ## Provider policy checks
 
 For supported BYOK wallets, the connection and wallet detail pages show

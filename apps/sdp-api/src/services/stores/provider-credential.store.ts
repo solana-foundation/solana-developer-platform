@@ -1,7 +1,13 @@
 import type { CustodyConnectionCheckStatus, CustodyProvider } from "@sdp/types/custody";
+import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
-import { parsePostgresJsonOr } from "@/db/postgres-utils";
+import { parsePostgresJson, parsePostgresJsonOr } from "@/db/postgres-utils";
 import type { StoredCredentialSecret } from "@/services/credential-secret-store";
+import {
+  validateSigningSetup,
+  type WalletSigningSetup,
+  walletSigningSchema,
+} from "@/services/custody/wallet-signing-mode";
 
 export type ProviderCredentialStatus =
   | "creating"
@@ -863,6 +869,7 @@ export class ProviderCredentialStore {
   }
 
   async recordInstallationSuccess(params: {
+    signing?: WalletSigningSetup;
     providerCredentialId: string;
     connectionId: string;
     leaseToken: string;
@@ -880,10 +887,10 @@ export class ProviderCredentialStore {
       const inserted = await this.db.execute(
         `INSERT INTO custody_wallets (
          id, custody_connection_id, organization_id, project_id,
-         provider, environment, wallet_id, public_key, label, purpose, status, updated_at
+         provider, environment, wallet_id, public_key, label, purpose, status, signing_mode, privy_owner_id, updated_at
        )
        SELECT ?, connection.id, connection.organization_id, connection.project_id,
-              connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', sdp_iso_now()
+              connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', ?, ?, sdp_iso_now()
          FROM custody_connections connection
          JOIN projects project ON project.id = connection.project_id
         WHERE connection.id = ?`,
@@ -892,6 +899,8 @@ export class ProviderCredentialStore {
           wallet.walletId,
           wallet.address,
           wallet.label ?? null,
+          params.signing?.signingMode ?? null,
+          params.signing?.privyOwnerId ?? null,
           params.connectionId,
         ]
       );
@@ -906,7 +915,7 @@ export class ProviderCredentialStore {
       `UPDATE custody_connections
        SET default_custody_wallet_id = ?,
            status = 'active',
-           setup_metadata = setup_metadata - 'pendingWalletLabel' - 'pendingFireblocksVaultIds',
+           setup_metadata = setup_metadata - 'pendingSigning' - 'pendingWalletLabel' - 'pendingFireblocksVaultIds',
            last_check_status = 'success',
            last_check_failure_code = NULL,
            activated_at = sdp_iso_now(),
@@ -1209,6 +1218,7 @@ export class ProviderCredentialStore {
     providerCredentialScopeKey: string;
     fireblocksVaultAccountId: string | null;
     requestDelayMs?: number;
+    pendingSigning?: WalletSigningSetup;
     pendingWalletLabel?: string;
     pendingFireblocksVaultIds?: string[];
     createdBy: string;
@@ -1236,6 +1246,7 @@ export class ProviderCredentialStore {
         params.fireblocksVaultAccountId,
         params.requestDelayMs ?? null,
         JSON.stringify({
+          pendingSigning: params.pendingSigning?.signingMode ? params.pendingSigning : undefined,
           pendingWalletLabel: params.pendingWalletLabel || undefined,
           pendingFireblocksVaultIds: params.pendingFireblocksVaultIds,
         }),
@@ -1255,6 +1266,7 @@ export class ProviderCredentialStore {
     providerCredentialScopeKey: string;
     fireblocksVaultAccountId: string | null;
     requestDelayMs?: number;
+    pendingSigning?: WalletSigningSetup;
     pendingWalletLabel?: string;
     pendingFireblocksVaultIds?: string[];
   }): Promise<CustodyConnectionRow | null> {
@@ -1305,6 +1317,7 @@ export class ProviderCredentialStore {
         params.fireblocksVaultAccountId,
         params.requestDelayMs ?? null,
         JSON.stringify({
+          pendingSigning: params.pendingSigning?.signingMode ? params.pendingSigning : undefined,
           pendingWalletLabel: params.pendingWalletLabel || undefined,
           pendingFireblocksVaultIds: params.pendingFireblocksVaultIds,
         }),
@@ -1313,6 +1326,19 @@ export class ProviderCredentialStore {
       ]
     );
   }
+}
+
+export function getPendingSigning(value: unknown) {
+  // Only wallets created before mode selection or callers omitting the optional API
+  // field can have no pending choice. A malformed choice must stop provisioning.
+  const { pendingSigning } = z
+    .object({
+      pendingSigning: walletSigningSchema.required({ signingMode: true }).strict().optional(),
+    })
+    .parse(parsePostgresJson<unknown>(value));
+  if (pendingSigning === undefined) return undefined;
+  validateSigningSetup("privy", pendingSigning, "transfer");
+  return pendingSigning;
 }
 
 export function getPendingWalletLabel(value: unknown): string | undefined {

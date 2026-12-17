@@ -539,7 +539,13 @@ export interface SignerCheckRequest {
   walletId?: string;
 }
 
+export const PRIVY_OWNER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+export const WALLET_SIGNING_MODES = ["automated", "approval_required"] as const;
+export type WalletSigningMode = (typeof WALLET_SIGNING_MODES)[number];
+
 export interface CustodyWalletSummary {
+  /** Requested mode. Omitted on wallets created without an explicit selection. */
+  signingMode?: WalletSigningMode;
   /** Present for a BYOK wallet; absent for a Managed one. */
   custodyConnectionId?: string;
   id: string;

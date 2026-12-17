@@ -33,19 +33,20 @@ export interface ProvisionPrivyResult {
  */
 export async function createPrivyWallet(
   send: Send,
-  { idempotencyKey, externalId }: CreateWalletRequest
+  { idempotencyKey, externalId, privyOwnerId }: CreateWalletRequest
 ): Promise<PrivyWallet> {
   validatePrivyCreateRequest(idempotencyKey, externalId);
   const create: ProviderRequest = {
     method: "POST",
     path: PRIVY_WALLETS_PATH,
-    body: privyCreateWalletBody(externalId),
+    body: privyCreateWalletBody(externalId, privyOwnerId),
   };
   if (idempotencyKey !== null) create.idempotencyKey = idempotencyKey;
   try {
     const created = await privyRequest(async () =>
       parseAnswer(privyWalletRecordSchema, await send(create))
     );
+    verifyOwner(created, privyOwnerId);
     if (externalId !== null) return validatePrivyExternalWallet(created, externalId);
     return answeredWallet(created);
   } catch (error) {
@@ -54,7 +55,7 @@ export async function createPrivyWallet(
     }
     if (externalId !== null) {
       try {
-        const reconciled = await findPrivyWallet(send, externalId);
+        const reconciled = await findPrivyWallet(send, externalId, privyOwnerId);
         if (reconciled) return reconciled;
       } catch (reconciliationError) {
         if (isPrivyProvisioningConflict(reconciliationError)) {
@@ -69,23 +70,36 @@ export async function createPrivyWallet(
 /** The wallet Privy holds under SDP's external id, or null when it holds none. */
 export async function findPrivyWalletByExternalId(
   sender: Sender,
-  externalId: string
+  externalId: string,
+  privyOwnerId?: string
 ): Promise<ProvisionPrivyResult | null> {
   if (!PRIVY_EXTERNAL_ID_PATTERN.test(externalId)) {
     throw new SigningError("Privy external wallet ID is invalid", "INVALID_REQUEST");
   }
   return findPrivyWallet(
     (request) => sender(request, AbortSignal.timeout(PRIVY_REQUEST_TIMEOUT_MS)),
-    externalId
+    externalId,
+    privyOwnerId
   );
 }
 
-async function findPrivyWallet(send: Send, externalId: string): Promise<PrivyWallet | null> {
+function verifyOwner(wallet: PrivyWalletRecord, expected?: string) {
+  if (expected && (wallet.ownerId !== expected || wallet.additionalSigners?.length !== 0)) {
+    throw new SigningError("Privy wallet reviewer quorum does not match", "CONFLICT");
+  }
+}
+
+async function findPrivyWallet(
+  send: Send,
+  externalId: string,
+  privyOwnerId?: string
+): Promise<PrivyWallet | null> {
   const wallet = await privyRequest(async () => {
     const response = await send({ method: "GET", path: privyExternalWalletPath(externalId) });
     if (response.status === 404) return null;
     return parseAnswer(privyWalletRecordSchema, response);
   });
+  if (wallet) verifyOwner(wallet, privyOwnerId);
   return wallet === null ? null : validatePrivyExternalWallet(wallet, externalId);
 }
 

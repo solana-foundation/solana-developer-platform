@@ -95,6 +95,7 @@ import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { assertAutomatedWallet } from "@/services/custody/wallet-signing-mode";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import type { TransferSignedSubmissionStore } from "@/services/payments/signed-submission";
 import { loadPaymentMint, loadPaymentMintFacts } from "@/services/payments/token-amount";
@@ -2213,6 +2214,7 @@ export async function collectRecurringPayment(input: {
     throw conflict("Recurring payment is missing on-chain subscription records");
   }
   await admitCollectionDestination({ ...input, recurringPayment });
+  assertAutomatedWallet(input.sourceWallet);
   await input.admitStart();
   const nowIso = new Date().toISOString();
 

@@ -234,6 +234,13 @@ function BalanceBlock({
               <span className="text-tertiary">{t("DashboardCustody.unknown")}</span>
             )}
           </RecordFact>
+          {wallet.signingMode && (
+            <RecordFact label={t("DashboardCustody.signingMode")}>
+              {wallet.signingMode === "approval_required"
+                ? t("DashboardCustody.signingApproval")
+                : t("DashboardCustody.signingAutomated")}
+            </RecordFact>
+          )}
           <RecordFact label={t("DashboardCustody.created")} last>
             {formatDate(locale, timeZone, wallet.createdAt) ?? "—"}
           </RecordFact>
