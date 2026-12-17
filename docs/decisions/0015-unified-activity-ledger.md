@@ -109,9 +109,11 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    at least 24 hours, so the viewer's whole day is covered. A token account
    found after that (opened since, or in a mint that became recordable) is
    read all the way back, and once an address has been read, later intervals
-   are read in full. Twin wallets take turns reading an address: a reader
-   starts from the scan, last full read and status of whichever row at that
-   address was written most recently, its own or a twin's. Older history is not
+   are read in full. Twin wallets take turns reading an address, and their
+   workers can overlap: a reader with twin rows written since its own merges
+   their scans into its own (theirs win per address; no account any of them
+   found is dropped) and takes the newest one's last full read and status, a
+   chain change still leaving it `reading`. Older history is not
    imported. Every token account found is saved to the scan before any of its
    history is read, so one that closes before its first page still gets read. A wallet reads
    `current` only once every token account has been read through since the

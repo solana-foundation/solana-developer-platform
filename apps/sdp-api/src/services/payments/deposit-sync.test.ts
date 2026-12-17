@@ -1364,6 +1364,79 @@ describe("deposit sync coverage", () => {
     }
   );
 
+  /** A twin at the wallet's address with a higher id, so the wallet stays its reader. */
+  async function twinRow(scan: object, status: string): Promise<string> {
+    return runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const db = getDb(env);
+      const twin = await seedManagedCustodyWallet(db, {
+        organizationId: ORG,
+        projectId: PROJECT,
+        id: "cwlt_ffffffff-ffff-4fff-bfff-ffffffffffff",
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      });
+      await db.execute(
+        `INSERT INTO wallet_deposit_syncs
+           (custody_wallet_id, organization_id, project_id, environment, address, scan, status,
+            synced_at, updated_at)
+         VALUES (?, ?, ?, 'sandbox', ?, ?::jsonb, ?, now(), now())`,
+        [twin.wallet.id, ORG, PROJECT, WALLET_ADDRESS, JSON.stringify(scan), status]
+      );
+      await db.execute(
+        "UPDATE wallet_deposit_syncs SET updated_at = now() - interval '1 minute' WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      );
+      return twin.wallet.id;
+    });
+  }
+
+  // Workers for two wallets at one address can overlap: the newer row need not know every
+  // account the older one found, so a claim merges the scans rather than replacing its own.
+  it("keeps an account only its own scan names when it takes up a newer twin scan", async () => {
+    const ata = account(31);
+    chain.tokenAccounts = [ata];
+    chain.history.set(ata, [{ signature: sig(41), err: null, slot: 1000n }]);
+    chain.missingOnce.add(sig(41));
+    await syncOnce();
+    const own = (await syncRow())?.scan as Record<string, unknown>;
+    expect(own).toHaveProperty(ata);
+    const twinScan = { [WALLET_ADDRESS]: own[WALLET_ADDRESS] };
+    await afterResumeDelay();
+    await twinRow(twinScan, "read");
+
+    const repo = createDepositSyncsRepository(env);
+    const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+
+    expect(claim?.scan).toHaveProperty(ata);
+    expect(claim?.scan).toHaveProperty(WALLET_ADDRESS);
+  });
+
+  it("reads a chain change as reading when it takes up a read-through twin", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    await twinRow((await syncRow())?.scan ?? {}, "read");
+
+    const repo = createDepositSyncsRepository(env);
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+
+    expect((await syncRow())?.status).toBe("reading");
+  });
+
   it("retains a discovered account that closes after the very first body is unavailable", async () => {
     const ata = account(0);
     chain.tokenAccounts = [ata];
