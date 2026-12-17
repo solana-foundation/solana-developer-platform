@@ -27,6 +27,7 @@ import {
   buildCurrentRedemptionRelease,
   buildWalletQueuedWithdrawalRecovery,
 } from "./vault-queued-withdraw.service";
+import * as reconciliation from "./vault-queued-withdrawal-reconciliation.service";
 
 /** One withdrawal preparation's routing: the plan, then SDP's rule. */
 async function routeWithdrawal(...args: Parameters<typeof planStrategyWithdrawal>) {
@@ -651,9 +652,23 @@ describe("current redemption release preparation", () => {
       intermediate_amount: "9.9",
     });
   const releasePosition = { ...position, provider: "hastra" };
-  const releasePlan = { ...plan, cluster: "devnet" as const, accepted: undefined };
+  const releasePlan = {
+    ...plan,
+    redemptionAmount: "11",
+    cluster: "devnet" as const,
+    accepted: undefined,
+  };
 
-  it("stores identity metadata without binding historical amounts or request A", async () => {
+  beforeEach(() => {
+    vi.spyOn(reconciliation, "currentRedemptionCycle").mockResolvedValue({
+      signature: "creation",
+      amount: "11",
+      mint: "wylds",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    });
+  });
+
+  it("stores the live creation and amount independently of the historical request", async () => {
     const historical = releaseRequest();
     await inScope(() =>
       buildCurrentRedemptionRelease(env, {
@@ -671,6 +686,9 @@ describe("current redemption release preparation", () => {
       operationOnly: true,
       positionId: position.id,
       requestAddress: "request_address",
+      releaseAmount: "11",
+      releaseCreationSignature: "creation",
+      releaseCreatedAt: "2026-12-01T00:00:00.000Z",
       intermediateMint: "wylds",
       shareDecimals: 6,
       assetDecimals: 6,

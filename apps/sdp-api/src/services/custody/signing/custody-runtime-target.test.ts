@@ -954,7 +954,7 @@ describe("CustodyRuntimeTargets", () => {
   it("fails a Connection whose credential holds no secret version as an internal error", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     await getDb(env).execute(
-      "UPDATE provider_credentials SET secret_version_ref = NULL WHERE id = ?",
+      "UPDATE provider_credentials SET source = 'runtime', secret_ref = NULL, secret_version_ref = NULL WHERE id = ?",
       [connection.credentialId]
     );
     const targets = new CustodyRuntimeTargets(getDb(env), env);

@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { credentialRoutes } from "./credentials/routes";
 import type { CredentialStore } from "./credentials/store";
-import { forwardRoutes } from "./endpoints/routes";
+import { forwardRoutes } from "./endpoints/forward";
 import { internal, notFound, serviceUnavailable } from "./errors";
 import { type AppEnv, logRequest } from "./middleware";
 import type { ProviderCredentials } from "./provider-auth";
@@ -22,23 +22,23 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
 
   app.get("/health", (c) => c.json({ status: "ok" }));
 
-  // Keep both readiness and all caller routes closed until verification keys load.
-  app.use(async (_, next) => {
+  app.get("/health/ready", (c) => {
     if (!dependencies.isReady()) return serviceUnavailable().getResponse();
-    await next();
-  });
-
-  app.get("/health/ready", (c) =>
-    c.json({
+    return c.json({
       status: "ok",
       revision: dependencies.build.revision,
       commit: dependencies.build.commit,
-    })
-  );
+    });
+  });
 
   app.use(requestId());
-
   app.use(logRequest);
+
+  // Log refusals before authentication is available, without logging probes.
+  app.use(async (_, next) => {
+    if (!dependencies.isReady()) throw serviceUnavailable();
+    await next();
+  });
 
   app.route(
     "/credentials",

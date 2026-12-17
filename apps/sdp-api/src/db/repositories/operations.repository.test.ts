@@ -209,16 +209,22 @@ describe("durable operations repository", () => {
     });
   });
 
-  it("omits stale swap terms after a previous image replaces the reviewed action", async () => {
+  it("omits stale swap and provider quotes after a previous image replaces the reviewed action", async () => {
     const deposit = input();
     const swap = {
       quotedOutput: { mint: "deposit-token", value: "0.999" },
       depositAmount: { mint: "deposit-token", value: "0.998" },
     };
     deposit.prepared.terms.swap = swap;
+    const providerFee = { mint: "deposit-token", value: "0" };
+    deposit.prepared.terms.providerFee = providerFee;
     const repo = repository();
     const { record } = await repo.createOrReplay(deposit);
-    expect(record.operation.terms.swap).toEqual(swap);
+    expect(record.operation.terms).toMatchObject({ swap, providerFee });
+    const row = await getDb(env).queryOne("SELECT terms FROM operations WHERE id = ?", [
+      record.operation.id,
+    ]);
+    expect(row).not.toHaveProperty("terms.providerFee");
 
     await getDb(env).execute(
       "UPDATE operations SET action_id = ?, action_version = action_version + 1 WHERE id = ?",
@@ -228,6 +234,7 @@ describe("durable operations repository", () => {
     const updated = await repo.findByRequest(scope, "earn.deposit", deposit.requestKey);
     expect(updated?.operation.actionId).toBe("opa_from_previous_image");
     expect(updated?.operation.terms.swap).toBeUndefined();
+    expect(updated?.operation.terms.providerFee).toBeUndefined();
   });
 
   it("health watches accepted due actions, excluding unsigned, leased and future work", async () => {

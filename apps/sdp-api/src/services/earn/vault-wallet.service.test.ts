@@ -13,6 +13,7 @@ import {
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
+  getSolanaErrorFromJsonRpcError,
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
@@ -22,7 +23,7 @@ import {
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnMovementsRepository,
@@ -30,6 +31,7 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
 import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -39,12 +41,14 @@ import {
   type SeededDefaultProjects,
   seedDefaultProjects,
 } from "@/test/helpers/projects";
+import { sendTransactionPreflightError } from "@/test/helpers/rpc-errors";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { reserveAsyncEarnDeposit } from "./async-custody";
 import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
+import { reconcileEarnVaultMovementReadThrough } from "./vault-movement-reconciliation.service";
 import type {
   WalletBuiltTransaction,
   WalletDepositBuildInput,
@@ -174,7 +178,14 @@ function depositInput(overrides: Partial<WalletDepositBuildInput> = {}): WalletD
     provider: "kamino",
     strategyId: "strategy_ext_test",
     providerReference: VAULT,
-    riskMetadata: {},
+    exposureFigures: {
+      provider: "kamino" as const,
+      host_cluster: "devnet" as const,
+      environment: "sandbox" as const,
+      figures_status: "observed" as const,
+      metrics_observed_at: new Date().toISOString(),
+      risk_metadata: {},
+    },
     ownerAddress,
     tokenMint: TOKEN_MINT,
     shareMint: SHARE_MINT,
@@ -491,7 +502,7 @@ describe("shared asynchronous strategy ledger writer", () => {
         asyncTransactionFingerprint(decode(built.unsigned_transaction)),
         signature,
         signed,
-        JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
+        JSON.stringify({ corroborated: true, slot: "1500", blockTime: "1710000000" }),
       ]
     );
     const reserve = reserveAsyncEarnDeposit(
@@ -810,12 +821,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         },
       ],
       lookupTableAddresses: [],
-      sourceAmount: "25",
       quotedAmount: "24.99",
       minOutAmount: "24.8",
       priceImpactPct: "0.0001",
       routeLabels: ["Whirlpool"],
-      slippageBps: 50,
       ...overrides,
     };
   }
@@ -853,7 +862,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     await expect(
       buildWalletDepositTransaction(
         enforcedCapEnv,
-        swapDepositInput({ riskMetadata: { tvlUsd: 247 } })
+        swapDepositInput({
+          exposureFigures: { ...depositInput().exposureFigures, risk_metadata: { tvlUsd: 247 } },
+        })
       )
     ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
 
@@ -970,7 +981,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     // At 10% of TVL the floor fits exactly, while the funding amount would exceed the cap.
     const result = await buildWalletDepositTransaction(
       enforcedCapEnv,
-      swapDepositInput({ riskMetadata })
+      swapDepositInput({
+        exposureFigures: { ...depositInput().exposureFigures, risk_metadata: riskMetadata },
+      })
     );
 
     // The provider built for the FLOOR, not the request's source amount.
@@ -984,7 +997,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect.objectContaining({
         inputMint: SOURCE_MINT,
         outputMint: TOKEN_MINT,
-        sourceAmount: "25",
+        amount: "25",
         owner: ownerAddress,
         slippageBps: 50,
       })
@@ -1192,7 +1205,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-    expect(prepared.lookupTables).toEqual([]);
+    expect(prepared.lookupTables).toEqual([VAULT]);
     const instructionData = prepared.instructions.map((instruction: { data: string }) =>
       Buffer.from(instruction.data, "base64").toString("utf8")
     );
@@ -1212,7 +1225,12 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     });
 
     await expect(
-      buildWalletDepositTransaction(enforcedCapEnv, swapDepositInput({ riskMetadata }))
+      buildWalletDepositTransaction(
+        enforcedCapEnv,
+        swapDepositInput({
+          exposureFigures: { ...depositInput().exposureFigures, risk_metadata: riskMetadata },
+        })
+      )
     ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
@@ -1647,7 +1665,10 @@ describe("prepared strategy deposit submission", () => {
   });
 
   it("leaves the movement requested and reconcilable when broadcast fails", async () => {
-    broadcastVaultTransaction.mockRejectedValue(new Error("rpc unreachable"));
+    const log = vi.spyOn(getLogger(), "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
+    const outage = new Error("rpc unreachable");
+    broadcastVaultTransaction.mockRejectedValue(outage);
     const built = await buildDepositRow(depositInput());
     const result = await submitPrepared(
       built,
@@ -1658,6 +1679,74 @@ describe("prepared strategy deposit submission", () => {
     expect(result.movement.status).toBe("requested");
     expect(result.movement.signature).not.toBeNull();
     expect(result.movement.signed_transaction).not.toBeNull();
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ error: outage }),
+      expect.stringContaining("broadcast outcome unknown")
+    );
+  });
+
+  it("warns with the matching Anchor error and keeps the signed deposit reconcilable", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    broadcastVaultTransaction.mockRejectedValue(
+      sendTransactionPreflightError(6001, [
+        "Program log: AnchorError occurred. Error Code: Other. Error Number: 6000. Error Message: Unrelated.",
+        "Program log: AnchorError occurred. Error Code: SlippageExceeded. Error Number: 6001. Error Message: Slippage exceeded.",
+      ])
+    );
+    const built = await buildDepositRow(depositInput());
+    const signed = await signBuiltTransaction(built);
+    const { movement } = await submitPrepared(built, signed, crypto.randomUUID());
+
+    expect(warn).toHaveBeenCalledWith(
+      {
+        movementId: movement.id,
+        signature: movement.signature,
+        rpcCode: -32002,
+        causeCode: expect.any(Number),
+        causeName: "InstructionError",
+        instructionIndex: 0,
+        programErrorCode: 6001,
+        programErrorName: "SlippageExceeded",
+      },
+      expect.stringContaining("broadcast rejected at preflight")
+    );
+    expect(movement).toMatchObject({
+      status: "requested",
+      signed_transaction: signed,
+      failure_reason: null,
+    });
+  });
+
+  it("can confirm the recorded signature after preflight reports AlreadyProcessed", async () => {
+    broadcastVaultTransaction.mockRejectedValue(
+      getSolanaErrorFromJsonRpcError({
+        code: SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+        message: "Transaction simulation failed",
+        data: { err: "AlreadyProcessed", logs: [] },
+      })
+    );
+    const built = await buildDepositRow(depositInput());
+    const { movement } = await submitPrepared(
+      built,
+      await signBuiltTransaction(built),
+      crypto.randomUUID()
+    );
+    expect(movement.status).toBe("requested");
+    clusterRpc.respond("getSignatureStatuses", () =>
+      signatureStatusesReplyAt(110, [
+        { slot: 105, confirmations: 5, err: null, confirmationStatus: "confirmed" },
+      ])
+    );
+    const observed = await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      reconcileEarnVaultMovementReadThrough(env, movement)
+    );
+    expect(observed).toMatchObject({
+      status: "confirmed",
+      signature: movement.signature,
+      failure_reason: null,
+    });
+    expect(broadcastVaultTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("records an expired signed build and leaves broadcast refusal reconcilable", async () => {
@@ -1756,6 +1845,8 @@ describe("prepared strategy deposit submission", () => {
   });
 
   it("keeps a preflight blockhash refusal reconcilable while the window is open", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
     broadcastVaultTransaction.mockRejectedValue(preflightBlockhashNotFound());
     const built = await buildDepositRow(depositInput());
     const result = await submitPrepared(
@@ -1766,6 +1857,13 @@ describe("prepared strategy deposit submission", () => {
 
     expect(result.movement.status).toBe("requested");
     expect(result.movement.failure_reason).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        causeCode: SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
+        causeName: "BlockhashNotFound",
+      }),
+      expect.stringContaining("broadcast rejected at preflight")
+    );
   });
 });
 
@@ -1795,6 +1893,48 @@ describe("partner fee payer (caller-provided)", () => {
       withdrawalPlan({ instructions: [ownerSignerInstruction()] })
     );
   });
+
+  it.each([
+    {
+      scenario: "separate payer",
+      overrides: { feePayer: MEMO_PROGRAM_ADDRESS },
+      field: "feePayer",
+    },
+    {
+      scenario: "implicit owner",
+      overrides: { ownerAddress: MEMO_PROGRAM_ADDRESS },
+      field: "source.ownerAddress",
+    },
+    {
+      scenario: "owner named as payer",
+      overrides: { ownerAddress: MEMO_PROGRAM_ADDRESS, feePayer: MEMO_PROGRAM_ADDRESS },
+      field: "source.ownerAddress",
+    },
+  ])(
+    "rejects a collision with the appended memo before sizing ($scenario)",
+    async ({ overrides, field }) => {
+      const input = depositInput(overrides);
+      buildVaultDeposit.mockResolvedValue(
+        depositPlan({
+          instructions: [
+            {
+              ...providerInstruction(),
+              programAddress: VAULT,
+              accounts: [{ address: input.ownerAddress, role: AccountRole.READONLY_SIGNER }],
+            },
+          ],
+          lookupTableIfOversized: VAULT,
+        })
+      );
+      await expect(buildDepositRow(input)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        message: expect.stringContaining(field),
+      });
+      expect(simulateVaultPlan).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    }
+  );
 
   it("refuses a fee-payer build whose plan does not require the owner's signature", async () => {
     // Without the owner in the fee-payer seat, a plan that never names the

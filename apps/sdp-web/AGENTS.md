@@ -57,7 +57,11 @@ the web server resolves.
 Dollar totals come from `payments/payments-overview.utils.ts`:
 `resolveTotalBalance` sums held rows only and is null when nothing held has a
 price, `formatTotalBalance` shows that null as a dash, and
-`UnpricedHoldingsHint` sits beside a total that leaves holdings out. On
+`UnpricedHoldingsHint` sits beside a total that leaves holdings out. Earn receipt tokens count
+at their deposit-token value through `useProjectValuedBalances` or `useWalletValuedBalances`
+(`src/lib/earn-receipt-tokens.ts`), and every total renders through `UsdTotal`
+(`src/components/usd-count-up.tsx`), which holds its place while that valuation reads and then
+counts up whole, so Overview, Payments and Wallets show one figure and never a short one first. On
 devnet the API prices only well-known tokens, at their mainnet price (SOL is
 priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;
@@ -115,10 +119,13 @@ for every flow it frames; both it and `Modal`'s entrance come from
 `@sdp/ui/motion` and stay off under reduced motion.
 
 A flow that lands on a record says how it went on that record, not in a toast.
-A toast shown from a flow sits above its footer (`--app-toast-offset-bottom`);
-once the flow navigates away it drops to sonner's 24px corner, under the
-pointer that pressed the primary action and over the record's own actions,
-and sonner holds a hovered toast open (HOO-2615). The new-request page leaves
+On Earn strategy records, Deposit and Withdraw hand accepted work to a toast
+as they close. Withdraw from the holdings table does the same
+(`markets/earn/CLAUDE.md`, Submission toasts). A
+toast shown from a flow sits above its footer (`--app-toast-offset-bottom`);
+once the flow navigates away it drops to the toaster's 16px corner, under the
+pointer that pressed the primary action and over the record's own actions, and
+sonner holds a hovered toast open (HOO-2615). The new-request page leaves
 `noteCreatedRequestLink` for the request's page, whose Copy link reads Copied,
 or a line under the link says the copy failed. A clipboard write of text an
 answer brings, like that link, starts inside the press with `copyPendingText`

@@ -23,6 +23,7 @@ import {
   reconcileEarnVaultQueuedWithdrawals,
 } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import {
+  enableCorroboratingTestRpc,
   epochInfoResult,
   installClusterRpcResponder,
   signatureStatusesRead,
@@ -30,7 +31,7 @@ import {
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
-import { syntheticSignature } from "@/test/helpers/parsed-transactions";
+import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -204,6 +205,7 @@ async function seedQueuedAction() {
 }
 
 function finalized() {
+  answerQueuedTransaction();
   rpc.respondSignatureStatuses(() => ({
     slot: 50,
     confirmations: null,
@@ -231,20 +233,29 @@ function queuedEvents(
   ];
 }
 
-function answerQueuedTransaction() {
-  rpc.answer("getTransaction", {
-    slot: 50,
-    blockTime: 1_700_000_000,
-    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
-    meta: {
-      err: null,
-      logMessages: ["provider-authenticated-event"],
-      fee: 5_000,
-      preBalances: [],
-      postBalances: [],
-      preTokenBalances: [],
-      postTokenBalances: [],
-    },
+function answerQueuedTransaction(onRead?: () => void) {
+  enableCorroboratingTestRpc();
+  rpc.respond("getTransaction", ({ params }) => {
+    onRead?.();
+    return {
+      result: {
+        slot: 50,
+        blockTime: 1_700_000_000,
+        transaction: {
+          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
+          signatures: [String(params[0])],
+        },
+        meta: {
+          err: null,
+          logMessages: ["provider-authenticated-event"],
+          fee: 5_000,
+          preBalances: [],
+          postBalances: [],
+          preTokenBalances: [],
+          postTokenBalances: [],
+        },
+      },
+    };
   });
 }
 
@@ -769,28 +780,20 @@ describe("shared Earn transaction observation", () => {
     await Promise.all(Array.from({ length: 6 }, () => seedWithdrawal()));
     const queued = await seedQueuedAction();
     finalized();
-    decodeEvents.mockResolvedValue(queuedEvents(queued.request));
+    const queuedProjection = deferred<void>();
+    decodeEvents.mockImplementation(async () => {
+      queuedProjection.resolve();
+      return queuedEvents(queued.request);
+    });
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(startedAt);
-    rpc.respond("getTransaction", () => {
+    const readReceipt = solanaRpc.getTransactionWithReceipt;
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockImplementation(async (...args) => {
+      const receipt = await readReceipt(...args);
+      await queuedProjection.promise;
       vi.setSystemTime(startedAt + 4_001);
-      return {
-        result: {
-          slot: 50,
-          blockTime: 1_700_000_000,
-          transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
-          meta: {
-            err: null,
-            logMessages: ["provider-authenticated-event"],
-            fee: 5_000,
-            preBalances: [],
-            postBalances: [],
-            preTokenBalances: [],
-            postTokenBalances: [],
-          },
-        },
-      };
+      return receipt;
     });
     await observe();
     expect(

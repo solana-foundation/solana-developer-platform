@@ -183,15 +183,6 @@ export function requireAuthProjectId(auth: ApiKeyContext): string {
   return auth.projectId;
 }
 
-/**
- * Whether a dashboard identity may manage organization-wide credentials: an
- * organization administrator, the only role that holds `organizations.manage`.
- * API keys are deliberately excluded from credential-administration surfaces.
- */
-export function canManageOrganizationCredentials(auth: ApiKeyContext): boolean {
-  return auth.authType === "clerk" && authMayPerform(auth, "organizations.manage");
-}
-
 export function getClerkAuth(c: Context<{ Bindings: Env }>): ClerkAuthContext {
   const auth = c.get("clerk");
   if (!auth) {

@@ -1,22 +1,17 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "pg";
+import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { adminDatabaseUrl } from "@/test/helpers/env";
 import {
   CHECK_VIOLATION,
   expectSqlstate as expectSqlstateOn,
   FK_VIOLATION,
+  openDatabaseBefore,
   seedHeliusRingsConnection,
   seedOrgProject,
   UNIQUE_VIOLATION,
 } from "@/test/helpers/migration-db";
-
-// The test database is already fully migrated by src/test/node-global-setup.ts,
-// so 0057's tables exist before this file runs. That makes the assertions here
-// behavioural rather than structural-only: every test opens a transaction,
-// inserts real rows against the real schema, and rolls back.
 
 const migrationPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -85,8 +80,7 @@ async function insertOperation(
 }
 
 beforeAll(async () => {
-  client = new Client({ connectionString: adminDatabaseUrl });
-  await client.connect();
+  client = await openDatabaseBefore("0313_check_retiring_movements.sql");
 });
 
 afterAll(async () => {

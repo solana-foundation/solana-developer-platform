@@ -11,8 +11,6 @@ const mocks = vi.hoisted(() => ({
   fetchProviderAvailability: vi.fn(),
   getEnabledRampProviders: vi.fn(),
   isRampsEnabled: vi.fn(),
-  privateChannels: vi.fn(),
-  loadInstance: vi.fn(),
 }));
 
 vi.mock("@/lib/sdp-api", () => ({
@@ -36,13 +34,6 @@ vi.mock("@/flags/ramps", () => ({
   getEnabledRampProviders: mocks.getEnabledRampProviders,
   isRampsEnabled: mocks.isRampsEnabled,
 }));
-vi.mock("@/flags/modules", () => ({ privateChannels: mocks.privateChannels }));
-vi.mock(
-  "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-page.data",
-  () => ({
-    loadInstance: mocks.loadInstance,
-  })
-);
 
 import * as issuedTokens from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
 import { loadPaymentsActionPageData } from "./payments-action-page.server";
@@ -114,31 +105,7 @@ describe("loadPaymentsActionPageData", () => {
         stripe: { entitled: true, configured: true, enabled: true },
       },
       counterpartiesResult,
-      privateSend: null,
     });
-  });
-
-  it("reports private send status only when asked, and only with the flag on", async () => {
-    mocks.createOrgSdpApiClient.mockResolvedValue({
-      request: vi.fn(),
-      fetch: vi.fn().mockResolvedValue({ linked: false, organization: null }),
-    });
-    mocks.createSdpApiClient.mockResolvedValue({ request: vi.fn() });
-    fetchIssuedTokenSymbols.mockResolvedValue({ ok: true, data: [] });
-    mocks.fetchCounterparties.mockResolvedValue({ ok: true, data: [], total: 0 });
-    mocks.getEnabledRampProviders.mockResolvedValue([]);
-    mocks.loadInstance.mockResolvedValue({ ok: true, data: { isActive: true } });
-
-    mocks.privateChannels.mockResolvedValue(true);
-    expect((await loadPaymentsActionPageData()).privateSend).toBeNull();
-    expect(
-      (await loadPaymentsActionPageData({ includePrivateSendStatus: true })).privateSend
-    ).toEqual({ enabled: true, connected: true });
-
-    mocks.privateChannels.mockResolvedValue(false);
-    expect(
-      (await loadPaymentsActionPageData({ includePrivateSendStatus: true })).privateSend
-    ).toBeNull();
   });
 
   it("skips provider access where the channel does not run Ramps", async () => {

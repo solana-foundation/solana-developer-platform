@@ -46,7 +46,7 @@ two 0007s), so cite the file name and the bold bullet, for example
   gating"; AGENTS.md "Public vs internal surfaces".
 - **Verify:** scanner A1 prints the maturity, the mount line, the gate function,
   the env keys its kill switch reads and the dashboard flag. Issuance and
-  custody mount behind `requireModule`; Earn, DvP, Private Channels and Rings
+  custody mount behind `requireModule`; Earn and DvP
   use their own `require<Module>Feature`.
 - **Done:** `v1.use("/<module>/*", requireModule("<module>"))` before the route,
   the kill switch after it; `api/routes/route-modules.test.ts` (each channel
@@ -86,9 +86,7 @@ two 0007s), so cite the file name and the bold bullet, for example
   it from that row's project and environment, as `api/routes/pay/context.ts`
   does with `runInClusterScope({ projectId, environment }, ...)`.
 - **Source:** `adr/0007-cluster-scope-ambient.md` "Facts, not clients", "One
-  door", "Who opens a scope"; code-standards "RPC and fee payment". The table
-  there exempts legacy `createRpc` in DvP, issuance, Private Channels and Rings
-  (HOO-1879): log those rows as exempt until promotion, not as passes.
+  door", "Who opens a scope"; code-standards "RPC and fee payment".
 - **Verify:** scanner A2 (three leads plus a `+` count of scope reads).
 - **Done:** no legacy selector left, every entry point runs under a scope, and a
   boundary test like `api/services/earn/cluster-rpc.boundary.test.ts` fails a
@@ -183,10 +181,6 @@ two 0007s), so cite the file name and the bold bullet, for example
   before #2539), or liveness rules go blind for one environment.
 - **Precedent:** DvP's reconciler is already conformant: `cron/dvp-trades.ts`
   is `cluster`, rows come first, every claim takes `environment` (#2414).
-- **Today:** `cron/pending-withdrawals.ts` (Private Channels) and
-  `cron/rings-indexing.ts` are `global` with a `// NOTE` explaining why; those
-  notes are where their flips start. The Earn catalogue sync stays `global` as
-  a recorded exception in `adr/0007-cluster-scope-ambient.md`.
 
 ## A6 Actions and credentials
 
@@ -232,8 +226,7 @@ two 0007s), so cite the file name and the bold bullet, for example
   key, `replayFromRecord` without `recovery: "record"`, the step on a route
   whose response carries a secret, a key reuse answered 409, or a dashboard
   mutation sent with a bare `{ method: "POST" }`.
-- **Source:** `adr/0009-idempotency-keys.md` (its Context names DvP, Earn,
-  issuance and Private Channels as keeping their own handling); code-standards
+- **Source:** `adr/0009-idempotency-keys.md` and code-standards
   "Idempotency coverage"; AGENTS.md hard rule. Modules outside `stable` may keep
   their own handling (exempt until promotion), but
   `api/routes/idempotency-route-inventory.test.ts` fails the promotion until the
@@ -248,7 +241,7 @@ two 0007s), so cite the file name and the bold bullet, for example
 - **Today:** DvP reads the header in four handlers, keeps its own replay
   tables, answers key reuse with 409, and its dashboard sends no key on settle
   and cancel (`markets/dvp/use-dvp-trade-actions.ts`). Issuance and Earn use
-  `requestGate`; Private Channels reads the header directly.
+  `requestGate`.
 - **Earn:** replay now runs before admission (#2533); the rest is HOO-2045
   (split `requestGate`) and HOO-2011 (mount the step).
 
@@ -366,8 +359,7 @@ two 0007s), so cite the file name and the bold bullet, for example
 - **Source:** AGENTS.md (env keys); code-standards "Ramp providers" (runtime
   context), "RPC and fee payment" (Kora config checked once at boot).
 - **Verify:** scanner A11 diffs every key the module reads against the three
-  lists. `ENVIRONMENT` or `SOLANA_NETWORK` showing up is also an A2 lead (Rings
-  reads `ENVIRONMENT`).
+  lists. `ENVIRONMENT` or `SOLANA_NETWORK` showing up is also an A2 lead.
 - **Earn (still open):** `JUPITER_SWAP_API_URL` is missing from two lists.
 
 ## A12 Code standards in the module

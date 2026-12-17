@@ -190,6 +190,4 @@ export const DOCS_ACTION_MODULES = {
   issuance: "Tokens, templates, asset profiles, and their on-chain actions",
   dvp: "Delivery-versus-payment trades",
   earn: "Earn strategies, deposits, withdrawals and programs",
-  private_channels: "Private channel instances, channels and movements",
-  helius_rings: "Helius Rings wallets, rings and operations",
 } as const satisfies Record<ActionModule, string>;

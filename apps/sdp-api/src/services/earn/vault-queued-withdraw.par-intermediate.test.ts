@@ -6,7 +6,7 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { buildEarnVaultParRedemptionFingerprint } from "@/lib/idempotency";
-import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
@@ -169,6 +169,7 @@ async function seed(): Promise<void> {
 }
 
 beforeEach(async () => {
+  enableCorroboratingTestRpc();
   await seedTestDatabase(env);
   await seed();
   vi.clearAllMocks();

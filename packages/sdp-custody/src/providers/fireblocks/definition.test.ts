@@ -1,4 +1,7 @@
-import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
+import {
+  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+  type FireblocksAddressStatus,
+} from "@sdp/types/fireblocks";
 import { SOL_MINT, type SolanaCluster, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   address,
@@ -27,7 +30,6 @@ import type {
   SignRequest,
   TransferExpectation,
 } from "#/provider";
-import { FIREBLOCKS_LIST_MAX_RESPONSE_BYTES } from "#/providers/fireblocks/api";
 import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -406,6 +408,7 @@ describe("fireblocksProvider", () => {
   it.each<[string, Record<string, unknown>[]]>([
     ["under another mint only", [{ ...USDC_ASSET, issuerAddress: SOL_MINT }]],
     ["twice", [USDC_ASSET, { ...USDC_ASSET, id: "USDC_SOL_TEST_2" }]],
+    ["with a reused id", [USDC_ASSET, { id: USDC_ASSET.id, type: "ERC20" }]],
     ["without decimals", [{ ...USDC_ASSET, decimals: undefined }]],
     ["with more decimals than a token has", [{ ...USDC_ASSET, decimals: 19 }]],
   ])("answers no asset for a mint the catalogue lists %s", async (_case, catalogue) => {

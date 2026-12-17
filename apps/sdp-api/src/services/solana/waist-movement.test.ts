@@ -7,7 +7,6 @@ import {
 } from "@/services/custody/signing/custody-runtime-target";
 import { createIssuanceSponsor } from "@/services/issuance/sponsored-submitter";
 import { sendSubscriptionInstructions } from "@/services/payments/recurring-payments/shared";
-import { createPrivateChannelSigner } from "@/services/private-channels/wallet-access";
 import { createSponsorshipFeePayment, type SponsorshipScope } from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 
@@ -17,7 +16,6 @@ declare const ref: CustodyWalletRef;
 declare const binding: Parameters<CustodyRuntimeTargets["proposalRecovery"]>[1];
 declare const scope: SponsorshipScope;
 declare const movement: MovementId;
-declare const wallet: Parameters<typeof createPrivateChannelSigner>[3];
 declare const subscription: Omit<Parameters<typeof sendSubscriptionInstructions>[0], "movement">;
 const subject = { custodyWalletId: "wallet" };
 
@@ -60,10 +58,6 @@ function waistMovementTypeChecks(): void {
   createIssuanceSponsor(env, scope, "issuance.control", subject);
   // @ts-expect-error The issuance sponsor takes only issuance movements.
   createIssuanceSponsor(env, scope, "dvp.reclaim", subject);
-
-  void createPrivateChannelSigner(env, "o", "p", wallet, "private_channels.withdraw");
-  // @ts-expect-error Private Channels signs only its own movements.
-  void createPrivateChannelSigner(env, "o", "p", wallet, "helius_rings.operation_exit");
 
   void sendSubscriptionInstructions({ ...subscription, movement: "recurring.cancel" });
   // @ts-expect-error Recurring payments sign only their own movements.

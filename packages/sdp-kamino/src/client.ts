@@ -165,7 +165,7 @@ export class KaminoVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositQuoteInput
   ): Promise<EarnVaultDepositQuote> {
-    const quote = await this.withRuntime(
+    const { issues, ...quote } = await this.withRuntime(
       ctx,
       "Quoting the vault deposit",
       async (runtime, assertActive) => {
@@ -178,11 +178,7 @@ export class KaminoVaultDirectClient
         );
       }
     );
-    return {
-      sharesOut: quote.sharesOut,
-      shareDecimals: quote.shareDecimals,
-      blockingIssues: quote.issues,
-    };
+    return { ...quote, blockingIssues: issues };
   }
 
   async buildVaultDeposit(
@@ -265,7 +261,7 @@ export class KaminoVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultWithdrawQuoteInput
   ): Promise<EarnVaultWithdrawQuote> {
-    const quote = await this.withRuntime(
+    const { issues, ...quote } = await this.withRuntime(
       ctx,
       "Quoting the vault withdrawal",
       async (runtime, assertActive) => {
@@ -278,11 +274,7 @@ export class KaminoVaultDirectClient
         );
       }
     );
-    return {
-      assetsOut: quote.assetsOut,
-      assetDecimals: quote.assetDecimals,
-      blockingIssues: quote.issues,
-    };
+    return { ...quote, blockingIssues: issues };
   }
 
   /**

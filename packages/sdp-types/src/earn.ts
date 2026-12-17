@@ -75,7 +75,7 @@ export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToke
  * The default is deliberately tight (2 bps): every supported pair is
  * USD-stable on both sides, so a healthy route clears well inside it and the
  * remainder left in the owner's wallet stays negligible. The ceiling is a
- * hard cap the API enforces (1..500): a stable-stable pair that needs more
+ * hard cap the API enforces (0..500): a stable-stable pair that needs more
  * than 5% tolerance is depegging, and moving money into a depegging token
  * silently is not a service.
  */
@@ -364,6 +364,21 @@ export interface EarnWalletPositionSummary {
   totalsByStrategy: EarnWalletStrategyTotal[];
   totalsByToken: EarnWalletTokenTotal[];
 }
+
+/** Only open watches are polled. Active ones have seen a finalized holding. */
+export const EARN_OPEN_CUSTOMER_ROUTE_STATUSES = ["pending", "active"] as const;
+export const EARN_CUSTOMER_ROUTE_STATUSES = [
+  ...EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
+  "archived",
+] as const;
+export type EarnCustomerRouteStatus = (typeof EARN_CUSTOMER_ROUTE_STATUSES)[number];
+
+/** Allowed sources by target. Only a new preparation can reopen an archive. */
+export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
+  pending: ["archived"],
+  active: ["pending"],
+  archived: EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
+} as const satisfies Record<EarnCustomerRouteStatus, readonly EarnCustomerRouteStatus[]>;
 
 export const EARN_VAULT_MOVEMENT_STATUSES = [
   "pending",

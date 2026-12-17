@@ -64,7 +64,8 @@ function releaseChainReads(): {
 } {
   let rpc: ClusterRpc | undefined;
   const client = (): ClusterRpc => {
-    if (rpc === undefined) rpc = createClusterRpc({ timeoutMs: 2_000 });
+    if (rpc === undefined)
+      rpc = createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2_000 });
     return rpc;
   };
   return {
@@ -373,11 +374,10 @@ export async function advanceCurrentRedemptionRelease(
       event.kind === "redemptionCancelled" &&
       event.requestAddress === build.request_address &&
       event.owner === build.owner_address &&
-      event.intermediateMint === build.intermediate_mint
+      event.intermediateMint === build.intermediate_mint &&
+      (build.release_amount == null || event.intermediateAmount === build.release_amount)
   );
   if (cancellations.length !== 1) return update("settling");
-  // This reviewed action releases whichever request occupies the PDA when it
-  // executes. A replacement request may have the same or a different amount.
   await repository.recordCurrentRedemptionReleaseFinalized(input);
   return update("completed");
 }

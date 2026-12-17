@@ -134,8 +134,8 @@ mapping and does not enable the business-wallet deposit rail.
   Moderator API user. Credentials and applicant assignments are environment-specific.
 - For document references set `EARN_ONBOARDING_KMS_KEY_NAME` on managed GCP
   deployments. Local testing can use a separate 32-byte base64
-  `EARN_ONBOARDING_ENCRYPTION_KEY`, like the SPC credential cipher. Never reuse
-  custody or SPC key material. The KMS transport uses the existing transport keys.
+  `EARN_ONBOARDING_ENCRYPTION_KEY`. Never reuse
+  custody key material. The KMS transport uses the existing transport keys.
 - Run migrations 0213 and 0214 before deploying the writer. They add tables,
   composite parent FKs and forced RLS; the previous API revision is compatible.
 - Use a sandbox project and sandbox provider credentials for laptop testing.

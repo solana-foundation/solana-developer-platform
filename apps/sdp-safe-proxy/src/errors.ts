@@ -30,6 +30,8 @@ export const notFound = () => answer(404, { error: "sdp_safe_proxy_not_found" })
 export const conflict = (name: "credential_exists" | "credential_version_destroyed") =>
   answer(409, { error: `sdp_safe_proxy_${name}` });
 export const payloadTooLarge = () => answer(413, { error: "sdp_safe_proxy_payload_too_large" });
+export const assetCatalogueUnavailable = () =>
+  answer(503, { error: "sdp_safe_proxy_asset_catalogue_unavailable" });
 export const badGateway = () => answer(502, { error: "sdp_safe_proxy_provider_unreachable" });
 export const serviceUnavailable = () =>
   answer(503, { error: "sdp_safe_proxy_caller_check_unavailable" });

@@ -4205,16 +4205,8 @@
                 "value": "dvp"
               },
               {
-                "label": "private_channels",
-                "value": "private_channels"
-              },
-              {
                 "label": "issuance",
                 "value": "issuance"
-              },
-              {
-                "label": "rings",
-                "value": "rings"
               }
             ]
           },
@@ -8849,30 +8841,6 @@
     "earn.execute": {
       "module": "earn"
     },
-    "private_channels.read": {
-      "module": "private_channels"
-    },
-    "private_channels.manage": {
-      "module": "private_channels"
-    },
-    "private_channels.execute": {
-      "module": "private_channels"
-    },
-    "private_channels.configure": {
-      "module": "private_channels"
-    },
-    "helius_rings.read": {
-      "module": "helius_rings"
-    },
-    "helius_rings.manage": {
-      "module": "helius_rings"
-    },
-    "helius_rings.execute": {
-      "module": "helius_rings"
-    },
-    "helius_rings.configure": {
-      "module": "helius_rings"
-    },
     "mint_authority": {
       "module": "issuance"
     },
@@ -8891,14 +8859,8 @@
     "dvp": {
       "module": "dvp"
     },
-    "private_channels": {
-      "module": "private_channels"
-    },
     "issuance": {
       "module": "issuance"
-    },
-    "rings": {
-      "module": "helius_rings"
     },
     "mint": {
       "module": "issuance"

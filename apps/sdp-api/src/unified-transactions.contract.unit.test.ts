@@ -1,7 +1,5 @@
 import { DVP_TRADE_STATUSES } from "@sdp/types/dvp";
-import { HELIUS_RINGS_OPERATION_STATUSES } from "@sdp/types/helius-rings";
 import { PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
-import { PRIVATE_CHANNEL_TRANSACTION_STATUSES } from "@sdp/types/private-channels";
 import { TOKEN_TRANSACTION_STATUSES } from "@sdp/types/tokens";
 import {
   EARN_TRANSACTION_MODULE_STATUSES,
@@ -19,14 +17,8 @@ describe("unified transaction contract", () => {
       EARN_TRANSACTION_MODULE_STATUSES
     );
     expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.dvp.moduleStatuses).toBe(DVP_TRADE_STATUSES);
-    expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.private_channels.moduleStatuses).toBe(
-      PRIVATE_CHANNEL_TRANSACTION_STATUSES
-    );
     expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.issuance.moduleStatuses).toBe(
       TOKEN_TRANSACTION_STATUSES
-    );
-    expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.rings.moduleStatuses).toBe(
-      HELIUS_RINGS_OPERATION_STATUSES
     );
   });
 

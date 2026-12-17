@@ -14,7 +14,7 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     operationId: "getEarnDepositEligibility",
     summary: "Check deposit wallet eligibility",
     description:
-      "Checks whether a custody wallet can deposit into a strategy. This result is advisory. SDP checks again at preparation and before broadcast, including after custody approval.",
+      "Checks whether a custody wallet can deposit into a strategy. This result is advisory. SDP checks again at preparation and before broadcast, including after custody approval. Dashboard sessions can use swapMints to check funding routes.",
     tags: ["Earn"],
     [DOCS_GROUP]: EARN_GROUPS.onboarding,
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
@@ -22,7 +22,7 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     responses: {
       200: {
         description:
-          "An ineligible wallet returns `eligible=false`. Only an authorized dashboard session can see `restriction=fund_frozen`. API keys receive the generic reason.",
+          "An ineligible wallet returns `eligible=false`. Only an authorized dashboard session can see `restriction=fund_frozen`. Dashboard route checks return verified mints in `swapMints` and inconclusive checks in `unverifiedSwapMints`. API keys receive the generic reason.",
         content: jsonContent(successResponseSchema(earnDepositEligibilitySchema)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),

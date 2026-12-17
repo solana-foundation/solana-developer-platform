@@ -103,7 +103,6 @@ export function storedTimestampWireRangeSql(column: StoredTimestampCursorColumn)
  * same limit (including any lookahead row) in the seed and outer query.
  */
 export function storedTimestampPageWindowSql(
-  table: "private_channel_events" | "unified_transactions",
   column: StoredTimestampCursorColumn,
   where: string
 ): string {
@@ -118,7 +117,7 @@ export function storedTimestampPageWindowSql(
            END
            FROM (
              SELECT sdp_try_parse_timestamp(${column}) AS instant
-             FROM ${table}
+             FROM unified_transactions
              WHERE ${where}
              ORDER BY ${column} DESC
              LIMIT ?

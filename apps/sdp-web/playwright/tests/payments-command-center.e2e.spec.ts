@@ -14,7 +14,7 @@ test.describe("payments overview and transaction ledger", () => {
     await gotoProjectPage(page, projectId, "/dashboard/payments");
 
     // Each region streams in once its reads answer; its heading shows only then.
-    await expect(page.getByRole("heading", { name: "Available balance" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Total balance" })).toBeVisible({
       timeout: 120_000,
     });
     await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible({

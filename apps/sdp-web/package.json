@@ -30,7 +30,6 @@
     "@sdp/ip": "workspace:*",
     "@sdp/issuance": "workspace:*",
     "@sdp/payments": "workspace:*",
-    "@sdp/private-channels": "workspace:*",
     "@sdp/redaction": "workspace:*",
     "@sdp/solana": "workspace:*",
     "@sdp/types": "workspace:*",

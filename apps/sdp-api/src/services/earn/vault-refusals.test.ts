@@ -1,10 +1,5 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
-import {
-  RpcHttpStatusError,
-  RpcTimeoutError,
-  RpcUnavailableError,
-  SdpRpcError,
-} from "@sdp/rpc/errors";
+import { RpcTimeoutError, RpcUnavailableError, SdpRpcError } from "@sdp/rpc/errors";
 import { describe, expect, it } from "vitest";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
 
@@ -109,7 +104,6 @@ describe("rethrowVaultProviderFailure", () => {
       cluster: "devnet",
     }),
     new RpcTimeoutError(100),
-    new RpcHttpStatusError(503, "Private RPC endpoint returned 503"),
   ])("maps a raw $name to a sanitized retryable 503", (error) => {
     expect(() => rethrowVaultProviderFailure(error)).toThrow(
       expect.objectContaining({

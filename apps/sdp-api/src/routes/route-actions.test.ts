@@ -52,7 +52,7 @@ function declared(kind: "action" | "public") {
 
 describe("route actions", () => {
   it("finds the app's routes", () => {
-    expect(routes.length).toBeGreaterThan(250);
+    expect(routes.length).toBeGreaterThan(200);
   });
 
   // The OpenAPI document reads each route's action from this file, so it never
@@ -134,11 +134,9 @@ describe("route actions", () => {
     expect([...COARSE_ACTION_MODULES].sort()).toEqual([
       "dvp",
       "earn",
-      "helius_rings",
       "issuance",
       "offramp",
       "onramp",
-      "private_channels",
       "ramp_transfers",
     ]);
   });
@@ -152,13 +150,6 @@ function concretePath(routePath: string): string {
     .replace(/:[A-Za-z0-9_]+(\{[^}]*\})?\??/g, "unused_id")
     .replace(/\*/g, "unused_id");
 }
-
-/** Every flag-gated module on, so each route reaches its action check. */
-const ALL_MODULES_ENV = {
-  ...env,
-  PRIVATE_CHANNELS_ENABLED: "true",
-  HELIUS_RINGS_ENABLED: "true",
-};
 
 /** A request to a route as the test key, with a body for non-GET methods. */
 function requestRoute(route: RegisteredRouteAuthorization, attempt: string) {
@@ -174,7 +165,7 @@ function requestRoute(route: RegisteredRouteAuthorization, attempt: string) {
       },
       body: method === "GET" ? undefined : "{}",
     },
-    ALL_MODULES_ENV
+    env
   );
 }
 
@@ -217,11 +208,11 @@ function declaredAction(route: RegisteredRouteAuthorization): Action | null {
  * still refused; the test pins that it never answers 2xx.
  */
 const REFUSED_BEFORE_THE_ACTION =
-  /^(\/v1\/(api-keys|members|organizations|projects)|\/internal\/(playground|dashboard\/changes|dashboard\/custody|dashboard\/helius-rings|dashboard\/wallets))(\/|$)/;
+  /^(\/v1\/(api-keys|members|organizations|projects)|\/internal\/(playground|dashboard\/changes|dashboard\/custody|dashboard\/wallets))(\/|$)/;
 
 /** The mounts above that refuse a key on every route, whatever its action. */
 const KEYLESS_MOUNTS =
-  /^\/(v1\/projects|internal\/(playground|dashboard\/(changes|custody|fireblocks|helius-rings|wallets)))(\/|$)/;
+  /^\/(v1\/projects|internal\/(playground|dashboard\/(changes|custody|fireblocks|wallets)))(\/|$)/;
 
 describe("actions no API key may hold", () => {
   const forbiddenRoutes = routes.filter((route) => {

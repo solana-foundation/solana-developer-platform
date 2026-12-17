@@ -405,7 +405,7 @@ it("stores only credentials of providers whose customer credentials are in the r
   );
 });
 
-it("logs a credential call by its endpoint pattern, credential id, version and outcome, never its payload", async (t) => {
+it("logs a credential call by its endpoint pattern, credential id, version and outcome with no custody mode, never its payload", async (t) => {
   const { store, post, logged } = await credentialsApp(t);
   const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
   const other = `/credentials/${OTHER_CREDENTIAL_ID}`;
@@ -420,6 +420,7 @@ it("logs a credential call by its endpoint pattern, credential id, version and o
     line.caller,
     line.provider,
     line.endpoint,
+    line.custody_mode,
     line.resource,
     line.credential_id,
     line.credential_version,
@@ -432,9 +433,9 @@ it("logs a credential call by its endpoint pattern, credential id, version and o
   const [id, otherId] = [CREDENTIAL_ID, OTHER_CREDENTIAL_ID];
   const exists = "sdp_safe_proxy_credential_exists";
   assert.deepEqual(fields, [
-    ["info", "api", "privy", create, null, id, null, null, null, 201],
-    ["warn", "api", "fireblocks", create, null, otherId, null, exists, null, 409],
-    ["info", "api", "fireblocks", versions, null, otherId, null, null, null, 201],
-    ["info", "api", null, disable, null, otherId, 2, null, null, 200],
+    ["info", "api", "privy", create, null, null, id, null, null, null, 201],
+    ["warn", "api", "fireblocks", create, null, null, otherId, null, exists, null, 409],
+    ["info", "api", "fireblocks", versions, null, null, otherId, null, null, null, 201],
+    ["info", "api", null, disable, null, null, otherId, 2, null, null, 200],
   ]);
 });

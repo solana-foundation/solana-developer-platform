@@ -43,12 +43,10 @@ describe("createHastraSwapPort", () => {
     mocks.build.mockResolvedValue({
       instructions: [{ programAddress: "program", accounts: [], data: "AQ==" }],
       lookupTableAddresses: ["lookup"],
-      sourceAmount: "10",
       quotedAmount: "9.99",
       minOutAmount: "9.95",
       priceImpactPct: "0.0001",
       routeLabels: ["venue"],
-      slippageBps: 40,
     });
     const port = createHastraSwapPort(env);
 
@@ -66,7 +64,7 @@ describe("createHastraSwapPort", () => {
     expect(mocks.build).toHaveBeenCalledWith(env, expect.any(Object), {
       inputMint: "wylds",
       outputMint: "usdc",
-      sourceAmount: "10",
+      amount: "10",
       owner: "owner",
       payer: "payer",
       slippageBps: 40,

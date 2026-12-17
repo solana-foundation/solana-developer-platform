@@ -64,6 +64,10 @@ Fast scans exclude NULL due hints: retire obsolete hints in bounded
 pages without changing financial status, and leave legacy or parked NULL hints
 to minute recovery.
 
+`earn_customer_routes` stores only which wallet and instrument to observe for
+Customers. Register a watch in the operation write after admission, never on a
+raw build or a replay. Observations cannot create a position or movement.
+
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in
@@ -73,9 +77,10 @@ else an older row's only option), and SQL that checks a reviewed route mirrors
 it. Later refreshes preserve that route or fail if it is unavailable. No
 separate selection column or preparation-only submission is needed.
 
-Swap review terms live in `operations.swap_terms` alongside the existing
-`terms` JSON for rollback compatibility. Project them into `terms.swap` only
-when their action ID matches the current action.
+Swap review terms and provider quote details live in `operations.swap_terms`
+and `operations.quote_details` alongside the strict `terms` JSON for rollback
+compatibility. Project them into the public terms only when their action ID
+matches the current action.
 
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the

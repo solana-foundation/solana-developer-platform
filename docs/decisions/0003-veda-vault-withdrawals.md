@@ -36,7 +36,8 @@ all require an API key. Custody queue routes remain internal.
 Production opened in
 [PR #2914](https://github.com/solana-foundation/solana-developer-platform/pull/2914)
 (PRO-1777), which pinned the USDC PRIME and OUSD PRIME vaults Veda supplied for
-SDP.
+SDP. PRO-1960 replaced them with Veda's December 2026 redeployment, on new vault,
+queue and hook programs.
 
 ## 2026-09-29 withdrawal audit
 

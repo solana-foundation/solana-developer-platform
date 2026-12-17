@@ -6,12 +6,7 @@ import type {
 } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import {
-  type FetchedTransaction,
-  getSignatureStatuses,
-  getTransaction,
-  tokenBalanceDelta,
-} from "@sdp/rpc/solana";
+import { type FetchedTransaction, getTransaction, tokenBalanceEvidence } from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import type { EarnProviderSettlement } from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
@@ -64,14 +59,29 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Finalized provider receipt does not prove delivery after its source transaction"
     );
-  if (!tx.tokenBalancesKnown) return pendingDelivery(movement, "token_metadata_missing");
-  if (
-    [...tx.preTokenBalances, ...tx.postTokenBalances].some(
-      (balance) => balance.mint === expectedMint && balance.owner === null
-    )
-  )
-    return pendingDelivery(movement, "token_owner_missing");
-  const delta = tokenBalanceDelta(tx, { mint: expectedMint, owner });
+  const evidence = tokenBalanceEvidence(tx, { mint: expectedMint, owner });
+  if ("reason" in evidence) {
+    switch (evidence.reason) {
+      case "token_metadata_missing":
+      case "token_owner_missing":
+        return pendingDelivery(movement, evidence.reason);
+      case "token_identity_changed":
+        throw new ProviderSettlementMismatchError(
+          "identity_mismatch",
+          "Finalized provider receipt changed the recipient account's owner or mint"
+        );
+      case "token_metadata_inconsistent":
+        throw new ProviderSettlementMismatchError(
+          "identity_mismatch",
+          "Finalized provider receipt has inconsistent token balances"
+        );
+      default: {
+        const unhandled: never = evidence.reason;
+        throw new Error(`Unhandled provider receipt problem: ${unhandled}`);
+      }
+    }
+  }
+  const { delta } = evidence;
   if (delta === null)
     throw new ProviderSettlementMismatchError(
       "identity_mismatch",
@@ -215,19 +225,14 @@ async function reconcileProviderOrder(
       pendingDelivery(movement, "destination_missing");
     return;
   }
-  const rpc = createClusterRpc();
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   const tx = await getTransaction(rpc, signature(candidate.destinationSignature), "finalized");
   if (tx === null) return void pendingDelivery(movement, "destination_not_visible");
-  // Read only once a destination exists. Historical source status supplies the
-  // slot without downloading its transaction or repeating the source watcher.
-  const [source] = await getSignatureStatuses(rpc, [signature(movement.signature)], {
-    searchTransactionHistory: true,
-  });
-  if (source === undefined)
-    throw new Error("Source status response is missing its requested signature");
-  if (source === null) return void pendingDelivery(movement, "source_status_missing");
-  if (source.confirmationStatus !== "finalized")
-    return void pendingDelivery(movement, "source_not_finalized");
+  // The slot establishes the order of the two legs, including for historical
+  // rows finalized before independent receipt verification was introduced.
+  const source = await getTransaction(rpc, signature(movement.signature), "finalized");
+  if (source === null || !source.executionResultKnown)
+    return void pendingDelivery(movement, "source_status_missing");
   if (source.err !== null)
     throw new ProviderSettlementMismatchError(
       "identity_mismatch",
@@ -270,7 +275,6 @@ function pendingDelivery(
     | "destination_missing"
     | "destination_not_visible"
     | "source_status_missing"
-    | "source_not_finalized"
 ): null {
   getLogger().warn(
     {

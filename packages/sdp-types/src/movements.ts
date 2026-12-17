@@ -24,7 +24,6 @@
 
 import type { Action } from "./actions";
 import type { CustodyWalletPurpose } from "./custody";
-import type { HeliusRingsOperationType } from "./helius-rings";
 import type { PaymentRecurringPaymentStatus, PaymentRequestStatus } from "./payments";
 import type { SdpModule } from "./release-channels";
 
@@ -192,67 +191,6 @@ export const MOVEMENTS = {
    * An expired Veda request must be cancelled to recover its shares.
    */
   "earn.queued_withdraw_cancel": { module: "earn", kind: "exit" },
-
-  "private_channels.session": {
-    module: "private_channels",
-    kind: "start",
-    actions: ["private_channels.execute"],
-  },
-  "private_channels.deposit": {
-    module: "private_channels",
-    kind: "start",
-    actions: ["private_channels.execute"],
-  },
-  "private_channels.transfer": {
-    module: "private_channels",
-    kind: "start",
-    actions: ["private_channels.execute"],
-  },
-  /**
-   * The destination is the caller's choice, by decision: an organization
-   * refused starts still owns what it deposited and may send it anywhere, and
-   * a compromised organization is suspended, which refuses every request.
-   */
-  "private_channels.withdraw": { module: "private_channels", kind: "exit" },
-
-  /** Shield, transfer, timelock and zone creation, ring entry. */
-  "helius_rings.operation_start": {
-    module: "helius_rings",
-    kind: "start",
-    actions: ["helius_rings.execute"],
-  },
-  /**
-   * Withdraw, merge, timelock settlement, ring exit. A withdrawal may pay any
-   * address, for the same reason as `private_channels.withdraw`.
-   */
-  "helius_rings.operation_exit": { module: "helius_rings", kind: "exit" },
-  /**
-   * Identity registration and custom-ring bring-up (ring config, authority and
-   * lookup table, the auditor-key attestation and authority challenge). They
-   * open new authority, so they are starts. Also the default for any other
-   * transaction the Rings SDK signs, so a new SDK flow is refused until
-   * classified.
-   */
-  "helius_rings.bring_up": {
-    module: "helius_rings",
-    kind: "start",
-    // Wallet and ring creation (manage); an unclassified SDK flow on an
-    // operation route (execute).
-    actions: ["helius_rings.manage", "helius_rings.execute"],
-  },
-  /**
-   * The two SDK flows named as exits: enabling merges (which merge needs) and
-   * re-keying an identity. Re-keying replaces the identity's keys, but over
-   * notes the owner already holds and to the same owner, so it is exit
-   * support; it moves no note value. Security-reviewed as such.
-   */
-  "helius_rings.gateway_transaction": { module: "helius_rings", kind: "exit" },
-  /**
-   * The owner's signature over Zolana's derivation message, and only that
-   * message. Shielded keys are re-derived from it on every use, withdrawals
-   * included, so refusing it would trap funds.
-   */
-  "helius_rings.key_derivation": { module: "helius_rings", kind: "exit" },
 } as const satisfies Record<string, MovementDefinition>;
 
 export type MovementId = keyof typeof MOVEMENTS;
@@ -325,20 +263,3 @@ export type MovementOf<Module extends SdpModule> = {
  * module.
  */
 export type WaistMovement<Module extends SdpModule> = NoInfer<MovementOf<Module>>;
-
-/**
- * The movement each Rings operation signs for. A new operation type does not
- * compile until it is classified here (a security-reviewed change).
- */
-export const HELIUS_RINGS_OPERATION_MOVEMENTS = {
-  shield: "helius_rings.operation_start",
-  transfer_registered: "helius_rings.operation_start",
-  transfer_anonymous: "helius_rings.operation_start",
-  withdraw: "helius_rings.operation_exit",
-  merge: "helius_rings.operation_exit",
-  timelock_create: "helius_rings.operation_start",
-  timelock_settle: "helius_rings.operation_exit",
-  zone_create: "helius_rings.operation_start",
-  ring_exit: "helius_rings.operation_exit",
-  ring_entry: "helius_rings.operation_start",
-} as const satisfies Record<HeliusRingsOperationType, MovementId>;

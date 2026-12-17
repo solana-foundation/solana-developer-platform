@@ -1,4 +1,6 @@
+import { EARN_SWAP_SOURCE_TOKEN_SYMBOLS } from "@sdp/types/earn";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
+import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 import { withOpenApi } from "@/openapi/schemas/base";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
@@ -191,6 +193,25 @@ export const earnPositionsQuerySchema = z
     }
   });
 
+/** Only the Customers summary may opt in to balances without a tracked position. */
+export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
+  .safeExtend({
+    includeCustomerRoutes: booleanFlag
+      .describe(
+        "Dashboard sessions only. Limits tracked positions to routes where this project prepared a deposit for the owner. The summary also includes the full live balance on watched routes, including deposits made outside SDP."
+      )
+      .optional(),
+  })
+  .refine(
+    (q) =>
+      !q.includeCustomerRoutes ||
+      (q.sourceType === "address" && q.includeSummary && !q.ownerAddress && !q.afterMovementIds),
+    {
+      path: ["includeCustomerRoutes"],
+      message: "Customer routes require a project-wide address summary",
+    }
+  );
+
 /** A detail read accepts every durable or discovered position ID returned by the list. */
 export const earnPositionParamsSchema = z.object({
   positionId: z.string().min(1).max(1024),
@@ -209,4 +230,10 @@ export const earnPositionQuerySchema = z
 export const earnDepositEligibilityQuerySchema = z.strictObject({
   strategyId: z.string().min(1).max(128),
   walletId: z.string().min(1).max(128),
+  swapMints: z
+    .string()
+    .max(45 * EARN_SWAP_SOURCE_TOKEN_SYMBOLS.length)
+    .refine((value) => value.split(",").every((mint) => isAddress(mint)))
+    .describe("Comma-separated funding mints to check for swap routes. Dashboard sessions only.")
+    .optional(),
 });

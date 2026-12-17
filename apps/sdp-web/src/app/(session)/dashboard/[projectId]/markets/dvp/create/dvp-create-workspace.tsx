@@ -33,7 +33,7 @@ function useWizardSteps() {
  * The create flow, staged.
  *
  * Every other create flow in this product is a WizardFrame with a summary rail
- * and a review stage — counterparty, ramps, private channels. Staging puts WHO
+ * and a review stage — counterparty and ramps. Staging puts WHO
  * before WHAT and gives the irreversible step somewhere to be reviewed, which
  * a trade that spends rent and publishes escrow addresses deserves.
  */
