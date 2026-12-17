@@ -68,28 +68,41 @@ export async function readOwnerTokenBalance(
   tokenMint: string
 ): Promise<OwnerTokenBalance> {
   const mint = address(tokenMint);
-  const programs = [SPL_TOKEN_PROGRAMS["spl-token"], SPL_TOKEN_PROGRAMS["token-2022"]];
-  const accounts = await Promise.all(
-    programs.map(async (program) => {
-      const [pda] = await findAssociatedTokenPda({
+  const [legacy, token2022] = await Promise.all(
+    [SPL_TOKEN_PROGRAMS["spl-token"], SPL_TOKEN_PROGRAMS["token-2022"]].map(async (program) => {
+      const [tokenAccount] = await findAssociatedTokenPda({
         owner: address(owner),
         mint,
         tokenProgram: address(program),
       });
-      return pda;
+      return { program, tokenAccount };
     })
   );
-  const [mintAccount, ...tokenAccounts] = await deadline.run(
+  if (legacy === undefined || token2022 === undefined)
+    throw internalError("Expected one owner account per token program");
+  const [mintAccount, legacyHeld, token2022Held] = await deadline.run(
     "Reading the owner's deposit-token balance",
-    () => fetchEncodedAccounts(createClusterRpc(), [mint, ...accounts], { commitment: "confirmed" })
+    () =>
+      fetchEncodedAccounts(
+        createClusterRpc(),
+        [mint, legacy.tokenAccount, token2022.tokenAccount],
+        {
+          commitment: "confirmed",
+        }
+      )
   );
   if (mintAccount === undefined || !mintAccount.exists)
     throw internalError("The deposit token's mint account is missing");
-  const index = programs.indexOf(mintAccount.programAddress as (typeof programs)[number]);
-  if (index === -1) throw internalError("The deposit token's mint is not a token program mint");
+  // The mint's own program decides which of the two accounts is the owner's.
+  const owned =
+    mintAccount.programAddress === legacy.program
+      ? { ...legacy, held: legacyHeld }
+      : mintAccount.programAddress === token2022.program
+        ? { ...token2022, held: token2022Held }
+        : null;
+  if (owned === null) throw internalError("The deposit token's mint is not a token program mint");
   const { decimals } = decodeMint(mintAccount).data;
-  const tokenAccount = accounts[index] as (typeof accounts)[number];
-  const held = tokenAccounts[index];
+  const { tokenAccount, held } = owned;
   if (held === undefined || !held.exists) return { tokenAccount, atoms: 0n, decimals };
   const account = decodeToken(held);
   if (held.programAddress !== mintAccount.programAddress || account.data.mint !== tokenMint)
@@ -98,14 +111,17 @@ export async function readOwnerTokenBalance(
 }
 
 /**
- * What the owner holds of the deposit token before the withdrawal, so a payout swap can be held
- * to spending no more than the exit paid. A missing or empty account returns null: the swap
- * then has nothing else of the owner's to spend.
+ * A payout swap's check: the owner keeps what they held of the deposit token, so the swap spends
+ * only what the exit paid, plus `retained`, the part of a balance-checked minimum the swap's
+ * input does not cover. Null when that is zero: the swap then has nothing else to spend, and
+ * runs short on its own if the exit pays under its input.
  */
 export function payoutSwapBalanceFloor(
-  balance: OwnerTokenBalance
+  balance: OwnerTokenBalance,
+  retained = 0n
 ): { tokenAccount: string; atoms: bigint } | null {
-  return balance.atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms: balance.atoms };
+  const atoms = balance.atoms + retained;
+  return atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms };
 }
 
 /**

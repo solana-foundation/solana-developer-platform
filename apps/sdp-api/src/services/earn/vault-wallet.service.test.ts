@@ -2320,6 +2320,42 @@ describe("wallet withdrawals", () => {
       expect(await countRows("earn_wallet_transactions")).toBe(0);
     });
 
+    it("keeps a minimum the payout swap's input doesn't cover in the account", async () => {
+      const positionId = await seedWalletPosition();
+      const tokenAccount = await answerOwnerTokenBalance(null);
+      fetchJupiterSwapLeg.mockResolvedValue({
+        instructions: [],
+        lookupTableAddresses: [],
+        quotedAmount: "9.49",
+        minOutAmount: "9.48",
+        priceImpactPct: "0",
+        routeLabels: ["Whirlpool"],
+        slippageBps: 2,
+      });
+
+      await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, {
+          minAmountOut: "9.5",
+          payoutSwap: {
+            mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
+            inputAmount: "9.49999",
+            slippageBps: 2,
+          },
+        })
+      );
+
+      const check = simulateVaultPlan.mock.calls
+        .at(-1)?.[0]
+        ?.plan.instructions.find(
+          (instruction: { programAddress: string }) =>
+            instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS
+        );
+      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
+      // Amount >= 10: the minimum less the swap's input stays behind.
+      expect([...Buffer.from(check.data, "base64")]).toEqual([9, 4, 2, 10, 0, 0, 0, 0, 0, 0, 0, 4]);
+    });
+
     it("reads nothing and adds no check for an exit with no floor", async () => {
       const positionId = await seedWalletPosition();
 

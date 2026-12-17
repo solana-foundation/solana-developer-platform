@@ -6,6 +6,7 @@ import {
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { parseTokenAmount } from "@sdp/solana/amount";
 import { EARN_PAYOUT_SWAP_UNAVAILABLE } from "@sdp/types/earn";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
@@ -771,10 +772,20 @@ async function withdrawalBalanceFloor(
   if (input.payoutSwap === undefined && !checksFloor)
     return { checksFloor, programMinAmountOut, balanceFloor: null };
   const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
-  const balanceFloor =
-    input.payoutSwap !== undefined || minAmountOut === undefined
-      ? payoutSwapBalanceFloor(balance)
-      : payoutFloorBalance(balance, minAmountOut);
+  if (input.payoutSwap === undefined)
+    // checksFloor holds here, so minAmountOut is defined.
+    return {
+      checksFloor,
+      programMinAmountOut,
+      balanceFloor: payoutFloorBalance(balance, minAmountOut ?? "0"),
+    };
+  // A swap spends a fixed input, so a balance-checked minimum above it stays in the account.
+  const shortfall =
+    checksFloor && minAmountOut !== undefined
+      ? parseTokenAmount(minAmountOut, balance.decimals) -
+        parseTokenAmount(input.payoutSwap.inputAmount, balance.decimals)
+      : 0n;
+  const balanceFloor = payoutSwapBalanceFloor(balance, shortfall > 0n ? shortfall : 0n);
   return { checksFloor, programMinAmountOut, balanceFloor };
 }
 
