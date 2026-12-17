@@ -1,5 +1,6 @@
 import * as solanaRpc from "@sdp/rpc/solana";
 import type { PaymentTransferStatus } from "@sdp/types/payments";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address, signature } from "@solana/kit";
 import { vi } from "vitest";
 import type {
@@ -24,6 +25,8 @@ export interface FakeChain {
   /** Signatures whose body the node does not have on their next read only. */
   missingOnce: Set<string>;
   tokenAccounts: string[];
+  /** Each token account's mint; one not listed holds devnet USDC. */
+  tokenAccountMints: Map<string, string>;
   signatureCalls: number;
   bodyReads: number;
 }
@@ -35,6 +38,7 @@ export function createFakeChain(unlisted: FakeChain["unlisted"]): FakeChain {
     unlisted,
     missingOnce: new Set(),
     tokenAccounts: [],
+    tokenAccountMints: new Map(),
     signatureCalls: 0,
     bodyReads: 0,
   };
@@ -70,8 +74,11 @@ export function installFakeChain(chain: FakeChain): void {
         }));
     }
   );
-  vi.spyOn(tokenAccounts, "getSplTokenAccountAddresses").mockImplementation(async () =>
-    chain.tokenAccounts.map((account) => address(account))
+  vi.spyOn(tokenAccounts, "getSplTokenAccountMints").mockImplementation(async () =>
+    chain.tokenAccounts.map((account) => ({
+      tokenAccount: address(account),
+      mint: chain.tokenAccountMints.get(account) ?? WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+    }))
   );
   vi.spyOn(observedTransfers, "readObservedMovements").mockImplementation(async (entry) => {
     chain.bodyReads++;

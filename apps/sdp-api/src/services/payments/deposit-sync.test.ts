@@ -146,6 +146,7 @@ beforeEach(async () => {
   chain.movements.clear();
   chain.missingOnce.clear();
   chain.tokenAccounts = [];
+  chain.tokenAccountMints.clear();
   chain.signatureCalls = 0;
   chain.bodyReads = 0;
   installFakeChain(chain);
@@ -858,6 +859,86 @@ describe("deposit sync coverage", () => {
     );
     expect(state.status).toBe("updating");
   });
+  // The first sync's cap is for the wallet's first read only: an account opened since has a short
+  // history, and capping it would skip deposits nothing else records.
+  it("reads a token account found after the first sync all the way back", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+
+    const history = Array.from({ length: 250 }, (_, n) => ({
+      signature: sig(2_000 + n),
+      err: null,
+      slot: BigInt(5_000 - n),
+    }));
+    chain.tokenAccounts = [account(5)];
+    chain.history.set(account(5), history);
+    const oldest = sig(2_249);
+    chain.movements.set(oldest, [deposit(oldest, "0", "7")]);
+    chain.unlisted = "empty";
+    try {
+      await syncOnce();
+    } finally {
+      chain.unlisted = "no-body";
+    }
+
+    expect((await recordedDeposits()).map((row) => row.amount)).toEqual(["7"]);
+    expect((await syncRow())?.status).toBe("read");
+  });
+
+  it("reads no token account in a mint it would not record", async () => {
+    const junk = Array.from({ length: MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 6 }, (_, n) =>
+      account(100 + n)
+    );
+    for (const [n, tokenAccount] of junk.entries()) {
+      chain.tokenAccountMints.set(tokenAccount, account(900 + n));
+    }
+    chain.tokenAccounts = [...junk, account(1)];
+    chain.history.set(account(1), [{ signature: sig(5), err: null, slot: 1000n }]);
+    chain.movements.set(sig(5), [deposit(sig(5), "0", "3")]);
+
+    await syncOnce();
+
+    expect((await recordedDeposits()).map((row) => row.amount)).toEqual(["3"]);
+    expect(chain.signatureCalls).toBe(2);
+    expect(Object.keys(await savedScan()).sort()).toEqual([WALLET_ADDRESS, account(1)].sort());
+    expect((await syncRow())?.status).toBe("read");
+  });
+
+  // A twin that takes over an address another twin synced picks up where that one stood.
+  it("starts a twin's new sync row from the scan its twin left", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    const left = (await syncRow())?.scan;
+
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const seeded = await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      });
+      await getDb(env).execute("UPDATE custody_wallets SET status = 'archived' WHERE id = ?", [
+        custodyWalletId,
+      ]);
+      return seeded;
+    });
+    const repo = createDepositSyncsRepository(env);
+    const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId: twin.wallet.id,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+
+    expect(claim?.custodyWalletId).toBe(twin.wallet.id);
+    expect(claim?.scan).toEqual(left);
+  });
+
   it("captures a deposit into a previously current ATA closed between scans", async () => {
     chain.tokenAccounts = [account(0)];
     chain.history.set(account(0), [{ signature: sig(10), err: null, slot: 999n }]);

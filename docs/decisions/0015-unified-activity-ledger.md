@@ -90,9 +90,12 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    Every claim takes a lease, and every page commit checks it, so two
    workers never sync one wallet at once.
 6. **Each address is scanned between two signatures.** For the wallet and
-   up to 24 token accounts (those part read first, then those never read,
+   up to 24 of its token accounts in a mint a deposit is recorded in (well
+   known on the cluster, or the project's own; accounts in any other mint are
+   never read, so junk accounts cannot crowd the real ones out), those part
+   read first, then those never read,
    then the least recently checked, so a wallet with more rotates through
-   them), a sync reads `getSignaturesForAddress` at
+   them, a sync reads `getSignaturesForAddress` at
    `finalized` from the newest signature back to the last one it finished
    (`until`). A scan that runs out of budget saves where it stopped and
    resumes there; the checkpoint moves only when the whole interval is read,
@@ -101,10 +104,13 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    A transaction body the node does not have yet cuts the page at that
    signature: the sync records what came before, leaves the rest for the
    next sync, and does not back off. Every body read is charged against the
-   sync's budget of 300, found or not. The first interval of an address reads
-   at least its newest 200 signatures and back at least 24 hours, so the
-   viewer's whole day is covered; once an address has been read, later
-   intervals are read in full. Older history is not imported. A wallet reads
+   sync's budget of 300, found or not. During a wallet's first sync, the first
+   interval of each address reads at least its newest 200 signatures and back
+   at least 24 hours, so the viewer's whole day is covered. A token account
+   found after that (opened since, or in a mint that became recordable) is
+   read all the way back, and once an address has been read, later intervals
+   are read in full. A new sync row for a twin wallet starts from the scan its
+   twin left at that address. Older history is not imported. A wallet reads
    `current` only once every token account has been read through since the
    wallet's last full read, so a wallet with more than one sync's accounts
    stays part read until it has rotated through them, however far apart the

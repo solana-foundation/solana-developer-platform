@@ -160,6 +160,19 @@ const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
             AND twin.public_key = cw.public_key AND twin.status = 'active' AND twin.id < cw.id)`;
 
 /**
+ * The scan a new sync row starts from: that of another wallet of the project at the same address
+ * (a twin that synced it before going inactive), most recently synced first, else none. Starting
+ * over would cap the address at a first sync's history and skip its older deposits. `src` is the
+ * row being inserted.
+ */
+const INHERITED_SCAN_SQL = `COALESCE((SELECT t.scan FROM wallet_deposit_syncs t
+          WHERE t.organization_id = src.organization_id AND t.project_id = src.project_id
+            AND t.environment = src.environment AND t.address = src.public_key
+            AND t.custody_wallet_id <> src.custody_wallet_id
+          ORDER BY t.synced_at DESC NULLS LAST, t.custody_wallet_id
+          LIMIT 1), '{}'::jsonb)`;
+
+/**
  * The active custody wallets of a project in an environment, as sync rows would name them: one
  * per address (`FIRST_OF_ADDRESS_SQL`).
  */
@@ -220,16 +233,21 @@ export interface WalletDepositSyncsRepository {
     dueBeforeMs: number | null;
   }): Promise<ClaimedWalletSync | null>;
   /**
-   * Record a page of deposits and the scan position after it in one transaction, only while the
-   * lease is still this worker's. Movements whose transaction an SDP operation in the project
-   * already owns are left out. Returns false when the lease was lost.
-   */
-  /**
    * Of `signatures`, the ones an SDP operation of the claim's project owns whole: any ledger row
    * but an observed one, or an Earn withdrawal whose provider delivered into the wallet under
    * that signature. Nothing of an owned transaction is recorded as a deposit.
    */
   ownedSignatures(claim: ClaimedWalletSync, signatures: readonly string[]): Promise<Set<string>>;
+  /**
+   * Of `mints`, the ones a deposit is recorded in: well known on the wallet's cluster, or the
+   * project's own. At most one query, for the mints that are not well known.
+   */
+  recordableMints(claim: ClaimedWalletSync, mints: readonly string[]): Promise<Set<string>>;
+  /**
+   * Record a page of deposits and the scan position after it in one transaction, only while the
+   * lease is still this worker's. Movements whose transaction an SDP operation in the project
+   * already owns are left out. Returns false when the lease was lost.
+   */
   commitPage(params: {
     claim: ClaimedWalletSync;
     deposits: readonly ObservedDepositInput[];
@@ -322,9 +340,10 @@ const PROJECT_MINTS_SQL = (count: number) => `SELECT m.mint FROM (VALUES ${Array
 async function recordableMints(
   tx: DatabaseExecutor,
   claim: ClaimedWalletSync,
-  deposits: readonly ObservedDepositInput[]
+  candidates: readonly string[]
 ): Promise<Set<string>> {
-  const mints = [...new Set(deposits.map((deposit) => deposit.token))];
+  const mints = [...new Set(candidates)];
+  if (mints.length === 0) return new Set();
   const cluster = CLUSTER_BY_SDP_ENVIRONMENT[claim.environment];
   const recordable = new Set(
     mints.filter((mint) => WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.clusters.includes(cluster) === true)
@@ -379,9 +398,11 @@ export function createPostgresWalletDepositSyncsRepository(
          ),
          wanted AS (
            INSERT INTO wallet_deposit_syncs
-             (custody_wallet_id, organization_id, project_id, environment, address, wanted_at)
-           SELECT custody_wallet_id, organization_id, project_id, environment, public_key, now()
-             FROM wallets
+             (custody_wallet_id, organization_id, project_id, environment, address, wanted_at,
+              scan)
+           SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
+                  src.public_key, now(), ${INHERITED_SCAN_SQL}
+             FROM wallets src
            ON CONFLICT (custody_wallet_id) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
                 OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
@@ -508,11 +529,12 @@ export function createPostgresWalletDepositSyncsRepository(
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
              (custody_wallet_id, organization_id, project_id, environment, address,
-              lease_token, lease_until)
-           SELECT custody_wallet_id, organization_id, project_id, environment, public_key,
-                  gen_random_uuid()::text,
-                  now() + make_interval(secs => ?::double precision / 1000)
-             FROM wallet
+              lease_token, lease_until, scan)
+           SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
+                  src.public_key, gen_random_uuid()::text,
+                  now() + make_interval(secs => ?::double precision / 1000),
+                  ${INHERITED_SCAN_SQL}
+             FROM wallet src
            ON CONFLICT (custody_wallet_id) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
                   status = ${CLAIM_STATUS},
@@ -546,6 +568,10 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async ownedSignatures(claim, signatures) {
       return ownedSignatures(db, claim, signatures);
+    },
+
+    async recordableMints(claim, mints) {
+      return recordableMints(db, claim, mints);
     },
 
     async commitPage({ claim, deposits, scan }) {
@@ -665,7 +691,11 @@ async function insertDeposits(
   const owned = await ownedSignatures(tx, claim, [
     ...new Set(deposits.map((deposit) => deposit.signature)),
   ]);
-  const mints = await recordableMints(tx, claim, deposits);
+  const mints = await recordableMints(
+    tx,
+    claim,
+    deposits.map((deposit) => deposit.token)
+  );
   for (const deposit of deposits) {
     if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
     const insert = observedMovementInsert(

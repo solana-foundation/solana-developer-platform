@@ -30,7 +30,7 @@ import {
   type WalletScan,
 } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import { mapWithConcurrency } from "@/lib/concurrency";
-import { getSplTokenAccountAddresses } from "@/routes/payments/token-accounts";
+import { getSplTokenAccountMints } from "@/routes/payments/token-accounts";
 import {
   MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS,
   type ObservedMovement,
@@ -223,11 +223,33 @@ async function scanWallet(
   // name, and the open-account read runs at `confirmed`, ahead of the finalized history. So a
   // closed account stays in the scan as `closed`, from `closedAt`, until a read finishes `closedSettleMs`
   // after it closed; then it is dropped. One that opens again is an open account once more.
-  const open = new Set((await getSplTokenAccountAddresses(rpc, owner)).map(String));
-  const scan = trackClosedAccounts(claim.scan, String(owner), open, nowMs);
+  const held = await getSplTokenAccountMints(rpc, owner);
+  const open = new Set(held.map(({ tokenAccount }) => String(tokenAccount)));
+  // Only accounts in a mint a deposit is recorded in are read: anyone can open token accounts
+  // for junk mints on a wallet, and reading those would crowd the real ones out of the rotation.
+  const recordable = await repo.recordableMints(
+    claim,
+    held.map(({ mint }) => mint)
+  );
+  const unrecordable = new Set(
+    held.filter(({ mint }) => !recordable.has(mint)).map(({ tokenAccount }) => String(tokenAccount))
+  );
+  const scan = withoutAccounts(
+    trackClosedAccounts(claim.scan, String(owner), open, nowMs),
+    unrecordable
+  );
   const tokenAccounts = [
-    ...new Set([...open, ...Object.keys(scan).filter((account) => account !== String(owner))]),
+    ...new Set([
+      ...[...open].filter((account) => !unrecordable.has(account)),
+      ...Object.keys(scan).filter((account) => account !== String(owner)),
+    ]),
   ];
+  // A token account found once the owner's first interval is done reads its whole history: it
+  // was opened (or became recordable) after the first sync, so the first sync's cap would skip
+  // deposits nothing else records. The cap holds only while the wallet is on its first sync.
+  const ownerState = claim.scan[String(owner)];
+  const firstSync =
+    ownerState === undefined || (ownerState.stage === "reading" && ownerState.first);
   const addresses = [String(owner), ...tokenAccountsToScan(scan, tokenAccounts)];
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.
@@ -248,7 +270,8 @@ async function scanWallet(
   };
   let complete = true;
   for (const account of addresses) {
-    const result = await scanAddress(repo, claim, rpc, context, run, account);
+    const capped = account === String(owner) || firstSync;
+    const result = await scanAddress(repo, claim, rpc, context, run, account, capped);
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
   }
@@ -337,6 +360,12 @@ export function dropSettledClosedAccounts(scan: WalletScan): WalletScan {
   return Object.fromEntries(Object.entries(scan).filter(([account]) => !dropped.has(account)));
 }
 
+/** The scan without `accounts`. */
+function withoutAccounts(scan: WalletScan, accounts: ReadonlySet<string>): WalletScan {
+  if (!Object.keys(scan).some((account) => accounts.has(account))) return scan;
+  return Object.fromEntries(Object.entries(scan).filter(([account]) => !accounts.has(account)));
+}
+
 /** An address never read: its first interval, which stops at `firstSyncSignatures`. */
 const FIRST_INTERVAL: ReadingAddressScan = {
   stage: "reading",
@@ -350,9 +379,13 @@ const FIRST_INTERVAL: ReadingAddressScan = {
   closedAt: null,
 };
 
-/** Where a sync starts an address: its part-read interval, or a new one above `until`. */
-function intervalToRead(state: AddressScan | undefined): ReadingAddressScan {
-  if (state === undefined) return FIRST_INTERVAL;
+/**
+ * Where a sync starts an address: its part-read interval, or a new one above `until`. An address
+ * never read starts its first interval, `capped` at `firstSyncSignatures`, or reads all the way
+ * back when not.
+ */
+function intervalToRead(state: AddressScan | undefined, capped = true): ReadingAddressScan {
+  if (state === undefined) return capped ? FIRST_INTERVAL : { ...FIRST_INTERVAL, first: false };
   if (state.stage === "reading") return state;
   return {
     ...FIRST_INTERVAL,
@@ -420,9 +453,10 @@ async function scanAddress(
   rpc: SolanaRpc,
   context: ObservedTransferContext,
   run: ScanRun,
-  account: string
+  account: string,
+  capped: boolean
 ): Promise<"finished" | "unfinished" | "lost"> {
-  let state = intervalToRead(run.scan[account]);
+  let state = intervalToRead(run.scan[account], capped);
   let resumed = state.upper !== null;
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
     const page = await getSignaturesForAddress(rpc, address(account), {
