@@ -17,14 +17,7 @@ import {
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { describe, expect, it } from "vitest";
 
-/**
- * Every action that has ever been published. Registry evolution rules
- * (HOO-2099): an action is never silently renamed or removed, so one that
- * leaves `ACTIONS` must be an `ACTION_ALIASES` key expanding to its pieces;
- * and a brand-new action reaches no existing key, because a stored grant list
- * only ever expands to the actions it names or their alias pieces. Add new
- * actions here when they ship; never delete a line.
- */
+/** Keep published names here through splits. Move discontinued actions to RETIRED_ACTIONS. */
 const PUBLISHED_ACTIONS = [
   "transfers.read",
   "transfers.execute",
@@ -69,6 +62,10 @@ const PUBLISHED_ACTIONS = [
   "earn.read",
   "earn.manage",
   "earn.execute",
+] as const;
+
+// A discontinued module has no successor. Its old grants must confer no access.
+const RETIRED_ACTIONS = [
   "private_channels.read",
   "private_channels.manage",
   "private_channels.execute",
@@ -80,6 +77,14 @@ const PUBLISHED_ACTIONS = [
 ] as const;
 
 describe("action registry", () => {
+  it("ignores retired grants without affecting other grants", () => {
+    expect(expandStoredGrants([...RETIRED_ACTIONS, "transfers.read"])).toEqual(["transfers.read"]);
+    for (const action of RETIRED_ACTIONS) {
+      expect(isAction(action)).toBe(false);
+      expect(ACTION_ALIASES[action]).toBeUndefined();
+    }
+  });
+
   it("has every published action, or an alias for it", () => {
     const missing = PUBLISHED_ACTIONS.filter(
       (action) => !isAction(action) && ACTION_ALIASES[action] === undefined
@@ -164,8 +169,6 @@ describe("API key limits", () => {
         "projects.manage",
         "feedback.execute",
         "wallets.configure",
-        "private_channels.configure",
-        "helius_rings.configure",
       ].sort()
     );
   });
@@ -220,8 +223,6 @@ describe("organization roles", () => {
         "wallets.configure",
         "issuance.enforce",
         "issuance.authority",
-        "private_channels.configure",
-        "helius_rings.configure",
       ].sort()
     );
   });

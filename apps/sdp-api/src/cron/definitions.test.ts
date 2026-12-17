@@ -18,17 +18,17 @@ describe("CRON_DEFINITIONS", () => {
     expect(starts).toEqual(["collect-recurring-payments"]);
   });
 
-  it("keeps every Money Exit but track-pending-withdrawals enabled on the stable release channel", () => {
+  it("keeps every Money Exit enabled on the stable release channel", () => {
     const stableEnv = { ...env, SDP_RELEASE_CHANNEL: "stable" };
 
     const disabledExits = CRON_DEFINITIONS.filter(
       (definition) => definition.effect === "finishes" && !definition.enabled(stableEnv)
     ).map((definition) => definition.name);
 
-    expect(disabledExits).toEqual(["track-pending-withdrawals"]);
+    expect(disabledExits).toEqual([]);
   });
 
-  it("runs the chain-reading Earn, Private Channels, Rings and deposit jobs once per Environment", () => {
+  it("runs the chain-reading Earn and deposit jobs once per Environment", () => {
     const scopeByName = new Map(
       CRON_DEFINITIONS.map((definition) => [definition.name, definition.scope])
     );
@@ -38,12 +38,9 @@ describe("CRON_DEFINITIONS", () => {
         "reconcile-earn-vault-movements",
         "refresh-earn-metrics",
         "refresh-earn-customer-routes",
-        "track-pending-withdrawals",
-        "track-pending-deposits",
-        "poll-rings-indexing",
         "sync-wallet-deposits",
       ].map((name) => scopeByName.get(name))
-    ).toEqual(Array.from({ length: 7 }, () => "cluster"));
+    ).toEqual(["cluster", "cluster", "cluster", "cluster"]);
     expect(scopeByName.get("refresh-earn-compositions")).toBe("global");
   });
 

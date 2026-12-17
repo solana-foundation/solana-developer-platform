@@ -163,7 +163,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
         createPostgresUnifiedTransactionsRepository(getDb(env)).list({
           organizationId: ORG,
           projectId: BUSY,
-          modules: ["payments", "earn", "dvp", "private_channels", "issuance", "rings"],
+          modules: ["payments", "earn", "dvp", "issuance"],
           paymentKinds: ["pay", "deposit", "request_deposit"],
           excludedRampProviders: [],
           limit: 50,
@@ -176,7 +176,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
         createPostgresUnifiedTransactionsRepository(getDb(env)).list({
           organizationId: ORG,
           projectId: BUSY,
-          modules: ["payments", "earn", "dvp", "private_channels", "issuance", "rings"],
+          modules: ["payments", "earn", "dvp", "issuance"],
           paymentKinds: ["pay", "request_deposit"],
           excludedRampProviders: [],
           limit: 50,
@@ -218,7 +218,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
           createPostgresUnifiedTransactionsRepository(getDb(env)).list({
             organizationId: ORG,
             projectId: BUSY,
-            modules: ["payments", "earn", "dvp", "private_channels", "issuance", "rings"],
+            modules: ["payments", "earn", "dvp", "issuance"],
             paymentKinds: ["pay", "deposit", "request_deposit"],
             excludedRampProviders: [],
             limit: 50,

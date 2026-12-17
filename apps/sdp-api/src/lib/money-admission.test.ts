@@ -140,11 +140,7 @@ describe("MOVEMENTS exits", () => {
       "earn.queued_withdraw_cancel",
       "earn.queued_withdraw_request",
       "earn.withdraw",
-      "helius_rings.gateway_transaction",
-      "helius_rings.key_derivation",
-      "helius_rings.operation_exit",
       "issuance.control",
-      "private_channels.withdraw",
       "recurring.cancel",
       "recurring.revoke_authority",
       "recurring.update_cancel_old",
@@ -659,11 +655,6 @@ describe("MOVEMENTS starts", () => {
       "dvp.fund": ["dvp.execute"],
       "dvp.settle": ["dvp.execute"],
       "earn.deposit": ["earn.execute"],
-      "private_channels.session": ["private_channels.execute"],
-      "private_channels.deposit": ["private_channels.execute"],
-      "private_channels.transfer": ["private_channels.execute"],
-      "helius_rings.operation_start": ["helius_rings.execute"],
-      "helius_rings.bring_up": ["helius_rings.manage", "helius_rings.execute"],
     });
   });
 });
@@ -698,13 +689,13 @@ describe("decidePrincipal", () => {
   // An exit is decided by its credential alone (HOO-2099): no action, and a
   // reconciler with no principal still finishes a payout.
   it("admits an exit with no principal", () => {
-    expect(decide({ kind: "none" }, WALLET, "private_channels.withdraw")).toEqual({
+    expect(decide({ kind: "none" }, WALLET, "earn.withdraw")).toEqual({
       admitted: true,
     });
   });
 
   it("admits an exit by a live key in scope that holds no start action", () => {
-    expect(decide(liveKey({ grants: [] }), WALLET, "private_channels.withdraw")).toEqual({
+    expect(decide(liveKey({ grants: [] }), WALLET, "earn.withdraw")).toEqual({
       admitted: true,
     });
   });
@@ -722,7 +713,7 @@ describe("decidePrincipal", () => {
       "wallet_out_of_scope",
     ],
   ])("refuses an exit by %s", (_label, principal, reason) => {
-    expect(decide(principal, WALLET, "private_channels.withdraw")).toEqual({
+    expect(decide(principal, WALLET, "earn.withdraw")).toEqual({
       admitted: false,
       reason,
     });
@@ -843,7 +834,7 @@ describe("decidePrincipal", () => {
   );
 
   it("admits an exit by a live member no longer in the project", () => {
-    expect(decide(member("active", "member", false), WALLET, "private_channels.withdraw")).toEqual({
+    expect(decide(member("active", "member", false), WALLET, "earn.withdraw")).toEqual({
       admitted: true,
     });
   });
@@ -1101,8 +1092,8 @@ describe("money admission reads the principal in the same statement", () => {
     await expect(
       asMember(async () =>
         decideMovement(
-          "private_channels.withdraw",
-          await readMoneyAdmissionFacts(env, sandbox, "private_channels.withdraw", NO_WALLET),
+          "earn.withdraw",
+          await readMoneyAdmissionFacts(env, sandbox, "earn.withdraw", NO_WALLET),
           NO_WALLET
         )
       )

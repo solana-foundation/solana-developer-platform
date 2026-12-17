@@ -34,8 +34,6 @@ const app = createApp({ rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY });
 const env = {
   ...baseEnv,
   SDP_RELEASE_CHANNEL: "experimental",
-  PRIVATE_CHANNELS_ENABLED: "true",
-  HELIUS_RINGS_ENABLED: "true",
   SDP_ALLOW_SANDBOX_PROJECTS: "false",
 };
 

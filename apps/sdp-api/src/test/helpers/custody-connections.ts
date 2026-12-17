@@ -46,7 +46,7 @@ export interface TestStoredProviderCredential {
  * @returns The value for the row's `credential_fingerprint` column.
  */
 export function testCredentialFingerprint(
-  provider: CustodyProvider | "helius_rings",
+  provider: CustodyProvider,
   credentialId: string
 ): string | null {
   return isByokCustodyProvider(provider) ? `sha256:${credentialId}` : null;

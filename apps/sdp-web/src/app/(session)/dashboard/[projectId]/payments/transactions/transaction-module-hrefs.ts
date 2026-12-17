@@ -6,10 +6,7 @@ export const TRANSACTION_MODULE_HREFS = {
   payments: transactionHref,
   earn: earnMovementHref,
   dvp: (id) => `/dashboard/markets/dvp/${encodeURIComponent(id)}`,
-  private_channels: (id) =>
-    `/dashboard/integrations/private-channels/overview?transaction=${encodeURIComponent(id)}`,
   issuance: (id) => `/dashboard/issuance?transaction=${encodeURIComponent(id)}`,
-  rings: (id) => `/dashboard/helius-rings?operation=${encodeURIComponent(id)}`,
 } as const satisfies Record<UnifiedTransactionModule, (id: string) => string>;
 
 /** Dashboard detail route for a custody wallet. */

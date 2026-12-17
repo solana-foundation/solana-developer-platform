@@ -12,7 +12,6 @@ import {
 } from "@solana/kit";
 import { describe, expect, it, vi } from "vitest";
 import * as loggerModule from "@/runtime/logger";
-import { RINGS_UNSIGNED_GRACE_MS } from "@/services/jobs/poll-rings-indexing";
 import { STUCK_PROCESSING_AFTER_MS } from "@/services/jobs/track-pending-transfers";
 import { required } from "@/test/helpers/required";
 import {
@@ -115,7 +114,6 @@ describe("custodySigningTimeoutMs", () => {
       UTILA_MAX_POLL_ATTEMPTS: "50",
     });
     expect(capped).toBe(90_000);
-    expect(MAX_CUSTODY_SIGNING_TIMEOUT_MS).toBeLessThan(RINGS_UNSIGNED_GRACE_MS);
     expect(MAX_CUSTODY_SIGNING_TIMEOUT_MS).toBeLessThan(STUCK_PROCESSING_AFTER_MS);
   });
 });

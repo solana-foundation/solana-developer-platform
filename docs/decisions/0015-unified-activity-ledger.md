@@ -170,7 +170,7 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    (a ramp delivery, a payment request), so no deposit is written before it.
    #3273 shipped them; #3297 deferred them so prod could first deploy the build
    before them, and they reland with step 2.
-2. The sync, the API fields, the dashboard and the docs, with 0313
+2. The sync, the API fields, the dashboard and the docs, with 0314
    (`wallet_deposit_syncs`).
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1

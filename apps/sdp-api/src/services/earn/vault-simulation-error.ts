@@ -10,12 +10,6 @@
  * callers put it where operators look (API `details`, structured logs) and a
  * customer never reads `({"InstructionError":[1,{"Custom":101}]})` in a modal.
  *
- * This is a deliberate divergence from private-channels'
- * `describeTransactionErr` (services/private-channels/tx-error.ts), which keeps
- * the variant verbatim because its `failure_reason` audience is operators. The
- * earn audience is a dashboard customer, so prose wins here; the raw payload is
- * capped at the same 2000 chars that helper uses.
- *
  * A `Custom` code is translated three ways, most specific first: Anchor's
  * framework codes (100–5000) from a pinned table, because "code 101" is a
  * program that does not recognise the instruction, not a vault refusal; the

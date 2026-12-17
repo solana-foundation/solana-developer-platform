@@ -55,20 +55,10 @@ const moduleSchemas = {
     UNIFIED_TRANSACTION_MODULE_CONTRACTS.dvp.kinds,
     UNIFIED_TRANSACTION_MODULE_CONTRACTS.dvp.moduleStatuses
   ),
-  private_channels: transactionSchemaFor(
-    "private_channels",
-    UNIFIED_TRANSACTION_MODULE_CONTRACTS.private_channels.kinds,
-    UNIFIED_TRANSACTION_MODULE_CONTRACTS.private_channels.moduleStatuses
-  ),
   issuance: transactionSchemaFor(
     "issuance",
     UNIFIED_TRANSACTION_MODULE_CONTRACTS.issuance.kinds,
     UNIFIED_TRANSACTION_MODULE_CONTRACTS.issuance.moduleStatuses
-  ),
-  rings: transactionSchemaFor(
-    "rings",
-    UNIFIED_TRANSACTION_MODULE_CONTRACTS.rings.kinds,
-    UNIFIED_TRANSACTION_MODULE_CONTRACTS.rings.moduleStatuses
   ),
 } satisfies Record<UnifiedTransactionModule, z.ZodTypeAny>;
 
@@ -76,9 +66,7 @@ export const unifiedTransactionSchema = z.discriminatedUnion("module", [
   moduleSchemas.payments,
   moduleSchemas.earn,
   moduleSchemas.dvp,
-  moduleSchemas.private_channels,
   moduleSchemas.issuance,
-  moduleSchemas.rings,
 ]) satisfies z.ZodType<UnifiedTransaction>;
 
 export const depositSyncSchema = z

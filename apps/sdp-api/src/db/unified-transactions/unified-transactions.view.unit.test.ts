@@ -19,7 +19,5 @@ describe("unified transactions repeatable view", () => {
     expect(view).not.toContain("t.sdp_side");
     expect(view).not.toContain("t.sdp_wallet_id");
     expect(view).toContain("10::numeric ^ CASE c.side");
-    expect(view).toContain("LEFT JOIN helius_rings_asset_allowlist al ON al.mint = o.asset_mint");
-    expect(view).toContain("o.amount_raw::numeric / (10::numeric ^ al.decimals)");
   });
 });
