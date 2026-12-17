@@ -12,10 +12,14 @@ import { type SolanaCluster, type WellKnownTokenSymbol, wellKnownMint } from "./
  * it never calls — a workspace cycle `scripts/check-module-boundaries.mjs`
  * rejects outright. Same argument as `./kamino-programs`, and the same home.
  *
- * Mainnet: Veda supplied the SDP USDC PRIME and OUSD PRIME deployments in
- * November 2026. Devnet retains the separately deployed Test Vault confirmed
- * by Veda's integration guide and SDP's on-chain audit. Never infer deployment
- * addresses from the SDK's IDL defaults or enumerate other integrators' vaults.
+ * Mainnet: Veda redeployed the SDP USDC PRIME and OUSD PRIME vaults on a new
+ * program set after misconfiguring the November 2026 pair, and named the
+ * replacement vaults on 2026-12-15 (PRO-1960). The November vaults are not
+ * kept for exits: when they were replaced, only Veda's own wallet held their
+ * shares, so no SDP position needs their programs. Devnet retains the
+ * separately deployed Test Vault confirmed by Veda's integration guide and
+ * SDP's on-chain audit. Never infer deployment addresses from the SDK's IDL
+ * defaults or enumerate other integrators' vaults.
  */
 export interface VedaDeployment {
   /**
@@ -69,9 +73,10 @@ export const VEDA_DEPOSIT_TOKEN_SYMBOLS = [
 ] as const satisfies readonly EarnDepositTokenSymbol[];
 
 /**
- * Production vault identities supplied by Veda for SDP (November 2026).
- * Names are provider-supplied; asset selection is pinned per vault so adding
- * OUSD never makes a multi-asset vault's deposit or position ambiguous.
+ * Production vault identities for SDP. Veda named the vault-state accounts
+ * (2026-12-15); each vault id and share mint is read from that account on
+ * chain. Names are provider-supplied; asset selection is pinned per vault so
+ * adding OUSD never makes a multi-asset vault's deposit or position ambiguous.
  *
  * The asset is pinned by SYMBOL and resolved through the well-known token
  * catalogue, per the code standards: a mint address is written exactly once,
@@ -82,19 +87,19 @@ const VEDA_MAINNET_VAULT_IDENTITIES = [
     name: "USDC PRIME",
     assetSymbol: "USDC",
     // biome-ignore lint/security/noSecrets: public vault state account.
-    vaultStateAddress: "7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy",
-    vaultId: 4,
+    vaultStateAddress: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
+    vaultId: 0,
     // biome-ignore lint/security/noSecrets: public vault share mint.
-    shareMint: "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+    shareMint: "3YowyT6MJNQgpef1gozctcyx5FMYfuGquUJu84dFimm2",
   },
   {
     name: "OUSD PRIME",
     assetSymbol: "OUSD",
     // biome-ignore lint/security/noSecrets: public vault state account.
-    vaultStateAddress: "5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV",
-    vaultId: 5,
+    vaultStateAddress: "r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC",
+    vaultId: 1,
     // biome-ignore lint/security/noSecrets: public vault share mint.
-    shareMint: "DZZa8WVtkDv281vg8nKawhBjpmTxtNkKJdmciw71ZcP9",
+    shareMint: "MnATXFzaKrtqyELhgZtvD4ESZB7XD9tTBU3DX17YW2q",
   },
 ] as const satisfies readonly {
   name: string;
@@ -140,13 +145,17 @@ export const VEDA_DEVNET_TEST_VAULT_ADDRESS = "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3D
  * A missing deployment fails closed at the provider boundary.
  */
 export const VEDA_DEPLOYMENTS: Readonly<Record<SolanaCluster, VedaDeployment | null>> = {
+  // Read from chain on 2026-12-16 (Veda named only the vaults): the vault
+  // program owns both vault states, the hook is both share mints'
+  // transfer-hook program, and the queue requested and fulfilled a USDC PRIME
+  // withdrawal on 2026-12-15.
   "mainnet-beta": {
     // biome-ignore lint/security/noSecrets: public vault program.
-    vaultProgramAddress: "9TWFuaFP1pvx698ANRpiGBHqi6zrTFBQoXwqaAmfd5Jp",
+    vaultProgramAddress: "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc",
     // biome-ignore lint/security/noSecrets: public BoringQueue program.
-    queueProgramAddress: "A4g8EPHbe2GgydQcKaEAv6VkB6Tyz6utcADcMtDwnaqy",
+    queueProgramAddress: "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh",
     // biome-ignore lint/security/noSecrets: public transfer-hook program.
-    hookProgramAddress: "4aHAutB42cB5qVuj8BDowezi3EwX6yPasaDmTqMEEtta",
+    hookProgramAddress: "AFCk34JNqkGFXeH2ZfrGuTp4E7SbLrt7Jsqd4Htk8dnK",
     vaultStateAddresses: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
   },
   // Veda's devnet Test Vault deployment, from their integration docs and
