@@ -2359,7 +2359,7 @@ describe("wallet withdrawals", () => {
             env,
             withdrawalInput(positionId, {
               minAmountOut: "9.5",
-              ...(payout === undefined ? {} : { payoutSwap: payout }),
+              payoutSwap: payout,
             })
           )
         ).rejects.toMatchObject({
