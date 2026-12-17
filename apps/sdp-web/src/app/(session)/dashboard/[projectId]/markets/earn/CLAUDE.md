@@ -266,7 +266,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   a menu of the stablecoins to receive (`earnPayoutMints`), defaulting to the
   position detail's `suggestedPayoutMint`. The menu appears only once that
   detail carries the field, which the API leaves out while payout swaps are off
-and for a strategy with no instant exit, so a delayed-only strategy offers no menu. The amount stays in the position's
+  and for a strategy with no instant exit, so a delayed-only strategy offers no menu. The amount stays in the position's
   token; a chosen payout adds `payoutMint`, and the summary shows the swap from
   `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
   those fields for this tab. A failed payout withdrawal's outcome suggests

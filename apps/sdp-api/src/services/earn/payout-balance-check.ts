@@ -127,18 +127,18 @@ export async function readOwnerTokenBalance(
   tokenMint: string
 ): Promise<OwnerTokenBalance> {
   const mint = address(tokenMint);
-  const [legacy, token2022] = await Promise.all(
-    [SPL_TOKEN_PROGRAMS["spl-token"], SPL_TOKEN_PROGRAMS["token-2022"]].map(async (program) => {
-      const [tokenAccount] = await findAssociatedTokenPda({
-        owner: address(owner),
-        mint,
-        tokenProgram: address(program),
-      });
-      return { program, tokenAccount };
-    })
-  );
-  if (legacy === undefined || token2022 === undefined)
-    throw internalError("Expected one owner account per token program");
+  const ownerAccount = async (program: string) => {
+    const [tokenAccount] = await findAssociatedTokenPda({
+      owner: address(owner),
+      mint,
+      tokenProgram: address(program),
+    });
+    return { program, tokenAccount };
+  };
+  const [legacy, token2022] = await Promise.all([
+    ownerAccount(SPL_TOKEN_PROGRAMS["spl-token"]),
+    ownerAccount(SPL_TOKEN_PROGRAMS["token-2022"]),
+  ]);
   const [mintAccount, legacyHeld, token2022Held] = await deadline.run(
     "Reading the owner's deposit-token balance",
     () =>
