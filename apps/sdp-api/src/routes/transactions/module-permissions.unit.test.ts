@@ -19,14 +19,7 @@ describe("unified transaction module actions", () => {
   });
 
   it("shows every module to a key holding everything", () => {
-    expect(forGrants(API_KEY_GRANTABLE_ACTIONS)).toEqual([
-      "payments",
-      "earn",
-      "dvp",
-      "private_channels",
-      "issuance",
-      "rings",
-    ]);
+    expect(forGrants(API_KEY_GRANTABLE_ACTIONS)).toEqual(["payments", "earn", "dvp", "issuance"]);
   });
 });
 

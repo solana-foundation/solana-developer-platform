@@ -1,19 +1,10 @@
 import { DVP_TRADE_STATUSES } from "./dvp";
 import { EARN_MOVEMENT_STATUSES } from "./earn";
-import { HELIUS_RINGS_OPERATION_STATUSES, HELIUS_RINGS_OPERATION_TYPES } from "./helius-rings";
 import { PAYMENT_TRANSFER_STATUSES } from "./payments";
-import { PRIVATE_CHANNEL_TRANSACTION_STATUSES } from "./private-channels";
 import type { SdpModule } from "./release-channels";
 import { TOKEN_TRANSACTION_STATUSES, TOKEN_TRANSACTION_TYPES } from "./tokens";
 
-export const UNIFIED_TRANSACTION_MODULES = [
-  "payments",
-  "earn",
-  "dvp",
-  "private_channels",
-  "issuance",
-  "rings",
-] as const;
+export const UNIFIED_TRANSACTION_MODULES = ["payments", "earn", "dvp", "issuance"] as const;
 export type UnifiedTransactionModule = (typeof UNIFIED_TRANSACTION_MODULES)[number];
 
 /** The product module that owns each transaction module, for release-channel checks. */
@@ -21,9 +12,7 @@ export const UNIFIED_TRANSACTION_SDP_MODULES = {
   payments: "payments",
   earn: "earn",
   dvp: "dvp",
-  private_channels: "private_channels",
   issuance: "issuance",
-  rings: "helius_rings",
 } as const satisfies Record<UnifiedTransactionModule, SdpModule>;
 
 export const UNIFIED_TRANSACTION_STATUSES = ["pending", "succeeded", "failed", "canceled"] as const;
@@ -103,20 +92,6 @@ export const UNIFIED_TRANSACTION_MODULE_CONTRACTS = {
       expired: "canceled",
     } as const satisfies Record<(typeof DVP_TRADE_STATUSES)[number], UnifiedTransactionStatus>,
   },
-  private_channels: {
-    kinds: ["transfer", "deposit", "withdraw"],
-    moduleStatuses: PRIVATE_CHANNEL_TRANSACTION_STATUSES,
-    status: {
-      pending: "pending",
-      submitted: "pending",
-      confirmed: "succeeded",
-      settled: "succeeded",
-      failed: "failed",
-    } as const satisfies Record<
-      (typeof PRIVATE_CHANNEL_TRANSACTION_STATUSES)[number],
-      UnifiedTransactionStatus
-    >,
-  },
   issuance: {
     kinds: TOKEN_TRANSACTION_TYPES,
     moduleStatuses: TOKEN_TRANSACTION_STATUSES,
@@ -128,25 +103,6 @@ export const UNIFIED_TRANSACTION_MODULE_CONTRACTS = {
       failed: "failed",
     } as const satisfies Record<
       (typeof TOKEN_TRANSACTION_STATUSES)[number],
-      UnifiedTransactionStatus
-    >,
-  },
-  rings: {
-    kinds: HELIUS_RINGS_OPERATION_TYPES,
-    moduleStatuses: HELIUS_RINGS_OPERATION_STATUSES,
-    status: {
-      draft: "pending",
-      preparing: "pending",
-      approval_required: "failed",
-      proving: "pending",
-      ready_to_sign: "pending",
-      submitted: "pending",
-      indexing: "pending",
-      completed: "succeeded",
-      failed: "failed",
-      voided: "canceled",
-    } as const satisfies Record<
-      (typeof HELIUS_RINGS_OPERATION_STATUSES)[number],
       UnifiedTransactionStatus
     >,
   },

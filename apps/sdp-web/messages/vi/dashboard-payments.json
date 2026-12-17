@@ -1119,9 +1119,7 @@
         "payments": "Payments",
         "earn": "Earn",
         "dvp": "Delivery vs Payments",
-        "private_channels": "Private channels",
-        "issuance": "Issuance",
-        "rings": "Rings"
+        "issuance": "Issuance"
       },
       "kinds": {
         "payments": {
@@ -1142,11 +1140,6 @@
           "fund": "Fund leg",
           "close": "Close leg"
         },
-        "private_channels": {
-          "transfer": "Chuyển",
-          "deposit": "Nạp",
-          "withdraw": "Rút"
-        },
         "issuance": {
           "mint": "Mint",
           "burn": "Burn",
@@ -1158,18 +1151,6 @@
           "pause": "Pause",
           "unpause": "Bỏ tạm dừng",
           "deploy": "Deploy"
-        },
-        "rings": {
-          "shield": "Shield",
-          "transfer_registered": "Chuyển đã đăng ký",
-          "transfer_anonymous": "Chuyển ẩn danh",
-          "withdraw": "Rút",
-          "merge": "Merge",
-          "timelock_create": "Tạo Timelock",
-          "timelock_settle": "Thanh toán Timelock",
-          "zone_create": "Tạo Zone",
-          "ring_exit": "Thoát Ring",
-          "ring_entry": "Tham gia Ring"
         }
       },
       "statuses": {

@@ -66,8 +66,7 @@ function isSameCredential(
  * movement, exits included, the ambient credential may no longer make with
  * this wallet (revoked, out of its wallet scope). An exit never depends on the
  * organization, so a suspended one can always unwind. A flow that holds a
- * signer across slow calls (Private Channels' gateway reads, retries)
- * therefore cannot sign after a suspension or revocation landed in between.
+ * signer across retries therefore cannot sign after a suspension or revocation landed in between.
  *
  * Deciding at signing rather than at resolution also keeps work that only
  * confirms an earlier signature working: several flows resolve a signer before

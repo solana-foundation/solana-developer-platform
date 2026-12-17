@@ -27,9 +27,7 @@ describe("CustodyConfigStore project scope", () => {
     await seedScope();
   });
 
-  // HOO-2099: several active records can hold one key; Rings signs with the
-  // record its wallet links to, the one the route checked the caller's scope on.
-  it("prefers a named record, then the Rings-linked one, among records holding a key", async () => {
+  it("chooses the newest active wallet when several hold the same key", async () => {
     await seedPrivyWallet();
     // The newer wallet wins on recency alone.
     await seedManagedCustodyWallet(getDb(env), {
@@ -42,46 +40,9 @@ describe("CustodyConfigStore project scope", () => {
       createdAt: "2999-01-01T00:00:00.000Z",
     });
     const store = new CustodyConfigStore(getDb(env));
-    const picked = async (
-      custodyWalletId: string | null = null,
-      ringsWalletId: string | null = null
-    ) =>
-      required(
-        await store.findActiveWalletByPublicKey(ORGANIZATION_ID, PROJECT_ID, PUBLIC_KEY, {
-          custodyWalletId,
-          ringsWalletId,
-        })
-      ).id;
-
-    expect(await picked()).toBe("cwlt_custody_config_store_same_key");
-    await getDb(env)
-      .prepare(
-        `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name, custody_wallet_id)
-         VALUES ('hrw_custody_config_store', ?, ?, ?, 'Rings', ?)`
-      )
-      .bind(ORGANIZATION_ID, PROJECT_ID, PROVIDER_WALLET_ID, CUSTODY_WALLET_ID)
-      .run();
-    expect(await picked()).toBe(CUSTODY_WALLET_ID);
-    expect(await picked("cwlt_custody_config_store_same_key")).toBe(
-      "cwlt_custody_config_store_same_key"
-    );
-    // A second Rings wallet links the other record: naming it picks that one.
-    await getDb(env)
-      .prepare(
-        `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name, custody_wallet_id)
-         VALUES ('hrw_custody_config_store_other', ?, ?, ?, 'Rings 2', ?)`
-      )
-      .bind(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        "turnkey_custody_config_store",
-        "cwlt_custody_config_store_same_key"
-      )
-      .run();
-    expect(await picked(null, "hrw_custody_config_store_other")).toBe(
-      "cwlt_custody_config_store_same_key"
-    );
-    expect(await picked(null, "hrw_custody_config_store")).toBe(CUSTODY_WALLET_ID);
+    expect(
+      required(await store.findActiveWalletByPublicKey(ORGANIZATION_ID, PROJECT_ID, PUBLIC_KEY)).id
+    ).toBe("cwlt_custody_config_store_same_key");
   });
 
   it("never resolves another project's wallet", async () => {

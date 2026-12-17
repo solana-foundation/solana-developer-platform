@@ -1125,9 +1125,7 @@
         "payments": "Pagamentos",
         "earn": "Earn",
         "dvp": "Delivery vs Payments",
-        "private_channels": "Canais privados",
-        "issuance": "Emissão",
-        "rings": "Rings"
+        "issuance": "Emissão"
       },
       "kinds": {
         "payments": {
@@ -1148,11 +1146,6 @@
           "fund": "Perna de fundos",
           "close": "Perna de fechamento"
         },
-        "private_channels": {
-          "transfer": "Transferência",
-          "deposit": "Depósito",
-          "withdraw": "Saque"
-        },
         "issuance": {
           "mint": "Mint",
           "burn": "Burn",
@@ -1164,18 +1157,6 @@
           "pause": "Pausar",
           "unpause": "Despausar",
           "deploy": "Deploy"
-        },
-        "rings": {
-          "shield": "Proteger",
-          "transfer_registered": "Transferência registrada",
-          "transfer_anonymous": "Transferência anônima",
-          "withdraw": "Sacar",
-          "merge": "Mesclar",
-          "timelock_create": "Criar timelock",
-          "timelock_settle": "Liquidar timelock",
-          "zone_create": "Criar zona",
-          "ring_exit": "Saída do ring",
-          "ring_entry": "Entrada no ring"
         }
       },
       "statuses": {

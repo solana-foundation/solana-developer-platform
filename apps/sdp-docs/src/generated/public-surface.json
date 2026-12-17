@@ -9,9 +9,7 @@
     "issuance",
     "markets",
     "earn",
-    "dvp",
-    "private_channels",
-    "helius_rings"
+    "dvp"
   ],
   "rampProviders": ["moonpay", "stripe"],
   "custodyProviders": [
@@ -103,14 +101,6 @@
     {
       "module": "earn",
       "verbs": ["read", "manage", "execute"]
-    },
-    {
-      "module": "private_channels",
-      "verbs": ["read", "manage", "execute"]
-    },
-    {
-      "module": "helius_rings",
-      "verbs": ["read", "manage", "execute"]
     }
   ],
   "allModules": [
@@ -122,9 +112,7 @@
     "issuance",
     "markets",
     "earn",
-    "dvp",
-    "private_channels",
-    "helius_rings"
+    "dvp"
   ],
   "allRampProviders": ["moonpay", "stripe"],
   "rateLimits": {

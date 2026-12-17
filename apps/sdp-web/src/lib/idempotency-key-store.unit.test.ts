@@ -121,7 +121,6 @@ describe("settleMoneyIdempotencyKey on a movement still under way", () => {
     ["a ramp transfer settling", "settling", false],
     ["a recurring schedule activating", "activating", false],
     ["a recurring schedule updating", "updating", false],
-    ["a private-channel transfer submitted", "submitted", false],
     ["a transfer finalized", "finalized", true],
     ["a batch partially failed", "partially_failed", true],
     ["a recurring schedule active", "active", true],

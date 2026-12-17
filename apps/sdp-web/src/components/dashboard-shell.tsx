@@ -387,13 +387,12 @@ function usesWorkspaceViewport(pathname: string): boolean {
     pathname.startsWith("/dashboard/markets") ||
     pathname === "/dashboard/wallets" ||
     isWalletSetupRoute ||
-    pathname.startsWith("/dashboard/integrations/private-channels") ||
     /^\/dashboard\/integrations\/[^/]+\/connections\/new$/.test(pathname) ||
     isWalletDetailRoute
   );
 }
 
-/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */ /* react-doctor-disable-next-line no-high-complexity-react-function -- this change only supplies Private Channels route configuration */
+/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */
 export function DashboardShell({
   children,
   flags,
@@ -405,11 +404,9 @@ export function DashboardShell({
     custody: custodyEnabled,
     dvp: dvpEnabled,
     earn: earnEnabled,
-    heliusRings: heliusRingsEnabled,
     issuance: issuanceEnabled,
     markets: marketsEnabled,
     payments: paymentsEnabled,
-    privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
   } = flags;
   const t = useTranslations();
@@ -482,11 +479,9 @@ export function DashboardShell({
     custodyEnabled,
     dvpEnabled,
     earnEnabled,
-    heliusRingsEnabled,
     issuanceEnabled,
     marketsEnabled,
     paymentsEnabled,
-    privateChannelsEnabled,
     canWrite: dashboardAccess.capabilities.canWrite,
     walletFavorites: walletFavoriteItems,
     rampsEnabled,
