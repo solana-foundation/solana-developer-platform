@@ -188,7 +188,7 @@ refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
 outcome for a payout withdrawal suggests retrying in the deposit token. The
 build stores the swap's input; settlement adds it back to the deposit-token
 change, so `token_amount_settled` stays the full exit
-(migration 0314), and `payout_swap_settled` records what the swap delivered.
+(migration 0317), and `payout_swap_settled` records what the swap delivered.
 Settlement records both or neither, so the repair sweep (which retries rows
 with no `token_amount_settled`) also retries an unread swap delivery.
 An exit whose program takes no payout floor (Kamino: `withdrawBalanceFloor` in

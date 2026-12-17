@@ -1100,7 +1100,7 @@ async function observeMovementCredit(
       return { amount: formatDecimalAmount(delta.baseUnits, delta.decimals) };
     }
     // The payout swap spent its fixed input inside this transaction, so the receiver's
-    // deposit-token change is only what the exit paid above it (0314).
+    // deposit-token change is only what the exit paid above it (0317).
     const withdrawn =
       delta.baseUnits + parseTokenAmount(movement.payout_swap_input, delta.decimals);
     if (delta.baseUnits < 0n || withdrawn <= 0n) return null;
