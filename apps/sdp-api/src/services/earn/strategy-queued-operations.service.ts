@@ -56,6 +56,7 @@ import {
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
+import { decideDefaultWithdrawalRoute } from "./withdrawal-route-selection";
 
 /** One withdrawal route SDP can prepare, with everything its build needs. */
 export interface PreparedStrategyWithdrawalChoice {
@@ -549,6 +550,10 @@ function shareQuantity(value: string): string {
  *    passed over and logged. An exit SDP couldn't read stops here with its 503, so an outage
  *    never moves anyone onto a slower route.
  *
+ * The unnamed-route decision itself is pure and formally verified
+ * (`withdrawal-route-selection.ts` proves it for every combination of exit statuses and
+ * recovery counts); this maps the decision onto the plan's live routes, reasons and causes.
+ *
  * @param plan - What `planStrategyWithdrawal` found.
  * @param wanted - The option the caller named, when it named one.
  * @return The route to prepare with the options its terms list, or a choice to offer.
@@ -560,43 +565,50 @@ export function selectStrategyWithdrawal(
   wanted?: WithdrawalRouteRequest
 ): StrategyWithdrawalSelection {
   if (wanted !== undefined) return prepareNamedRoute(plan, wanted);
-  if (plan.recoveries.length > 0) {
-    // The caller chooses among every exit, so one SDP couldn't read is a 503, never dropped.
-    for (const { outcome } of plan.exits)
-      if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
-    return {
-      kind: "choose",
-      options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
-    };
+  const decision = decideDefaultWithdrawalRoute(
+    plan.exits.map((planned) => planned.outcome.status),
+    plan.recoveries.length
+  );
+  for (let index = 0; index < decision.passedClosedCount; index++) {
+    const { route, outcome } = plan.exits[index];
+    if (outcome.status === "closed")
+      logEvent("info", {
+        event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+        provider: plan.provider,
+        route: route.id,
+        reason: outcome.reason,
+      });
   }
-  const reasons = new Set<string>();
-  for (const { route, outcome } of plan.exits) {
-    switch (outcome.status) {
-      case "open":
-        return prepareChoice(plan, outcome.choice);
-      case "unreadable":
-        return rethrowVaultProviderFailure(outcome.cause);
-      case "closed":
-        if (outcome.reason !== null) reasons.add(outcome.reason);
-        logEvent("info", {
-          event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
-          provider: plan.provider,
-          route: route.id,
-          reason: outcome.reason,
-        });
-        break;
-      default: {
-        const unknownOutcome: never = outcome;
-        throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
-      }
+  switch (decision.action) {
+    case "prepare": {
+      const { outcome } = plan.exits[decision.exitIndex];
+      if (outcome.status !== "open")
+        throw internalError(`Unknown withdrawal route outcome: ${outcome.status}`);
+      return prepareChoice(plan, outcome.choice);
+    }
+    case "offer":
+      return {
+        kind: "choose",
+        options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
+      };
+    case "unreadable": {
+      const { outcome } = plan.exits[decision.exitIndex];
+      if (outcome.status !== "unreadable")
+        throw internalError(`Unknown withdrawal route outcome: ${outcome.status}`);
+      return rethrowVaultProviderFailure(outcome.cause);
+    }
+    case "closed": {
+      if (plan.deferred !== null) throw plan.deferred;
+      const reasons = new Set<string>();
+      for (const { outcome } of plan.exits)
+        if (outcome.status === "closed" && outcome.reason !== null) reasons.add(outcome.reason);
+      // Keep each distinct reason. A lone refusal already tells the caller what to fix.
+      if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE);
+      throw badRequest(
+        [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" ")
+      );
     }
   }
-  if (plan.deferred !== null) throw plan.deferred;
-  // Keep each distinct reason. A lone refusal already tells the caller what to fix.
-  if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE);
-  throw badRequest(
-    [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" ")
-  );
 }
 
 /** One unsigned approval target for either custody or an owner. */

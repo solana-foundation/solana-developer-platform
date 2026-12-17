@@ -1,7 +1,10 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import {
+  createPostgresEarnVaultWithdrawalRequestsRepository,
+  type EarnVaultWithdrawalRequestRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
@@ -444,6 +447,28 @@ describe("shared strategy withdrawal routes", () => {
     queued.getWithdrawalOptions.mockRejectedValueOnce(failure);
     await expect(route({ position, shares: "2" })).rejects.toBe(failure);
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 rather than offering a choice while a recovery waits and an exit is unreadable", async () => {
+    const log = vi.spyOn(moneyPathEvents, "logEvent");
+    const failure = new Error("Vault state is unreadable");
+    queued.getWithdrawalOptions.mockRejectedValueOnce(failure);
+    // One expired escrow on record: the walk would offer a choice if the exit were readable.
+    const expired = {
+      id: "expired_escrow",
+      share_mint: position.shareMint,
+      shares: "2",
+    } as EarnVaultWithdrawalRequestRow;
+    readRecoveries.mockResolvedValueOnce([{ request: expired, proof: undefined }]);
+    await expect(
+      route({
+        position,
+        shares: "2",
+        recovery: { actor: { organizationId: "organization", projectId: "project" } },
+      })
+    ).rejects.toBe(failure);
+    // The choose walk logs nothing: it stopped at the unreadable exit, it passed over no route.
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("fails closed with 503 when a recorded expired escrow can't be read", async () => {

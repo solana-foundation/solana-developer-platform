@@ -59,6 +59,35 @@ export type EarnWithdrawalRoute = (typeof EARN_WITHDRAWAL_ROUTES)[number];
 export type EarnWithdrawalRouteId = EarnWithdrawalRoute["id"];
 export type EarnWithdrawalExitRouteId = Extract<EarnWithdrawalRoute, { purpose: "exit" }>["id"];
 
+/**
+ * Compile-time pin for ADR 0013's table order: the instant exit leads, every other exit is
+ * delayed, and recoveries follow every exit. The planner ranks by this table and
+ * `selectStrategyWithdrawal` prepares the first open exit, so a reordering that would change
+ * SDP's default route fails this type check instead. Adding a route updates the pin on
+ * purpose; see `docs/verification/earn-withdrawal-route-selection.md`.
+ */
+type RouteTableOrderPin = typeof EARN_WITHDRAWAL_ROUTES extends readonly [
+  { readonly id: "direct"; readonly purpose: "exit"; readonly settlement: "instant" },
+  { readonly id: "provider_order"; readonly purpose: "exit"; readonly settlement: "delayed" },
+  { readonly id: "operator_redemption"; readonly purpose: "exit"; readonly settlement: "delayed" },
+  { readonly id: "solver_queue"; readonly purpose: "exit"; readonly settlement: "delayed" },
+  {
+    readonly id: "recover_expired_escrow";
+    readonly purpose: "recovery";
+    readonly settlement: "instant";
+  },
+  {
+    readonly id: "release_current_redemption";
+    readonly purpose: "recovery";
+    readonly settlement: "instant";
+  },
+]
+  ? true
+  : never;
+
+/** True while `EARN_WITHDRAWAL_ROUTES` keeps ADR 0013's best-first order; see above. */
+export const EARN_WITHDRAWAL_ROUTE_ORDER_PINNED: RouteTableOrderPin = true;
+
 /** Each route by its id: the same rows as `EARN_WITHDRAWAL_ROUTES`. */
 export const EARN_WITHDRAWAL_ROUTE_BY_ID = Object.fromEntries(
   EARN_WITHDRAWAL_ROUTES.map((route) => [route.id, route])
