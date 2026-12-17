@@ -41088,10 +41088,20 @@ If prompted, choose an account. For example, Privy offers these options.
 
 With SDP's account, enter a **Wallet label** and click **Create wallet**.
 
-With your own Privy account, check the **Credential label** and enter
-your **Privy app ID** and **Privy app secret**. Add a **Wallet label**
-and click **Connect and create wallet**. SDP verifies the credentials
-before creating the wallet.
+With your own Privy account, use a separate Privy app for SDP.
+
+1. On the setup screen, click **Show outbound IP addresses**. Copy each address
+   to the app's [IP allowlist](https://docs.privy.io/security/implementation-guide/ip-allowlist)
+   before you enter the app secret. Use only the addresses shown for this deployment.
+2. Enter the **App ID** and **App secret** from Privy. Check the **Connection name**
+   and **Wallet label**, then click **Connect and create wallet**.
+   SDP verifies the credentials before creating the wallet.
+3. Attach a [wallet policy](https://docs.privy.io/controls/policies/create-a-policy)
+   in Privy to limit what each wallet can sign. Assign a policy owner to control changes.
+
+The allowlist blocks requests that use a stolen app secret from other IP addresses.
+SDP customers share outbound addresses, so the allowlist can't distinguish between them.
+Use the wallet policy to control which transactions the wallet can sign.
 
 ![Privy provider setup with example credentials and a masked secret](/images/go-to-mainnet/04-connect-privy.png)
 
@@ -44206,9 +44216,12 @@ workspace. A Testnet workspace can't be connected.
    Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**.
    Have the workspace owner approve it; wait until active.
 
-   For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
-   get SDP's outbound IPs from the SDP team. Have an authorized operator add them
-   under **⋯ → Allowlist IP address** before continuing.
+   In the API user registration step in SDP, click **Show outbound IP addresses**.
+   Have the workspace owner copy each address to the new API user's
+   [IP allowlist](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys)
+   under **⋯ → Allowlist IP address** before loading vaults.
+   The allowlist blocks requests from other addresses. SDP customers share
+   outbound addresses, so use Fireblocks policies to control transfers and signing.
 
 3. **Import vaults in SDP.** Copy **API User (ID)** into SDP. Click **Load vaults**,
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
