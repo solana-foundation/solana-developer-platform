@@ -765,26 +765,32 @@ async function withdrawalBalanceFloor(
   balanceFloor: { tokenAccount: string; atoms: bigint } | null;
 }> {
   const minAmountOut = input.minAmountOut;
-  const checksFloor =
+  // The minimum SDP checks itself, when the exit's program can't take it.
+  const checkedMinimum =
     minAmountOut !== undefined &&
-    earnWithdrawFloor(env, input.provider)?.enforcedBy === "balance_check";
+    earnWithdrawFloor(env, input.provider)?.enforcedBy === "balance_check"
+      ? minAmountOut
+      : undefined;
+  const checksFloor = checkedMinimum !== undefined;
   const programMinAmountOut = checksFloor ? undefined : minAmountOut;
-  if (input.payoutSwap === undefined && !checksFloor)
-    return { checksFloor, programMinAmountOut, balanceFloor: null };
-  const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
-  if (input.payoutSwap === undefined)
-    // checksFloor holds here, so minAmountOut is defined.
+  const { payoutSwap } = input;
+  if (payoutSwap === undefined) {
+    if (checkedMinimum === undefined)
+      return { checksFloor, programMinAmountOut, balanceFloor: null };
+    const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
     return {
       checksFloor,
       programMinAmountOut,
-      balanceFloor: payoutFloorBalance(balance, minAmountOut ?? "0"),
+      balanceFloor: payoutFloorBalance(balance, checkedMinimum),
     };
-  // A swap spends a fixed input, so a balance-checked minimum above it stays in the account.
+  }
+  const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
+  // A swap spends a fixed input, so a checked minimum above it stays in the account.
   const shortfall =
-    checksFloor && minAmountOut !== undefined
-      ? parseTokenAmount(minAmountOut, balance.decimals) -
-        parseTokenAmount(input.payoutSwap.inputAmount, balance.decimals)
-      : 0n;
+    checkedMinimum === undefined
+      ? 0n
+      : parseTokenAmount(checkedMinimum, balance.decimals) -
+        parseTokenAmount(payoutSwap.inputAmount, balance.decimals);
   const balanceFloor = payoutSwapBalanceFloor(balance, shortfall > 0n ? shortfall : 0n);
   return { checksFloor, programMinAmountOut, balanceFloor };
 }

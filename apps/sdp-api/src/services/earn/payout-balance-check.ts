@@ -94,13 +94,17 @@ export async function readOwnerTokenBalance(
   if (mintAccount === undefined || !mintAccount.exists)
     throw internalError("The deposit token's mint account is missing");
   // The mint's own program decides which of the two accounts is the owner's.
-  const owned =
-    mintAccount.programAddress === legacy.program
-      ? { ...legacy, held: legacyHeld }
-      : mintAccount.programAddress === token2022.program
-        ? { ...token2022, held: token2022Held }
-        : null;
-  if (owned === null) throw internalError("The deposit token's mint is not a token program mint");
+  let owned: { tokenAccount: string; held: typeof legacyHeld };
+  switch (mintAccount.programAddress) {
+    case legacy.program:
+      owned = { tokenAccount: legacy.tokenAccount, held: legacyHeld };
+      break;
+    case token2022.program:
+      owned = { tokenAccount: token2022.tokenAccount, held: token2022Held };
+      break;
+    default:
+      throw internalError("The deposit token's mint is not a token program mint");
+  }
   const { decimals } = decodeMint(mintAccount).data;
   const { tokenAccount, held } = owned;
   if (held === undefined || !held.exists) return { tokenAccount, atoms: 0n, decimals };
