@@ -68,7 +68,7 @@ import {
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import * as executionAudit from "@/services/operation-execution-audit.service";
 import * as operationServices from "@/services/operations.service";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { spyOnCustodyTransactionHandle } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
@@ -574,6 +574,39 @@ describe("asynchronous operation execution", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("asks for a fresh review before signing a legacy redemption release", async () => {
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    claim.operation.kind = "earn.withdraw";
+    claim.operation.intent = {
+      kind: "earn.withdraw",
+      positionId: "position",
+      amount: { kind: "all" },
+    };
+    target.movement = "earn.queued_withdraw_cancel";
+    target.release = {
+      request_address: "request",
+      release_creation_signature: null,
+      release_created_at: null,
+      release_amount: null,
+      intermediate_mint: "mint",
+      share_decimals: 6,
+      asset_decimals: 6,
+    };
+    mocks.build.mockImplementation(async () => custodyBuild(true));
+    const handle = asyncProvider(null);
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SIGNING_REJECTED",
+        message:
+          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+      },
+    });
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("keeps the original async deposit refusal while observing and cancelling a pending request", async () => {
     const refusal = { code: "DEPOSIT_REFUSED", message: "Strategy no longer accepts deposits" };
     claim.attempt.executionRefusal = refusal;
@@ -794,7 +827,7 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { slot: "50", blockTime },
+        finalized_context: { corroborated: true, slot: "50", blockTime },
       });
     }
 
@@ -804,10 +837,11 @@ describe("asynchronous operation execution", () => {
     ])(
       "rechecks an operator redemption missing its $missing before settlement",
       async ({ currentRelease, blockTime }) => {
+        enableCorroboratingTestRpc();
         cachedWithdrawal("operator_redemption", currentRelease, blockTime);
         rpc.answer("getTransaction", { slot: 50, meta: null, transaction: [signed, "base64"] });
         await expect(advance()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(2);
         expect(mocks.recordSigned).not.toHaveBeenCalled();
         expect(mocks.submit).not.toHaveBeenCalled();
       }
@@ -854,7 +888,12 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { slot: "50", blockTime: "1", logs: ["provider event"] },
+        finalized_context: {
+          corroborated: true,
+          slot: "50",
+          blockTime: "1",
+          logs: ["provider event"],
+        },
       };
       asyncProvider(row);
       mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
@@ -917,7 +956,7 @@ describe("asynchronous operation execution", () => {
       verification_status: "verified",
       verified_transaction: signed,
       executed_block_height: "40",
-      finalized_context: { slot: "50", blockTime: "1" },
+      finalized_context: { corroborated: true, slot: "50", blockTime: "1" },
     });
     mocks.submit.mockResolvedValue({ kind: "earn.movement", id: "movement" });
     expect(await advance()).toMatchObject({

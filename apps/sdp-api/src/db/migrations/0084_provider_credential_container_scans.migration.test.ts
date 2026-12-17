@@ -23,10 +23,10 @@ describe("0084 Provider Credential container scans", () => {
     });
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         id, organization_id, project_id, provider, label, scope, source,
          secret_ref, secret_version_ref, credential_fingerprint, status, secret_next_scan_at
        ) VALUES ('pcred_scan_owner', 'org_scans', 'prj_scans', 'privy', 'Privy', 'project', 'stored',
-         'gcp_secret_manager', 'projects/p/secrets/shared', 'projects/p/secrets/shared/versions/1',
+         'projects/p/secrets/shared', 'projects/p/secrets/shared/versions/1',
          ?, 'pending', clock_timestamp())`,
       [testCredentialFingerprint("privy", "pcred_scan_owner")]
     );
@@ -35,10 +35,10 @@ describe("0084 Provider Credential container scans", () => {
   it("permits shared versions but only one schedule owner per container", async () => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         id, organization_id, project_id, provider, label, scope, source,
          secret_ref, secret_version_ref, credential_fingerprint, status
        ) VALUES ('pcred_scan_child', 'org_scans', 'prj_scans', 'privy', 'Privy', 'project', 'stored',
-         'gcp_secret_manager', 'projects/p/secrets/shared', 'projects/p/secrets/shared/versions/2',
+         'projects/p/secrets/shared', 'projects/p/secrets/shared/versions/2',
          ?, 'pending')`,
       [testCredentialFingerprint("privy", "pcred_scan_child")]
     );
@@ -66,8 +66,7 @@ describe("0084 Provider Credential container scans", () => {
 
   it.each([
     "provider = 'other', credential_fingerprint = NULL",
-    "storage_backend = 'encrypted_db', secret_ref = NULL, secret_version_ref = NULL, encrypted_secret_payload = 'v2.payload'",
-    "source = 'runtime', storage_backend = 'runtime_env', secret_ref = NULL, secret_version_ref = NULL",
+    "source = 'runtime', secret_ref = NULL, secret_version_ref = NULL",
   ])("rejects a scan owner outside stored Privy GCP credentials: %s", async (change) => {
     await expect(
       getDb(env).execute(`UPDATE provider_credentials SET ${change} WHERE id = 'pcred_scan_owner'`)

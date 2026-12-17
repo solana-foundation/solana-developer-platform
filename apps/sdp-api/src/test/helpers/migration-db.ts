@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 import { expect } from "vitest";
 import { runPostgresMigrations } from "@/scripts/lib/run-postgres-migrations.mjs";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { adminDatabaseUrl } from "@/test/helpers/env";
 import { TEST_RUNTIME_ROLE } from "@/test/runtime-role";
 
@@ -51,9 +52,13 @@ export async function expectSqlstate(
  * lifetime: a per-suite DROP DATABASE can wait on server work while other test
  * files still run.
  * @param migrationFile - The first migration file left unapplied.
+ * @param options - Skip today's repeatable views for old schemas without the tables they read.
  * @returns A connected admin client on the new database.
  */
-export async function openDatabaseBefore(migrationFile: string): Promise<Client> {
+export async function openDatabaseBefore(
+  migrationFile: string,
+  options?: { skipRepeatable: boolean }
+): Promise<Client> {
   const databaseName = `before_${randomUUID().replaceAll("-", "")}_test`;
   const admin = new Client({ connectionString: adminDatabaseUrl });
   try {
@@ -71,9 +76,13 @@ export async function openDatabaseBefore(migrationFile: string): Promise<Client>
         copyFileSync(path.join(MIGRATIONS_DIR, file), path.join(fixtureDir, file));
       }
     }
-    cpSync(path.join(MIGRATIONS_DIR, "repeatable"), path.join(fixtureDir, "repeatable"), {
-      recursive: true,
-    });
+    if (options?.skipRepeatable) {
+      mkdirSync(path.join(fixtureDir, "repeatable"));
+    } else {
+      cpSync(path.join(MIGRATIONS_DIR, "repeatable"), path.join(fixtureDir, "repeatable"), {
+        recursive: true,
+      });
+    }
     await runPostgresMigrations({ databaseUrl: url.toString(), migrationsDir: fixtureDir });
   } finally {
     rmSync(fixtureDir, { recursive: true });
@@ -123,7 +132,7 @@ export async function seedOrgProject(
 }
 
 /**
- * Seeds an active project-scoped credential stored in the database.
+ * Seeds an encrypted credential on historical schemas before 0302.
  *
  * @param client - Connection the seed runs on.
  * @param input - The credential to seed.
@@ -217,14 +226,22 @@ export async function seedHeliusRingsConnection(
   const credentialId = `pcred_hr_${input.tag}`;
   const connectionId = `hrconn_${input.tag}`;
 
-  await seedStoredProviderCredential(client, {
-    id: credentialId,
-    label: input.tag,
-    organizationId: input.organizationId,
-    projectId: input.projectId,
-    userId: input.userId,
-    provider: "helius_rings",
-  });
+  const stored = testSecretManagerCredential(credentialId);
+  await client.query(
+    `INSERT INTO provider_credentials (
+       id, organization_id, project_id, provider, label, scope, source,
+       secret_ref, secret_version_ref, status, created_by
+     ) VALUES ($1, $2, $3, 'helius_rings', $4, 'project', 'stored', $5, $6, 'active', $7)`,
+    [
+      credentialId,
+      input.organizationId,
+      input.projectId,
+      input.tag,
+      stored.secretRef,
+      stored.secretVersionRef,
+      input.userId,
+    ]
+  );
   await client.query(
     `INSERT INTO helius_rings_connections (
        id, organization_id, project_id, name, provider_credential_id,

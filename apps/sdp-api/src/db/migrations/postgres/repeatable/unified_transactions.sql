@@ -201,35 +201,6 @@ SELECT
   counterparty_id,
   signature,
   created_at,
-  'private_channels' AS module,
-  CASE module_status
-    WHEN 'pending' THEN 'pending'
-    WHEN 'submitted' THEN 'pending'
-    WHEN 'confirmed' THEN 'succeeded'
-    WHEN 'settled' THEN 'succeeded'
-    WHEN 'failed' THEN 'failed'
-  END AS status
-FROM (
-SELECT id, id AS module_id, 'transfer' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_transfers
-UNION ALL
-SELECT id, id AS module_id, 'deposit' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_deposits
-UNION ALL
-SELECT id, id AS module_id, 'withdraw' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_withdrawals
-) private_channels
-UNION ALL
-SELECT
-  id,
-  module_id,
-  kind,
-  module_status,
-  organization_id,
-  project_id,
-  custody_wallet_id,
-  token,
-  amount,
-  counterparty_id,
-  signature,
-  created_at,
   'issuance' AS module,
   CASE module_status
     WHEN 'pending' THEN 'pending'
@@ -255,50 +226,5 @@ SELECT
 FROM issuance_transactions it
 JOIN issued_tokens tok ON tok.id = it.token_id
 ) issuance
-UNION ALL
-SELECT
-  id,
-  module_id,
-  kind,
-  module_status,
-  organization_id,
-  project_id,
-  custody_wallet_id,
-  token,
-  amount,
-  counterparty_id,
-  signature,
-  created_at,
-  'rings' AS module,
-  CASE module_status
-    WHEN 'draft' THEN 'pending'
-    WHEN 'preparing' THEN 'pending'
-    WHEN 'approval_required' THEN 'failed'
-    WHEN 'proving' THEN 'pending'
-    WHEN 'ready_to_sign' THEN 'pending'
-    WHEN 'submitted' THEN 'pending'
-    WHEN 'indexing' THEN 'pending'
-    WHEN 'completed' THEN 'succeeded'
-    WHEN 'failed' THEN 'failed'
-    WHEN 'voided' THEN 'canceled'
-  END AS status
-FROM (
-SELECT
-  o.id,
-  o.id AS module_id,
-  o.op_type AS kind,
-  CASE o.state WHEN 'approval_required' THEN 'failed' ELSE o.state END AS module_status,
-  o.organization_id,
-  o.project_id,
-  wallet.custody_wallet_id,
-  o.asset_mint AS token,
-  trim_scale(o.amount_raw::numeric / (10::numeric ^ al.decimals))::text AS amount,
-  NULL::text AS counterparty_id,
-  o.outer_tx_signature AS signature,
-  o.created_at
-FROM helius_rings_operations o
-JOIN helius_rings_wallets wallet ON wallet.id = o.wallet_id AND wallet.organization_id = o.organization_id AND wallet.project_id = o.project_id
-LEFT JOIN helius_rings_asset_allowlist al ON al.mint = o.asset_mint
-) rings
 ) unified
 LEFT JOIN custody_wallets cw ON cw.id = unified.custody_wallet_id;

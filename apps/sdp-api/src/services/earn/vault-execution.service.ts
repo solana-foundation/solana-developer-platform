@@ -22,18 +22,23 @@ import {
   getTransactionSize,
   getTransactionSizeLimit,
   type Instruction,
+  isAddress,
+  isSolanaError,
   blockhash as parseBlockhash,
   pipe,
+  SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
   type Transaction,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { z } from "zod";
+import { badRequest } from "@/lib/errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
   describeVaultSimulationError,
   type VaultSimulationVerdict,
 } from "./vault-simulation-error";
-import type { VaultFeeMode } from "./vault-sponsorship";
+import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 /**
  * Validate, simulate and compile provider-neutral strategy plans. Signing is
@@ -190,14 +195,15 @@ function immutableVaultTransaction(
  * fallback.
  */
 async function resolveLookupTables(
-  input: VaultExecutionScope & { plan: EarnVaultTransactionPlan }
+  deadline: VaultDeadline,
+  tables: readonly string[]
 ): Promise<AddressesByLookupTableAddress> {
-  if (input.plan.lookupTables.length === 0) return {};
+  if (tables.length === 0) return {};
   const rpc = createClusterRpc();
-  return input.deadline.run("Fetching the vault lookup tables", () =>
+  return deadline.run("Fetching the vault lookup tables", () =>
     withTransientRpcRetry(() =>
       fetchAddressesForLookupTables(
-        input.plan.lookupTables.map((table) => address(table)),
+        tables.map((table) => address(table)),
         rpc
       )
     )
@@ -300,6 +306,103 @@ function vaultTransactionMessage(
   );
 }
 
+function vaultPlanFits(
+  plan: EarnVaultTransactionPlan,
+  feePayer: Address,
+  tables: AddressesByLookupTableAddress,
+  additionalTransactionBytes: number
+): boolean {
+  const message = vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, tables);
+  return (
+    getTransactionMessageSize(message) + additionalTransactionBytes <=
+    getTransactionMessageSizeLimit(message)
+  );
+}
+
+const parsedLookupTable = z.object({
+  program: z.literal("address-lookup-table"),
+  parsed: z.object({
+    type: z.literal("lookupTable"),
+    info: z.object({
+      addresses: z.array(z.custom<Address>((key) => typeof key === "string" && isAddress(key))),
+    }),
+  }),
+});
+
+/** Availability can use partial RPC results. Simulation requires every table. */
+async function readSizingLookupTables(keys: ReadonlySet<string>, deadline: VaultDeadline) {
+  const tables = [...keys].filter(isAddress);
+  const readable = new Map<string, Address[]>();
+  if (tables.length === 0) return readable;
+  const response = await deadline
+    .run("Fetching the vault lookup tables", () => {
+      const rpc = createClusterRpc();
+      return withTransientRpcRetry(() =>
+        rpc.getMultipleAccounts(tables, { encoding: "jsonParsed" }).send()
+      );
+    })
+    .catch(() => undefined);
+  // A failed batch leaves every table-dependent route unread and retryable.
+  if (!response) return readable;
+  for (const [index, table] of tables.entries()) {
+    const data = parsedLookupTable.safeParse(response.value[index]?.data);
+    if (data.success) readable.set(table, data.data.parsed.info.addresses);
+  }
+  return readable;
+}
+
+/**
+ * Size the candidate transactions without signing or simulating. Read shared
+ * tables once, but compress each route with only the tables it would use.
+ */
+export async function sizeVaultPlans(
+  plans: ReadonlyMap<string, EarnVaultTransactionPlan>,
+  feePayer: Address,
+  additionalTransactionBytes: number,
+  deadline: VaultDeadline
+): Promise<Map<string, boolean>> {
+  const tables = new Set([...plans.values()].flatMap((plan) => plan.lookupTables));
+  const all = await readSizingLookupTables(tables, deadline);
+  const fits = new Map<string, boolean>();
+  route: for (const [mint, plan] of plans) {
+    const own: Record<string, Address[]> = {};
+    for (const key of plan.lookupTables) {
+      const addresses = all.get(key);
+      if (addresses === undefined) continue route;
+      own[key] = addresses;
+    }
+    try {
+      fits.set(mint, vaultPlanFits(plan, feePayer, own, additionalTransactionBytes));
+    } catch (error) {
+      if (!isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)) throw error;
+      fits.set(mint, false);
+    }
+  }
+  return fits;
+}
+
+/**
+ * Resolve the same payer for sizing and simulation after adding the swap and memo.
+ * An omitted payer and one equal to the owner both arrive as wallet-pays.
+ * Kit rejects an invoked payer before simulation can return a verdict.
+ */
+function validatedVaultFeePayer(
+  plan: EarnVaultTransactionPlan,
+  owner: Address,
+  fee: VaultFeeMode
+): Address {
+  const payer = vaultRentPayer(fee) ?? owner;
+  if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
+  if (plan.instructions.some((instruction) => instruction.programAddress === payer)) {
+    throw badRequest(
+      payer === owner
+        ? "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
+        : "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+    );
+  }
+  return payer;
+}
+
 /**
  * Size the actual payer and signer set. Try the compact binding locally
  * before reading a fallback table or rebuilding the same deposit. Simulation
@@ -308,29 +411,26 @@ function vaultTransactionMessage(
 export function bindDirectDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
-  feePayer: Address,
+  owner: Address,
   fee: VaultFeeMode
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
+  const feePayer = validatedVaultFeePayer(full, owner, fee);
   const table = plan.lookupTableIfOversized;
   const allowance = providerTransactionAllowance(fee);
-  const fits = (bound: EarnVaultTransactionPlan) => {
-    const message = vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {});
-    return (
-      getTransactionMessageSize(message) + allowance <= getTransactionMessageSizeLimit(message)
-    );
-  };
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||
     plan.lookupTables.length > 0 ||
-    fits(full)
+    vaultPlanFits(full, feePayer, {}, allowance)
   ) {
     return { plan: full, compact: false };
   }
   const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
   return {
-    plan: fits(compact) ? compact : { ...compact, lookupTables: [table] },
+    plan: vaultPlanFits(compact, feePayer, {}, allowance)
+      ? compact
+      : { ...compact, lookupTables: [table] },
     compact: true,
   };
 }
@@ -507,13 +607,8 @@ export async function simulateVaultPlan(
   | VaultSimulationFailure
 > {
   assertExpectedPlan(input.plan, input.expectedAssetIdentity);
+  const feePayer = validatedVaultFeePayer(input.plan, input.owner, input.fee);
   if (input.plan.providerTransaction !== undefined) {
-    const feePayer =
-      input.fee.kind === "sponsored"
-        ? input.fee.sponsor
-        : input.fee.kind === "caller-provided"
-          ? input.fee.feePayer
-          : input.owner;
     const transaction = immutableVaultTransaction(
       input.plan,
       input.owner,
@@ -559,20 +654,6 @@ export async function simulateVaultPlan(
     };
   }
 
-  // The owner stays a writable signer through the plan's own instruction
-  // accounts either way, so the sponsored shape simulates as it will be sent:
-  // funded sponsor as fee payer, owner unfunded, both signature slots still
-  // empty (`sigVerify: false` is what makes that legal).
-  // The SAME fee payer the transaction will carry: sponsorship's sponsor, a
-  // caller-provided partner wallet, or the owner. Simulating any other payer
-  // would check the wrong wallet's lamports AND produce a message that differs
-  // from the compiled one.
-  const feePayer =
-    input.fee.kind === "sponsored"
-      ? input.fee.sponsor
-      : input.fee.kind === "caller-provided"
-        ? input.fee.feePayer
-        : input.owner;
   const additionalTransactionBytes = providerTransactionAllowance(input.fee);
   const extraSigner =
     input.fee.kind === "sponsored"
@@ -600,7 +681,7 @@ export async function simulateVaultPlan(
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
   const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    input.swapProbe?.lookupTables ?? resolveLookupTables(input),
+    input.swapProbe?.lookupTables ?? resolveLookupTables(input.deadline, input.plan.lookupTables),
     input.swapProbe ??
       input.deadline.run("Fetching the vault simulation blockhash", () =>
         getRecentBlockhash(rpc, "confirmed")

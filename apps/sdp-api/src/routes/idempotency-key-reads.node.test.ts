@@ -26,7 +26,6 @@ const PINNED_READS: Record<string, number> = {
   "routes/issuance/handlers/seize.ts": 2,
   // Payments (transfers, batches, recurring) reads none: its rows take the key from
   // getIdempotencyClaim, and its access checks never depend on whether one was sent.
-  "routes/private-channels/helpers.ts": 1,
 };
 
 const SHARED_STEP = new Set([

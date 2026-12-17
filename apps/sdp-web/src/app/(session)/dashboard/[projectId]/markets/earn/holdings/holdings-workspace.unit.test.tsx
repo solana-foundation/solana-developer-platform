@@ -936,11 +936,11 @@ describe("EarnHoldingsWorkspace", () => {
     await observe(coreOperation("submitted"));
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
     expect(mocks.refreshWalletBalances).not.toHaveBeenCalled();
-    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledWith(101, ["cwlt_live"]);
-    expect(screen.queryByText("$225.25")).toBeNull();
+    expect(screen.queryByText("225.25 USDC")).toBeNull();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
   });
@@ -1266,7 +1266,7 @@ describe("EarnHoldingsWorkspace", () => {
       "Includes 2,000 wYLDS"
     );
     expect(residualRow.querySelector("[data-earn-vault-balance-value]")?.textContent).toBe(
-      "$2,000.00"
+      "2,000 USDC"
     );
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
     // Its vault is off the shelf: listed under No longer offered, out of In strategies.
@@ -1313,7 +1313,7 @@ describe("EarnHoldingsWorkspace", () => {
         .map((header) => header.textContent)
     ).toEqual(["Strategy", "Your position", "APY", "TVL", "Liquidity", "Actions"]);
     expect(within(instantRow).getByText("$12.3M")).toBeTruthy();
-    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("$125.25");
+    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("125.25 USDC");
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
@@ -1805,7 +1805,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.positionsError = true;
     renderWorkspace();
 
-    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
     expect(within(livePositionRow()).getByText("Last verified balance")).toBeTruthy();
     expect(livePositionRow().querySelector('[data-earn-vault-balance="stale"]')).toBeTruthy();
 
@@ -1893,7 +1893,7 @@ describe("EarnHoldingsWorkspace", () => {
     // the one readable value appears only as that position's own balance,
     // never as a wallet or summary total.
     expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    const readableValues = screen.getAllByText("$5.25");
+    const readableValues = screen.getAllByText("5.25 USDC");
     expect(readableValues.length).toBeGreaterThan(0);
     expect(readableValues.every((el) => el.closest("[data-earn-vault-balance]") !== null)).toBe(
       true
@@ -1970,7 +1970,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
-    expect(within(row).getByText("400.00 USDC")).toBeTruthy();
+    expect(within(row).getByText("400 USDC")).toBeTruthy();
     expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.

@@ -438,6 +438,32 @@ describe("vault execution validation", () => {
     expect(feePayerOf(simulatedWire.at(-1) ?? "")).toBe(ownerAddress);
   });
 
+  it.each(["feePayer", "source.ownerAddress"])(
+    "refuses an invoked %s before any lookup table or simulation RPC",
+    async (field) => {
+      const payer = address("11111111111111111111111111111111");
+      const owner = field === "feePayer" ? ownerAddress : payer;
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: { ...planForOwner(owner), lookupTables: [feePayerAddress] },
+          owner,
+          fee:
+            field === "feePayer"
+              ? { kind: "caller-provided", feePayer: payer }
+              : { kind: "wallet-pays" },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        message: expect.stringContaining(field),
+      });
+      expect(factory.createClusterRpc).not.toHaveBeenCalled();
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
+
   it("simulates a caller-provided plan as the named fee payer", async () => {
     const result = await simulateVaultPlan({
       deadline: createVaultDeadline(),
@@ -576,6 +602,66 @@ describe("vault lookup-table reads", () => {
       ],
     };
   }
+
+  it("batches shared tables but sizes each route with only its own compression", async () => {
+    const accounts = Array.from({ length: 10 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    const unreadableTable = "11111111111111111111111111111114";
+    const response = tableResponse(accounts);
+    lookupTableSend.mockResolvedValue({
+      ...response,
+      value: [{ ...response.value[0], data: ["", "base64"] }, ...response.value],
+    });
+    const large = {
+      ...planWithLookupTable,
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+          data: Buffer.alloc(850).toString("base64"),
+        },
+      ],
+    };
+    const plans = new Map([
+      ["unreadable", { ...large, lookupTables: [unreadableTable, lookupTable] }],
+      ["compressed", large],
+      ["shared", planWithLookupTable],
+      ["uncompressed", { ...large, lookupTables: [] }],
+    ]);
+    const fits = await inSandbox(execution.sizeVaultPlans)(
+      plans,
+      ownerAddress,
+      0,
+      createVaultDeadline()
+    );
+    expect(Object.fromEntries(fits)).toEqual({
+      compressed: true,
+      shared: true,
+      uncompressed: false,
+    });
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(rpc.getMultipleAccounts).toHaveBeenCalledWith([unreadableTable, lookupTable], {
+      encoding: "jsonParsed",
+    });
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
+  it("still sizes a table-free route when the lookup RPC fails", async () => {
+    lookupTableSend.mockRejectedValue(new Error("Lookup unavailable"));
+    const fits = await inSandbox(execution.sizeVaultPlans)(
+      new Map([
+        ["table-free", plan],
+        ["needs-table", planWithLookupTable],
+      ]),
+      ownerAddress,
+      0,
+      createVaultDeadline()
+    );
+    expect(Object.fromEntries(fits)).toEqual({ "table-free": true });
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+  });
 
   describe("sponsored swap simulation", () => {
     const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"];
@@ -718,7 +804,7 @@ describe("vault lookup-table reads", () => {
           const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
             deposit,
             id,
-            payer,
+            ownerAddress,
             fee
           );
           expect(usedCompactMemo).toBe(compact);

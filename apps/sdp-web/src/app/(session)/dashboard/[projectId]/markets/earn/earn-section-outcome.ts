@@ -1,14 +1,29 @@
+import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
-import { earnProviderLabel, formatAskedWithdrawal, formatReviewTokenQuantity } from "./earn-format";
-import { type EarnMovementWord, earnMovementStatus, isEarnMovement } from "./earn-movement-status";
+import {
+  earnProviderLabel,
+  formatIntentAmount,
+  formatReviewTokenQuantity,
+  formatShareAmount,
+} from "./earn-format";
+import {
+  deliveredAmount,
+  depositInputAmount,
+  type EarnMovementWord,
+  earnMovementStatus,
+  isEarnMovement,
+  movementRecoveryRoute,
+  movementSettlement,
+  returnedShares,
+} from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-terms";
 
 /**
- * How submitted work reads in its section, in the design's words: "Depositing 100 USDC" while it
- * moves, "Deposit confirmed" once it lands, and how it ended otherwise. Where the work stands
+ * How submitted work reads in its toast: "Deposit of 100 USDC requested" while it moves, "Deposit
+ * confirmed" once it lands, and how it ended otherwise. Where the work stands
  * comes from the movement's word (`earnMovementStatus`), the one Activity lists it by, so the two
  * never disagree.
  */
@@ -31,14 +46,6 @@ function providerName({ provider, t }: EarnOutcomeContext): string {
   return provider === undefined
     ? t("DashboardEarn.core.consentProviderFallback")
     : earnProviderLabel(provider);
-}
-
-/** What SDP proved it delivered, else undefined. */
-function delivered(operation: Operation): { mint: string; value: string } | undefined {
-  const { result } = operation;
-  return result?.settlementOutcome === "delivered" && result.settledAmount
-    ? result.settledAmount
-    : undefined;
 }
 
 /** A movement that ended without landing: failed, expired or cancelled before it moved. */
@@ -81,15 +88,13 @@ export function earnDepositOutcome(
   operation: Operation,
   context: EarnOutcomeContext
 ): EarnSectionOutcome | undefined {
-  if (!isEarnMovement(operation) || operation.intent.kind !== "earn.deposit") return undefined;
+  const input = depositInputAmount(operation);
+  if (!isEarnMovement(operation) || !input) return undefined;
   const { locale, t } = context;
   const { word } = earnMovementStatus(operation);
-  const paid = formatReviewTokenQuantity(
-    operation.terms.inputAmount ?? operation.intent.amount,
-    locale
-  );
   const swap = operation.terms.swap;
   if (word === "depositing") {
+    const paid = formatReviewTokenQuantity(input, locale);
     return {
       tone: "pending",
       title: swap
@@ -98,19 +103,16 @@ export function earnDepositOutcome(
       note: t("DashboardEarn.outcome.depositingNote", { provider: providerName(context) }),
     };
   }
-  if (word === "deposited") {
-    const landed = delivered(operation) ?? swap?.depositAmount;
-    const amount = landed === undefined ? paid : formatReviewTokenQuantity(landed, locale);
+  if (movementSettlement(operation) === "earn.deposit") {
+    const landed = deliveredAmount(operation);
+    const title = t("DashboardEarn.outcome.depositConfirmed");
+    if (!landed) return { tone: "landed", title, note: t("DashboardEarn.outcome.amountUnknown") };
+    const amount = formatReviewTokenQuantity(landed, locale);
     return {
       tone: "landed",
-      title: t("DashboardEarn.outcome.depositConfirmed"),
+      title,
       note: swap
-        ? t("DashboardEarn.outcome.swapConfirmedNote", {
-            paid,
-            deposited: amount,
-            strategy: context.strategy,
-            wallet: context.wallet,
-          })
+        ? t("DashboardEarn.outcome.swapConfirmedNote", { amount, strategy: context.strategy })
         : t("DashboardEarn.outcome.depositConfirmedNote", {
             amount,
             strategy: context.strategy,
@@ -130,58 +132,52 @@ export function earnDepositOutcome(
   );
 }
 
-/** The amount a withdrawal asked for in a token, else the proceeds quoted, formatted. */
-function withdrawalAmount(operation: Operation, locale: string, t: Translate): string | undefined {
+/** A par redemption can use wYLDS even when the owner asked for all holdings. */
+function requestedHolding(operation: Operation, { locale, t }: EarnOutcomeContext): string {
   const { intent } = operation;
+  const option = preparedWithdrawalOption(operation);
   if (
-    intent.kind === "earn.withdraw" &&
-    (intent.amount.kind === "token" || intent.amount.kind === "intermediate")
+    (option && earnWithdrawalRouteOf(option)?.id === "operator_redemption") ||
+    (intent.kind === "earn.withdraw" && intent.amount.kind === "intermediate")
   ) {
-    return formatAskedWithdrawal(intent.amount, locale, t);
-  }
-  const quoted = operation.terms.estimate;
-  return quoted ? formatReviewTokenQuantity(quoted, locale) : undefined;
-}
-
-/**
- * What a landed withdrawal paid: what SDP proved it delivered, else the amount asked, which is in
- * the token it pays. A Redeem asks in wYLDS and pays USDC, so it names the proceeds quoted instead.
- */
-function paidAmount(
-  operation: Operation,
-  asked: string | undefined,
-  locale: string
-): string | undefined {
-  const landed = delivered(operation);
-  if (landed !== undefined) return formatReviewTokenQuantity(landed, locale);
-  const { intent } = operation;
-  if (intent.kind !== "earn.withdraw" || intent.amount.kind !== "intermediate") return asked;
-  const quoted = operation.terms.estimate;
-  return quoted ? formatReviewTokenQuantity(quoted, locale) : undefined;
-}
-
-/** What a recorded request holds: a Redeem's wYLDS awaiting the operator, else shares set aside. */
-function requestedHolding(operation: Operation, amount: string | undefined, t: Translate): string {
-  const { intent } = operation;
-  if (intent.kind === "earn.withdraw" && intent.amount.kind === "intermediate") {
     return t("DashboardEarn.parRedemption.pendingBody");
   }
-  return amount === undefined
+  const shares = operation.terms.inputAmount?.value;
+  return shares === undefined
     ? t("DashboardEarn.outcome.requestedPlain")
-    : t("DashboardEarn.outcome.requestedNote", { amount });
+    : t("DashboardEarn.outcome.requestedNote", { amount: formatShareAmount(shares, locale, t) });
 }
 
 /**
  * A recorded request: what it holds and, once SDP states it or the route's wait implies it, when
  * payment can start, in UTC.
  */
-function requestedNote(
-  operation: Operation,
-  amount: string | undefined,
-  context: EarnOutcomeContext
-) {
+function requestedNote(operation: Operation, context: EarnOutcomeContext) {
   const { locale, t } = context;
-  const setAside = requestedHolding(operation, amount, t);
+  const status = operation.result?.withdrawalRequest?.status;
+  switch (status) {
+    case "closed_or_unknown":
+      return t("DashboardEarn.queuedWithdraw.closedOrUnknownBody");
+    case "expired_cancelable":
+      return t("DashboardEarn.queuedWithdraw.recoveryReady");
+    case "cancelling":
+      return t("DashboardEarn.queuedWithdraw.statusCancelling");
+    case "fulfilled":
+    case "cancelled":
+    case "failed":
+      // Only a terminal operation establishes the outcome of the request.
+      return t("DashboardEarn.queuedWithdraw.statusChecking");
+    case undefined:
+    case "creating":
+    case "pending":
+    case "fulfillable":
+      break;
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled withdrawal request status: ${String(exhaustive)}`);
+    }
+  }
+  const setAside = requestedHolding(operation, context);
   const option = preparedWithdrawalOption(operation);
   const iso = option === null ? null : withdrawalDates(operation, option, null).paymentCanStartAt;
   const date = iso === null ? null : formatDateTime(locale, "UTC", iso);
@@ -210,26 +206,31 @@ export function earnWithdrawOutcome(
   const { locale, t } = context;
   const { word } = earnMovementStatus(operation);
   const kind = withdrawSummaryKind(operation);
-  const amount = withdrawalAmount(operation, locale, t);
-  const sharesBack = {
-    title: t("DashboardEarn.outcome.sharesReturned"),
-    note: t("DashboardEarn.outcome.sharesReturnedNote", { wallet: context.wallet }),
-  };
+  if (operation.status === "settling" && operation.error) {
+    return {
+      tone: "pending",
+      title: t("DashboardEarn.queuedWithdraw.statusChecking"),
+      note: operation.error.message,
+    };
+  }
+  if (word === "recovering") {
+    const release = movementRecoveryRoute(operation) === "release_current_redemption";
+    return {
+      tone: "pending",
+      title: release
+        ? t("DashboardEarn.outcome.releasing")
+        : t("DashboardEarn.outcome.returningShares"),
+      note: t("DashboardEarn.outcome.returningSharesNote", { provider: providerName(context) }),
+    };
+  }
   if (word === "withdrawing") {
-    if (kind === "recovery") {
-      return {
-        tone: "pending",
-        title: t("DashboardEarn.outcome.returningShares"),
-        note: t("DashboardEarn.outcome.returningSharesNote", { provider: providerName(context) }),
-      };
-    }
     if (kind === "delayed") {
       // Settling, a request is on record: the provider pays it later, on its own schedule.
       return operation.status === "settling"
         ? {
             tone: "landed",
             title: t("DashboardEarn.outcome.requested"),
-            note: requestedNote(operation, amount, context),
+            note: requestedNote(operation, context),
           }
         : {
             tone: "pending",
@@ -240,39 +241,71 @@ export function earnWithdrawOutcome(
     return {
       tone: "pending",
       title:
-        amount === undefined
+        operation.intent.amount.kind === "all"
           ? t("DashboardEarn.movementStatus.withdrawing")
-          : t("DashboardEarn.outcome.withdrawing", { amount }),
+          : t("DashboardEarn.outcome.withdrawing", {
+              amount: formatIntentAmount(operation.intent, locale, t),
+            }),
       note: t("DashboardEarn.outcome.withdrawingNote", { wallet: context.wallet }),
     };
   }
-  // A recovery lands by returning the shares; any other withdrawal that returns them ended.
-  if (kind === "recovery" && (word === "recovered" || word === "withdrawn")) {
-    return { tone: "landed", ...sharesBack };
-  }
-  if (word === "withdrawn") {
-    const paid = paidAmount(operation, amount, locale);
-    return {
-      tone: "landed",
-      title: t("DashboardEarn.outcome.withdrawalConfirmed"),
-      note:
-        paid === undefined
-          ? undefined
-          : t("DashboardEarn.outcome.withdrawalConfirmedNote", {
-              amount: paid,
+  const settlement = movementSettlement(operation);
+  switch (settlement) {
+    case "recoveryUnknown":
+      return {
+        tone: "landed",
+        title: t("DashboardEarn.outcome.recoveryConfirmed"),
+        note: t("DashboardEarn.outcome.amountUnknown"),
+      };
+    case "released":
+      return {
+        tone: "landed",
+        title: t("DashboardEarn.outcome.released"),
+        note: t("DashboardEarn.outcome.releasedNote"),
+      };
+    case "returned": {
+      const shares = returnedShares(operation);
+      return {
+        tone: kind === "recovery" ? "landed" : "ended",
+        title: t("DashboardEarn.outcome.sharesReturned"),
+        note:
+          shares === undefined
+            ? t("DashboardEarn.outcome.sharesReturnedNote", { wallet: context.wallet })
+            : t("DashboardEarn.outcome.sharesReturnedAmount", {
+                amount: formatShareAmount(shares, locale, t),
+                wallet: context.wallet,
+              }),
+      };
+    }
+    case "earn.withdraw": {
+      const paid = deliveredAmount(operation);
+      return {
+        tone: "landed",
+        title: t("DashboardEarn.outcome.withdrawalConfirmed"),
+        note: paid
+          ? t("DashboardEarn.outcome.withdrawalConfirmedNote", {
+              amount: formatReviewTokenQuantity(paid, locale),
               wallet: context.wallet,
-            }),
-    };
+            })
+          : t("DashboardEarn.outcome.amountUnknown"),
+      };
+    }
+    case "earn.deposit":
+      return undefined;
+    case null:
+      return endedOutcome(
+        operation,
+        word,
+        {
+          failed: t("DashboardEarn.outcome.withdrawalFailed"),
+          expired: t("DashboardEarn.outcome.withdrawalExpired"),
+          cancelled: t("DashboardEarn.outcome.withdrawalCancelled"),
+        },
+        t
+      );
+    default: {
+      const exhaustive: never = settlement;
+      throw new Error(`Unhandled settlement: ${String(exhaustive)}`);
+    }
   }
-  if (word === "recovered" || word === "sharesReturned") return { tone: "ended", ...sharesBack };
-  return endedOutcome(
-    operation,
-    word,
-    {
-      failed: t("DashboardEarn.outcome.withdrawalFailed"),
-      expired: t("DashboardEarn.outcome.withdrawalExpired"),
-      cancelled: t("DashboardEarn.outcome.withdrawalCancelled"),
-    },
-    t
-  );
 }

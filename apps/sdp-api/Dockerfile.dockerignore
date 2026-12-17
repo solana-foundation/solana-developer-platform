@@ -20,8 +20,6 @@ packages/*
 !packages/sdp-api-catalog
 !packages/sdp-dvp
 !packages/sdp-earn
-!packages/sdp-helius-rings
-!packages/sdp-helius-rings-sdk
 !packages/sdp-rpc
 !packages/sdp-custody
 !packages/sdp-redaction
@@ -31,9 +29,6 @@ packages/*
 !packages/sdp-fee-payment
 !packages/sdp-metadata-server
 !packages/sdp-issuance
-!packages/sdp-private-channels
-!packages/sdp-spc-escrow
-!packages/sdp-spc-withdraw
 !packages/sdp-kamino
 !packages/sdp-jupiter-lend
 !packages/sdp-hastra

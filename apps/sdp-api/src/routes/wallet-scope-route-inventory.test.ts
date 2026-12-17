@@ -49,14 +49,6 @@ const ISSUANCE_BURN = {
 };
 const ISSUANCE_RESOLVER =
   "resolveIssuanceWallet / resolveAuthorityWallet, which every issuance signing route resolves its wallet through";
-const RINGS = {
-  file: "routes/helius-rings.test.ts",
-  test: "refuses $route with wallet_out_of_scope, writing nothing",
-};
-const PC_MOVEMENTS = {
-  file: "routes/private-channels.value-movement.test.ts",
-  test: "refuses a selected-scope API key naming an enrolled wallet it is not bound to",
-};
 const LEGACY_DEPLOY =
   "legacy client-signed deploy: createLegacyResolvedAuthoritySigner reaches the custody signer without an early scope check; unverified whether anything is written first";
 
@@ -328,39 +320,6 @@ const WALLET_SCOPE_ROUTES = {
   },
   "PATCH /v1/issuance/asset-profiles/:profileId": { exempt: SIGNS_NOTHING },
   "DELETE /v1/issuance/asset-profiles/:profileId": { exempt: SIGNS_NOTHING },
-
-  // Private Channels
-  "POST /v1/private-channels/deposits": { refusedEarly: PC_MOVEMENTS },
-  "POST /v1/private-channels/withdrawals": { refusedEarly: PC_MOVEMENTS },
-  "POST /v1/private-channels/channels/:channelId/transfers": {
-    refusedEarly: {
-      file: "routes/private-channels.transfers.test.ts",
-      test: "refuses a selected-scope API key naming an enrolled wallet it is not bound to",
-    },
-  },
-  "POST /v1/private-channels/wallets/:walletId/verify": {
-    refusedEarly: {
-      file: "routes/private-channels.value-movement.test.ts",
-      test: "refuses verification of a wallet outside the key's current wallet grants",
-    },
-  },
-  "POST /v1/private-channels/channels": { exempt: SIGNS_NOTHING },
-  "DELETE /v1/private-channels/channels/:id": { exempt: SIGNS_NOTHING },
-  "DELETE /v1/private-channels/verified-wallets/:pubkey": { exempt: SIGNS_NOTHING },
-
-  // Helius Rings
-  "POST /v1/helius-rings/wallets/provision-identity": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/wallets/:walletId/sync": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/wallets/:walletId/identity/rekey": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/wallets/:walletId/zones": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/operations/execute": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/operations/:operationId/resume-execution": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/operations/:operationId/retry": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/operations/:operationId/recheck": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/operations/:operationId/void": { refusedEarly: RINGS },
-  "POST /v1/helius-rings/rings/register-and-initialize": {
-    gap: "ring bring-up reserves the ring row, then signs with the custody wallet that owns the ring authority; no early scope check",
-  },
 } as const satisfies Record<string, Classification>;
 
 const MUTATING_METHODS: ReadonlySet<string> = new Set(["POST", "PATCH", "PUT", "DELETE"]);
@@ -483,7 +442,7 @@ describe("wallet-scope route inventory", () => {
   const routes = valueMovingRoutes();
 
   it("finds the value-moving routes", () => {
-    expect(routes.length).toBeGreaterThan(80);
+    expect(routes.length).toBeGreaterThan(60);
   });
 
   it("classifies every value-moving route", () => {
@@ -550,7 +509,6 @@ describe("wallet-scope route inventory", () => {
       "POST /v1/issuance/tokens/:tokenId/deploy/build-unsigned-transaction",
       "POST /v1/issuance/tokens/:tokenId/deploy/metadata/build-unsigned-transaction",
       "POST /v1/issuance/tokens/:tokenId/deploy/confirm-submitted-transaction",
-      "POST /v1/helius-rings/rings/register-and-initialize",
     ]);
   });
 });

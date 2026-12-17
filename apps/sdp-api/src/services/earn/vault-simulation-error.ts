@@ -10,12 +10,6 @@
  * callers put it where operators look (API `details`, structured logs) and a
  * customer never reads `({"InstructionError":[1,{"Custom":101}]})` in a modal.
  *
- * This is a deliberate divergence from private-channels'
- * `describeTransactionErr` (services/private-channels/tx-error.ts), which keeps
- * the variant verbatim because its `failure_reason` audience is operators. The
- * earn audience is a dashboard customer, so prose wins here; the raw payload is
- * capped at the same 2000 chars that helper uses.
- *
  * A `Custom` code is translated three ways, most specific first: Anchor's
  * framework codes (100–5000) from a pinned table, because "code 101" is a
  * program that does not recognise the instruction, not a vault refusal; the
@@ -40,6 +34,19 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import {
+  isSolanaError,
+  SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+  SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED,
+  SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT,
+  SOLANA_ERROR__TRANSACTION_ERROR__INVALID_ACCOUNT_FOR_FEE,
+} from "@solana/kit";
+import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { z } from "zod";
 import { ANCHOR_FRAMEWORK_ERRORS } from "./anchor-framework-errors";
 
@@ -150,12 +157,6 @@ export function ranTokenAccountShort(logs: readonly string[]): boolean {
 /** `Program <address> invoke [1]` — a TOP-LEVEL instruction entering. */
 const TOP_LEVEL_INVOKE_LOG = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[1\]$/;
 
-const ASSOCIATED_TOKEN_PROGRAM =
-  // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
-
 interface RentShortfall {
   lamports: bigint;
   /**
@@ -212,14 +213,14 @@ function describeInstructionFailureFromLogs(
   const shortfall = rentShortfall(logs);
   if (shortfall !== undefined) {
     const sol = formatSol(shortfall.lamports);
-    const insideAtaCreate = shortfall.topLevelProgram === ASSOCIATED_TOKEN_PROGRAM;
+    const insideAtaCreate = shortfall.topLevelProgram === ASSOCIATED_TOKEN_PROGRAM_ADDRESS;
     // A shortfall in a TOP-LEVEL System instruction is a transfer the PLAN
     // authored, whose source the plan chose: under sponsorship that is the
     // sponsor itself running short on the allowed-user prefund it fronts, a
     // refillable balance problem, never a missing prefund. Only a shortfall
     // inside a NON-System, non-ATA program is that program spending an
     // account the plan could not redirect.
-    const insidePlanTransfer = shortfall.topLevelProgram === SYSTEM_PROGRAM;
+    const insidePlanTransfer = shortfall.topLevelProgram === SYSTEM_PROGRAM_ADDRESS;
     // Words matched to the failing frame: only the ATA program's create is
     // known to make a TOKEN account; other programs create their own records
     // (Veda's per-user AllowedUser, for one) with the payer as funder rather
@@ -335,6 +336,48 @@ function anchorErrorFromLogs(
       return { name, message };
   }
   return undefined;
+}
+
+// Production Kit messages contain only numeric codes. Keep the code even for
+// causes we don't name, and never send the RPC's free-form logs to telemetry.
+const PREFLIGHT_CAUSES = new Map<number, string>([
+  [SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND, "AccountNotFound"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED, "AlreadyProcessed"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND, BLOCKHASH_NOT_FOUND_VARIANT],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE, "InsufficientFundsForFee"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT, "InsufficientFundsForRent"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INVALID_ACCOUNT_FOR_FEE, "InvalidAccountForFee"],
+]);
+
+/** Only a typed preflight refusal tells us this particular send was rejected. */
+export function vaultPreflightDetails(error: unknown) {
+  if (
+    !isSolanaError(error, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)
+  )
+    return null;
+  const rpcCode = error.context.__code;
+  const cause = error.cause;
+  if (!isSolanaError(cause)) return { rpcCode };
+  const causeCode = cause.context.__code;
+  if (isSolanaError(cause, SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM)) {
+    const { index, code } = cause.context;
+    const logs = error.context.logs;
+    return {
+      rpcCode,
+      causeCode,
+      causeName: "InstructionError",
+      instructionIndex: index,
+      programErrorCode: code,
+      programErrorName:
+        ANCHOR_FRAMEWORK_ERRORS.get(code)?.name ?? (logs && anchorErrorFromLogs(logs, code)?.name),
+    };
+  }
+  return {
+    rpcCode,
+    causeCode,
+    causeName: PREFLIGHT_CAUSES.get(causeCode),
+    instructionIndex: "index" in cause.context ? cause.context.index : undefined,
+  };
 }
 
 /**

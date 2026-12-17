@@ -20,8 +20,6 @@ COPY apps/sdp-api/package.json ./apps/sdp-api/
 COPY packages/sdp-types/package.json ./packages/sdp-types/
 # The API bundles its AI discovery renderer; OpenAPI generation uses the reference model.
 COPY packages/sdp-api-catalog/package.json ./packages/sdp-api-catalog/
-COPY packages/sdp-helius-rings/package.json ./packages/sdp-helius-rings/
-COPY packages/sdp-helius-rings-sdk/package.json ./packages/sdp-helius-rings-sdk/
 COPY packages/sdp-dvp/package.json ./packages/sdp-dvp/
 COPY packages/sdp-earn/package.json ./packages/sdp-earn/
 COPY packages/sdp-payments/package.json ./packages/sdp-payments/
@@ -33,9 +31,6 @@ COPY packages/sdp-redaction/package.json ./packages/sdp-redaction/
 COPY packages/sdp-ip/package.json ./packages/sdp-ip/
 COPY packages/sdp-solana/package.json ./packages/sdp-solana/
 COPY packages/sdp-issuance/package.json ./packages/sdp-issuance/
-COPY packages/sdp-private-channels/package.json ./packages/sdp-private-channels/
-COPY packages/sdp-spc-escrow/package.json ./packages/sdp-spc-escrow/
-COPY packages/sdp-spc-withdraw/package.json ./packages/sdp-spc-withdraw/
 COPY packages/sdp-kamino/package.json ./packages/sdp-kamino/
 COPY packages/sdp-jupiter-lend/package.json ./packages/sdp-jupiter-lend/
 COPY packages/sdp-hastra/package.json ./packages/sdp-hastra/
@@ -56,8 +51,6 @@ COPY --from=deps /repo /repo
 COPY apps/sdp-api ./apps/sdp-api
 COPY packages/sdp-types ./packages/sdp-types
 COPY packages/sdp-api-catalog ./packages/sdp-api-catalog
-COPY packages/sdp-helius-rings ./packages/sdp-helius-rings
-COPY packages/sdp-helius-rings-sdk ./packages/sdp-helius-rings-sdk
 COPY packages/sdp-dvp ./packages/sdp-dvp
 COPY packages/sdp-earn ./packages/sdp-earn
 COPY packages/sdp-payments ./packages/sdp-payments
@@ -69,9 +62,6 @@ COPY packages/sdp-redaction ./packages/sdp-redaction
 COPY packages/sdp-ip ./packages/sdp-ip
 COPY packages/sdp-solana ./packages/sdp-solana
 COPY packages/sdp-issuance ./packages/sdp-issuance
-COPY packages/sdp-private-channels ./packages/sdp-private-channels
-COPY packages/sdp-spc-escrow ./packages/sdp-spc-escrow
-COPY packages/sdp-spc-withdraw ./packages/sdp-spc-withdraw
 COPY packages/sdp-kamino ./packages/sdp-kamino
 COPY packages/sdp-jupiter-lend ./packages/sdp-jupiter-lend
 COPY packages/sdp-hastra ./packages/sdp-hastra

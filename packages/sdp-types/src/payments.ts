@@ -7,11 +7,6 @@ import type {
 } from "./custody";
 import type { RampFiatCurrency } from "./generated/ramp.generated";
 import type { CryptoAssetSymbol, CryptoRailId, CryptoRailNetwork } from "./payment-rails";
-import {
-  isPrivateChannelDepositTerminal,
-  PRIVATE_CHANNEL_TRANSACTION_STATUSES,
-  type PrivateChannelTransferStatus,
-} from "./private-channels";
 import type { PersistedRampProviderId, RampProviderId } from "./provider-access";
 import { isStoredDeadlineReached } from "./timestamps";
 import type { PaymentTransactionKind } from "./unified-transactions";
@@ -1643,22 +1638,19 @@ export const RECURRING_PAYMENT_UPDATE_TRANSITION = {
 
 /**
  * Every status a money route's answer can show for the movement it made: a
- * transfer, a batch, a recurring schedule, a collection attempt, or a
- * private-channel transfer.
+ * transfer, a batch, a recurring schedule, or a collection attempt.
  */
 export type MoneyMovementStatus =
   | PaymentTransferStatus
   | PaymentTransferBatchStatus
   | PaymentRecurringPaymentStatus
-  | PaymentSubscriptionCollectionAttemptStatus
-  | PrivateChannelTransferStatus;
+  | PaymentSubscriptionCollectionAttemptStatus;
 
 const MONEY_MOVEMENT_STATUSES: ReadonlySet<string> = new Set<MoneyMovementStatus>([
   ...PAYMENT_TRANSFER_STATUSES,
   ...PAYMENT_TRANSFER_BATCH_STATUSES,
   ...PAYMENT_RECURRING_PAYMENT_STATUSES,
   ...PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
-  ...PRIVATE_CHANNEL_TRANSACTION_STATUSES,
 ]);
 
 /** Whether a status a response carries is one of {@link MoneyMovementStatus}. */
@@ -1670,9 +1662,9 @@ export function isMoneyMovementStatus(status: string): status is MoneyMovementSt
  * Statuses that mean a money movement is still under way (APE-461): a
  * transfer not yet in a terminal or successful status (pending, processing,
  * awaiting payment, settling; a batch uses the same in-flight names), a
- * collection attempt not yet settled (pending, processing, sent), a recurring schedule mid-transition (the statuses the cron
- * recovers, plus the update's processing status), and a private-channel
- * transfer without a verdict (APE-593). While an answer shows one, a client
+ * collection attempt not yet settled (pending, processing, sent), or a recurring
+ * schedule mid-transition (the statuses the cron recovers, plus the update's
+ * processing status). While an answer shows one, a client
  * keeps the request's Idempotency-Key.
  */
 export const NON_FINAL_MONEY_MOVEMENT_STATUSES: readonly MoneyMovementStatus[] = [
@@ -1683,9 +1675,6 @@ export const NON_FINAL_MONEY_MOVEMENT_STATUSES: readonly MoneyMovementStatus[] =
     ...RECURRING_PAYMENT_STATUSES_RECOVERABLE_BY_CRON,
     RECURRING_PAYMENT_UPDATE_TRANSITION.processingStatus,
     ...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES,
-    ...PRIVATE_CHANNEL_TRANSACTION_STATUSES.filter(
-      (status) => !isPrivateChannelDepositTerminal(status)
-    ),
   ]),
 ];
 

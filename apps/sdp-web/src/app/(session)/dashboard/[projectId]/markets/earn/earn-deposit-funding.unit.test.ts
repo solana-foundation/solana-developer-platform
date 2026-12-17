@@ -22,9 +22,11 @@ describe("walletFundingMints", () => {
     expect(walletFundingMints(FUNDING_MINTS, wallet)).toEqual([USDC, PYUSD]);
   });
 
-  it("offers every funding mint while the wallet's balances are unread", () => {
-    expect(walletFundingMints(FUNDING_MINTS, { balances: undefined })).toEqual(FUNDING_MINTS);
-    expect(walletFundingMints(FUNDING_MINTS, undefined)).toEqual(FUNDING_MINTS);
+  it("keeps direct funding without guessing which swap sources a wallet can spend", () => {
+    expect(walletFundingMints(FUNDING_MINTS, { balances: undefined })).toEqual([USDC]);
+    expect(walletFundingMints(FUNDING_MINTS, undefined)).toEqual([USDC]);
+    const invalid = { ...testTokenBalance(USDG, "5"), uiAmount: "n/a" };
+    expect(walletFundingMints(FUNDING_MINTS, { balances: [invalid] })).toEqual([USDC]);
   });
 
   it("offers nothing when the strategy funds in nothing", () => {

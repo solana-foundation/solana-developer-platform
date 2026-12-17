@@ -11,6 +11,10 @@ import {
 } from "@solana/kit";
 import { decodeMint, type Mint } from "@solana-program/token-2022";
 import { badRequest } from "@/lib/errors";
+import {
+  type TransferFeeSchedule,
+  transferFeeScheduleOf,
+} from "@/services/payments/transfer-fee-schedule";
 
 /** An exact decimal-string to u64 base-unit conversion. */
 export type PaymentAmountConverter = (amount: string) => bigint;
@@ -23,6 +27,11 @@ export interface PaymentMint {
 
 export interface PaymentMintFacts extends PaymentMint {
   refusedExtension: string | null;
+  /**
+   * The mint's transfer fee schedule when this read decoded it (null for none); undefined for a
+   * catalogue mint, whose schedule `quoteTransferFee` reads itself.
+   */
+  transferFeeSchedule?: TransferFeeSchedule | null;
 }
 
 const UNSUPPORTED_PAYMENT_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -85,6 +94,7 @@ async function readPaymentMint(mint: Address): Promise<PaymentMintFacts> {
   const decimals = decoded.data.decimals;
   return {
     refusedExtension,
+    transferFeeSchedule: transferFeeScheduleOf(extensions),
     decimals,
     tokenProgram: account.programAddress,
     toBaseUnits: (amount) => parsePaymentAmount(amount, decimals),

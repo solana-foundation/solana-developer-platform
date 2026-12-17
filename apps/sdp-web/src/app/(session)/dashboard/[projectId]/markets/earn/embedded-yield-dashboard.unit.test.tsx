@@ -210,6 +210,9 @@ describe("Earn Customers", () => {
     );
 
     expect(reading("Customer wallets")).toBe("1");
+    expect(
+      screen.getByRole("button", { name: /full balance in that strategy.*deposits outside SDP/ })
+    ).toBeTruthy();
     expect(reading("Open positions")).toBe("2");
     expect(reading("Held for customers")).toBe("$13.04");
     // Strategies list the largest first, each amount by its ticker.
@@ -242,15 +245,15 @@ describe("Earn Customers", () => {
     expect(reading("Held for customers")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
-      "Euro Yield1 wallet1 position<0.01 EURC"
+      "Euro Yield1 wallet1 position0.004 EURC"
     );
-    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
+    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, 0.004 EURC");
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
     expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
       "Core USDC1 wallet · 1 position$5.91100.0%",
-      "Euro Yield1 wallet · 1 position<0.01 EURC",
+      "Euro Yield1 wallet · 1 position0.004 EURC",
     ]);
     // The ring's total is Held for customers: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);
@@ -428,12 +431,12 @@ describe("Earn Customers", () => {
     {
       env: "sandbox",
       title: "No customer positions in Sandbox",
-      line: "A test position appears here once a customer wallet deposits on devnet through your integration.",
+      line: "After you prepare a test deposit on devnet, any balance the wallet holds in that strategy appears here.",
     },
     {
       env: "production",
       title: "No customer positions yet",
-      line: "A position appears here once one of your customers deposits through your product. Pick a strategy and integrate the API on the Embed tab.",
+      line: "After you prepare a deposit for a customer wallet, any balance it holds in that strategy appears here.",
     },
   ] as const)(
     "gives a $env project with no positions one link to Embed",

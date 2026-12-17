@@ -19,6 +19,7 @@ import type {
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
+import { listActiveCustomerRoutes } from "@/db/repositories/earn-customer-routes.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -64,7 +65,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
-import { buildDiscoveredEarnPositionRows } from "./position-discovery";
+import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
@@ -78,6 +79,7 @@ import {
 } from "./position-ledger";
 import {
   earnDashboardDiscoveryQuerySchema,
+  earnDashboardPositionsQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionsQuerySchema,
 } from "./read-schemas";
@@ -211,7 +213,8 @@ function positionSummary(
   discoveredIds: ReadonlySet<string>,
   observedIds: ReadonlySet<string>,
   principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
-  query: z.output<typeof earnPositionsQuerySchema>
+  query: z.output<typeof earnPositionsQuerySchema>,
+  unavailable: readonly EarnPositionHolding[]
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
@@ -239,6 +242,7 @@ function positionSummary(
     }
   }
   const entries = [...unique.values()];
+  for (const holding of unavailable) entries.push({ holding, claims: [null] });
   const scope = entries.map((entry) => entry.holding);
   const unknownCostBasisPositionCount = scope.filter(
     (holding) => holding.costBasisKnown === false
@@ -285,7 +289,7 @@ type ReadableWallets = Awaited<ReturnType<typeof listReadableEarnWallets>>;
  */
 export async function readEarnPositions(
   c: AppContext,
-  query: z.output<typeof earnPositionsQuerySchema>
+  query: z.output<typeof earnDashboardPositionsQuerySchema>
 ): Promise<EarnPositionsResponse> {
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
@@ -344,7 +348,7 @@ export async function readEarnPositions(
 
 async function loadEarnPositions(
   c: AppContext,
-  query: z.output<typeof earnPositionsQuerySchema>,
+  query: z.output<typeof earnDashboardPositionsQuerySchema>,
   wallets: ReadableWallets,
   before: VaultPositionCursor | null
 ): Promise<EarnPositionsResponse> {
@@ -373,6 +377,7 @@ async function loadEarnPositions(
             ...scope,
             projectId,
             ownerAddress: query.ownerAddress,
+            customerDepositRoutesOnly: query.includeCustomerRoutes,
             before: cursor,
             limit,
           })
@@ -380,6 +385,11 @@ async function loadEarnPositions(
     ]);
     return mergeEarnPositionPages(pages, limit);
   };
+  // Read watches first. If cron retires one in favor of a tracked position
+  // between reads, the tracked row wins and the balance still counts once.
+  const routes = query.includeCustomerRoutes
+    ? await listActiveCustomerRoutes(getDb(c.env), { ...scope, projectId })
+    : [];
   let page =
     query.includeSummary || query.discover
       ? {
@@ -390,7 +400,14 @@ async function loadEarnPositions(
   const readCatalogue = () =>
     getEarnRepository(c).listShareMintedStrategies({ environment, hostCluster: cluster });
   const discoverySource = discoverySourceOf(query);
-  const discoveryCatalogue = query.discover ? await readCatalogue() : undefined;
+  const discoveryCatalogue =
+    query.discover || routes.length > 0 ? await readCatalogue() : undefined;
+  const customers = customerPositionRows(
+    routes,
+    discoveryCatalogue ?? [],
+    { ...scope, projectId },
+    page.rows
+  );
   const discoveredRows =
     discoveryCatalogue && discoverySource
       ? buildDiscoveredEarnPositionRows(
@@ -403,8 +420,9 @@ async function loadEarnPositions(
           },
           page.rows
         )
-      : [];
+      : customers.rows;
   const discoveredIds = new Set(discoveredRows.map((row) => row.id));
+  for (const holding of customers.unavailable) discoveredIds.add(holding.id);
   const candidateRows =
     discoveredRows.length > 0 ? [...page.rows, ...discoveredRows].sort(newestFirst) : page.rows;
   const addresses = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
@@ -428,7 +446,8 @@ async function loadEarnPositions(
     if (closedPositionIds.has(row.id)) return false;
     if (!discoveredIds.has(row.id)) return true;
     const observed = live.get(row.id);
-    return observed !== undefined && !isEarnVaultHoldingEmpty(observed);
+    // A previously observed customer holding stays unavailable on read failure.
+    return observed ? !isEarnVaultHoldingEmpty(observed) : query.includeCustomerRoutes === true;
   });
   // A closure can empty a selected page. Advance past scanned rows and read
   // a full batch of unseen holdings to avoid one-at-a-time closure reads.
@@ -448,9 +467,10 @@ async function loadEarnPositions(
     query.includeSummary || query.discover
       ? observedRows.filter(
           (row) =>
-            before === null ||
-            row.created_at < before.createdAt ||
-            (row.created_at === before.createdAt && row.id < before.id)
+            !(query.includeCustomerRoutes && discoveredIds.has(row.id)) &&
+            (before === null ||
+              row.created_at < before.createdAt ||
+              (row.created_at === before.createdAt && row.id < before.id))
         )
       : observedRows;
   const visible = eligible.slice(0, query.limit);
@@ -495,7 +515,15 @@ async function loadEarnPositions(
           minimumSlot: balanceContext.minimumSlot,
         }
       : undefined,
-    summary: positionSummary(holdings, live, discoveredIds, observedIds, principals, query),
+    summary: positionSummary(
+      holdings,
+      live,
+      discoveredIds,
+      observedIds,
+      principals,
+      query,
+      customers.unavailable
+    ),
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {
@@ -517,5 +545,7 @@ async function loadEarnPositions(
 
 /** GET /v1/earn/positions. */
 export async function listEarnPositions(c: AppContext) {
-  return success(c, await readEarnPositions(c, parseQuery(c, earnPositionsQuerySchema)));
+  const schema =
+    getAuth(c).authType === "clerk" ? earnDashboardPositionsQuerySchema : earnPositionsQuerySchema;
+  return success(c, await readEarnPositions(c, parseQuery(c, schema)));
 }

@@ -63,8 +63,7 @@ type SubmitByokCredentialInput = CustodyCredentialSetup;
 
 export interface SafeProviderCredential {
   id: string;
-  /** Widened alongside ProviderCredentialRow: Helius Rings connections store credentials here too. */
-  provider: string;
+  provider: ByokCustodyProvider;
   label: string;
   scope: "organization" | "project";
   projectId: string | null;

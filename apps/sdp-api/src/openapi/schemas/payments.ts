@@ -790,7 +790,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     amount: withOpenApi(createPaymentRequestSchemaBase.shape.amount, {
       description:
-        "Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has.",
+        "Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has. The destination wallet receives exactly this amount: for a Token-2022 mint that charges a transfer fee, the payer sends it plus the fee.",
       example: "10.00",
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {
@@ -903,7 +903,7 @@ export const createRecurringPaymentRequestSchema = createRecurringPaymentSchemaB
     }),
     firstCollectionAt: withOpenApi(createRecurringPaymentSchemaBase.shape.firstCollectionAt, {
       description:
-        "Optional first collection timestamp. Defaults to one billing period after activation.",
+        "Optional first collection timestamp. Defaults to one billing period after activation. If it has passed when activation finishes, the first collection moves to the first whole billing period after activation from this timestamp, keeping its time of day.",
       example: "2099-01-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(createRecurringPaymentSchemaBase.shape.metadataUri, {
@@ -1027,9 +1027,10 @@ const paymentRecurringPaymentSchema = z
     firstCollectionAt: isoDateTimeSchema
       .nullable()
       .openapi({ description: "Requested first collection timestamp." }),
-    nextCollectionDueAt: isoDateTimeSchema
-      .nullable()
-      .openapi({ description: "Next due collection timestamp." }),
+    nextCollectionDueAt: isoDateTimeSchema.nullable().openapi({
+      description:
+        "Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.",
+    }),
     planId: z.string().nullable().openapi({ description: "Linked SDP subscription plan ID." }),
     subscriptionId: z.string().nullable().openapi({ description: "Linked SDP subscription ID." }),
     planPda: solanaAddressSchema.nullable().openapi({ description: "On-chain plan PDA." }),
