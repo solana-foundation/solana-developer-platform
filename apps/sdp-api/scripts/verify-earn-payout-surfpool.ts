@@ -37,6 +37,13 @@ import {
 import type { Env } from "@/types/env";
 import { runPostgresMigrations } from "./lib/run-postgres-migrations.mjs";
 
+/** The part of a `simulateTransaction` reply the proof reads; an error reply has no logs. */
+const simulationReplySchema = z.object({
+  result: z
+    .object({ value: z.object({ logs: z.array(z.string()).nullish() }).nullish() })
+    .nullish(),
+});
+
 /**
  * Prove a withdrawal paid out in another stablecoin against a Mainnet fork: the vault exit, the
  * Jupiter swap and Lighthouse's in-transaction balance check, all real programs.
@@ -301,9 +308,9 @@ async function verifyPayout(env: Env, entry: (typeof cases)[number]) {
       label: entry.provider,
       shareAtaRentFunder: null,
       shares: position.shares,
-      ...(entry.exitMinimum
-        ? { minAmountOut: formatDecimalAmount((quoteAtoms * 999n) / 1000n, decimals) }
-        : {}),
+      minAmountOut: entry.exitMinimum
+        ? formatDecimalAmount((quoteAtoms * 999n) / 1000n, decimals)
+        : undefined,
       payoutSwap: {
         mint: payoutMint,
         inputAmount: formatDecimalAmount(swapAtoms(quoteAtoms), decimals),
@@ -428,10 +435,8 @@ await runInEnvironmentClusterScope("production", async () => {
         typeof init?.body === "string" &&
         init.body.includes('"simulateTransaction"')
       ) {
-        const reply = (await response.clone().json()) as {
-          result?: { value?: { logs?: string[] | null } };
-        };
-        const logs = reply.result?.value?.logs;
+        const reply = simulationReplySchema.safeParse(await response.clone().json());
+        const logs = reply.success ? reply.data.result?.value?.logs : undefined;
         if (logs) simulationLogs.push(logs);
       }
       return response;
