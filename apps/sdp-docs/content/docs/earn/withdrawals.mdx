@@ -17,7 +17,11 @@ Send `POST /v1/earn/withdraw` with a position from
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
 [read the position](/docs/earn/balances#read-one-position). `slippageBps` is
-optional and goes at the top level. See
+optional and goes at the top level. It sets the payout floor,
+`terms.minimum`, below the quote, and the program checks it on chain. It
+defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route
+with no on-chain payout floor, such as a Kamino vault's, returns
+`terms.minimum: null` and ignores `slippageBps`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
