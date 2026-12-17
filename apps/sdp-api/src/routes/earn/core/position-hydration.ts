@@ -18,7 +18,7 @@ import {
   type VaultPositionHydrationOptions,
 } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
-import { type EarnSettledPrincipal, earnedFigures } from "./position-ledger";
+import { type EarnPositionPrincipal, earnedFigures, holdingPrincipal } from "./position-ledger";
 
 /** List and detail resolve the same identities before one batched provider read. */
 export async function hydrateEarnPositionRows(
@@ -139,10 +139,13 @@ export function projectEarnCorePosition(
     discovered: boolean;
     feeSponsored: boolean;
     strategyIds: ReadonlyMap<string, string>;
-    principal: EarnSettledPrincipal | null;
+    principal: EarnPositionPrincipal | null;
   }
 ): EarnCorePosition {
-  const { costBasis, earned } = earnedFigures(input.principal, hydratedHoldingTokenValue(live));
+  const { costBasis, earned } = earnedFigures(
+    holdingPrincipal([input.principal], live?.shares),
+    hydratedHoldingTokenValue(live)
+  );
   return {
     id: row.id,
     source: row.custody_wallet_id

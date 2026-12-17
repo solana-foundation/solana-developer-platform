@@ -603,6 +603,8 @@ describe("whose account", () => {
     typeLabel("Treasury");
     fireEvent.click(managedAnswer());
 
+    expect(sentDashboardRequests(dashboardFetch)).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Show outbound IP addresses" })).toBeNull();
     expect(within(createdWith()).getByText("SDP's Privy account")).toBeTruthy();
     expect(footerHint()).toBe("No wallet policy in SDP's Privy account.");
     expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();

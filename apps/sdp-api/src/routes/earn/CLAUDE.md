@@ -394,6 +394,23 @@ Close a pending watch only on a finalized zero from a check started at least
 24 hours after the latest preparation. Retry failed checks.
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
+`observe-earn-owner-transactions` scans unsponsored owner deposits and
+instant withdrawals that land within 24 hours of preparation. Start the last
+history pass only after the finalized bank has passed the deadline. Share that
+bank read in the batch and use its slot as the history read's minimum context.
+Pin and complete the receipt against the exposed signing action. Read it with
+`corroborateFinalizedReceipts`, so two independent providers must agree on it.
+An RPC memo selects a candidate. Verify signatures over the prepared
+message with the landed blockhash. Require finalized share delivery for a
+deposit, or both the expected share debit and the owner's actual payout for a
+withdrawal. A receipt whose present token metadata or Kamino instructions
+disprove that delivery (or a credit under the floor) moves the scan to
+`held`: it is never read again, keeps its candidate and the holding's earnings
+withheld, and logs `sdp_api_earn_owner_transaction_held` once. Omitted metadata
+stays retryable, as does a contradiction with no landing time yet.
+The ledger writer consumes the build in the same transaction as
+the observation-only attempt and operation completion. Never enqueue or
+broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.
@@ -407,10 +424,12 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. Movements
-are recorded before broadcast, so anything the live value reflects has a row.
+`aggregatePositionLedgers` read per request, after every live read. SDP records
+movements before sending. A wallet broadcast can precede its observation.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement or an open queued request. A ledger change within
+movement, a pending wallet receipt or an open queued request. Compare net
+settled share units with the live balance after the settlement window. Group
+claims on the same holding before comparing summary balances. A change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
 withholds `earned` only: the balance may predate it. Only financial transitions
 move `updated_at`, so polling never flaps it. A position uses only its own

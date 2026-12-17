@@ -17,7 +17,7 @@ import {
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
 import {
-  EARN_PROVIDER_DEPOSIT_SETTLEMENT,
+  EARN_ATOMIC_DEPOSIT_PROVIDERS,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
 } from "@sdp/types/provider-access";
 import {
@@ -33,6 +33,7 @@ import {
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
+import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 
 /**
@@ -371,11 +372,17 @@ export interface EarnMovementsRepository {
     input: string;
   }): Promise<void>;
   /** Bounded, retry-spaced receipt repair in one environment, including historical Kamino deposits. */
-  claimUnvaluedKaminoDeposits(params: {
+  claimUnvaluedDeposits(params: {
     environment: SdpEnvironment;
     limit: number;
     retryBefore: string;
   }): Promise<EarnMovementRow[]>;
+  /** A fixed-input receipt can only fill in missing shares. */
+  recordDepositShares(params: {
+    movementId: string;
+    organizationId: string;
+    sharesOut: string;
+  }): Promise<boolean>;
   /** Record a finalized Kamino receipt once, without rewriting its requested amount. */
   recordKaminoDepositReceipt(params: {
     movementId: string;
@@ -660,6 +667,8 @@ interface ShareAccountRentAttribution {
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
+  /** Net delivered shares, unknown when a finalized movement lacks units. */
+  settledShares: string | null;
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
   /** Finalized deposits whose actual amount has not been observed. */
@@ -815,10 +824,12 @@ function allowedSourceStatuses(model: EarnExecutionModel, toStatus: string): rea
 const DECIMAL_STRING = /^\d+(?:\.\d+)?$/;
 const NON_ZERO_DIGIT = /[1-9]/;
 
+const fixedInputDeposits = sqlLiteralList(
+  EARN_ATOMIC_DEPOSIT_PROVIDERS.filter((id) => id !== "kamino")
+);
+
 const ATOMIC_VAULT_PROVIDERS_BY_DIRECTION = {
-  deposit: Object.entries(EARN_PROVIDER_DEPOSIT_SETTLEMENT)
-    .filter(([, settlement]) => settlement === "atomic")
-    .map(([provider]) => provider),
+  deposit: EARN_ATOMIC_DEPOSIT_PROVIDERS,
   withdrawal: Object.entries(EARN_PROVIDER_WITHDRAWAL_SETTLEMENT)
     .filter(([, settlement]) => settlement === "atomic")
     .map(([provider]) => provider),
@@ -1371,14 +1382,15 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       if (!row) throw new Error("Withdrawal movement already names a different payout swap");
     },
 
-    async claimUnvaluedKaminoDeposits(params) {
+    async claimUnvaluedDeposits(params) {
       const result = await db
         .prepare(
           `WITH candidates AS MATERIALIZED (
              SELECT id FROM earn_movements
-              WHERE execution_model = 'vault_direct' AND provider = 'kamino'
-                AND direction = 'deposit' AND status = 'finalized'
-                AND deposit_receipt_observed_at IS NULL AND signature IS NOT NULL
+              WHERE execution_model = 'vault_direct' AND direction = 'deposit'
+                AND status = 'finalized' AND signature IS NOT NULL
+                AND ((provider = 'kamino' AND deposit_receipt_observed_at IS NULL)
+                  OR (provider IN (${fixedInputDeposits}) AND shares_out IS NULL))
                 AND environment = ?
                 AND (reconciliation_attempted_at IS NULL OR reconciliation_attempted_at <= ?)
               ORDER BY (reconciliation_attempted_at IS NOT NULL) ASC,
@@ -1392,6 +1404,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .bind(params.environment, params.retryBefore, params.limit)
         .all<Record<string, unknown>>();
       return (result.results ?? []).map(mapMovementRow);
+    },
+
+    async recordDepositShares(params) {
+      assertReceiptAmount(params.sharesOut);
+      return Boolean(
+        await db.execute(
+          `UPDATE earn_movements SET shares_out = ?, updated_at = sdp_iso_now()
+          WHERE id = ? AND organization_id = ? AND provider IN (${fixedInputDeposits})
+            AND execution_model = 'vault_direct' AND direction = 'deposit'
+            AND status = 'finalized' AND shares_out IS NULL`,
+          [params.sharesOut, params.movementId, params.organizationId]
+        )
+      );
     },
 
     async recordKaminoDepositReceipt(params) {
@@ -1452,7 +1477,17 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,
-                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count
+                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count,
+                    CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
+                         WHEN direction = 'deposit' THEN shares_out::numeric
+                         -- A recovery can pay out intermediate tokens without
+                         -- burning any more shares. Use the original request.
+                         WHEN withdrawal_request_id IS NOT NULL THEN -(
+                           SELECT q.shares::numeric FROM earn_vault_withdrawal_requests q
+                            WHERE q.id = earn_movements.withdrawal_request_id
+                              AND q.position_id = earn_movements.position_id
+                         )
+                         ELSE -amount_settled::numeric END AS share_delta
                FROM earn_movements
               WHERE organization_id = ?
                 AND environment = ?
@@ -1473,7 +1508,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
                      -- Requests the filter below drops count through the
                      -- updated_at their fulfilment movement copies.
-                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END
+                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END,
+                     -- An operator redemption burns its shares into the
+                     -- intermediate when it lands, so a cancel hands back the
+                     -- intermediate and the shares stay gone.
+                     CASE WHEN request.status = 'fulfilled'
+                            OR (request.status = 'cancelled'
+                                AND request.mechanism = 'operator_redemption')
+                          THEN -request.shares::numeric ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
                  AND request.environment = ?
@@ -1510,7 +1552,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                                               ELSE direct.movement_id IS NULL END))
                            THEN 1 ELSE 0 END,
                       0,
-                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END
+                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END,
+                      0::numeric
                  FROM custody_async_transactions execution
                  JOIN operation_attempts attempt
                        ON attempt.id = execution.external_id
@@ -1541,6 +1584,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 WHERE execution.organization_id = ?
                   AND execution.environment = ?
                   AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
+               UNION ALL
+               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, 1, 0, 0, 0::numeric
+                 FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
@@ -1551,7 +1597,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   COALESCE(SUM(unsettled_movement_count), 0) AS unsettled_movement_count,
                   COALESCE(SUM(open_withdrawal_request_count), 0)
                     AS open_withdrawal_request_count,
-                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count
+                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count,
+                  CASE WHEN COUNT(share_delta) = COUNT(*)
+                       THEN SUM(share_delta)::text END AS settled_shares
              FROM facts
             GROUP BY position_id`
         )
@@ -1567,10 +1615,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.changedSince,
           params.organizationId,
           params.environment,
+          params.positionIds,
+          params.organizationId,
+          params.environment,
           params.positionIds
         )
         .all<{
           position_id: string;
+          settled_shares: string | null;
           finalized_deposits: string;
           unvalued_deposit_count: number;
           finalized_withdrawals: string;
@@ -1583,6 +1635,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const totals = new Map<string, PositionLedgerTotals>();
       for (const row of result.results ?? []) {
         totals.set(row.position_id, {
+          settledShares: row.settled_shares,
           finalizedDeposits: row.finalized_deposits,
           unvaluedDepositCount: Number(row.unvalued_deposit_count),
           finalizedWithdrawals: row.finalized_withdrawals,
@@ -2246,10 +2299,13 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
  * means "someone else got there first".
  */
 function assertDepositReceipt(receipt: { amount: string; sharesOut: string }): void {
-  for (const value of [receipt.amount, receipt.sharesOut]) {
-    if (value.length > 128 || !isDecimalString(value) || compareDecimalAmounts(value, "0") <= 0) {
-      throw new Error("A deposit receipt must contain positive decimal amounts");
-    }
+  assertReceiptAmount(receipt.amount);
+  assertReceiptAmount(receipt.sharesOut);
+}
+
+function assertReceiptAmount(value: string) {
+  if (value.length > 128 || !isDecimalString(value) || compareDecimalAmounts(value, "0") <= 0) {
+    throw new Error("A deposit receipt must contain positive decimal amounts");
   }
 }
 

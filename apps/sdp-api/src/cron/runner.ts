@@ -18,6 +18,7 @@ import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
 import { earnCustomerRoutesCron } from "@/cron/earn-customer-routes";
 import { earnMetricsRefreshCron } from "@/cron/earn-metrics-refresh";
+import { observeOwnerTransactionsCron } from "@/cron/earn-owner-transactions";
 import { earnVaultMovementsCron } from "@/cron/earn-vault-movements";
 import { fireblocksProposalsCron } from "@/cron/fireblocks-proposals";
 import { idempotencyKeyPruneCron } from "@/cron/idempotency-keys";
@@ -90,6 +91,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   earnCatalogueSyncCron,
   earnMetricsRefreshCron,
   earnCustomerRoutesCron,
+  observeOwnerTransactionsCron,
   earnCompositionsRefreshCron,
   adminAlertEmailsCron,
   slackDailyGrowthCron,

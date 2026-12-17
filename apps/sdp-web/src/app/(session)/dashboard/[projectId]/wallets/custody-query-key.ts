@@ -18,6 +18,7 @@ export const custodyQueryKeys = {
   /** Whether the project holds an active Managed wallet of a one-wallet provider. */
   managedWalletHeld: ({ provider }: { provider: KnownCustodyProvider }) =>
     [MANAGED_WALLET_HELD_KEY, provider] as const,
+  setup: () => "custody-setup",
   /** The Project's pending Fireblocks registration; the SWR cache itself is per Project. */
   pendingFireblocksCsr: () => "pending-fireblocks-csr",
   /** The custody wallet's Fireblocks proposal lists, one page per kind. */

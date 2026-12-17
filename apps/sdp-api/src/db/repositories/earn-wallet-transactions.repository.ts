@@ -8,7 +8,7 @@ import type { DatabaseClient as AppDb } from "@/db/client";
  *
  * NOT part of the movement ledger, and deliberately a separate repository: a
  * row here records that SDP built something signable, never that money moved.
- * The submit step is what turns one of these into an `earn_movements` row, and
+ * Submission or a verified owner receipt creates an `earn_movements` row, and
  * that consumption (the `movement_id` stamp) is written by the LEDGER
  * repository inside the movement's own transaction, so the "one build lands at
  * most once" rule lives with the single ledger writer rather than here.

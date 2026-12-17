@@ -304,9 +304,11 @@ Money moves through provider-specific execution packages: `@sdp/kamino`,
 `@sdp/wisdomtree` and `@sdp/plume`. The core API prepares one operation for
 either owner model.
 For custody, the worker uses the organization's configured signer and tracks
-its provider's signing process before broadcast. For an owner address, the
-caller signs the exact prepared transaction and submit queues those bytes for
-the worker.
+its provider's signing process before broadcast. For an owner address,
+`/submit` queues the exact signed transaction for the worker. If the wallet
+broadcasts a deposit itself, Earn can recover it from a finalized receipt.
+See the [owner transaction checks](../../apps/sdp-api/src/routes/earn/CLAUDE.md#positions-and-provider-reads).
+
 Both use the same builders, which take the owner as a parameter and never sign.
 Those packages depend on this one, never the reverse: the hourly catalogue cron
 must not load a chain SDK it never calls.

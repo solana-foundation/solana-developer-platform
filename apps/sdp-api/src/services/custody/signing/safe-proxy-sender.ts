@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
 import { currentDatabaseIdentity } from "@/db/identity";
+import { internalError } from "@/lib/errors";
 import type { Env } from "@/types/env";
 
 /**
@@ -111,9 +112,28 @@ export function safeProxyRoute(env: SafeProxyEnv, ownerId?: string): SafeProxyRo
   };
 }
 
-/** Fails start-up when this runtime cannot reach Safe Proxy. */
-export function assertSafeProxyConfigured(env: SafeProxyEnv): void {
+type EgressEnv = Pick<Env, "SAFE_PROXY_EGRESS_ADDRESSES">;
+const ipv4 = z.ipv4();
+
+/** The deployment's outbound addresses, in the order customers should see them. */
+export function safeProxyEgressAddresses(env: EgressEnv): string[] {
+  const addresses = env.SAFE_PROXY_EGRESS_ADDRESSES?.split(",").map((entry) => entry.trim());
+  if (
+    !addresses ||
+    addresses.some((address) => !ipv4.safeParse(address).success) ||
+    new Set(addresses).size !== addresses.length
+  ) {
+    throw internalError(
+      "SAFE_PROXY_EGRESS_ADDRESSES must be a comma-separated list of unique IPv4 addresses"
+    );
+  }
+  return addresses;
+}
+
+/** Local development needs the outbound addresses only when opening custody setup. */
+export function assertSafeProxyConfigured(env: SafeProxyEnv & EgressEnv): void {
   safeProxyRoute(env);
+  if (env.K_SERVICE !== undefined) safeProxyEgressAddresses(env);
 }
 
 /** The credential a request names; a managed request names none. */

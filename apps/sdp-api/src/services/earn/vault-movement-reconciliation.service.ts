@@ -824,10 +824,14 @@ function usesProviderOrderSettlement(env: Env, movement: EarnMovementRow): boole
  * No RPC runs under the ledger locks. Payout and Kamino receipt repair can fill
  * missing amounts later, but a provider order still needs proof of delivery.
  */
-export async function recordVerifiedCustodyMovement(
+export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
-  movement: EarnMovementRow
+  movement: EarnMovementRow,
+  delivery?:
+    | { depositReceipt: KaminoDepositReceipt }
+    | { sharesOut: string }
+    | { tokenAmountSettled: string }
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -837,8 +841,9 @@ export async function recordVerifiedCustodyMovement(
     toStatus: providerOrder ? "confirmed" : "finalized",
     confirmedAt: observedAt,
     settledAt: providerOrder ? undefined : observedAt,
+    ...delivery,
   });
-  if (advanced === null) throw conflict("Verified custody movement changed before settlement");
+  if (advanced === null) throw conflict("Verified vault movement changed before settlement");
   if (!providerOrder) return advanced;
   const recorded = await ledger.recordVaultMovementChainFinalization({ ...identity, observedAt });
   if (recorded === null) throw conflict("Could not record provider order chain finality");
@@ -882,15 +887,9 @@ async function advanceTransaction(
 /**
  * Finalize one movement and record what settlement means for the holding.
  *
- * Two settle-time observations ride the finalization (ADR 0002, the same shape
- * as the rent-funder residual): a withdrawal's token payout, read from the
- * landed transaction, and whether the holding is now EMPTY, read live from the
- * provider. Both are fail-soft. A payout that cannot be observed stays NULL
- * (the earnings read withholds `earned` rather than guessing) and a balance
- * that cannot be read leaves the position open; neither ever blocks the
- * finalization itself. Only the writer that wins the guarded CAS runs the
- * close check: a lost race means another observer finalized this row and is
- * running the same check.
+ * Observe delivered shares or payout from the landed transaction. Missing
+ * evidence withholds earnings without blocking finalization. Only the writer
+ * winning the guarded update checks for an empty holding.
  */
 async function settleMovement(
   env: Env,
@@ -898,20 +897,16 @@ async function settleMovement(
   movement: EarnMovementRow,
   chain: ChainObservation
 ): Promise<void> {
-  const position =
-    movement.direction === "withdrawal" || movement.provider === "kamino"
-      ? await ledger.getPositionById({
-          organizationId: movement.organization_id,
-          environment: movement.environment,
-          positionId: movement.position_id,
-        })
-      : null;
-  const payout =
-    position && movement.direction === "withdrawal"
-      ? await observeWithdrawalPayout(chain, movement, position)
-      : null;
+  const position = await ledger.getPositionById({
+    organizationId: movement.organization_id,
+    environment: movement.environment,
+    positionId: movement.position_id,
+  });
+  const kaminoDeposit = movement.direction === "deposit" && movement.provider === "kamino";
+  const credit =
+    position && !kaminoDeposit ? await observeMovementCredit(chain, movement, position) : null;
   const depositReceipt =
-    position && movement.direction === "deposit" && movement.provider === "kamino"
+    position && kaminoDeposit
       ? await observeKaminoDepositReceipt(
           chain.rpc,
           movement,
@@ -928,9 +923,9 @@ async function settleMovement(
     toStatus: "finalized",
     confirmedAt: observedAt,
     settledAt: observedAt,
-    // Only a withdrawal observes a payout; a deposit's settled amount is its own.
-    tokenAmountSettled: payout?.tokenAmountSettled,
-    payoutSwapSettled: payout?.payoutSwapSettled,
+    ...(movement.direction === "withdrawal"
+      ? { tokenAmountSettled: credit?.amount, payoutSwapSettled: credit?.payoutSwapSettled }
+      : credit && { sharesOut: credit.amount }),
     ...(depositReceipt ? { depositReceipt } : {}),
   });
   // Bounded observation leaves empty-position closure to the next hydrated
@@ -987,16 +982,17 @@ async function observeKaminoDepositReceipt(
 }
 
 /**
- * Repair missing receipts in the open cluster scope's environment without
- * guessing from intent, wallet net deltas or current balances.
+ * Repair historical deposits, async custody completions and missed reads.
+ * A fixed-input receipt proves only shares. Kamino also needs the actual
+ * debit from its vault instruction. Provider orders use their own delivery.
  */
-export async function repairUnvaluedKaminoDeposits(
+export async function repairUnvaluedDeposits(
   env: Env,
   { limit = 25, now = Date.now() }: { limit?: number; now?: number } = {}
 ): Promise<WithdrawalPayoutRepairStats> {
   const ledger = createPostgresEarnMovementsRepository(getDb(env));
   const { environment } = currentClusterScope();
-  const movements = await ledger.claimUnvaluedKaminoDeposits({
+  const movements = await ledger.claimUnvaluedDeposits({
     environment,
     limit,
     retryBefore: new Date(now - WITHDRAWAL_PAYOUT_REPAIR_RETRY_MS).toISOString(),
@@ -1008,7 +1004,7 @@ export async function repairUnvaluedKaminoDeposits(
     rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   } catch (error) {
     stats.errors += movements.length;
-    getLogger().error({ error, environment }, "earn Kamino deposit repair: no RPC for the cluster");
+    getLogger().error({ error, environment }, "earn deposit repair: no RPC for the cluster");
     return stats;
   }
   for (const movement of movements) {
@@ -1018,22 +1014,25 @@ export async function repairUnvaluedKaminoDeposits(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const receipt = position ? await observeKaminoDepositReceipt(rpc, movement, position) : null;
-      if (!receipt) {
+      const identity = { movementId: movement.id, organizationId: movement.organization_id };
+      if (!position) {
         stats.unobserved += 1;
-        continue;
+      } else if (movement.provider === "kamino") {
+        const receipt = await observeKaminoDepositReceipt(rpc, movement, position);
+        if (!receipt) stats.unobserved += 1;
+        else if (await ledger.recordKaminoDepositReceipt({ ...identity, ...receipt }))
+          stats.repaired += 1;
+      } else {
+        const credit = await observeMovementCredit({ rpc }, movement, position);
+        if (!credit) stats.unobserved += 1;
+        else if (await ledger.recordDepositShares({ ...identity, sharesOut: credit.amount }))
+          stats.repaired += 1;
       }
-      const recorded = await ledger.recordKaminoDepositReceipt({
-        movementId: movement.id,
-        organizationId: movement.organization_id,
-        ...receipt,
-      });
-      if (recorded) stats.repaired += 1;
     } catch (error) {
       stats.errors += 1;
       getLogger().error(
         { movementId: movement.id, error: errorMessage(error) },
-        "earn Kamino deposit receipt repair failed"
+        "earn deposit receipt repair failed"
       );
     }
   }
@@ -1050,20 +1049,19 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 }
 
 /**
- * A withdrawal's payout in the position's deposit token, observed as the
- * receiving wallet's post-minus-pre token balance in the landed transaction
- * and formatted at the mint's own decimals. The payout stays null if the
- * receipt is unavailable or unsuccessful, balances or owners are missing,
- * balances conflict, the account changes owner or mint, the receiving wallet
- * has no positive credit, or the RPC fails. Never estimated.
+ * A fixed-input deposit credits shares, a withdrawal credits the deposit
+ * token. Count only a proven positive change at the mint's own decimals.
  */
-/** A withdrawal's observed payout: the deposit token, and a payout swap's delivery. */
-interface WithdrawalPayout {
-  tokenAmountSettled: string;
+/**
+ * An observed credit: shares for a deposit, the deposit token for a withdrawal,
+ * plus what a withdrawal's payout swap delivered.
+ */
+interface MovementCredit {
+  amount: string;
   payoutSwapSettled?: string | null;
 }
 
-async function observeWithdrawalPayout(
+async function observeMovementCredit(
   {
     rpc,
     receipt,
@@ -1071,16 +1069,19 @@ async function observeWithdrawalPayout(
   }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
   position: EarnPositionRow
-): Promise<WithdrawalPayout | null> {
-  const receiver = withdrawalReceiver(movement);
-  const tokenMint = position.token_mint;
+): Promise<MovementCredit | null> {
+  const deposit = movement.direction === "deposit";
+  const receiver = deposit
+    ? (position.owner_address ?? movement.source_address)
+    : withdrawalReceiver(movement);
+  const tokenMint = deposit ? position.share_mint : position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
     // SAFETY: the ledger stores the signed transaction's signature as text.
     const signature = movement.signature as Signature;
     const transaction =
       receipt ??
-      (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
+      (await createVaultDeadline(observationTimeoutMs).run("Movement credit observation", () =>
         getTransaction(rpc, signature, "finalized")
       ));
     if (!transaction?.executionResultKnown || transaction.err !== null) return null;
@@ -1088,7 +1089,7 @@ async function observeWithdrawalPayout(
     if ("reason" in evidence) {
       getLogger().warn(
         { movementId: movement.id, signature: movement.signature, reason: evidence.reason },
-        "earn vault reconciliation: withdrawal payout not observed"
+        "earn vault reconciliation: movement credit not observed"
       );
       return null;
     }
@@ -1096,7 +1097,7 @@ async function observeWithdrawalPayout(
     if (!delta) return null;
     if (movement.payout_swap_mint == null || movement.payout_swap_input == null) {
       if (delta.baseUnits <= 0n) return null;
-      return { tokenAmountSettled: formatDecimalAmount(delta.baseUnits, delta.decimals) };
+      return { amount: formatDecimalAmount(delta.baseUnits, delta.decimals) };
     }
     // The payout swap spent its fixed input inside this transaction, so the receiver's
     // deposit-token change is only what the exit paid above it (0314).
@@ -1112,13 +1113,13 @@ async function observeWithdrawalPayout(
     // unknown, so recording the exit alone would leave the payout unknown for good.
     if (!delivered || delivered.baseUnits <= 0n) return null;
     return {
-      tokenAmountSettled: formatDecimalAmount(withdrawn, delta.decimals),
+      amount: formatDecimalAmount(withdrawn, delta.decimals),
       payoutSwapSettled: formatDecimalAmount(delivered.baseUnits, delivered.decimals),
     };
   } catch (error) {
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, error: errorMessage(error) },
-      "earn vault reconciliation: withdrawal payout not observed"
+      "earn vault reconciliation: movement credit not observed"
     );
     return null;
   }
@@ -1247,7 +1248,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const payout = position ? await observeWithdrawalPayout({ rpc }, movement, position) : null;
+      const payout = position ? await observeMovementCredit({ rpc }, movement, position) : null;
       if (payout === null) {
         stats.unobserved += 1;
         continue;
@@ -1255,7 +1256,7 @@ export async function repairUnvaluedWithdrawalPayouts(
       const recorded = await ledger.recordWithdrawalPayout({
         movementId: movement.id,
         organizationId: movement.organization_id,
-        tokenAmountSettled: payout.tokenAmountSettled,
+        tokenAmountSettled: payout.amount,
         payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });
       if (recorded) stats.repaired += 1;

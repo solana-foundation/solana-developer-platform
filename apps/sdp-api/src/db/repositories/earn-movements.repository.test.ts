@@ -554,16 +554,16 @@ describe("Unified earn movement ledger (postgres)", () => {
       }
 
       const claimIds = async (limit: number) =>
-        (
-          await ledger.claimUnvaluedKaminoDeposits({ environment: "sandbox", limit, retryBefore })
-        ).map((row) => row.id);
+        (await ledger.claimUnvaluedDeposits({ environment: "sandbox", limit, retryBefore })).map(
+          (row) => row.id
+        );
       expect(new Set(await claimIds(2))).toEqual(new Set(untouched));
       expect(new Set(await claimIds(2))).toEqual(new Set(retried.slice(0, 2)));
       expect(await claimIds(2)).toEqual(retried.slice(2));
       expect(await claimIds(2)).toEqual([]);
       // Failed observations are delayed, never discarded or treated as valued.
       expect(
-        await ledger.claimUnvaluedKaminoDeposits({
+        await ledger.claimUnvaluedDeposits({
           environment: "sandbox",
           limit: 5,
           retryBefore: new Date(Date.now() + 1_000).toISOString(),
@@ -707,7 +707,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         // Cache the public row shape on this exact connection without claiming work.
         for (let attempt = 0; attempt < 2; attempt++) {
           expect(
-            await migratedLedger.claimUnvaluedKaminoDeposits({
+            await migratedLedger.claimUnvaluedDeposits({
               environment: "sandbox",
               limit: 0,
               retryBefore: observedAt,
@@ -762,7 +762,7 @@ describe("Unified earn movement ledger (postgres)", () => {
           shares_out: null,
         });
         expect(
-          await migratedLedger.claimUnvaluedKaminoDeposits({
+          await migratedLedger.claimUnvaluedDeposits({
             environment: "sandbox",
             limit: 1,
             retryBefore: new Date().toISOString(),
@@ -1596,7 +1596,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         await finalize(own.movement.id);
         await finalize(other.movement.id);
 
-        const claimed = await ledger.claimUnvaluedKaminoDeposits({
+        const claimed = await ledger.claimUnvaluedDeposits({
           environment,
           limit: 25,
           retryBefore: new Date().toISOString(),

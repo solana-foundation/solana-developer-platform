@@ -72,8 +72,8 @@ import {
   projectEarnCorePosition,
 } from "./position-hydration";
 import {
-  combineSettledPrincipals,
-  type EarnSettledPrincipal,
+  type EarnPositionPrincipal,
+  holdingPrincipal,
   readSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
@@ -212,7 +212,7 @@ function positionSummary(
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
   discoveredIds: ReadonlySet<string>,
   observedIds: ReadonlySet<string>,
-  principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
+  principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>,
   unavailable: readonly EarnPositionHolding[]
 ): EarnCorePositionSummary | undefined {
@@ -221,7 +221,7 @@ function positionSummary(
   // Its live value counts once, against every claim's ledger together.
   const unique = new Map<
     string,
-    { holding: EarnPositionHolding; claims: (EarnSettledPrincipal | null)[] }
+    { holding: EarnPositionHolding; claims: (EarnPositionPrincipal | null)[] }
   >();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
@@ -252,7 +252,9 @@ function positionSummary(
   const scopePrincipals = new Map(
     entries.map((entry) => [
       entry.holding.id,
-      unknownCostBasisPositionCount > 0 ? null : combineSettledPrincipals(entry.claims),
+      unknownCostBasisPositionCount > 0
+        ? null
+        : holdingPrincipal(entry.claims, live.get(entry.holding.id)?.shares),
     ])
   );
   const summary = summarizeEarnPositions(
