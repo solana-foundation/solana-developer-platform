@@ -263,11 +263,12 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
   On a mainnet strategy whose token is a swap stablecoin, a Receive as select
-  under the amount lists the stablecoins to receive (`earnPayoutMints`),
-  defaulting to the position detail's `suggestedPayoutMint`. The amount always
-  counts in the position's token, never the payout's; another stablecoin says
-  under the select that it is swapped in the same transaction. The select
-  appears only once that detail carries the field, which the API leaves out while payout swaps are off
+  under More options (folded like Other ways to withdraw) lists the stablecoins
+  to receive (`earnPayoutMints`), defaulting to the position detail's
+  `suggestedPayoutMint`. More options opens on its own while the payout differs
+  from the position's token (a suggestion or a held request), so a swap is never
+  chosen out of sight. The amount always counts in the position's token. More
+  options appears only once that detail carries the field, which the API leaves out while payout swaps are off
   and for a strategy with no instant exit, so a delayed-only strategy offers none. A chosen payout adds `payoutMint`, and the summary shows the swap from
   `terms.payout` (`EarnPayoutSwapRows`), which the review Activity opens
   draws too, so no confirmation path leaves the swap out. Operation requests

@@ -70,11 +70,8 @@ Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## Receive another stablecoin
 
-Where a deployment offers it, a mainnet withdrawal can pay out in another
-supported stablecoin. Set
-`payoutMint` to USDC, USDG, PYUSD or USDT. SDP adds a swap after the
-withdrawal, in the same transaction, so both happen or neither does.
-`payoutSlippageBps` sets the swap's tolerance, 2 (0.02%) by default.
+On mainnet, an instant withdrawal can pay out in USDC, USDG, PYUSD or USDT
+instead of the deposit token. Add `payoutMint`:
 
 ```json title="withdrawal-payout.json"
 {
@@ -84,31 +81,20 @@ withdrawal, in the same transaction, so both happen or neither does.
 }
 ```
 
-The swap spends a fixed amount of the deposit token: the withdrawal's quoted
-payout, less a few base units for rounding. Any extra stays in the wallet in
-the deposit token.
+SDP swaps the proceeds in the same transaction, so both happen or neither does.
+`payoutSlippageBps` sets the swap's tolerance (default 2, or 0.02%).
+`terms.payout` shows the quoted output and the least the swap pays;
+`result.settledPayout` is what arrived. The amount, `terms.estimate` and
+`result.settledAmount` stay in the deposit token.
 
-The transaction ends by checking that the wallet's deposit-token balance is no lower than before, so
-the swap can never spend tokens the wallet already held. If the withdrawal pays
-less than the swap needs, the whole transaction fails and nothing moves. Try
-again without `payoutMint`.
+If SDP can't swap the payout, preparation returns `400` with `details.reason`
+`payout_swap_unavailable` and a `details.cause`. If the withdrawal pays less
+than quoted when it lands, the transaction fails and nothing moves. Either way,
+withdraw without `payoutMint`.
 
-`terms.payout` shows the swap's input, its quoted output and
-the least it pays. `terms.estimate` and `result.settledAmount` stay in the
-deposit token. `result.settledPayout` is what the swap delivered.
-
-Only the `direct` route can swap. If SDP can't pay out in `payoutMint`, it
-returns `400 BAD_REQUEST` with `details.reason` `payout_swap_unavailable` and
-`details.cause`: `no_route`, `too_large`, `delayed_route`, `unsupported` or
-`short_payout` (the withdrawal would pay less than its quote).
-`unsupported` also covers a deployment that doesn't offer payout swaps.
-Withdraw in the deposit token instead.
-
-A position read returns `suggestedPayoutMint` when every recorded deposit was
-swapped from one stablecoin. It's `null` when deposits used the deposit token,
-more than one token, or a token SDP has no record of, and when the position has
-more than 50 recorded deposits. The field is absent where
-payout swaps aren't offered, including a strategy whose exits all settle later.
+A position read's `suggestedPayoutMint` names the stablecoin the position's
+deposits were swapped from, a good default for `payoutMint`. It's `null` when
+SDP can't name one, and absent where payout swaps aren't offered.
 
 ## How SDP picks the route
 

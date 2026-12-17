@@ -248,7 +248,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     payoutMint: identifier
       .optional()
       .describe(
-        "Stablecoin to receive. Omit it, or name the strategy's deposit token, to receive the deposit token. Another supported stablecoin adds a swap after the withdrawal, in the same transaction, on mainnet instant routes only."
+        "Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction."
       ),
     payoutSlippageBps: operationSlippage.describe(
       "Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%)."
@@ -284,7 +284,7 @@ export const operationSwapTermsSchema = z.strictObject({
 /** Reviewed amounts for the swap that pays an Earn withdrawal out in another stablecoin. */
 export const operationPayoutTermsSchema = z.strictObject({
   swapInput: operationAmountSchema.describe(
-    "Deposit-token amount the swap spends: the withdrawal's estimate less 10 base units. The transaction fails if the withdrawal pays less. Any proceeds above it stay in the wallet in the deposit token."
+    "Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token."
   ),
   quotedOutput: operationAmountSchema.describe("Quoted swap output in the payout token."),
   minimumOutput: operationAmountSchema.describe(

@@ -9,8 +9,12 @@ import {
 import type { Operation } from "@sdp/types/operations";
 import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Callout } from "@sdp/ui/callout";
+import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
+import { HeightReveal } from "@sdp/ui/height-reveal";
 import { Select, SelectItem } from "@sdp/ui/select";
+import { ChevronRightIcon } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import {
   type FormEvent,
   type Ref,
@@ -772,9 +776,11 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
 }
 
 /**
- * Receive as: the stablecoin the withdrawal pays out in, apart from the amount, which always
- * counts in the position's token. Shown only where payout swaps are offered for this position;
- * another stablecoin than the position's says it is swapped in the same transaction.
+ * Receive as, folded under More options as Other ways to withdraw is: the stablecoin the
+ * withdrawal pays out in, apart from the amount, which always counts in the position's token.
+ * Shown only where payout swaps are offered for this position. It opens on its own while the
+ * payout differs from the position's token (SDP's suggestion, or a held request's), so a swap
+ * is never chosen out of sight; the review states the swap's terms.
  */
 function EarnWithdrawPayoutField({
   form,
@@ -785,34 +791,55 @@ function EarnWithdrawPayoutField({
 }) {
   const t = useTranslations();
   const id = useId();
+  const panelId = useId();
+  const [toggled, setToggled] = useState<boolean>();
   if (form.payoutMints.length < 2) return null;
-  const swapped = form.payoutMint !== tokenMint;
+  const open = toggled ?? form.payoutMint !== tokenMint;
   return (
-    <EarnFormField
-      id={id}
-      label={t("DashboardEarn.core.payoutReceiveAs")}
-      hint={
-        swapped
-          ? t("DashboardEarn.core.payoutReceiveAsSwap", { token: tokenSymbol(form.payoutMint) })
-          : undefined
-      }
-      reserveHint
-    >
-      <Select
-        disabled={form.locked}
-        id={id}
-        onValueChange={(value) => {
-          if (value !== null && value !== form.payoutMint) form.choosePayout(value);
-        }}
-        value={form.payoutMint}
+    <div>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setToggled(!open)}
       >
-        {form.payoutMints.map((mint) => (
-          <SelectItem key={mint} value={mint}>
-            {tokenSymbol(mint)}
-          </SelectItem>
-        ))}
-      </Select>
-    </EarnFormField>
+        {t("DashboardEarn.core.moreOptions")}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-4 transition-transform duration-(--motion-duration-slow) ease-reveal",
+            open && "rotate-90"
+          )}
+        />
+      </button>
+      <div id={panelId}>
+        <AnimatePresence initial={false}>
+          {open ? (
+            <HeightReveal key="payout">
+              <div className="pt-3">
+                <EarnFormField id={id} label={t("DashboardEarn.core.payoutReceiveAs")}>
+                  <Select
+                    disabled={form.locked}
+                    id={id}
+                    onValueChange={(value) => {
+                      if (value !== null && value !== form.payoutMint) form.choosePayout(value);
+                    }}
+                    value={form.payoutMint}
+                  >
+                    {form.payoutMints.map((mint) => (
+                      <SelectItem key={mint} value={mint}>
+                        {tokenSymbol(mint)}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                </EarnFormField>
+              </div>
+            </HeightReveal>
+          ) : null}
+        </AnimatePresence>
+      </div>
+    </div>
   );
 }
 
