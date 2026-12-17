@@ -255,7 +255,12 @@ async function scanWallet(
   const found = tokenAccounts.filter((account) => tracked[account] === undefined);
   const scan: WalletScan = {
     ...tracked,
-    ...Object.fromEntries(found.map((account) => [account, intervalToRead(undefined, firstSync)])),
+    ...Object.fromEntries(
+      found.map((account) => [
+        account,
+        { stage: "found", first: firstSync, account: "open", closedAt: null } as const,
+      ])
+    ),
   };
   if (found.length > 0 && !(await repo.commitPage({ claim, deposits: [], scan }))) {
     return { kind: "lost" };
@@ -304,11 +309,6 @@ async function scanWallet(
     deposits: run.deposits,
     gaps: run.gaps,
   };
-}
-
-/** An address saved when found and not read yet: an interval with no page taken. */
-function isNeverRead(state: AddressScan): boolean {
-  return state.stage === "reading" && state.upper === null && state.checkedAt === null;
 }
 
 /** An address whose first interval is finished and that has no interval part read. */
@@ -411,6 +411,14 @@ const FIRST_INTERVAL: ReadingAddressScan = {
  */
 function intervalToRead(state: AddressScan | undefined, capped = true): ReadingAddressScan {
   if (state === undefined) return capped ? FIRST_INTERVAL : { ...FIRST_INTERVAL, first: false };
+  if (state.stage === "found") {
+    return {
+      ...FIRST_INTERVAL,
+      first: state.first,
+      account: state.account,
+      closedAt: state.closedAt,
+    };
+  }
   if (state.stage === "reading") return state;
   return {
     ...FIRST_INTERVAL,
@@ -430,13 +438,14 @@ function intervalToRead(state: AddressScan | undefined, capped = true): ReadingA
 export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[]): string[] {
   const rank = (account: string): number => {
     const state = scan[account];
-    if (state === undefined || isNeverRead(state)) return state?.account === "closed" ? 0 : 1;
+    if (state === undefined || state.stage === "found") return state?.account === "closed" ? 0 : 1;
     if (state.account === "closed") return 0;
     return isReadThrough(state) ? 2 : 0;
   };
   // An address never checked, or with a time that does not parse, counts as the oldest.
   const checkedAtMs = (account: string): number => {
-    const checkedAt = scan[account]?.checkedAt;
+    const state = scan[account];
+    const checkedAt = state === undefined || state.stage === "found" ? null : state.checkedAt;
     const parsed = checkedAt == null ? Number.NaN : parseStoredTimestamp(checkedAt);
     return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
   };

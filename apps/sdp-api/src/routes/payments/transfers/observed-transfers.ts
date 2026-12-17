@@ -905,6 +905,20 @@ interface TransactionTokenAccounts {
   ownerChanged: ReadonlySet<string>;
 }
 
+/** Token accounts a `setAuthority` instruction of the transaction gives a new owner. */
+function reassignedTokenAccounts(
+  parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>
+): string[] {
+  return flattenParsedInstructions(parsedTransaction).flatMap(({ instruction }) => {
+    const info = instruction.parsed?.info;
+    if (!(instruction.program ?? "").toLowerCase().includes("token")) return [];
+    if (instruction.parsed?.type !== "setAuthority") return [];
+    if (readInstructionInfoString(info, "authorityType") !== "accountOwner") return [];
+    const account = readInstructionInfoString(info, "account");
+    return account ? [account] : [];
+  });
+}
+
 /**
  * Each token account's owner, mint and decimals from a transaction's token balances, and which of
  * them are their owner's associated token account. Each account is derived once, under the token
@@ -977,14 +991,7 @@ async function readTransactionTokenAccounts(
 
   // An owner reassigned by `setAuthority` changed whatever the balances show: a new account has
   // no pre balance to compare.
-  for (const { instruction } of flattenParsedInstructions(parsedTransaction)) {
-    if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
-    const info = instruction.parsed?.info;
-    if (instruction.parsed?.type !== "setAuthority") continue;
-    if (readInstructionInfoString(info, "authorityType") !== "accountOwner") continue;
-    const account = readInstructionInfoString(info, "account");
-    if (account) ownerChanged.add(account);
-  }
+  for (const account of reassignedTokenAccounts(parsedTransaction)) ownerChanged.add(account);
 
   const associated = await Promise.all(
     [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>

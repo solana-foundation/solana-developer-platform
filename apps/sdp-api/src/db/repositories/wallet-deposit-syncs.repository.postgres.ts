@@ -28,6 +28,18 @@ import { type ObservedMovementRecord, observedMovementInsert } from "./observed-
  * a `closed` one keeps `closedAt`, when it was first missed, and is read until a read finishes
  * `closedSettleMs` after that, then dropped. A state written before these fields reads `open`.
  */
+/**
+ * A token account found and saved before any of its history is read, so it stays in the scan if
+ * it closes first. `first` says whether its first interval takes the first sync's cap.
+ */
+export const foundAddressScanSchema = z.object({
+  stage: z.literal("found"),
+  first: z.boolean(),
+  account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
+  closedAt: z.string().nullable().default(null),
+});
+export type FoundAddressScan = z.infer<typeof foundAddressScanSchema>;
+
 /** An address with an interval part read, or its first interval not yet started. */
 export const readingAddressScanSchema = z.object({
   stage: z.literal("reading"),
@@ -52,6 +64,7 @@ export const currentAddressScanSchema = z.object({
 });
 
 export const addressScanSchema = z.discriminatedUnion("stage", [
+  foundAddressScanSchema,
   readingAddressScanSchema,
   currentAddressScanSchema,
 ]);

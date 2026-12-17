@@ -854,7 +854,7 @@ describe("deposit sync coverage", () => {
     // One instant for both, from one clock: the accounts were last read in the round that
     // finished an hour ago.
     const hourAgo = new Date(Date.now() - 3600000).toISOString();
-    for (const state of Object.values(scan)) state.checkedAt = hourAgo;
+    for (const state of Object.values(scan)) if (state.stage !== "found") state.checkedAt = hourAgo;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
         "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
@@ -889,7 +889,7 @@ describe("deposit sync coverage", () => {
     // One instant for both, from one clock: the accounts were last read in the round that
     // finished an hour ago.
     const hourAgo = new Date(Date.now() - 3600000).toISOString();
-    for (const state of Object.values(scan)) state.checkedAt = hourAgo;
+    for (const state of Object.values(scan)) if (state.stage !== "found") state.checkedAt = hourAgo;
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
         "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
