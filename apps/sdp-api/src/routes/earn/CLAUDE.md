@@ -175,15 +175,16 @@ build. A sponsorship refusal must never change the payer.
 A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
 only): the build appends an ExactIn Jupiter leg after the exit, sized to the
 exit's quote less 10 base units, with the same compact retry and sponsored-venue
-checks as a swap-funded deposit. When the owner already holds the deposit token,
-a Lighthouse `AssertTokenAccount` (`payout-balance-check.ts`, one account read
-per preparation) follows the swap and fails the transaction unless that balance
-is back to what it was, so a vault that pays under its quote (Kamino's exit has
-no on-chain floor) can never pull the owner's own tokens into the swap.
-Every balance check opens, ahead of the exit, by asserting the account is as
-preparation read it (`openingBalanceInstruction`: exactly that amount, or still
-absent), so a credit between preparation and signing fails the transaction
-instead of standing in for a short exit; that same read serves both halves.
+checks as a swap-funded deposit. Around the exit and the swap, Lighthouse
+(`payout-balance-check.ts`) snapshots the owner's deposit-token balance inside the
+transaction: `CreateIdempotent` makes sure the account exists, `MemoryWrite` copies
+its amount into a memory account derived from the rent payer and a random id, and
+after the swap `AssertAccountDelta` fails the transaction if the balance fell, then
+`MemoryClose` refunds the rent to that payer. A vault that pays under its quote
+(Kamino's exit has no on-chain floor) can never pull the owner's own tokens into
+the swap, and nothing is read ahead of time, so parallel transactions on the same
+account don't matter. The memory account is the rent payer's (the sponsor on
+sponsored withdrawals), so Kora must allow its fee payer to create an account.
 Lighthouse must be in each Kora config's `allowed_programs` for sponsored
 withdrawals. A simulation that fails that check, or runs short inside Jupiter,
 refuses as `short_payout`; a shortfall inside the vault stays

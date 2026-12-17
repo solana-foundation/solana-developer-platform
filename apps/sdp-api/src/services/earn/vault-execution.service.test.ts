@@ -22,9 +22,11 @@ import {
   getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
+import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
+import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
@@ -767,6 +769,41 @@ describe("vault lookup-table reads", () => {
       });
       expect(result).toMatchObject({ ok: true, prepared: { version: 1, lookupTables: {} } });
       expect(lookupTableSend).not.toHaveBeenCalled();
+    });
+
+    it("lets a payout swap's Lighthouse snapshot create its memory account", async () => {
+      simulateSend.mockResolvedValue({
+        value: {
+          err: null,
+          innerInstructions: [
+            { index: 0, instructions: [{ programId: venue }] },
+            { index: 2, instructions: [{ programId: SYSTEM_PROGRAM_ADDRESS }] },
+          ],
+        },
+      });
+      const result = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: {
+          ...swapped,
+          instructions: [
+            ...swapped.instructions,
+            {
+              programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
+              accounts: [
+                { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+                { address: feePayerAddress, role: AccountRole.WRITABLE_SIGNER },
+              ],
+              data: "",
+            },
+          ],
+        },
+        owner: ownerAddress,
+        fee: depositFee("sponsored", feePayerAddress),
+        sponsoredSwapPrograms: programs,
+        allowedVersion: 1,
+      });
+      expect(result).toMatchObject({ ok: true });
     });
 
     it("refuses a v1 swap whose inner programs include one not approved for its step", async () => {

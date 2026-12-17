@@ -27,7 +27,11 @@ import {
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
-import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+  findAssociatedTokenPda,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import {
@@ -41,7 +45,6 @@ import { asyncTransactionFingerprint } from "@/services/custody/signing/async-tr
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
-import { ownerTokenBalanceReply } from "@/test/helpers/owner-token-balance";
 import {
   expectProjectScoped,
   type SeededDefaultProjects,
@@ -2264,27 +2267,12 @@ describe("wallet withdrawals", () => {
     });
   });
 
-  /** The owner's deposit-token account, as the cluster answers the build's balance read. */
-  async function answerOwnerTokenBalance(atoms: bigint | null): Promise<string> {
-    const [account] = await findAssociatedTokenPda({
-      owner: address(ownerAddress),
-      mint: address(TOKEN_MINT),
-      tokenProgram: TOKEN_PROGRAM_ADDRESS,
-    });
-    clusterRpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({ mint: TOKEN_MINT, owner: ownerAddress, atoms })
-    );
-    return account;
-  }
-
-  /** The plan's Lighthouse instructions' data, in order: the opening check first. */
+  /** The plan's Lighthouse instructions' data, in order. */
   function lighthouseChecks(plan: { instructions: { programAddress: string; data: string }[] }) {
     return plan.instructions
       .filter((instruction) => instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS)
       .map((instruction) => [...Buffer.from(instruction.data, "base64")]);
   }
-  // AssertAccountInfo, DataLength == 0: the account is still absent.
-  const STILL_ABSENT = [5, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
   it("reads nothing and adds no balance check without a payout swap", async () => {
     const positionId = await seedWalletPosition();
@@ -2301,16 +2289,6 @@ describe("wallet withdrawals", () => {
   describe("payout swap", () => {
     const PAYOUT_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
     const payoutSwap = { mint: PAYOUT_MINT, inputAmount: "9.5", slippageBps: 2 };
-
-    /** The owner's deposit-token account, as the cluster answers the build's balance read. */
-    async function ownerTokenAccount(atoms: bigint | null): Promise<string> {
-      return answerOwnerTokenBalance(atoms);
-    }
-
-    beforeEach(async () => {
-      // Most cases: the owner holds none of the deposit token, so no balance check.
-      await ownerTokenAccount(null);
-    });
 
     function payoutLeg(overrides: Record<string, unknown> = {}) {
       return {
@@ -2354,24 +2332,31 @@ describe("wallet withdrawals", () => {
           slippageBps: 2,
         })
       );
-      // A probe at the maximum compute limit, then the final plan: limit, the check that the
-      // owner's deposit-token account is still absent, exit, swap, memo. Starting empty, the
-      // swap can spend only what the exit paid, so no closing check follows.
+      // A probe at the maximum compute limit, then the final plan: limit, the owner's
+      // deposit-token account and its balance snapshot, exit, swap, the delta check and the
+      // snapshot's close, memo.
       expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
       const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
-      expect(final.instructions[0].programAddress).toBe(
-        "ComputeBudget111111111111111111111111111111"
+      expect(
+        final.instructions.map(
+          (instruction: { programAddress: string }) => instruction.programAddress
+        )
+      ).toEqual([
+        "ComputeBudget111111111111111111111111111111",
+        ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        expect.any(String),
+        expect.any(String),
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        expect.any(String),
+      ]);
+      const datas = final.instructions.map((instruction: { data: string }) =>
+        Buffer.from(instruction.data, "base64").toString("utf8")
       );
-      expect(lighthouseChecks(final)).toEqual([STILL_ABSENT]);
-      expect(final.instructions[1].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
-      const datas = final.instructions
-        .slice(2)
-        .map((instruction: { data: string }) =>
-          Buffer.from(instruction.data, "base64").toString("utf8")
-        );
-      expect(datas[0]).toBe("provider-instruction");
-      expect(datas[1]).toBe("payout-swap-leg");
-      expect(datas[2]).toMatch(/^sdp:earn:strategy-withdrawal:/);
+      expect(datas[3]).toBe("provider-instruction");
+      expect(datas[4]).toBe("payout-swap-leg");
+      expect(datas[7]).toMatch(/^sdp:earn:strategy-withdrawal:/);
 
       // The ledger still counts the exit in shares; the swap's input rides beside it.
       expect(built.denomination).toBe(SHARE_MINT);
@@ -2396,58 +2381,35 @@ describe("wallet withdrawals", () => {
       });
     });
 
-    it("asks to prepare again when the balance moved before the exit", async () => {
+    it("checks the balance change inside the transaction, with no read ahead of it", async () => {
       const positionId = await seedWalletPosition();
-      await ownerTokenAccount(2_000_000n);
-      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
-      // The opening check, the first Lighthouse instruction, fails: the exit never ran.
-      simulateVaultPlan.mockResolvedValue({
-        ok: false,
-        fault: "caller",
-        error: "custom program error",
-        raw: '{"InstructionError":[0,{"Custom":6400}]}',
-        logs: [
-          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
-          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
-        ],
-      });
-
-      await expect(
-        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
-      ).rejects.toMatchObject({
-        code: "BAD_REQUEST",
-        message: expect.stringContaining("changed while this withdrawal was being prepared"),
-      });
-    });
-
-    it("ends with a check that the owner's deposit-token balance is back where it started", async () => {
-      const positionId = await seedWalletPosition();
-      const tokenAccount = await ownerTokenAccount(5_000_000n);
       fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
       simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
 
       await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }));
 
-      // One account read, before either route width.
+      // Nothing is read for the check: the transaction takes its own snapshot.
       expect(
         clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
-      ).toHaveLength(1);
-      // Limit, opening check, exit, swap, closing check, memo.
-      const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
-      // The opening check pins the 5_000_000 preparation read: if 1 more arrived before signing,
-      // a short exit could hide behind it, so the transaction fails instead.
-      expect(final.instructions[1].programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
-      expect(lighthouseChecks(final)[0]).toEqual([9, 4, 2, 0x40, 0x4b, 0x4c, 0, 0, 0, 0, 0, 0]);
-      const check = final.instructions[4];
-      expect(check.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
-      expect(check.accounts).toEqual([{ address: tokenAccount, role: 0 }]);
-      // AssertTokenAccount, log on failure, Amount >= 5_000_000 (u64 LE).
-      expect([...Buffer.from(check.data, "base64")]).toEqual([
-        9, 4, 2, 0x40, 0x4b, 0x4c, 0, 0, 0, 0, 0, 4,
-      ]);
-      expect(Buffer.from(final.instructions[5].data, "base64").toString("utf8")).toMatch(
-        /^sdp:earn:strategy-withdrawal:/
+      ).toHaveLength(0);
+      const [tokenAccount] = await findAssociatedTokenPda({
+        owner: address(ownerAddress),
+        mint: address(TOKEN_MINT),
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+      });
+      const [write, assertDelta, close] = lighthouseChecks(
+        simulateVaultPlan.mock.calls[1]?.[0]?.plan
       );
+      // MemoryWrite copies the amount (offset 64, 8 bytes); the delta check wants it not to fall;
+      // the close shares the write's memory id and bump.
+      expect(write?.slice(3)).toEqual([0, 0, 64, 0, 8, 0]);
+      expect(assertDelta).toEqual([4, 4, 1, 0, 64, 6, ...new Array(16).fill(0), 4]);
+      expect(close).toEqual([1, write?.[1], write?.[2]]);
+      const plan = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
+      const snapshot = plan.instructions[2];
+      expect(snapshot.accounts.at(-1)).toEqual({ address: tokenAccount, role: 0 });
+      // The owner pays the snapshot's rent here (no sponsor), and gets it back from the close.
+      expect(snapshot.accounts[2]).toEqual({ address: ownerAddress, role: 3 });
     });
 
     it.each([
@@ -2465,7 +2427,6 @@ describe("wallet withdrawals", () => {
       },
     ])("refuses a vault that pays under its quote when $scenario", async ({ logs }) => {
       const positionId = await seedWalletPosition();
-      await ownerTokenAccount(1n);
       fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
       simulateVaultPlan.mockResolvedValue({
         ok: false,

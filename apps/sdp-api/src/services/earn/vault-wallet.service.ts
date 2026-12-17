@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import {
   supportsDepositEligibility,
   supportsProviderRedemptionModes,
@@ -15,6 +16,7 @@ import {
   earnDepositSlippagePolicy,
   earnProviderDepositSettlement,
 } from "@sdp/types/provider-access";
+import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import {
   address,
   bytesEqual,
@@ -45,16 +47,13 @@ import {
   JupiterIntermediateAtaRequiredError,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
+  requireEarnSwapMintMetadata,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
 import {
   failedBalanceCheck,
-  failedOpeningCheck,
-  type OwnerTokenBalance,
-  openingBalanceInstruction,
-  payoutSwapBalanceFloor,
-  readOwnerTokenBalance,
-  tokenBalanceAtLeastInstruction,
+  type PayoutSwapBalanceCheck,
+  payoutSwapBalanceCheck,
 } from "./payout-balance-check";
 import { earnRuntime } from "./runtime";
 import { requireAcceptedPlan, requireAcceptedWithdrawalPlan } from "./strategy-plan";
@@ -765,48 +764,13 @@ export function payoutSwapUnavailable(
   });
 }
 
-/** The owner's deposit-token account as preparation read it, and the least it may end with. */
-interface WithdrawalBalanceCheck {
-  opening: OwnerTokenBalance;
-  closing: { tokenAccount: string; atoms: bigint } | null;
-}
-
-/**
- * The plan between the balance check's two halves: first that the owner's account is as
- * preparation read it, last that it ends with at least the floor. Together they bound the
- * transaction's own change, whatever reached the account before signing.
- */
+/** The plan between the payout swap's balance check's two halves. */
 function withBalanceCheck(
   plan: EarnVaultTransactionPlan,
-  check: WithdrawalBalanceCheck | null
+  check: PayoutSwapBalanceCheck | null
 ): EarnVaultTransactionPlan {
   if (check === null) return plan;
-  return {
-    ...plan,
-    instructions: [
-      openingBalanceInstruction(check.opening),
-      ...plan.instructions,
-      ...(check.closing === null
-        ? []
-        : [tokenBalanceAtLeastInstruction(check.closing.tokenAccount, check.closing.atoms)]),
-    ],
-  };
-}
-
-/**
- * A payout swap's balance check: the owner's deposit-token account must end with what it held,
- * so the swap spends only what the exit paid, never their own balance. Null without a payout
- * swap. The balance is read once.
- */
-async function payoutSwapBalanceCheck(
-  deadline: ReturnType<typeof createVaultDeadline>,
-  input: WalletWithdrawalBuildInput
-): Promise<WithdrawalBalanceCheck | null> {
-  if (input.payoutSwap === undefined) return null;
-  const balance = await readOwnerTokenBalance(deadline, input.ownerAddress, input.tokenMint);
-  // An account that starts empty gives the swap nothing but the exit's payout to spend, so the
-  // opening check alone suffices.
-  return { opening: balance, closing: payoutSwapBalanceFloor(balance) };
+  return { ...plan, instructions: [...check.before, ...plan.instructions, ...check.after] };
 }
 
 export async function buildWalletWithdrawalTransaction(
@@ -842,7 +806,22 @@ export async function buildWalletWithdrawalTransaction(
   const payoutSwap = input.payoutSwap;
   // The swap leg the current plan carries, refetched with each route width.
   let swapLeg: EarnSwapLeg | undefined;
-  const balanceCheck = await payoutSwapBalanceCheck(deadline, input);
+  // A payout swap must spend only what the exit paid: the transaction snapshots the owner's
+  // deposit-token balance before the exit and checks it after the swap. Rent for the snapshot
+  // comes back to its payer in the same transaction.
+  const balanceCheck =
+    payoutSwap === undefined
+      ? null
+      : await payoutSwapBalanceCheck({
+          owner: input.ownerAddress,
+          payer: rentPayer ?? input.ownerAddress,
+          tokenMint: input.tokenMint,
+          tokenProgram:
+            SPL_TOKEN_PROGRAMS[
+              requireEarnSwapMintMetadata(input.tokenMint, "deposit token").tokenProgram
+            ],
+          memoryId: randomInt(256),
+        });
 
   const buildSwap = async (compact: boolean): Promise<EarnSwapLeg | undefined> => {
     if (payoutSwap === undefined) return undefined;
@@ -920,16 +899,6 @@ export async function buildWalletWithdrawalTransaction(
       { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
       "wallet withdrawal: simulation failed"
     );
-    // The owner's account changed between the balance read and simulation, before the exit
-    // ran: nothing about the vault's payout is known yet.
-    if (
-      balanceCheck !== null &&
-      simulation.fault === "caller" &&
-      failedOpeningCheck(simulation.logs)
-    )
-      throw badRequest(
-        "The wallet's balance of the strategy's deposit token changed while this withdrawal was being prepared. Prepare it again."
-      );
     // The swap needed more than the exit paid: the vault paid under its quote.
     if (
       payoutSwap !== undefined &&

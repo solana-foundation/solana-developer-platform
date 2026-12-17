@@ -1,168 +1,115 @@
-import { runInClusterScope } from "@sdp/rpc/scope";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
-import { findAssociatedTokenPda } from "@solana-program/token";
+import { address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda } from "@solana-program/token";
 import { describe, expect, it } from "vitest";
-import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
-import { ownerTokenBalanceReply } from "@/test/helpers/owner-token-balance";
 import {
   failedBalanceCheck,
-  failedOpeningCheck,
   LIGHTHOUSE_PROGRAM_ADDRESS,
-  openingBalanceInstruction,
-  payoutSwapBalanceFloor,
-  readOwnerTokenBalance,
+  payoutSwapBalanceCheck,
 } from "./payout-balance-check";
-import { createVaultDeadline } from "./vault-deadline";
 
-const rpc = installClusterRpcResponder();
-const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
-const TOKEN_PROGRAM = SPL_TOKEN_PROGRAMS["spl-token"];
-const TOKEN_2022_PROGRAM = SPL_TOKEN_PROGRAMS["token-2022"];
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const PAYER = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const TOKEN_PROGRAM = SPL_TOKEN_PROGRAMS["spl-token"];
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 
-const read = () =>
-  runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-    readOwnerTokenBalance(createVaultDeadline(), OWNER, USDC)
-  );
+const bytes = (instruction: { data: string }) => [...Buffer.from(instruction.data, "base64")];
 
-async function ownerAccount(tokenProgram: string): Promise<string> {
-  const [account] = await findAssociatedTokenPda({
-    owner: address(OWNER),
-    mint: address(USDC),
-    tokenProgram: address(tokenProgram),
-  });
-  return account;
-}
-
-describe("readOwnerTokenBalance", () => {
-  it("reads the mint and the owner's account in one request", async () => {
-    rpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({ mint: USDC, owner: OWNER, atoms: 1_250_000n })
-    );
-
-    await expect(read()).resolves.toEqual({
-      tokenAccount: await ownerAccount(TOKEN_PROGRAM),
-      exists: true,
-      atoms: 1_250_000n,
-      decimals: 6,
+describe("payoutSwapBalanceCheck", () => {
+  it("snapshots the owner's balance before the exit and checks the change after the swap", async () => {
+    const check = await payoutSwapBalanceCheck({
+      owner: OWNER,
+      payer: PAYER,
+      tokenMint: USDC,
+      tokenProgram: TOKEN_PROGRAM,
+      memoryId: 7,
     });
-    expect(rpc.calls.filter(({ method }) => method === "getMultipleAccounts")).toHaveLength(1);
-    expect(rpc.calls.filter(({ method }) => method === "getAccountInfo")).toHaveLength(0);
-  });
-
-  it("picks the Token-2022 account for a Token-2022 mint", async () => {
-    rpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({
-        mint: USDC,
-        owner: OWNER,
-        atoms: 7n,
-        decimals: 9,
-        mintProgram: TOKEN_2022_PROGRAM,
-      })
-    );
-
-    await expect(read()).resolves.toEqual({
-      tokenAccount: await ownerAccount(TOKEN_2022_PROGRAM),
-      exists: true,
-      atoms: 7n,
-      decimals: 9,
+    const [tokenAccount] = await findAssociatedTokenPda({
+      owner: address(OWNER),
+      mint: address(USDC),
+      tokenProgram: address(TOKEN_PROGRAM),
     });
-  });
-
-  it("reads zero when the owner has no account under the mint's program", async () => {
-    rpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({ mint: USDC, owner: OWNER, atoms: null })
-    );
-    await expect(read()).resolves.toMatchObject({ exists: false, atoms: 0n });
-    rpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({
-        mint: USDC,
-        owner: OWNER,
-        atoms: 5n,
-        mintProgram: TOKEN_2022_PROGRAM,
-        accountProgram: TOKEN_PROGRAM,
-      })
-    );
-    await expect(read()).resolves.toMatchObject({ exists: false, atoms: 0n });
-  });
-
-  it("refuses an owner account that holds another mint", async () => {
-    rpc.respond("getMultipleAccounts", () =>
-      ownerTokenBalanceReply({
-        mint: USDC,
-        owner: OWNER,
-        atoms: 5n,
-        accountMint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
-      })
-    );
-    await expect(read()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
-  });
-});
-
-describe("payoutSwapBalanceFloor", () => {
-  const balance = { tokenAccount: "account", exists: true, atoms: 2_000_000n, decimals: 6 };
-
-  it("holds a payout swap to what the owner already had, and skips an empty account", () => {
-    expect(payoutSwapBalanceFloor(balance)).toEqual({ tokenAccount: "account", atoms: 2_000_000n });
-    expect(payoutSwapBalanceFloor({ ...balance, atoms: 0n })).toBeNull();
-  });
-});
-
-describe("openingBalanceInstruction", () => {
-  const bytes = (instruction: { data: string }) => [...Buffer.from(instruction.data, "base64")];
-
-  it("pins an existing account to exactly the balance preparation read", () => {
-    const check = openingBalanceInstruction({
-      tokenAccount: "account",
-      exists: true,
-      atoms: 2_000_000n,
-      decimals: 6,
+    const [memory, bump] = await getProgramDerivedAddress({
+      programAddress: address(LIGHTHOUSE_PROGRAM_ADDRESS),
+      seeds: ["memory", getAddressEncoder().encode(address(PAYER)), new Uint8Array([7])],
     });
-    expect(check.accounts).toEqual([{ address: "account", role: 0 }]);
-    // AssertTokenAccount, Amount == 2_000_000.
-    expect(bytes(check)).toEqual([9, 4, 2, 0x80, 0x84, 0x1e, 0, 0, 0, 0, 0, 0]);
+
+    const [createAccount, write] = check.before;
+    const [assertDelta, close] = check.after;
+    expect(check.before).toHaveLength(2);
+    expect(check.after).toHaveLength(2);
+
+    // CreateIdempotent for the owner's deposit-token account, paid by the payer.
+    expect(createAccount?.programAddress).toBe(ASSOCIATED_TOKEN_PROGRAM_ADDRESS);
+    expect(createAccount?.accounts).toEqual([
+      { address: PAYER, role: 3 },
+      { address: tokenAccount, role: 1 },
+      { address: OWNER, role: 0 },
+      { address: USDC, role: 0 },
+      { address: SYSTEM_PROGRAM, role: 0 },
+      { address: TOKEN_PROGRAM, role: 0 },
+    ]);
+    expect(createAccount && bytes(createAccount)).toEqual([1]);
+
+    // MemoryWrite { id 7, bump, offset 0, AccountData { offset 64, length 8 } }.
+    expect(write?.programAddress).toBe(LIGHTHOUSE_PROGRAM_ADDRESS);
+    expect(write?.accounts).toEqual([
+      { address: LIGHTHOUSE_PROGRAM_ADDRESS, role: 0 },
+      { address: SYSTEM_PROGRAM, role: 0 },
+      { address: PAYER, role: 3 },
+      { address: memory, role: 1 },
+      { address: tokenAccount, role: 0 },
+    ]);
+    expect(write && bytes(write)).toEqual([0, 7, bump, 0, 0, 64, 0, 8, 0]);
+
+    // AssertAccountDelta, Data { a 0, b 64, U64 { value: 0i128, >= } }: the balance didn't fall.
+    expect(assertDelta?.accounts).toEqual([
+      { address: memory, role: 0 },
+      { address: tokenAccount, role: 0 },
+    ]);
+    expect(assertDelta && bytes(assertDelta)).toEqual([
+      4,
+      4,
+      1,
+      0,
+      64,
+      6,
+      ...new Array(16).fill(0),
+      4,
+    ]);
+
+    // MemoryClose { id 7, bump }: the rent goes back to the payer.
+    expect(close?.accounts).toEqual([
+      { address: LIGHTHOUSE_PROGRAM_ADDRESS, role: 0 },
+      { address: PAYER, role: 3 },
+      { address: memory, role: 1 },
+    ]);
+    expect(close && bytes(close)).toEqual([1, 7, bump]);
   });
 
-  it("requires an absent account to be absent still", () => {
-    const check = openingBalanceInstruction({
-      tokenAccount: "account",
-      exists: false,
-      atoms: 0n,
-      decimals: 6,
-    });
-    // AssertAccountInfo, DataLength == 0: a token account created since preparation fails it.
-    expect(bytes(check)).toEqual([5, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  it("gives each memory id its own account, so concurrent withdrawals don't share one", async () => {
+    const memoryOf = async (memoryId: number) =>
+      (
+        await payoutSwapBalanceCheck({
+          owner: OWNER,
+          payer: PAYER,
+          tokenMint: USDC,
+          tokenProgram: TOKEN_PROGRAM,
+          memoryId,
+        })
+      ).before[1]?.accounts[3]?.address;
+    expect(await memoryOf(1)).not.toBe(await memoryOf(2));
   });
 });
 
 describe("failedBalanceCheck", () => {
   it("matches only the balance check's own failure line", () => {
-    expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: 0x1900`])).toBe(true);
-    expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`])).toBe(false);
-  });
-});
-
-describe("failedOpeningCheck", () => {
-  const invoke = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`;
-  const failed = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`;
-  const passed = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`;
-
-  it("names the first Lighthouse instruction's failure, before the exit ran", () => {
-    expect(failedOpeningCheck([invoke, failed])).toBe(true);
-  });
-
-  it("leaves the closing check's failure, after the opening one passed, to the payout floor", () => {
     expect(
-      failedOpeningCheck([
-        invoke,
-        passed,
-        "Program vault invoke [1]",
-        "Program vault success",
-        invoke,
-        failed,
+      failedBalanceCheck([
+        `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
       ])
-    ).toBe(false);
-    expect(failedOpeningCheck([invoke, passed])).toBe(false);
+    ).toBe(true);
+    expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`])).toBe(false);
   });
 });

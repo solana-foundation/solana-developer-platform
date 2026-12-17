@@ -1,10 +1,6 @@
 import type { EarnVaultInstruction } from "@sdp/earn/types";
-import { createClusterRpc } from "@sdp/rpc/factory";
-import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
-import { address, fetchEncodedAccounts } from "@solana/kit";
-import { decodeMint, decodeToken, findAssociatedTokenPda } from "@solana-program/token-2022";
-import { internalError } from "@/lib/errors";
-import type { VaultDeadline } from "./vault-deadline";
+import { address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda } from "@solana-program/token";
 
 /**
  * Lighthouse's assertion program (github.com/Jac0xb/lighthouse). OtterSec audited it, its
@@ -13,78 +9,129 @@ import type { VaultDeadline } from "./vault-deadline";
  */
 // biome-ignore lint/security/noSecrets: a public program address, not a secret
 export const LIGHTHOUSE_PROGRAM_ADDRESS = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+const SYSTEM_PROGRAM_ADDRESS = "11111111111111111111111111111111";
 
-// Lighthouse's instruction data: a u8 discriminator, a u8 `LogLevel`, then a borsh assertion
-// `{ variant: u8, value: u64, operator: u8 }`. `AssertTokenAccount` takes
-// `TokenAccountAssertion::Amount`; `AssertAccountInfo` takes `AccountInfoAssertion::DataLength`,
-// which reads any account, an absent one included (its data length is 0).
-const ASSERT_ACCOUNT_INFO = 5;
-const ASSERT_TOKEN_ACCOUNT = 9;
+// Lighthouse instruction data is borsh: a u8 discriminator (the instruction's place in
+// `LighthouseInstruction`), then its fields. `CompactU64` offsets are LEB128, one byte below 128.
+const MEMORY_WRITE = 0;
+const MEMORY_CLOSE = 1;
+const ASSERT_ACCOUNT_DELTA = 4;
 const LOG_LEVEL_FAILED_PLAINTEXT = 4;
-const ACCOUNT_INFO_ASSERTION_DATA_LENGTH = 1;
-const TOKEN_ACCOUNT_ASSERTION_AMOUNT = 2;
-const INTEGER_OPERATOR_EQUAL = 0;
+const WRITE_TYPE_ACCOUNT_DATA = 0;
+const ACCOUNT_DELTA_ASSERTION_DATA = 1;
+const DATA_VALUE_DELTA_ASSERTION_U64 = 6;
 const INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL = 4;
+/** A token account's `amount`: after its 32-byte mint and 32-byte owner, in both token programs. */
+const TOKEN_ACCOUNT_AMOUNT_OFFSET = 64;
+const TOKEN_ACCOUNT_AMOUNT_LENGTH = 8;
 
-/** One Lighthouse assertion on `account`. Logs only when it fails. */
-function lighthouseAssertion(
-  account: string,
-  instruction: number,
-  variant: number,
-  value: bigint,
-  operator: number
-): EarnVaultInstruction {
-  const data = new Uint8Array(12);
-  const view = new DataView(data.buffer);
-  view.setUint8(0, instruction);
-  view.setUint8(1, LOG_LEVEL_FAILED_PLAINTEXT);
-  view.setUint8(2, variant);
-  view.setBigUint64(3, value, true);
-  view.setUint8(11, operator);
-  return {
-    programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
-    // Readonly, unsigned: the assertion only reads the account.
-    accounts: [{ address: account, role: 0 }],
-    data: Buffer.from(data).toString("base64"),
-  };
-}
-
-/** Fails the transaction unless `tokenAccount` holds at least `atoms`. */
-export function tokenBalanceAtLeastInstruction(
-  tokenAccount: string,
-  atoms: bigint
-): EarnVaultInstruction {
-  return lighthouseAssertion(
-    tokenAccount,
-    ASSERT_TOKEN_ACCOUNT,
-    TOKEN_ACCOUNT_ASSERTION_AMOUNT,
-    atoms,
-    INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL
-  );
-}
+// `AccountRole` values: readonly, writable, readonly signer, writable signer.
+const READONLY = 0;
+const WRITABLE = 1;
+const WRITABLE_SIGNER = 3;
 
 /**
- * Fails the transaction unless the owner's account is still as the preparation read it: holding
- * exactly that balance, or still absent. It runs first, so the closing check measures the
- * transaction's own change: a credit between preparation and signing can't stand in for a short
- * exit.
+ * A payout swap's balance check, in two halves around the exit and the swap. `before` makes sure
+ * the owner's deposit-token account exists, then copies its balance into a Lighthouse memory
+ * account, inside the transaction. `after` fails the transaction unless that balance did not
+ * fall, then closes the memory account and refunds its rent to `payer`. So the swap spends only
+ * what the exit paid, never the owner's own tokens, whatever else reached the account before the
+ * transaction ran: nothing is read ahead of time.
  */
-export function openingBalanceInstruction(balance: OwnerTokenBalance): EarnVaultInstruction {
-  return balance.exists
-    ? lighthouseAssertion(
-        balance.tokenAccount,
-        ASSERT_TOKEN_ACCOUNT,
-        TOKEN_ACCOUNT_ASSERTION_AMOUNT,
-        balance.atoms,
-        INTEGER_OPERATOR_EQUAL
-      )
-    : lighthouseAssertion(
-        balance.tokenAccount,
-        ASSERT_ACCOUNT_INFO,
-        ACCOUNT_INFO_ASSERTION_DATA_LENGTH,
-        0n,
-        INTEGER_OPERATOR_EQUAL
-      );
+export interface PayoutSwapBalanceCheck {
+  before: EarnVaultInstruction[];
+  after: EarnVaultInstruction[];
+}
+
+export async function payoutSwapBalanceCheck(input: {
+  owner: string;
+  /** Pays the account rent: the transaction's rent payer, or the owner. */
+  payer: string;
+  tokenMint: string;
+  tokenProgram: string;
+  /** Which of the payer's 256 memory accounts to use, so concurrent withdrawals don't queue on one. */
+  memoryId: number;
+}): Promise<PayoutSwapBalanceCheck> {
+  const { owner, payer, tokenMint, tokenProgram, memoryId } = input;
+  const [[tokenAccount], [memory, bump]] = await Promise.all([
+    findAssociatedTokenPda({
+      owner: address(owner),
+      mint: address(tokenMint),
+      tokenProgram: address(tokenProgram),
+    }),
+    getProgramDerivedAddress({
+      programAddress: address(LIGHTHOUSE_PROGRAM_ADDRESS),
+      seeds: ["memory", getAddressEncoder().encode(address(payer)), new Uint8Array([memoryId])],
+    }),
+  ]);
+  return {
+    before: [
+      // CreateIdempotent: the exit creates this account too when it's missing, with the same
+      // payer, so this only moves that earlier; Lighthouse can't copy from an absent account.
+      {
+        programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        accounts: [
+          { address: payer, role: WRITABLE_SIGNER },
+          { address: tokenAccount, role: WRITABLE },
+          { address: owner, role: READONLY },
+          { address: tokenMint, role: READONLY },
+          { address: SYSTEM_PROGRAM_ADDRESS, role: READONLY },
+          { address: tokenProgram, role: READONLY },
+        ],
+        data: base64([1]),
+      },
+      // MemoryWrite { memory_id, memory_bump, write_offset: 0, AccountData { offset, length } }.
+      {
+        programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
+        accounts: [
+          { address: LIGHTHOUSE_PROGRAM_ADDRESS, role: READONLY },
+          { address: SYSTEM_PROGRAM_ADDRESS, role: READONLY },
+          { address: payer, role: WRITABLE_SIGNER },
+          { address: memory, role: WRITABLE },
+          { address: tokenAccount, role: READONLY },
+        ],
+        data: base64([
+          MEMORY_WRITE,
+          memoryId,
+          bump,
+          0,
+          WRITE_TYPE_ACCOUNT_DATA,
+          ...u16(TOKEN_ACCOUNT_AMOUNT_OFFSET),
+          ...u16(TOKEN_ACCOUNT_AMOUNT_LENGTH),
+        ]),
+      },
+    ],
+    after: [
+      // AssertAccountDelta: account_b's amount minus the copy in account_a must be >= 0.
+      {
+        programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
+        accounts: [
+          { address: memory, role: READONLY },
+          { address: tokenAccount, role: READONLY },
+        ],
+        data: base64([
+          ASSERT_ACCOUNT_DELTA,
+          LOG_LEVEL_FAILED_PLAINTEXT,
+          ACCOUNT_DELTA_ASSERTION_DATA,
+          0,
+          TOKEN_ACCOUNT_AMOUNT_OFFSET,
+          DATA_VALUE_DELTA_ASSERTION_U64,
+          ...new Uint8Array(16), // i128 0, little-endian
+          INTEGER_OPERATOR_GREATER_THAN_OR_EQUAL,
+        ]),
+      },
+      // MemoryClose { memory_id, memory_bump }: the rent goes back to the payer.
+      {
+        programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
+        accounts: [
+          { address: LIGHTHOUSE_PROGRAM_ADDRESS, role: READONLY },
+          { address: payer, role: WRITABLE_SIGNER },
+          { address: memory, role: WRITABLE },
+        ],
+        data: base64([MEMORY_CLOSE, memoryId, bump]),
+      },
+    ],
+  };
 }
 
 /** Whether a failed simulation's logs show the balance check refusing. */
@@ -92,95 +139,10 @@ export function failedBalanceCheck(logs: readonly string[]): boolean {
   return logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`));
 }
 
-/**
- * Whether the check that failed is the opening one: the account changed after preparation read
- * it, before the exit ran. The opening check is always the first Lighthouse instruction, so its
- * failure follows exactly one Lighthouse invocation.
- */
-export function failedOpeningCheck(logs: readonly string[]): boolean {
-  const failed = logs.findIndex((line) =>
-    line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`)
-  );
-  if (failed === -1) return false;
-  const invoked = logs
-    .slice(0, failed)
-    .filter((line) => line === `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`).length;
-  return invoked === 1;
+function u16(value: number): number[] {
+  return [value & 0xff, value >> 8];
 }
 
-/** The owner's account of a token, whether it exists, what it holds (0 when absent), and the mint's scale. */
-export interface OwnerTokenBalance {
-  tokenAccount: string;
-  exists: boolean;
-  atoms: bigint;
-  decimals: number;
-}
-
-/**
- * The owner's associated account of `tokenMint` and its balance before a withdrawal. One
- * round trip: the mint and the owner's account under either token program, together; the
- * mint's program picks which one is theirs.
- */
-export async function readOwnerTokenBalance(
-  deadline: VaultDeadline,
-  owner: string,
-  tokenMint: string
-): Promise<OwnerTokenBalance> {
-  const mint = address(tokenMint);
-  const ownerAccount = async (program: string) => {
-    const [tokenAccount] = await findAssociatedTokenPda({
-      owner: address(owner),
-      mint,
-      tokenProgram: address(program),
-    });
-    return { program, tokenAccount };
-  };
-  const [legacy, token2022] = await Promise.all([
-    ownerAccount(SPL_TOKEN_PROGRAMS["spl-token"]),
-    ownerAccount(SPL_TOKEN_PROGRAMS["token-2022"]),
-  ]);
-  const [mintAccount, legacyHeld, token2022Held] = await deadline.run(
-    "Reading the owner's deposit-token balance",
-    () =>
-      fetchEncodedAccounts(
-        createClusterRpc(),
-        [mint, legacy.tokenAccount, token2022.tokenAccount],
-        {
-          commitment: "confirmed",
-        }
-      )
-  );
-  if (mintAccount === undefined || !mintAccount.exists)
-    throw internalError("The deposit token's mint account is missing");
-  // The mint's own program decides which of the two accounts is the owner's.
-  let owned: { tokenAccount: string; held: typeof legacyHeld };
-  switch (mintAccount.programAddress) {
-    case legacy.program:
-      owned = { tokenAccount: legacy.tokenAccount, held: legacyHeld };
-      break;
-    case token2022.program:
-      owned = { tokenAccount: token2022.tokenAccount, held: token2022Held };
-      break;
-    default:
-      throw internalError("The deposit token's mint is not a token program mint");
-  }
-  const { decimals } = decodeMint(mintAccount).data;
-  const { tokenAccount, held } = owned;
-  if (held === undefined || !held.exists)
-    return { tokenAccount, exists: false, atoms: 0n, decimals };
-  const account = decodeToken(held);
-  if (held.programAddress !== mintAccount.programAddress || account.data.mint !== tokenMint)
-    throw internalError("The owner's deposit-token account is not the expected token account");
-  return { tokenAccount, exists: true, atoms: account.data.amount, decimals };
-}
-
-/**
- * A payout swap's closing check: the owner keeps what they held of the deposit token, so the
- * swap spends only what the exit paid. Null when they held none: the swap then has nothing else
- * to spend, and runs short on its own if the exit pays under its input.
- */
-export function payoutSwapBalanceFloor(
-  balance: OwnerTokenBalance
-): { tokenAccount: string; atoms: bigint } | null {
-  return balance.atoms === 0n ? null : { tokenAccount: balance.tokenAccount, atoms: balance.atoms };
+function base64(bytes: readonly number[]): string {
+  return Buffer.from(bytes).toString("base64");
 }
