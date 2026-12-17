@@ -176,6 +176,13 @@ export const WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES = [
   "reading",
 ] as const satisfies readonly WalletDepositSyncStatus[];
 
+/**
+ * Whether a token account a deposit scan follows is among its owner's open accounts. A `closed`
+ * one is still read until a read finishes a minute after it closed, then dropped.
+ */
+export const DEPOSIT_SCAN_ACCOUNT_STATUSES = ["open", "closed"] as const;
+export type DepositScanAccountStatus = (typeof DEPOSIT_SCAN_ACCOUNT_STATUSES)[number];
+
 export interface UnifiedTransactionsDepositSync {
   status: DepositSyncStatus;
   /** When the least recently read wallet was last read; null until every wallet has been. */

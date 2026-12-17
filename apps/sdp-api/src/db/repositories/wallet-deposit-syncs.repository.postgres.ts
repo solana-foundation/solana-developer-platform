@@ -1,6 +1,7 @@
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { assertNever } from "@sdp/types/payments";
 import {
+  DEPOSIT_SCAN_ACCOUNT_STATUSES,
   type DepositSyncStatus,
   WALLET_DEPOSIT_SYNC_TRANSITIONS,
   WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES,
@@ -36,7 +37,7 @@ export const readingAddressScanSchema = z.object({
   first: z.boolean(),
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
-  account: z.enum(["open", "closed"]).default("open"),
+  account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
 });
 export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
@@ -46,7 +47,7 @@ export const currentAddressScanSchema = z.object({
   stage: z.literal("current"),
   until: z.string().nullable(),
   checkedAt: z.string(),
-  account: z.enum(["open", "closed"]).default("open"),
+  account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
 });
 
