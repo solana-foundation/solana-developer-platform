@@ -375,30 +375,22 @@ export class VedaVaultDirectClient
   /**
    * The INSTANT exit: burn shares, receive the vault asset, one transaction.
    *
-   * `minAmountOut` is refused-if-absent for the same reason `minSharesOut` is
-   * on the deposit: Veda's SDK will not apply an implicit slippage tolerance
-   * and SDP will not choose a floor on a caller's behalf — on the way OUT the
-   * floor is the caller's money, not their shares. The API derives it from a
-   * live quote (`quoteVaultWithdrawal`) exactly as the deposit does.
+   * `minAmountOut` is the caller's payout floor, derived by the API from a live
+   * quote (`quoteVaultWithdrawal`) at the caller's tolerance. Omitted, the exit
+   * encodes a zero floor: a vault's exit rate is not a market a sandwich can
+   * move, and a default floor would only fail withdrawals when the rate falls
+   * between preparation and signing.
    */
   async buildVaultWithdrawal(
     ctx: EarnRuntimeContext,
     input: EarnVaultWithdrawInput
   ): Promise<EarnVaultTransactionPlan> {
-    if (input.minAmountOut === undefined) {
-      throw new SdpVedaError(
-        "INVALID_AMOUNT",
-        "Veda withdrawals require minAmountOut: the vault refuses an implicit slippage " +
-          "tolerance, and SDP will not choose a floor on the caller's behalf."
-      );
-    }
-
     const plan = await this.withRuntime(ctx, "Building the vault withdrawal", (runtime, config) =>
       buildVedaWithdrawPlan(runtime, config, {
         vault: address(input.providerReference),
         owner: address(input.owner),
         shares: input.shares,
-        minAmountOut: input.minAmountOut as string,
+        ...(input.minAmountOut === undefined ? {} : { minAmountOut: input.minAmountOut }),
         // Rent for the asset account an exit may create, same contract as the
         // deposit. `rentRefundTo` is deliberately ignored: an instant exit
         // closes nothing, so there is no rent to give back.

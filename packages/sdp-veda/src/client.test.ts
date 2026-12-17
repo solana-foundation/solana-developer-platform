@@ -514,21 +514,22 @@ describe("quoteVaultDeposit", () => {
 });
 
 describe("buildVaultWithdrawal", () => {
-  /**
-   * Refused HERE, exactly like the deposit's `minSharesOut`: the SDK will not
-   * apply an implicit tolerance, and on the way OUT the floor is the caller's
-   * MONEY. A typed INVALID_AMOUNT before any chain work is the caller-fixable
-   * answer.
-   */
-  it("refuses to build without a minAmountOut floor", async () => {
-    await expect(
-      client.buildVaultWithdrawal(sandbox, {
-        providerReference: VAULT_A,
-        owner: OWNER,
-        shares: "5",
-      })
-    ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
-    expect(mocks.buildVedaWithdrawPlan).not.toHaveBeenCalled();
+  it("builds without a minAmountOut floor when the caller names none", async () => {
+    mocks.buildVedaWithdrawPlan.mockResolvedValue({ ...plan(), accepted: { shares: "5" } });
+
+    const result = await client.buildVaultWithdrawal(sandbox, {
+      providerReference: VAULT_A,
+      owner: OWNER,
+      shares: "5",
+    });
+
+    expect(result.accepted).toEqual({ shares: "5" });
+    const [, , input] = mocks.buildVedaWithdrawPlan.mock.calls[0] as [
+      unknown,
+      unknown,
+      { minAmountOut?: string },
+    ];
+    expect(input).not.toHaveProperty("minAmountOut");
   });
 
   it("serializes the exit plan into the dependency-free Earn contract", async () => {

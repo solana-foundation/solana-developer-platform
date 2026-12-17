@@ -130,6 +130,16 @@ export interface EarnStrategySlippagePolicy {
   defaultToleranceBps: number;
 }
 
+export interface EarnStrategyWithdrawalSlippagePolicy {
+  /** Live quote endpoint must be called before building this direction. */
+  quoteRequired: true;
+  /**
+   * Tolerance applied when the caller names none; `null` applies no payout
+   * minimum unless the caller sends `slippageBps`.
+   */
+  defaultToleranceBps: number | null;
+}
+
 export interface EarnStrategy extends EarnStrategyParticipation {
   id: string;
   /**
@@ -159,8 +169,8 @@ export interface EarnStrategy extends EarnStrategyParticipation {
   status: EarnStrategyStatus;
   /** Null when this provider's deposit builder needs no quote-derived floor. */
   depositSlippage: EarnStrategySlippagePolicy | null;
-  /** Null when this provider's withdrawal builder needs no quote-derived floor. */
-  withdrawalSlippage: EarnStrategySlippagePolicy | null;
+  /** Null when no exit of this strategy can enforce a payout minimum. */
+  withdrawalSlippage: EarnStrategyWithdrawalSlippagePolicy | null;
   /**
    * The cluster the strategy's INSTRUMENT actually lives on — not the cluster
    * of the environment that catalogued it, and the two can differ.

@@ -295,7 +295,34 @@ describe("Earn withdraw section", () => {
     expect(row("Estimated proceeds")).toBe("9.99 USDC");
   });
 
-  it("uses the provider default for an unlisted vault until the quote gives its terms", async () => {
+  it("presets no tolerance for a vault exit that applies no minimum by default", async () => {
+    const user = userEvent.setup();
+    const { terms } = withdrawal();
+    mocks.withdraw.mockResolvedValue(
+      withdrawal({
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position",
+          amount: { kind: "token", mint: USDC, value: "10" },
+        },
+        terms: { ...terms, minimum: null, options: [{ ...directRoute, minimum: null }] },
+      })
+    );
+    renderWithdraw({
+      strategy: {
+        ...strategy,
+        withdrawalSlippage: { quoteRequired: true, defaultToleranceBps: null },
+      },
+    });
+    expect(labels()).toEqual(["Paid to"]);
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("slippageBps");
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
+    expect(labels()).not.toContain("Slippage tolerance");
+  });
+
+  it("uses the provider default for an unlisted swap exit until the quote gives its terms", async () => {
     const user = userEvent.setup();
     const { terms } = withdrawal();
     mocks.withdraw.mockResolvedValue(
@@ -303,11 +330,14 @@ describe("Earn withdraw section", () => {
         terms: { ...terms, minimum: null, options: [{ ...directRoute, minimum: null }] },
       })
     );
-    renderWithdraw({ strategy: { ...strategy, withdrawalSlippage: undefined } });
-    expect(tolerance().textContent).toBe("0.1%");
+    renderWithdraw({
+      strategy: { ...strategy, provider: "ondo", withdrawalSlippage: undefined },
+      initialPosition: position({ provider: "ondo" }),
+    });
+    expect(tolerance().textContent).toBe("0.5%");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 10 });
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(labels()).not.toContain("Slippage tolerance");
   });

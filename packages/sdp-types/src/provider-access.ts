@@ -139,6 +139,15 @@ export interface EarnSlippageFloor {
   defaultToleranceBps: number;
 }
 
+/**
+ * A provider's exit tolerance. A value says the exit's program enforces a
+ * caller-chosen payout floor; `defaultToleranceBps` is the floor applied when
+ * the caller names none, and `null` applies none.
+ */
+export interface EarnWithdrawSlippageFloor {
+  defaultToleranceBps: number | null;
+}
+
 /** Whether a provider's deposit can encode a share floor at all. */
 export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 
@@ -192,16 +201,24 @@ export interface EarnProviderDescriptor {
    */
   readonly depositFloorSupport: EarnDepositFloorSupport;
   /**
-   * The EXIT twin of `depositSlippageFloor`: the provider's withdrawal builder
-   * requires an explicit `minAmountOut` and quotes exits
-   * (`supportsVaultWithdrawQuote`), so the dashboard derives the floor from a
-   * live quote — `quotedAssets × (1 − toleranceBps/10⁴)` — never from the share
-   * count. Declared separately because the two directions are separate
-   * capabilities with separate builders: Kamino carries withdrawals today with
-   * no floor contract at all, and folding the declarations together would let a
-   * provider inherit an exit policy from its deposit one.
+   * The EXIT twin of `depositSlippageFloor`: the exit's program enforces a
+   * `minAmountOut` and the provider quotes exits (`supportsVaultWithdrawQuote`),
+   * so a caller's tolerance becomes a floor derived from a live quote —
+   * `quotedAssets × (1 − toleranceBps/10⁴)` — never from the share count.
+   *
+   * `defaultToleranceBps` is what applies when the caller names no tolerance.
+   * Vault exits declare `null`: a vault's exit rate is not a market a sandwich
+   * can move, and a default floor would only fail withdrawals when the rate
+   * falls between preparation and signing (bad debt, a run on the vault),
+   * which is when a customer most needs to leave. Market-swap exits keep a
+   * default, because a swap without one can be sandwiched.
+   *
+   * Declared separately from the deposit because the two directions are
+   * separate capabilities with separate builders: Kamino carries withdrawals
+   * with no floor contract at all, and folding the declarations together would
+   * let a provider inherit an exit policy from its deposit one.
    */
-  readonly withdrawSlippageFloor: EarnSlippageFloor | null;
+  readonly withdrawSlippageFloor: EarnWithdrawSlippageFloor | null;
   /**
    * Clusters where the provider has a deployment SDP can execute against,
    * DERIVED from the provider's own program or deployment table so the two can
@@ -266,7 +283,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
-    withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    // `minAmountOut` is enforced on chain, but only when the caller asks.
+    withdrawSlippageFloor: { defaultToleranceBps: null },
     deployedClusters: deployedClusters(VEDA_DEPLOYMENTS),
   },
   upshift: {
@@ -336,7 +354,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
-    withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    // `redeemWithMinAmountOut` enforces a floor, but only when the caller asks.
+    withdrawSlippageFloor: { defaultToleranceBps: null },
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
@@ -600,7 +619,7 @@ export function earnDepositSlippagePolicy(
 }
 
 /** Exit slippage-floor policy for an OPEN provider string — fails closed to none. */
-export function earnWithdrawSlippageFloor(provider: string): EarnSlippageFloor | null {
+export function earnWithdrawSlippageFloor(provider: string): EarnWithdrawSlippageFloor | null {
   return earnProviderDescriptor(provider)?.withdrawSlippageFloor ?? null;
 }
 

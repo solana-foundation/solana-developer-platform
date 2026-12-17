@@ -1676,8 +1676,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
-- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
-  If it's `null`, omit the tolerance control. Check the selected route's
+- `withdrawalSlippage.defaultToleranceBps` is the tolerance an instant
+  withdrawal uses when you omit `slippageBps`. A `null` default sets no payout
+  minimum unless you send one. If `withdrawalSlippage` is `null`, the strategy
+  can't enforce a minimum, so omit the tolerance control. Check the selected route's
   [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's
@@ -2093,13 +2095,18 @@ Send `POST /v1/earn/withdraw` with a position from
 
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
-[read the position](/docs/earn/balances#read-one-position). `slippageBps` is
-optional and goes at the top level. It sets the payout floor,
-`terms.minimum`, below the quote, and the program checks it on chain. It
-defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route
+[read the position](/docs/earn/balances#read-one-position).
+
+`slippageBps` is optional and goes at the top level. It sets the payout floor,
+`terms.minimum`, below the quote, and the program checks it on chain. A route
 with no on-chain payout floor, such as a Kamino vault's, returns
 `terms.minimum: null` and ignores `slippageBps`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
+
+When you omit `slippageBps`, the strategy's
+`withdrawalSlippage.defaultToleranceBps` applies. That default is `null` for a
+vault's own exit, so the withdrawal sets no floor and still lands if the
+vault's rate falls before it does. A swap exit keeps a default.
 
 | `amount.kind` | Withdraws |
 | --- | --- |
@@ -35267,11 +35274,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`quoteRequired`** · `boolean` · required · always `true`
 
-          Preparation reads a live quote before building this direction.
+          Preparation reads a live quote before building an instant withdrawal.
 
-        - **`defaultToleranceBps`** · `integer` · required · example `50`
+        - **`defaultToleranceBps`** · `integer | null` · required · example `null`
 
-          Suggested tolerance in basis points. Core preparation derives the protection floor.
+          Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout minimum unless you send `slippageBps`.
 
       - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -36430,7 +36437,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37067,7 +37074,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`slippageBps`** · `integer` · min 0 · max 500
 
-  Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+  Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37183,7 +37190,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37934,7 +37941,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -38612,7 +38619,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39233,7 +39240,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39864,7 +39871,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -40508,7 +40515,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. Defaults to the strategy's `withdrawalSlippage.defaultToleranceBps`. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 

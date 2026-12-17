@@ -291,9 +291,19 @@ describe("earnPositionOutgoing", () => {
 describe("defaultWithdrawalSlippageBps", () => {
   it("uses the provider policy only when the strategy is missing from discovery", () => {
     expect(defaultWithdrawalSlippageBps("kamino", undefined)).toBeUndefined();
-    expect(defaultWithdrawalSlippageBps("veda", undefined)).toBe(10);
-    expect(defaultWithdrawalSlippageBps("jupiter_lend", undefined)).toBe(10);
+    expect(defaultWithdrawalSlippageBps("ondo", undefined)).toBe(50);
     expect(defaultWithdrawalSlippageBps("hastra", null)).toBeUndefined();
+  });
+
+  it("presets no tolerance for a vault exit, which applies no minimum by default", () => {
+    expect(defaultWithdrawalSlippageBps("veda", undefined)).toBeUndefined();
+    expect(defaultWithdrawalSlippageBps("jupiter_lend", undefined)).toBeUndefined();
+    expect(
+      defaultWithdrawalSlippageBps("veda", { quoteRequired: true, defaultToleranceBps: null })
+    ).toBeUndefined();
+    expect(
+      defaultWithdrawalSlippageBps("ondo", { quoteRequired: true, defaultToleranceBps: 50 })
+    ).toBe(50);
   });
 });
 
@@ -458,25 +468,35 @@ describe("earnWithdrawalRequest", () => {
 
 describe("earnWithdrawalRecoveryRequest", () => {
   it("asks for All at the default tolerance, under the key the withdraw form's All claims", () => {
-    const recovery = earnWithdrawalRecoveryRequest("project-1", POSITION);
+    const policy = { quoteRequired: true, defaultToleranceBps: 50 } as const;
+    const recovery = earnWithdrawalRecoveryRequest("project-1", POSITION, undefined, policy);
     expect(recovery.intent).toStrictEqual({
       kind: "earn.withdraw",
       positionId: "position-1",
       amount: { kind: "all" },
-      slippageBps: 10,
+      slippageBps: 50,
     });
     expect(recovery.fingerprint).toBe(
-      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,null,true,"token","10",null]'
+      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,null,true,"token","50",null]'
     );
     const all = earnWithdrawalRequest("project-1", POSITION, {
       source: "shares",
       amount: "10.00",
       max: { kind: "all" },
       unit: "token",
-      slippageBps: 10,
+      slippageBps: 50,
       route: undefined,
     });
     expect(all).toStrictEqual(recovery);
+  });
+
+  it("asks for All with no tolerance for a vault exit that applies no minimum", () => {
+    const recovery = earnWithdrawalRecoveryRequest("project-1", POSITION);
+    expect(recovery.intent).toStrictEqual({
+      kind: "earn.withdraw",
+      positionId: "position-1",
+      amount: { kind: "all" },
+    });
   });
 
   it("names the exit taken after SDP refused the one it tried", () => {
@@ -497,7 +517,7 @@ describe("earnWithdrawalRecoveryRequest", () => {
       null,
       true,
       "token",
-      "10",
+      null,
       "solver_queue",
     ]);
   });
