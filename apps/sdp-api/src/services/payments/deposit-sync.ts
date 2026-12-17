@@ -234,14 +234,14 @@ async function scanWallet(
   const unrecordable = new Set(
     held.filter(({ mint }) => !recordable.has(mint)).map(({ tokenAccount }) => String(tokenAccount))
   );
-  const scan = withoutAccounts(
+  const tracked = withoutAccounts(
     trackClosedAccounts(claim.scan, String(owner), open, nowMs),
     unrecordable
   );
   const tokenAccounts = [
     ...new Set([
       ...[...open].filter((account) => !unrecordable.has(account)),
-      ...Object.keys(scan).filter((account) => account !== String(owner)),
+      ...Object.keys(tracked).filter((account) => account !== String(owner)),
     ]),
   ];
   // A token account found after the wallet's first full read reads its whole history: it was
@@ -249,6 +249,17 @@ async function scanWallet(
   // else records. The cap holds until the first full read, however many passes its rotation
   // takes, and again for an address whose scan started over (its owner has no state).
   const firstSync = claim.syncedAt === null || claim.scan[String(owner)] === undefined;
+  // Every account found is saved before any of its history is read, those the rotation defers
+  // included: one that closes before its first page is taken stays in the scan as `closed`, so
+  // its deposits are still read.
+  const found = tokenAccounts.filter((account) => tracked[account] === undefined);
+  const scan: WalletScan = {
+    ...tracked,
+    ...Object.fromEntries(found.map((account) => [account, intervalToRead(undefined, firstSync)])),
+  };
+  if (found.length > 0 && !(await repo.commitPage({ claim, deposits: [], scan }))) {
+    return { kind: "lost" };
+  }
   const addresses = [String(owner), ...tokenAccountsToScan(scan, tokenAccounts)];
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.
@@ -268,17 +279,19 @@ async function scanWallet(
     gaps: 0,
   };
   let complete = true;
+  const finished = new Set<string>();
   for (const account of addresses) {
     const capped = account === String(owner) || firstSync;
     const result = await scanAddress(repo, claim, rpc, context, run, account, capped);
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
+    if (result === "finished") finished.add(account);
   }
   // Current only once every token account has been read through in this round, since the
   // wallet's last full read: a wallet with more accounts than one sync reads stays part read
   // until it has rotated through all of them, however long the passes take.
   if (!roundRead(run.scan, tokenAccounts, claim.syncedAt)) complete = false;
-  const settled = dropSettledClosedAccounts(run.scan);
+  const settled = dropSettledClosedAccounts(run.scan, finished);
   if (settled !== run.scan) {
     run.scan = settled;
     if (!(await repo.commitPage({ claim, deposits: [], scan: run.scan }))) return { kind: "lost" };
@@ -291,6 +304,11 @@ async function scanWallet(
     deposits: run.deposits,
     gaps: run.gaps,
   };
+}
+
+/** An address saved when found and not read yet: an interval with no page taken. */
+function isNeverRead(state: AddressScan): boolean {
+  return state.stage === "reading" && state.upper === null && state.checkedAt === null;
 }
 
 /** An address whose first interval is finished and that has no interval part read. */
@@ -344,9 +362,17 @@ export function trackClosedAccounts(
   return next;
 }
 
-/** The scan without closed accounts read through at least `closedSettleMs` after they closed. */
-export function dropSettledClosedAccounts(scan: WalletScan): WalletScan {
-  const settled = Object.entries(scan).filter(([, state]) => {
+/**
+ * The scan without closed accounts read through at least `closedSettleMs` after they closed, by a
+ * read that `finished` this sync: an interval finished on a resumed read is saved as `current`
+ * before what arrived since is read, and that read can still stop at a missing body.
+ */
+export function dropSettledClosedAccounts(
+  scan: WalletScan,
+  finished: ReadonlySet<string>
+): WalletScan {
+  const settled = Object.entries(scan).filter(([account, state]) => {
+    if (!finished.has(account)) return false;
     if (state.stage !== "current" || state.account !== "closed" || state.closedAt === null) {
       return false;
     }
@@ -404,7 +430,7 @@ function intervalToRead(state: AddressScan | undefined, capped = true): ReadingA
 export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[]): string[] {
   const rank = (account: string): number => {
     const state = scan[account];
-    if (state === undefined) return 1;
+    if (state === undefined || isNeverRead(state)) return state?.account === "closed" ? 0 : 1;
     if (state.account === "closed") return 0;
     return isReadThrough(state) ? 2 : 0;
   };

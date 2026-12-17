@@ -125,7 +125,7 @@ async function reconcileTick(openOrders: Order[]) {
         // A deposit is recorded finalized; a payment still settling is picked up on a later tick.
         if (tr.status !== "finalized" || (await alreadyApplied(tr.id))) continue;
         if (tr.token !== order.mint) continue;
-        if (tr.amount === null) {
+        if (tr.amount == null) {
           await flagForReview(order, tr); // a fee SDP could not determine: check it by hand
           continue;
         }

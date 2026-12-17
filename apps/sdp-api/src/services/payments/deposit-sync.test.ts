@@ -786,6 +786,17 @@ describe("deposit sync coverage", () => {
     return (row?.scan ?? {}) as Record<string, { first: boolean; upper: string | null }>;
   }
 
+  /** The saved scan's addresses read through, by address. */
+  async function readThrough(): Promise<Record<string, unknown>> {
+    const { walletScanSchema } = await import(
+      "@/db/repositories/wallet-deposit-syncs.repository.postgres"
+    );
+    const scan = walletScanSchema.parse((await syncRow())?.scan);
+    return Object.fromEntries(
+      Object.entries(scan).filter(([, state]) => state.stage === "current")
+    );
+  }
+
   it("reads every token account, a sync at a time, before reading as current", async () => {
     chain.tokenAccounts = Array.from({ length: MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 2 }, (_, n) =>
       account(n)
@@ -793,12 +804,16 @@ describe("deposit sync coverage", () => {
     chain.unlisted = "empty";
     try {
       await syncOnce();
-      expect(Object.keys(await savedScan())).toHaveLength(MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 1);
+      // Every account is saved when found; one sync reads through as many as it may.
+      expect(Object.keys(await savedScan())).toHaveLength(chain.tokenAccounts.length + 1);
+      expect(Object.values(await readThrough())).toHaveLength(
+        MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 1
+      );
       expect((await syncRow())?.status).toBe("reading");
 
       await afterResumeDelay();
       await syncOnce();
-      expect(Object.keys(await savedScan())).toHaveLength(chain.tokenAccounts.length + 1);
+      expect(Object.values(await readThrough())).toHaveLength(chain.tokenAccounts.length + 1);
       expect((await syncRow())?.status).toBe("read");
     } finally {
       chain.unlisted = "no-body";
@@ -859,6 +874,60 @@ describe("deposit sync coverage", () => {
     );
     expect(state.status).toBe("updating");
   });
+  it("does not claim current after checking just 24 stale accounts inherited from a twin", async () => {
+    chain.tokenAccounts = Array.from({ length: 25 }, (_, i) => account(i)).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    await syncOnce();
+    await afterResumeDelay();
+    await syncOnce();
+    const saved = await syncRow();
+    const { walletScanSchema } = await import(
+      "@/db/repositories/wallet-deposit-syncs.repository.postgres"
+    );
+    const scan = walletScanSchema.parse(saved?.scan);
+    // One instant for both, from one clock: the accounts were last read in the round that
+    // finished an hour ago.
+    const hourAgo = new Date(Date.now() - 3600000).toISOString();
+    for (const state of Object.values(scan)) state.checkedAt = hourAgo;
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb, synced_at=?::timestamptz WHERE custody_wallet_id=?",
+        [JSON.stringify(scan), hourAgo, custodyWalletId]
+      )
+    );
+    chain.history.set(chain.tokenAccounts[24], [{ signature: sig(123), err: null, slot: 2000n }]);
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const seeded = await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      });
+      await getDb(env).execute("UPDATE custody_wallets SET status = 'archived' WHERE id = ?", [
+        custodyWalletId,
+      ]);
+      return seeded;
+    });
+    walletId = twin.wallet.walletId;
+    chain.movements.set(sig(123), [deposit(sig(123), "0", "8")]);
+    await syncOnce(twin.wallet.id);
+    const count = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryOne<{ n: number }>(
+        "SELECT COUNT(*)::int AS n FROM payment_transfers WHERE project_id=? AND signature=? AND observed_at IS NOT NULL",
+        [PROJECT, sig(123)]
+      )
+    );
+    expect(count?.n).toBe(0);
+    const state = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      requestDepositSync(createDepositSyncsRepository(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        custodyWalletId: twin.wallet.id,
+      })
+    );
+    expect(state.status).toBe("updating");
+  });
   // The first sync's cap is for the wallet's first read only: an account opened since has a short
   // history, and capping it would skip deposits nothing else records.
   it("reads a token account found after the first sync all the way back", async () => {
@@ -896,8 +965,8 @@ describe("deposit sync coverage", () => {
     chain.unlisted = "empty";
     try {
       await syncOnce();
-      const saved = await savedScan();
-      const skipped = chain.tokenAccounts.filter((tokenAccount) => !(tokenAccount in saved));
+      const read = await readThrough();
+      const skipped = chain.tokenAccounts.filter((tokenAccount) => !(tokenAccount in read));
       expect(skipped).toHaveLength(1);
       chain.history.set(
         skipped[0],
@@ -943,7 +1012,10 @@ describe("deposit sync coverage", () => {
     setHistory([sig(1)]);
     chain.movements.set(sig(1), []);
     await syncOnce();
-    const left = (await syncRow())?.scan;
+    const row = await syncRow();
+    const left = row?.scan;
+    const syncedAt = row?.synced_at;
+    expect(syncedAt).not.toBeNull();
 
     const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
       const seeded = await seedManagedCustodyWallet(getDb(env), {
@@ -969,6 +1041,8 @@ describe("deposit sync coverage", () => {
 
     expect(claim?.custodyWalletId).toBe(twin.wallet.id);
     expect(claim?.scan).toEqual(left);
+    // The address finished its first full read, so an account opened since reads in full.
+    expect(claim?.syncedAt?.toISOString()).toBe(new Date(syncedAt ?? "").toISOString());
   });
 
   it("captures a deposit into a previously current ATA closed between scans", async () => {
@@ -1158,6 +1232,164 @@ describe("deposit sync coverage", () => {
         await getDb(env).execute("DELETE FROM earn_positions WHERE organization_id = ?", [ORG]);
       });
     }
+  });
+
+  it("cleans up a claimed deposit after an idle twin handoff", async () => {
+    const tx = sig(5);
+    setHistory([tx]);
+    chain.movements.set(tx, [deposit(tx, "0")]);
+    await syncOnce();
+    // Recorded a month ago, at the wallet's last sync; the operation records its signature since.
+    await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const db = getDb(env);
+      await db.execute(
+        "UPDATE payment_transfers SET observed_at = now() - interval '30 days' WHERE custody_wallet_id = ? AND observed_at IS NOT NULL",
+        [custodyWalletId]
+      );
+      await db.execute(
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      );
+      await db.execute(
+        `INSERT INTO payment_transfers (id, organization_id, project_id, custody_wallet_id, wallet_id,
+           source_address, destination_address, token, amount, type, direction, status, signature,
+           created_at, updated_at)
+         VALUES ('xfr_quiet_op', ?, ?, ?, ?, ?, ?, ?, '5', 'onramp', 'inbound', 'completed', ?,
+           sdp_iso_now(), sdp_iso_now())`,
+        [ORG, PROJECT, custodyWalletId, walletId, SENDER, WALLET_ADDRESS, USDC, tx]
+      );
+    });
+
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const seeded = await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      });
+      await getDb(env).execute("UPDATE custody_wallets SET status = 'archived' WHERE id = ?", [
+        custodyWalletId,
+      ]);
+      return seeded;
+    });
+    await syncOnce(twin.wallet.id);
+    expect(await recordedDeposits()).toEqual([]);
+  });
+
+  it("retains a discovered account that closes after the very first body is unavailable", async () => {
+    const ata = account(0);
+    chain.tokenAccounts = [ata];
+    chain.history.set(ata, [{ signature: sig(11), err: null, slot: 1000n }]);
+    chain.missingOnce.add(sig(11));
+    chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+    chain.tokenAccounts = [];
+    chain.history.set(ata, [
+      { signature: sig(12), err: null, slot: 1001n },
+      { signature: sig(11), err: null, slot: 1000n },
+    ]);
+    chain.history.set(WALLET_ADDRESS, [{ signature: sig(12), err: null, slot: 1001n }]);
+    chain.movements.set(sig(12), []);
+    await afterResumeDelay();
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    expect((await recordedDeposits()).map((d) => d.amount)).toEqual(["4"]);
+  });
+
+  it("retains a closed account when the resumed interval completes but the new head is missing", async () => {
+    const ata = account(1);
+    chain.tokenAccounts = [ata];
+    const history = (ids: number[]) =>
+      chain.history.set(
+        ata,
+        ids.map((n) => ({ signature: sig(n), err: null, slot: BigInt(n) }))
+      );
+    history([1]);
+    for (const n of [1, 2, 3, 4, 5]) chain.movements.set(sig(n), []);
+    chain.movements.set(sig(4), [deposit(sig(4), "0", "7")]);
+    await syncOnce();
+    chain.tokenAccounts = [];
+    history([3, 2, 1]);
+    chain.missingOnce.add(sig(2));
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+    const { walletScanSchema } = await import(
+      "@/db/repositories/wallet-deposit-syncs.repository.postgres"
+    );
+    const scan = walletScanSchema.parse((await syncRow())?.scan);
+    const closed = scan[ata];
+    if (!closed) throw new Error("missing prior checkpoint");
+    closed.closedAt = new Date(Date.now() - 70000).toISOString();
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET scan=?::jsonb WHERE custody_wallet_id=?",
+        [JSON.stringify(scan), custodyWalletId]
+      )
+    );
+    history([5, 4, 3, 2, 1]);
+    chain.history.set(WALLET_ADDRESS, [{ signature: sig(5), err: null, slot: 5n }]);
+    chain.movements.delete(sig(5));
+    await afterResumeDelay();
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+    chain.movements.set(sig(5), []);
+    await afterResumeDelay();
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    expect((await recordedDeposits()).map((d) => d.amount)).toEqual(["7"]);
+  });
+
+  it("reads a new account opened after the first full sync even on twin takeover", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const seeded = await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      });
+      await getDb(env).execute("UPDATE custody_wallets SET status = 'archived' WHERE id = ?", [
+        custodyWalletId,
+      ]);
+      return seeded;
+    });
+
+    walletId = twin.wallet.walletId;
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '120 days' WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      )
+    );
+    const ata = account(12);
+    chain.tokenAccounts = [ata];
+    chain.history.set(
+      ata,
+      Array.from({ length: 250 }, (_, n) => ({
+        signature: sig(2_000 + n),
+        err: null,
+        slot: BigInt(5_000 - n),
+      }))
+    );
+    const oldest = sig(2_249);
+    chain.movements.set(oldest, [deposit(oldest, "0", "7")]);
+    chain.unlisted = "empty";
+    try {
+      await syncOnce(twin.wallet.id);
+    } finally {
+      chain.unlisted = "no-body";
+    }
+    const count = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryOne<{ n: number }>(
+        "SELECT COUNT(*)::int AS n FROM payment_transfers WHERE project_id=? AND signature=? AND observed_at IS NOT NULL",
+        [PROJECT, oldest]
+      )
+    );
+    expect(count?.n).toBe(1);
   });
 
   it("cleans up a deposit an operation claimed after a long quiet spell", async () => {

@@ -39,7 +39,7 @@ Start from these ranges:
 - **Background reconciliation** (no one is waiting): every 15–30 seconds, or on each worker tick.
 - **After the fact**: one read when your application needs the answer, with no loop.
 
-Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). SDP reads each wallet for new deposits at most once a minute, so poll an order's wallet no faster.
+Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Listing reads a wallet for new deposits again once its last read is a minute old, so polling an order's wallet faster rarely shows more. A wallet with an open balance stream is also read seconds after it changes; see [Indexing and reconciliation](/docs/payments/accept-indexing).
 
 ## Independent verification
 

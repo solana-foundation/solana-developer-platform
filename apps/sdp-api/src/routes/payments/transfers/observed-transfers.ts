@@ -975,6 +975,17 @@ async function readTransactionTokenAccounts(
     }
   }
 
+  // An owner reassigned by `setAuthority` changed whatever the balances show: a new account has
+  // no pre balance to compare.
+  for (const { instruction } of flattenParsedInstructions(parsedTransaction)) {
+    if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
+    const info = instruction.parsed?.info;
+    if (instruction.parsed?.type !== "setAuthority") continue;
+    if (readInstructionInfoString(info, "authorityType") !== "accountOwner") continue;
+    const account = readInstructionInfoString(info, "account");
+    if (account) ownerChanged.add(account);
+  }
+
   const associated = await Promise.all(
     [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>
       owner && mint && (await isAssociatedTokenAccount(account, owner, mint, programId))
@@ -990,6 +1001,12 @@ async function readTransactionTokenAccounts(
   };
 }
 
+/**
+ * The instruction fields that name a token account whose balance the instruction can move. A
+ * Token-2022 withheld-fee withdrawal credits `feeRecipient`.
+ */
+const BALANCE_ACCOUNT_KEYS = ["source", "destination", "account", "feeRecipient"] as const;
+
 /** Token accounts each token instruction of the transaction names, counted per account. */
 function countTokenAccountMentions(
   instructions: readonly PositionedParsedInstruction[]
@@ -997,7 +1014,7 @@ function countTokenAccountMentions(
   const mentions = new Map<string, number>();
   for (const { instruction } of instructions) {
     if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
-    for (const key of ["source", "destination", "account"]) {
+    for (const key of BALANCE_ACCOUNT_KEYS) {
       const account = readInstructionInfoString(instruction.parsed?.info, key);
       if (account) mentions.set(account, (mentions.get(account) ?? 0) + 1);
     }
@@ -1226,7 +1243,7 @@ function spendableFloor(
     const info = instruction.parsed?.info;
     if (other === position || !type || !info) continue;
     if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
-    const named = ["source", "destination", "account"].filter(
+    const named = BALANCE_ACCOUNT_KEYS.filter(
       (key) => readInstructionInfoString(info, key) === account
     );
     if (named.length === 0) continue;

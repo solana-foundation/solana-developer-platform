@@ -160,17 +160,19 @@ const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
             AND twin.public_key = cw.public_key AND twin.status = 'active' AND twin.id < cw.id)`;
 
 /**
- * The scan a new sync row starts from: that of another wallet of the project at the same address
- * (a twin that synced it before going inactive), most recently synced first, else none. Starting
- * over would cap the address at a first sync's history and skip its older deposits. `src` is the
+ * What a new sync row starts from: the scan and last full read of another wallet of the project
+ * at the same address (a twin that synced it before going inactive), most recently synced first,
+ * else nothing. Starting over, or forgetting that the address finished its first full read, would
+ * cap it at a first sync's history and skip older deposits. Joined as `inherited` to `src`, the
  * row being inserted.
  */
-const INHERITED_SCAN_SQL = `COALESCE((SELECT t.scan FROM wallet_deposit_syncs t
+const INHERITED_SYNC_JOIN = `LEFT JOIN LATERAL (
+         SELECT t.scan, t.synced_at FROM wallet_deposit_syncs t
           WHERE t.organization_id = src.organization_id AND t.project_id = src.project_id
             AND t.environment = src.environment AND t.address = src.public_key
             AND t.custody_wallet_id <> src.custody_wallet_id
           ORDER BY t.synced_at DESC NULLS LAST, t.custody_wallet_id
-          LIMIT 1), '{}'::jsonb)`;
+          LIMIT 1) inherited ON true`;
 
 /**
  * The active custody wallets of a project in an environment, as sync rows would name them: one
@@ -399,10 +401,11 @@ export function createPostgresWalletDepositSyncsRepository(
          wanted AS (
            INSERT INTO wallet_deposit_syncs
              (custody_wallet_id, organization_id, project_id, environment, address, wanted_at,
-              scan)
+              scan, synced_at)
            SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
-                  src.public_key, now(), ${INHERITED_SCAN_SQL}
-             FROM wallets src
+                  src.public_key, now(), COALESCE(inherited.scan, '{}'::jsonb),
+                  inherited.synced_at
+             FROM wallets src ${INHERITED_SYNC_JOIN}
            ON CONFLICT (custody_wallet_id) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
                 OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
@@ -529,12 +532,12 @@ export function createPostgresWalletDepositSyncsRepository(
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
              (custody_wallet_id, organization_id, project_id, environment, address,
-              lease_token, lease_until, scan)
+              lease_token, lease_until, scan, synced_at)
            SELECT src.custody_wallet_id, src.organization_id, src.project_id, src.environment,
                   src.public_key, gen_random_uuid()::text,
                   now() + make_interval(secs => ?::double precision / 1000),
-                  ${INHERITED_SCAN_SQL}
-             FROM wallet src
+                  COALESCE(inherited.scan, '{}'::jsonb), inherited.synced_at
+             FROM wallet src ${INHERITED_SYNC_JOIN}
            ON CONFLICT (custody_wallet_id) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
                   status = ${CLAIM_STATUS},

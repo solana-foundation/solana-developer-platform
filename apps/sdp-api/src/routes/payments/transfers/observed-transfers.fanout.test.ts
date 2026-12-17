@@ -157,6 +157,77 @@ describe("buildObservedTransfersForSignatures", () => {
     expect(peak).toBe(5);
   });
 
+  it("does not attribute the transfer to a later owner of a newly initialized source", async () => {
+    const observed = signatureHistoryEntry(702, "finalized");
+    const nextOwner = syntheticAddress(788);
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 702,
+        blockTime: 1700000000,
+        accountKeys: [
+          PAYER,
+          WALLET_ADDRESS,
+          SOURCE_TOKEN_ACCOUNT,
+          DESTINATION_TOKEN_ACCOUNT,
+          USDC_MINT,
+          TOKEN_PROGRAM_ADDRESS,
+          syntheticAddress(99),
+        ],
+        instructions: [
+          {
+            program: "spl-token",
+            programId: TOKEN_PROGRAM_ADDRESS,
+            parsed: {
+              type: "initializeAccount3",
+              info: { account: SOURCE_TOKEN_ACCOUNT, mint: USDC_MINT, owner: PAYER },
+            },
+            stackHeight: 1,
+          },
+          parsedTransferChecked({
+            source: syntheticAddress(99),
+            destination: SOURCE_TOKEN_ACCOUNT,
+            mint: USDC_MINT,
+            authority: PAYER,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: DESTINATION_TOKEN_ACCOUNT,
+            mint: USDC_MINT,
+            authority: PAYER,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+          {
+            program: "spl-token",
+            programId: TOKEN_PROGRAM_ADDRESS,
+            parsed: {
+              type: "setAuthority",
+              info: {
+                account: SOURCE_TOKEN_ACCOUNT,
+                authority: PAYER,
+                authorityType: "accountOwner",
+                newAuthority: nextOwner,
+              },
+            },
+            stackHeight: 1,
+          },
+        ],
+        innerInstructions: [],
+        preTokenBalances: [tokenBalance(6, PAYER, "2500000"), tokenBalance(3, WALLET_ADDRESS, "0")],
+        postTokenBalances: [
+          tokenBalance(2, nextOwner, "0"),
+          tokenBalance(6, PAYER, "0"),
+          tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+    const rows = await buildOnSandbox([observed]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source_address).not.toBe(nextOwner);
+  });
+
   it("does not attribute the transfer to a later owner of the source account", async () => {
     const observed = signatureHistoryEntry(701, "finalized");
     const nextOwner = syntheticAddress(788);

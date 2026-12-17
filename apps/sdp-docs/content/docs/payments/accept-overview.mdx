@@ -54,7 +54,7 @@ A minimal accept flow on per-order wallets:
 1. At checkout, create a custody wallet for the order, or take one from a pool you keep. Store its `id`, its `publicKey`, the token and the expected amount on your `orders` row.
 2. Show the payer the address, token and amount, or a Solana Pay QR code you build from them.
 3. The payer's wallet sends the transfer.
-4. Your worker polls each open order's wallet with `custodyWalletId` and `direction=inbound`, and looks for a deposit whose `token` and `amount` fit the order. SDP reads a wallet at most once a minute, so poll no faster.
+4. Your worker polls each open order's wallet with `custodyWalletId` and `direction=inbound`, and looks for a deposit whose `token` and `amount` fit the order. Listing reads a wallet again once its last read is a minute old, so polling faster rarely shows more; see [when SDP reads a wallet](/docs/payments/accept-indexing).
 5. Mark the order paid and store the transfer's `id` (and its `signature` for reference), so a rerun of the worker never applies the payment twice. A deposit is already `finalized`; verify it with Solana RPC only if your process requires it.
 
 Treat your `orders` table as the checkout state machine and SDP as the wallet and settlement backend.

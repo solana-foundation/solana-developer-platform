@@ -109,15 +109,18 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    at least 24 hours, so the viewer's whole day is covered. A token account
    found after that (opened since, or in a mint that became recordable) is
    read all the way back, and once an address has been read, later intervals
-   are read in full. A new sync row for a twin wallet starts from the scan its
-   twin left at that address. Older history is not imported. A wallet reads
+   are read in full. A new sync row for a twin wallet starts from the scan and
+   last full read its twin left at that address. Older history is not
+   imported. Every token account found is saved to the scan before any of its
+   history is read, so one that closes before its first page still gets read. A wallet reads
    `current` only once every token account has been read through since the
    wallet's last full read, so a wallet with more than one sync's accounts
    stays part read until it has rotated through them, however far apart the
    passes run. A token account missing from the
    owner's open accounts is still read, first, until a read finishes a minute
    after it went missing (the open-account read is `confirmed`, the history
-   `finalized`), then dropped.
+   `finalized`), then dropped; only a read that finished cleanly, new head
+   included, retires it.
 7. **Freshness is part of the answer.** `GET /v1/transactions` returns
    `depositSync` when the list can include deposits. It is `updating` while
    a marked wallet has not been read in the last two minutes or is part way
