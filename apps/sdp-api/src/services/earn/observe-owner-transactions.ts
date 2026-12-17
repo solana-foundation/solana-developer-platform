@@ -19,6 +19,7 @@ import {
   claimOwnerTransactionScans,
   type OwnerTransactionScan,
   pinOwnerCandidate,
+  waitsForEarlierDeposit,
 } from "@/db/repositories/earn-owner-transaction-scans";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { isEarnEnabled } from "@/lib/feature-flags";
@@ -59,6 +60,17 @@ function findCandidate(scan: OwnerTransactionScan, page: SignatureInfo[]) {
       return entry;
   }
   return page.length === PAGE_SIZE ? page[PAGE_SIZE - 1].signature : null;
+}
+
+/** A pass keeps its head. A new pass starts at the newest entry, or at the last
+ * full pass when nothing is newer. The slot travels with the signature. */
+function passHead(scan: OwnerTransactionScan, page: SignatureInfo[]) {
+  if (scan.owner_scan_head_signature !== null)
+    return { signature: scan.owner_scan_head_signature, slot: scan.owner_scan_head_slot };
+  const [newest] = page;
+  return newest
+    ? { signature: newest.signature, slot: newest.slot.toString() }
+    : { signature: scan.owner_scan_until_signature, slot: scan.owner_scan_until_slot };
 }
 
 /** Share finalized pages and receipts within the batch. A final pass uses a
@@ -106,7 +118,10 @@ export async function observeOwnerTransactions(env: Env) {
   }
 
   async function nextStep(scan: OwnerTransactionScan) {
-    let head = scan.owner_scan_head_signature;
+    let head: { signature: string | null; slot: string | null } = {
+      signature: scan.owner_scan_head_signature,
+      slot: scan.owner_scan_head_slot,
+    };
     const cursor = (
       status: EarnOwnerTransactionScanStatus,
       before: string | null,
@@ -118,7 +133,8 @@ export async function observeOwnerTransactions(env: Env) {
       fromStatus,
       status,
       before,
-      head,
+      head: head.signature,
+      headSlot: head.slot,
     });
     const check = (
       status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
@@ -148,7 +164,7 @@ export async function observeOwnerTransactions(env: Env) {
       case "final_pass": {
         const page = await history(scan);
         if (page === null || (!page.length && stage === "ready")) return null;
-        head ??= page[0]?.signature ?? scan.owner_scan_until_signature;
+        head = passHead(scan, page);
         const match = findCandidate(scan, page);
         const next = EARN_OWNER_SCAN_TRANSITIONS[stage];
         if (match === null) return cursor(next.exhausted, null);
@@ -159,7 +175,13 @@ export async function observeOwnerTransactions(env: Env) {
           stage === "final_pass" && match.blockTime === null
             ? EARN_OWNER_SCAN_TRANSITIONS.final_pass.undated
             : next.match;
-        const pinned = await pinOwnerCandidate(db, scan, head ?? match.signature, status, match);
+        const pinned = await pinOwnerCandidate(
+          db,
+          scan,
+          { signature: head.signature ?? match.signature, slot: head.slot },
+          status,
+          match
+        );
         return pinned ? check(status, match) : null;
       }
       default:
@@ -177,6 +199,14 @@ export async function observeOwnerTransactions(env: Env) {
     );
     if (built.movement_id !== null) return null;
     const { signature: id, slot } = step.candidate;
+    // An exit from discovered shares waits for earlier deposits it may spend.
+    // Waiting makes no RPC call. The pinned receipt retries at the next lease.
+    if (
+      built.direction === "withdrawal" &&
+      built.position_id === null &&
+      (await waitsForEarlierDeposit(db, scan, built, slot))
+    )
+      return null;
     const receipt = await receipts(id, () => getTransactionWithReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerReceipt(

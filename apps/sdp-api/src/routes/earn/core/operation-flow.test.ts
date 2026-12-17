@@ -130,6 +130,7 @@ import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+import { encodeDiscoveredEarnPositionLocator } from "./discovered-position";
 
 // Seeded rows stand in for confirmed figures: the metrics refresh coverage
 // policy is swapped out so a covered row is not inserted awaiting_metrics.
@@ -532,6 +533,7 @@ beforeEach(async () => {
       environment: currentClusterScope().environment,
       provider: input.provider,
       direction: "withdrawal",
+      strategyId: input.strategyId,
       positionId: input.positionId,
       custodyWalletId: input.custodyWalletId,
       ownerAddress: input.ownerAddress,
@@ -930,12 +932,16 @@ describe("Earn customer balances", () => {
   async function externalWithdrawal() {
     await externalDeposit(false);
     await observe();
+    const position = await getDb(env).queryOne<{ id: string }>("SELECT id FROM earn_positions");
+    if (!position) throw new Error("Missing funded owner position");
+    return ownerWithdrawal(position.id);
+  }
+
+  /** An instant exit of 4 shares that the wallet signs and broadcasts itself. */
+  async function ownerWithdrawal(positionId: string) {
     balance = "10";
     shares = "9";
     mocks.withdrawalEnabled = true;
-    const db = getDb(env);
-    const position = await db.queryOne<{ id: string }>("SELECT id FROM earn_positions");
-    if (!position) throw new Error("Missing funded owner position");
     const build = generateEarnWalletTransactionId();
     vi.spyOn(walletTransactions, "generateEarnWalletTransactionId").mockReturnValueOnce(build);
     const memo = vaultExecution.vaultRequestMemo("strategy-withdrawal", build, true);
@@ -945,7 +951,7 @@ describe("Earn customer balances", () => {
     const response = await request(
       "earn/withdraw",
       "POST",
-      { positionId: position.id, amount: { kind: "shares", value: "4" } },
+      { positionId, amount: { kind: "shares", value: "4" } },
       build
     );
     expect(response.status, await response.clone().text()).toBe(202);
@@ -1118,6 +1124,108 @@ describe("Earn customer balances", () => {
     expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
       status: "completed",
       result: { signature: entry.signature },
+    });
+  });
+
+  const discoveredHolding = () =>
+    encodeDiscoveredEarnPositionLocator({ strategyId, source: { ownerAddress: owner } });
+  const scanDue = (operationId: string, due: boolean) =>
+    getDb(env).execute(
+      `UPDATE operations SET owner_scan_at = now()${due ? "" : " + interval '1 hour'"} WHERE id = ?`,
+      [operationId]
+    );
+  // Each receipt read goes to both corroborating providers.
+  const receiptReads = () =>
+    clusterRpc.calls.filter(({ method }) => method === "getTransaction").length;
+
+  it("records a withdrawal from discovered shares after the deposit it spent", async () => {
+    const db = getDb(env);
+    const deposit = await externalDeposit(false);
+    // No position exists until the deposit is recorded, so the exit spends discovered shares.
+    const withdrawal = await ownerWithdrawal(discoveredHolding());
+    expect(
+      await db.queryOne(
+        "SELECT position_id, strategy_id FROM earn_wallet_transactions WHERE direction = 'withdrawal'"
+      )
+    ).toEqual({ position_id: null, strategy_id: strategyId });
+    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, deposit.entry]);
+
+    // The withdrawal's fresher scan runs first. It pins its receipt and waits.
+    await scanDue(deposit.operation.id, false);
+    await observe();
+    expect(
+      await db.queryOne(
+        "SELECT owner_scan_status, owner_scan_candidate_signature FROM operations WHERE id = ?",
+        [withdrawal.operation.id]
+      )
+    ).toEqual({
+      owner_scan_status: "receipt",
+      owner_scan_candidate_signature: withdrawal.entry.signature,
+    });
+    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    expect(receiptReads()).toBe(0);
+
+    await scanDue(withdrawal.operation.id, false);
+    await scanDue(deposit.operation.id, true);
+    clusterRpc.answer("getTransaction", deposit.receipt);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+
+    await scanDue(withdrawal.operation.id, true);
+    clusterRpc.answer("getTransaction", withdrawal.receipt);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 2 });
+    expect(receiptReads()).toBe(4);
+    expect(await db.queryOne("SELECT cost_basis_known FROM earn_positions")).toEqual({
+      cost_basis_known: true,
+    });
+    shares = "5";
+    balance = "5.75";
+    await db.execute(
+      "UPDATE earn_movements SET updated_at = sdp_format_timestamp(now() - interval '1 minute')"
+    );
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ costBasis: "5.25", earned: "0.5" }] } },
+    });
+  });
+
+  it("stops waiting for an unsigned deposit once its scan searches past the withdrawal", async () => {
+    const db = getDb(env);
+    const deposit = await externalDeposit(false);
+    const older = { ...deposit.entry, signature: sampleSignature(7), slot: 100, memo: null };
+    clusterRpc.answer("getSignaturesForAddress", [older]);
+    await observe();
+    expect(
+      await db.queryOne("SELECT owner_scan_until_slot FROM operations WHERE id = ?", [
+        deposit.operation.id,
+      ])
+    ).toEqual({ owner_scan_until_slot: 100 });
+
+    // The deposit never lands. The shares the wallet exits came from elsewhere.
+    // A pass that ended before the withdrawal landed proves nothing about it.
+    const withdrawal = await ownerWithdrawal(discoveredHolding());
+    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, older]);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    expect(receiptReads()).toBe(0);
+
+    // The next full pass searches through the withdrawal's slot without a match.
+    await scanDue(withdrawal.operation.id, false);
+    await scanDue(deposit.operation.id, true);
+    await observe();
+    expect(
+      await db.queryOne(
+        "SELECT owner_scan_status, owner_scan_until_slot FROM operations WHERE id = ?",
+        [deposit.operation.id]
+      )
+    ).toEqual({ owner_scan_status: "ready", owner_scan_until_slot: withdrawal.entry.slot });
+
+    await scanDue(withdrawal.operation.id, true);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    expect(receiptReads()).toBe(2);
+    expect(await db.queryOne("SELECT cost_basis_known FROM earn_positions")).toEqual({
+      cost_basis_known: false,
     });
   });
 
@@ -1434,30 +1542,32 @@ describe("Earn customer balances", () => {
     const page = Array.from({ length: 200 }, (_, index) => ({
       ...entry,
       signature: sampleSignature(index + 1),
+      slot: 400 - index,
       memo: null,
     }));
+    const cursor = () =>
+      db.queryOne(
+        "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature, owner_scan_head_slot, owner_scan_until_slot FROM operations"
+      );
     clusterRpc.answer("getSignaturesForAddress", page);
     await observe();
-    expect(
-      await db.queryOne(
-        "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature FROM operations"
-      )
-    ).toEqual({
+    expect(await cursor()).toEqual({
       owner_scan_before_signature: page.at(-1)?.signature,
       owner_scan_until_signature: null,
       owner_scan_head_signature: page[0].signature,
+      owner_scan_head_slot: 400,
+      owner_scan_until_slot: null,
     });
     await db.execute("UPDATE operations SET owner_scan_at = now()");
     clusterRpc.answer("getSignaturesForAddress", []);
     await observe();
-    expect(
-      await db.queryOne(
-        "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature FROM operations"
-      )
-    ).toEqual({
+    // The pass searched through its head, not just through its last page.
+    expect(await cursor()).toEqual({
       owner_scan_before_signature: null,
       owner_scan_until_signature: page[0].signature,
       owner_scan_head_signature: null,
+      owner_scan_head_slot: null,
+      owner_scan_until_slot: 400,
     });
     expect(clusterRpc.calls.some(({ method }) => method === "getTransaction")).toBe(false);
   });

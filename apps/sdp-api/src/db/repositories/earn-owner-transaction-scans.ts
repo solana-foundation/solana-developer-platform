@@ -36,6 +36,9 @@ const preparedOwnerTransaction = `(
              AND b.provider IN (${sqlLiteralList(EARN_ATOMIC_DEPOSIT_PROVIDERS)}))
             OR (o.kind = 'earn.withdraw' AND b.direction = 'withdrawal')
           )`;
+/** An accepted submit hands the operation to the execution worker. */
+const unsubmitted = `NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
+                           AND a.execution_requested_at IS NOT NULL)`;
 
 /** A matched receipt can withhold earnings even when live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
@@ -68,6 +71,8 @@ export interface OwnerTransactionScan {
   owner_scan_before_signature: string | null;
   owner_scan_until_signature: string | null;
   owner_scan_head_signature: string | null;
+  owner_scan_head_slot: string | null;
+  owner_scan_until_slot: string | null;
   owner_scan_candidate_signature: string | null;
   owner_scan_candidate_slot: string | null;
   owner_scan_status: EarnOwnerTransactionScanStatus;
@@ -96,8 +101,7 @@ export function claimOwnerTransactionScans(
           AND (o.claim_until IS NULL OR o.claim_until <= now())
           AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
           AND o.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
-          AND NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
-                           AND a.execution_requested_at IS NOT NULL)
+          AND ${unsubmitted}
         ORDER BY ${due}, o.id LIMIT 64 FOR UPDATE OF o SKIP LOCKED
      )
      UPDATE operations o SET
@@ -114,23 +118,31 @@ export function claimOwnerTransactionScans(
                  extract(epoch FROM c.prepared + interval '24 hours')::double precision AS deadline_epoch,
                  o.owner_scan_at::text AS lease, o.owner_scan_before_signature,
                  o.owner_scan_until_signature, o.owner_scan_head_signature,
+                 o.owner_scan_head_slot::text, o.owner_scan_until_slot::text,
                  o.owner_scan_candidate_signature, o.owner_scan_candidate_slot::text,
                  o.owner_scan_status`,
     [environment]
   );
 }
 
+/** A pass's newest signature. Its slot is unknown when the previous image read it. */
+export interface OwnerScanHead {
+  signature: string;
+  slot: string | null;
+}
+
 /** Pin the exact candidate before the receipt RPC. Retries need no history read. */
 export async function pinOwnerCandidate(
   db: DatabaseExecutor,
   scan: OwnerTransactionScan,
-  head: string,
+  head: OwnerScanHead,
   status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
   entry: { signature: string; slot: bigint }
 ) {
   return db.execute(
     `UPDATE operations SET owner_scan_status = ?, owner_scan_candidate_signature = ?,
-            owner_scan_candidate_slot = ?, owner_scan_head_signature = ?
+            owner_scan_candidate_slot = ?, owner_scan_head_signature = ?,
+            owner_scan_head_slot = ?
       WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
         AND owner_scan_at = ? AND status = 'prepared' AND action_id = ?
         AND owner_scan_status = ?`,
@@ -138,7 +150,8 @@ export async function pinOwnerCandidate(
       status,
       entry.signature,
       entry.slot.toString(),
-      head,
+      head.signature,
+      head.slot,
       scan.id,
       scan.organization_id,
       scan.project_id,
@@ -161,6 +174,7 @@ export async function advanceOwnerTransactionScans(
     status: EarnOwnerTransactionScanStatus;
     before: string | null;
     head: string | null;
+    headSlot: string | null;
   }[]
 ) {
   if (!pages.length) return;
@@ -171,12 +185,54 @@ export async function advanceOwnerTransactionScans(
        owner_scan_status = page.status,
        owner_scan_before_signature = page.before,
        owner_scan_head_signature = CASE WHEN page.before IS NOT NULL THEN page.head END,
+       owner_scan_head_slot = CASE WHEN page.before IS NOT NULL THEN page."headSlot" END,
        owner_scan_until_signature = CASE WHEN page.before IS NULL THEN page.head ELSE o.owner_scan_until_signature END,
+       -- A full pass searched through its head. GREATEST skips an unknown slot.
+       owner_scan_until_slot = CASE WHEN page.before IS NULL
+         THEN GREATEST(o.owner_scan_until_slot, page."headSlot") ELSE o.owner_scan_until_slot END,
        owner_scan_at = CASE WHEN page.before IS NULL THEN o.owner_scan_at
                               ELSE now() + interval '1 minute' END
-     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text)
+     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text, "headSlot" bigint)
      WHERE o.id = page.id AND o.status = 'prepared' AND o.owner_scan_at = page.lease
        AND o.action_id = page."actionId" AND o.owner_scan_status = page."fromStatus"`,
     [JSON.stringify(pages)]
   );
+}
+
+/**
+ * A withdrawal prepared from discovered shares can spend a deposit whose scan
+ * has not recorded it yet. Recorded first, it would import the holding with an
+ * unknown cost basis. It waits while a deposit prepared before it, on the same
+ * owner and vault, is unrecorded and its scan has not searched through the
+ * withdrawal's landing slot: a deposit it spent landed first. Only scans that
+ * can still run count, so an abandoned preparation holds it only until that
+ * scan's next full pass, never for the 24-hour window.
+ */
+export async function waitsForEarlierDeposit(
+  db: DatabaseExecutor,
+  withdrawal: OwnerTransactionScan,
+  build: { provider: string; vault_address: string; created_at: string },
+  landedSlot: bigint
+) {
+  const blocking = await db.queryOne(
+    `SELECT 1 FROM operations o
+       ${ownerTransactionJoin}
+      WHERE o.organization_id = ? AND o.project_id = ? AND o.environment = ?
+        AND o.kind = 'earn.deposit' AND ${preparedOwnerTransaction} AND ${unsubmitted}
+        AND b.owner_address = ? AND b.provider = ? AND b.vault_address = ?
+        AND ${preparedAt} < sdp_try_parse_timestamp(?)
+        AND (o.owner_scan_until_slot IS NULL OR o.owner_scan_until_slot < ?)
+      LIMIT 1`,
+    [
+      withdrawal.organization_id,
+      withdrawal.project_id,
+      withdrawal.environment,
+      withdrawal.owner_address,
+      build.provider,
+      build.vault_address,
+      build.created_at,
+      landedSlot.toString(),
+    ]
+  );
+  return blocking !== null;
 }
