@@ -225,6 +225,7 @@ exports[`route actions > pins each route's action 1`] = `
   "wallets.configure GET /internal/dashboard/custody/fireblocks/csr",
   "wallets.configure GET /internal/dashboard/custody/fireblocks/proposals",
   "wallets.configure GET /internal/dashboard/custody/providers",
+  "wallets.configure GET /internal/dashboard/custody/setup",
   "wallets.configure POST /internal/dashboard/custody/connections/:connectionId/cancel-installation",
   "wallets.configure POST /internal/dashboard/custody/connections/:connectionId/complete-installation",
   "wallets.configure POST /internal/dashboard/custody/connections/:connectionId/deactivate",
