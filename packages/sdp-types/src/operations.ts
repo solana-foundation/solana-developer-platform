@@ -545,6 +545,11 @@ export const operationSchema = z.strictObject({
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
         .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
+      movementId: identifier
+        .optional()
+        .describe(
+          "For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout."
+        ),
       settlementOutcome: z
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()

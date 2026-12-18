@@ -300,3 +300,6 @@ to show its progress and when to offer recovery.
 shares that remain in escrow. Both are stored UTC dates. They read `null`
 until SDP observes the request's creation. Use `terms.options` for timing
 estimates before submission.
+
+Once SDP records a queued withdrawal's payout, `result.movementId` is its
+transaction's `id` in `GET /v1/transactions`. It's absent until then.

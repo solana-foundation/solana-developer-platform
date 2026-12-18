@@ -2928,9 +2928,21 @@ describe("Earn queued withdrawal repository", () => {
       status: "finalized",
     });
 
+    // The operation names the stored payout, and only a stored one.
+    const payoutMovementId = async () =>
+      (
+        await repository.getById({
+          organizationId: ORG,
+          environment: created.request.environment,
+          withdrawalRequestId: created.request.id,
+        })
+      )?.payout_movement_id;
+    expect(await payoutMovementId()).toBe(movementId);
+
     // The read-side projection, the fallback for an unpersisted payout,
     // denominates it the same way.
     await getDb(env).prepare("DELETE FROM earn_movements WHERE id = ?").bind(movementId).run();
+    expect(await payoutMovementId()).toBeNull();
     expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("2500");
     await expect(
       createPostgresEarnMovementsRepository(getDb(env)).getMovementById({
