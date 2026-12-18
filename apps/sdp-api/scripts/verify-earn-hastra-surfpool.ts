@@ -5,10 +5,11 @@ import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { parseTokenAmount } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { GENESIS_HASH_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
-  type AccountRole,
+  AccountRole,
   type Address,
   address,
   appendTransactionMessageInstructions,
@@ -132,11 +133,24 @@ async function balanceOf(account: Address): Promise<bigint> {
   return value === null ? 0n : getTokenDecoder().decode(value.bytes).amount;
 }
 
+/** The plan's wire role, which is kit's `AccountRole` numbering; refuse anything else. */
+const ACCOUNT_ROLES = [
+  AccountRole.READONLY,
+  AccountRole.WRITABLE,
+  AccountRole.READONLY_SIGNER,
+  AccountRole.WRITABLE_SIGNER,
+] as const;
+function accountRole(role: number): AccountRole {
+  const known = ACCOUNT_ROLES[role];
+  if (known === undefined) throw new Error(`Unknown account role ${role}`);
+  return known;
+}
+
 const toInstruction = (ix: EarnVaultTransactionPlan["instructions"][number]): Instruction => ({
   programAddress: address(ix.programAddress),
   accounts: ix.accounts.map((account) => ({
     address: address(account.address),
-    role: account.role as AccountRole,
+    role: accountRole(account.role),
   })),
   data: Buffer.from(ix.data, "base64"),
 });
@@ -168,9 +182,12 @@ async function send(instructions: Instruction[], payer: Address, signers: Crypto
       maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
     })
     .send();
-  const logs = landed?.meta?.logMessages ?? [];
+  const logs = landed?.meta?.logMessages;
+  if (!logs) throw new Error(`The fork returned no logs for ${signature}`);
   assert.equal(confirmation.err, null, logs.join("\n"));
-  return { signature, logs: [...logs], blockTime: String(landed?.blockTime ?? 0) };
+  if (landed?.blockTime == null)
+    throw new Error(`The fork returned no block time for ${signature}`);
+  return { signature, logs: [...logs], blockTime: String(landed.blockTime) };
 }
 
 const sendPlan = (plan: EarnVaultTransactionPlan, owner: Address, signer: CryptoKeyPair) =>
@@ -183,7 +200,7 @@ async function fundedWallet(usdc: string) {
   await cheat("surfnet_setTokenAccount", [
     owner,
     USDC,
-    { amount: Number(BigInt(usdc) * 1_000_000n) },
+    { amount: Number(parseTokenAmount(usdc, 6)) },
     TOKEN_PROGRAM,
   ]);
   return { signer, owner };
@@ -238,41 +255,43 @@ function completeRedeem(args: {
   return {
     programAddress: address(deployment.vaultMintProgramAddress),
     accounts: [
-      { address: args.admin, role: 2 as AccountRole },
-      { address: args.user, role: 1 as AccountRole },
-      { address: args.request, role: 1 as AccountRole },
-      { address: args.userWylds, role: 1 as AccountRole },
-      { address: args.userUsdc, role: 1 as AccountRole },
-      { address: args.redeemVault, role: 1 as AccountRole },
-      { address: address(deployment.wYldsMint), role: 1 as AccountRole },
-      { address: args.redeemAuthority, role: 0 as AccountRole },
-      { address: args.config, role: 0 as AccountRole },
-      { address: address(TOKEN_PROGRAM), role: 0 as AccountRole },
+      { address: args.admin, role: AccountRole.READONLY_SIGNER },
+      { address: args.user, role: AccountRole.WRITABLE },
+      { address: args.request, role: AccountRole.WRITABLE },
+      { address: args.userWylds, role: AccountRole.WRITABLE },
+      { address: args.userUsdc, role: AccountRole.WRITABLE },
+      { address: args.redeemVault, role: AccountRole.WRITABLE },
+      { address: address(deployment.wYldsMint), role: AccountRole.WRITABLE },
+      { address: args.redeemAuthority, role: AccountRole.READONLY },
+      { address: args.config, role: AccountRole.READONLY },
+      { address: address(TOKEN_PROGRAM), role: AccountRole.READONLY },
     ],
     data: Buffer.concat([discriminator.subarray(0, 8), amount]),
   };
 }
 
-const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" } as Env;
-const atomsOf = (amount: string) => {
-  const [whole = "0", fraction = ""] = amount.split(".");
-  return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0").slice(0, 6));
-};
+const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
+
+/** Fresh clients, so each operation gets its own deadline rather than sharing one for the run. */
+function hastra() {
+  const direct = resolveVaultDirectClient(env, "hastra", createVaultDeadline());
+  const par = resolveVaultParRedemptionClient(env, "hastra", createVaultDeadline());
+  if (!direct || !supportsVaultDepositQuote(direct) || !par) {
+    throw new Error("The API resolved no Hastra client");
+  }
+  return { direct, par };
+}
 
 await runInEnvironmentClusterScope("production", async () => {
   const rpc = createClusterRpc();
   assert.equal(await rpc.getGenesisHash().send(), GENESIS_HASH_BY_CLUSTER[MAINNET]);
-  const direct = resolveVaultDirectClient(env, "hastra", createVaultDeadline());
-  const par = resolveVaultParRedemptionClient(env, "hastra", createVaultDeadline());
-  if (!direct || !par) throw new Error("The API resolved no Hastra client");
   const runtime = earnRuntime(env);
   const reference = { providerReference: deployment.primeMint };
 
   // 1. Deposit.
   const { signer, owner } = await fundedWallet(DEPOSIT);
-  if (!supportsVaultDepositQuote(direct)) throw new Error("Hastra quotes no deposit");
-  const quote = await direct.quoteVaultDeposit(runtime, { ...reference, amount: DEPOSIT });
-  const deposit = await direct.buildVaultDeposit(runtime, {
+  const quote = await hastra().direct.quoteVaultDeposit(runtime, { ...reference, amount: DEPOSIT });
+  const deposit = await hastra().direct.buildVaultDeposit(runtime, {
     ...reference,
     owner,
     amount: DEPOSIT,
@@ -281,7 +300,10 @@ await runInEnvironmentClusterScope("production", async () => {
   const primeAta = await ata(owner, deployment.primeMint);
   const prime = await balanceOf(primeAta);
   assert.ok(prime > 0n, "the deposit minted no PRIME");
-  const [position] = await direct.readVaultPositions(runtime, { owner, providerReferences: [] });
+  const [position] = await hastra().direct.readVaultPositions(runtime, {
+    owner,
+    providerReferences: [],
+  });
   assert.ok(position, "the deposit left no position");
   console.log(
     JSON.stringify({
@@ -304,24 +326,32 @@ await runInEnvironmentClusterScope("production", async () => {
   assert.equal(dust?.owner, SYSTEM_PROGRAM);
   assert.equal(dust?.bytes.length, 0);
   assert.equal(
-    (await par.readParRedemptionRequest(runtime, { ...reference, requestAddress: request })).status,
+    (
+      await hastra().par.readParRedemptionRequest(runtime, {
+        ...reference,
+        requestAddress: request,
+      })
+    ).status,
     "closedOrUnknown"
   );
-  const parQuote = await par.quoteParRedemption(runtime, { ...reference, shares: position.shares });
+  const parQuote = await hastra().par.quoteParRedemption(runtime, {
+    ...reference,
+    shares: position.shares,
+  });
   assert.deepEqual(parQuote.blockingIssues, []);
-  const requestPlan = await par.buildParRedemptionRequest(runtime, {
+  const requestPlan = await hastra().par.buildParRedemptionRequest(runtime, {
     ...reference,
     owner,
     shares: position.shares,
   });
   const requested = await sendPlan(requestPlan, owner, signer);
-  const pending = await par.readParRedemptionRequest(runtime, {
+  const pending = await hastra().par.readParRedemptionRequest(runtime, {
     ...reference,
     requestAddress: request,
   });
   assert.equal(pending.status, "pending");
   assert.equal(pending.request?.intermediateAmount, parQuote.intermediateAmount);
-  const requestedEvents = await par.decodeParRedemptionLifecycleEvents(runtime, {
+  const requestedEvents = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
     ...reference,
     requestAddress: request,
     logs: requested.logs,
@@ -344,7 +374,7 @@ await runInEnvironmentClusterScope("production", async () => {
   const admin = await getAddressFromPublicKey(adminSigner.publicKey);
   await cheat("surfnet_setAccount", [admin, { lamports: 1_000_000_000 }]);
   const { config, redeemVault } = await grantRewardsAdministrator(admin);
-  const amount = atomsOf(parQuote.intermediateAmount);
+  const amount = parseTokenAmount(parQuote.intermediateAmount, 6);
   await fundRedeemVault(redeemVault, amount);
   const [redeemAuthority] = await getProgramDerivedAddress({
     programAddress: address(deployment.vaultMintProgramAddress),
@@ -373,10 +403,15 @@ await runInEnvironmentClusterScope("production", async () => {
   assert.equal(usdcCredit, amount);
   assert.equal(await rawAccount(request), null);
   assert.equal(
-    (await par.readParRedemptionRequest(runtime, { ...reference, requestAddress: request })).status,
+    (
+      await hastra().par.readParRedemptionRequest(runtime, {
+        ...reference,
+        requestAddress: request,
+      })
+    ).status,
     "closedOrUnknown"
   );
-  const fulfilled = await par.decodeParRedemptionLifecycleEvents(runtime, {
+  const fulfilled = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
     ...reference,
     requestAddress: request,
     logs: completed.logs,
@@ -396,7 +431,7 @@ await runInEnvironmentClusterScope("production", async () => {
   // 4. A second wallet requests and cancels.
   const second = await fundedWallet(SECOND_DEPOSIT);
   await sendPlan(
-    await direct.buildVaultDeposit(runtime, {
+    await hastra().direct.buildVaultDeposit(runtime, {
       ...reference,
       owner: second.owner,
       amount: SECOND_DEPOSIT,
@@ -404,24 +439,24 @@ await runInEnvironmentClusterScope("production", async () => {
     second.owner,
     second.signer
   );
-  const [held] = await direct.readVaultPositions(runtime, {
+  const [held] = await hastra().direct.readVaultPositions(runtime, {
     owner: second.owner,
     providerReferences: [],
   });
   if (!held) throw new Error("The second deposit left no position");
-  const secondRequest = await par.buildParRedemptionRequest(runtime, {
+  const secondRequest = await hastra().par.buildParRedemptionRequest(runtime, {
     ...reference,
     owner: second.owner,
     shares: held.shares,
   });
   await sendPlan(secondRequest, second.owner, second.signer);
-  const cancel = await par.buildParRedemptionCancel(runtime, {
+  const cancel = await hastra().par.buildParRedemptionCancel(runtime, {
     ...reference,
     owner: second.owner,
     requestAddress: secondRequest.requestAddress,
   });
   const cancelled = await sendPlan(cancel, second.owner, second.signer);
-  const cancelEvents = await par.decodeParRedemptionLifecycleEvents(runtime, {
+  const cancelEvents = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
     ...reference,
     requestAddress: secondRequest.requestAddress,
     logs: cancelled.logs,
@@ -430,7 +465,7 @@ await runInEnvironmentClusterScope("production", async () => {
     assetDecimals: 6,
   });
   assert.ok(cancelEvents.some((event) => event.kind === "redemptionCancelled"));
-  const [afterCancel] = await direct.readVaultPositions(runtime, {
+  const [afterCancel] = await hastra().direct.readVaultPositions(runtime, {
     owner: second.owner,
     providerReferences: [],
   });
