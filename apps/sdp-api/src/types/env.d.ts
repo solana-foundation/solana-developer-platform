@@ -60,8 +60,8 @@ export interface Env extends ManagedRpcEnv {
 
   // Where this API runs. Unset means "managed".
   //  - "managed": the Cloud Run deployment. Provider credentials go to GCP
-  //    Secret Manager, custody secrets need CUSTODY_KMS_KEY_NAME, platform-held
-  //    signing keys are refused, and boot requires the managed RPC config.
+  //    Secret Manager, platform-held signing keys are refused, and boot
+  //    requires the managed RPC config.
   //  - "local": `pnpm dev`, the CI integration harness, the browser e2e and an
   //    operator's own compose deployment. Provider credentials default to the
   //    encrypted database, the legacy custody key and platform-held signing
@@ -106,7 +106,6 @@ export interface Env extends ManagedRpcEnv {
   API_KEY_PEPPER?: string;
   CREDENTIAL_FINGERPRINT_PEPPER?: string;
   CUSTODY_ENCRYPTION_KEY?: string; // For encrypting org private keys in DB
-  CUSTODY_KMS_KEY_NAME?: string;
   CUSTODY_KMS_API_BASE_URL?: string;
   CUSTODY_KMS_METADATA_TOKEN_URL?: string;
   FRONTEND_URL?: string;
