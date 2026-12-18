@@ -614,7 +614,7 @@
         "one": "payment today",
         "other": "payments today"
       },
-      "atLeast": "{figure}+"
+      "updating": "{label}, updating"
     },
     "recentActivity": "Recent activity",
     "activityStatus": "{type} {status}",

@@ -15,8 +15,9 @@ export interface TodaysVolume {
   /** False when a counted payment had no disclosed amount, so the sums miss it. */
   complete: boolean;
   /**
-   * False while SDP is still reading the project's wallets for deposits: one may still land in
-   * today, so the figures are a floor, not the day.
+   * False while SDP is still reading the project's wallets for deposits. The figures are then
+   * provisional, not a floor: a deposit may still land in today, and one an SDP operation claims
+   * late is dropped from the count.
    */
   coversDay: boolean;
 }
@@ -35,13 +36,13 @@ export function todaysVolumeFromSummary(summary: UnifiedTransactionsSummaryRespo
 }
 
 /**
- * Home's volume figure: dollars when every transfer today has a price, otherwise how many, at
- * least that while deposits are still being read. Nothing counted from a read that
- * may have missed the day is no figure at all.
+ * Home's volume figure: dollars when every transfer today has a price, otherwise how many,
+ * provisional while deposits are still being read. Nothing counted from a read that may have
+ * missed the day is no figure at all.
  */
 export type TodaysVolumeFigure =
-  | { kind: "usd"; usd: number; atLeast: boolean }
-  | { kind: "count"; count: number; atLeast: boolean }
+  | { kind: "usd"; usd: number; provisional: boolean }
+  | { kind: "count"; count: number; provisional: boolean }
   | { kind: "unknown" };
 
 /**
@@ -53,26 +54,26 @@ export function priceTodaysVolume(
   volume: TodaysVolume,
   balances: readonly CustodyWalletTokenBalance[]
 ): TodaysVolumeFigure {
-  const atLeast = !volume.coversDay;
-  if (atLeast && volume.transferCount === 0) {
+  const provisional = !volume.coversDay;
+  if (provisional && volume.transferCount === 0) {
     return { kind: "unknown" };
   }
   if (!volume.complete) {
-    return { kind: "count", count: volume.transferCount, atLeast };
+    return { kind: "count", count: volume.transferCount, provisional };
   }
 
   let usd = 0;
   for (const [mint, amount] of Object.entries(volume.amountByMint)) {
     const usdPrice = resolveUsdUnitPrice(mint, balances);
     if (usdPrice === null) {
-      return { kind: "count", count: volume.transferCount, atLeast };
+      return { kind: "count", count: volume.transferCount, provisional };
     }
     // A display figure, priced like the API's own `usdValue` (amount times a float market
     // price), so the dollars are a float; the token amounts summed above are exact.
     usd += Number(amount) * usdPrice;
   }
 
-  return { kind: "usd", usd, atLeast };
+  return { kind: "usd", usd, provisional };
 }
 
 /**

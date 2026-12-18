@@ -381,7 +381,7 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.getByRole("link", { name: "2 payments today" })).toBeTruthy();
   });
 
-  it("marks today's volume as a floor while deposits are still being read", () => {
+  it("labels today's volume as updating while deposits are still being read", () => {
     mocks.swr["dashboard-home-volume"] = {
       data: {
         ...volumeSummary({ [USDC_MINT]: "20" }, 20),
@@ -390,7 +390,7 @@ describe("Overview (HomeWorkspace)", () => {
     };
     renderOverview();
     const balance = within(requireSection("balance"));
-    expect(balance.getByRole("link", { name: "$20.00+ today’s volume" })).toBeTruthy();
+    expect(balance.getByRole("link", { name: "$20.00 today’s volume, updating" })).toBeTruthy();
   });
 
   it("turns the first run into the wallet prompt with no activity list", () => {

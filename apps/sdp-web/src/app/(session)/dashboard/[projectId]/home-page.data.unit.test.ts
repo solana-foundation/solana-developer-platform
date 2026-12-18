@@ -44,7 +44,7 @@ describe("today's volume", () => {
     );
 
     expect(volume).toMatchObject({ transferCount: 2, complete: false });
-    expect(priceTodaysVolume(volume, [])).toEqual({ kind: "count", count: 2, atLeast: false });
+    expect(priceTodaysVolume(volume, [])).toEqual({ kind: "count", count: 2, provisional: false });
   });
 
   it("is a floor while deposits are still being read", () => {
@@ -52,7 +52,7 @@ describe("today's volume", () => {
 
     expect(
       priceTodaysVolume(todaysVolumeFromSummary(summary({ [USDC_MINT]: "20" }, updating)), [])
-    ).toEqual({ kind: "usd", usd: 20, atLeast: true });
+    ).toEqual({ kind: "usd", usd: 20, provisional: true });
     // Nothing recorded yet is no figure: a deposit may still land in today.
     expect(priceTodaysVolume(todaysVolumeFromSummary(summary({}, updating)), [])).toEqual({
       kind: "unknown",
@@ -72,7 +72,7 @@ describe("today's volume", () => {
     expect(priceTodaysVolume(volume, [held(SOL_MINT, 150)])).toEqual({
       kind: "usd",
       usd: 310,
-      atLeast: false,
+      provisional: false,
     });
   });
 
@@ -82,7 +82,7 @@ describe("today's volume", () => {
     expect(priceTodaysVolume(volume, [held(SOL_MINT)])).toEqual({
       kind: "count",
       count: 2,
-      atLeast: false,
+      provisional: false,
     });
   });
 
@@ -90,7 +90,7 @@ describe("today's volume", () => {
     expect(priceTodaysVolume(todaysVolumeFromSummary(summary({})), [])).toEqual({
       kind: "usd",
       usd: 0,
-      atLeast: false,
+      provisional: false,
     });
   });
 });

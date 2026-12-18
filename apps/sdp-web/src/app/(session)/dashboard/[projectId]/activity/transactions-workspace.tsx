@@ -12,6 +12,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
+import { unstable_serialize, useSWRConfig } from "swr";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
@@ -87,6 +88,10 @@ function TransactionSearch({
  * The page `filters` name, seeded with the server's read while they are the ones it was read
  * for. The first page reads again while SDP is still recording deposits, so one that lands shows
  * up and the notice clears when the update ends; a later page keeps its place.
+ *
+ * Home's Recent activity shares the ten-row key, and SWR prefers a cached page over the server's
+ * newer one, so a key already cached at mount is read again. `ownRows` says whether `data` is
+ * this query's page rather than the previous query's, kept on screen while this one loads.
  */
 function useTransactionsPage(
   filters: TransactionFilters,
@@ -96,20 +101,32 @@ function useTransactionsPage(
   const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
   const apiQuery = transactionsApiQuery(filters);
   const firstPage = filters.cursor === undefined;
+  const key = paymentsQueryKeys.transactions({ query: apiQuery });
+  const { cache } = useSWRConfig();
+  const cached = () => cache.get(unstable_serialize(key))?.data !== undefined;
+  const [cachedAtMount] = useState(cached);
+  const seeded = apiQuery === initialQuery && initialResult !== undefined;
   const page = useDepositSyncSWR<TransactionsPageResult>(
-    paymentsQueryKeys.transactions({ query: apiQuery }),
+    key,
     () => fetchTransactionsPageFromDashboard(apiQuery),
     0,
     {
       fallbackData: apiQuery === initialQuery ? initialResult : undefined,
-      // A page the server read is shown as read; one it did not is read here.
-      revalidateOnMount: initialResult === undefined,
+      // A page the server read is shown as read; one it did not, or one an earlier view cached
+      // (which SWR shows over the server's read), is read here.
+      revalidateOnMount: initialResult === undefined || cachedAtMount,
       keepPreviousData: true,
       revalidateOnFocus: false,
     },
     firstPage
   );
-  return { data: page.data, error: page.error, isValidating: page.isValidating, firstPage };
+  return {
+    data: page.data,
+    error: page.error,
+    isValidating: page.isValidating,
+    firstPage,
+    ownRows: seeded || cached(),
+  };
 }
 
 export function TransactionsWorkspace({
@@ -153,7 +170,7 @@ export function TransactionsWorkspace({
     [filters, navigate]
   );
 
-  const { data, error, isValidating, firstPage } = useTransactionsPage(
+  const { data, error, isValidating, firstPage, ownRows } = useTransactionsPage(
     filters,
     initialFilters,
     initialResult
@@ -245,7 +262,9 @@ export function TransactionsWorkspace({
             ))}
           </div>
         ) : null}
-        {error !== undefined ? (
+        {/* A failed refresh keeps this query's rows with a warning; the empty error state is
+            for a query with no page to show. */}
+        {error !== undefined && (data === undefined || !ownRows) ? (
           <ListEmptyState
             message={t("DashboardPayments.transactions.loadFailed")}
             description={error.message}
@@ -253,12 +272,19 @@ export function TransactionsWorkspace({
         ) : data === undefined ? (
           <TransactionsResultsSkeleton />
         ) : (
-          <TransactionsResults
-            result={data}
-            issuedTokensByMint={issuedTokensByMint}
-            counterpartyNames={counterpartyNames}
-            updating={firstPage && isUpdatingDeposits(data)}
-          />
+          <>
+            {error !== undefined ? (
+              <p className="text-meta text-error" role="status">
+                {t("DashboardPayments.transactions.refreshFailed")}
+              </p>
+            ) : null}
+            <TransactionsResults
+              result={data}
+              issuedTokensByMint={issuedTokensByMint}
+              counterpartyNames={counterpartyNames}
+              updating={firstPage && isUpdatingDeposits(data)}
+            />
+          </>
         )}
       </DashboardWorkspaceOverviewPanel>
     </TransactionContext.Provider>

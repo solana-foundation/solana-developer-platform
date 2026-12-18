@@ -142,7 +142,8 @@ function CensusLink({ href, figure, label }: { href: string; figure: string; lab
 
 /**
  * The census entry for today: its volume in dollars, or how many payments it saw when one moved
- * a token with no price, marked as a floor ("20+") when the read stopped short of midnight.
+ * a token with no price, labelled as updating while deposits are still being read: the figure can
+ * still rise or fall, so it is never shown as a floor.
  * Still loading, failed or unknown reads as a dash, never as a measured $0.00.
  */
 function volumeCensusEntry(
@@ -153,23 +154,26 @@ function volumeCensusEntry(
   if (volume === null) {
     return { figure: "—", label: t("Shared.homeWorkspace.summary.volume") };
   }
-  const floor = (figure: string, atLeast: boolean) =>
-    atLeast ? t("Shared.homeWorkspace.summary.atLeast", { figure }) : figure;
+  const labelled = (label: string, provisional: boolean) =>
+    provisional ? t("Shared.homeWorkspace.summary.updating", { label }) : label;
   switch (volume.kind) {
     case "unknown":
       return { figure: "—", label: t("Shared.homeWorkspace.summary.volume") };
     case "usd":
       return {
-        figure: floor(formatCurrencyAmount(volume.usd, locale), volume.atLeast),
-        label: t("Shared.homeWorkspace.summary.volume"),
+        figure: formatCurrencyAmount(volume.usd, locale),
+        label: labelled(t("Shared.homeWorkspace.summary.volume"), volume.provisional),
       };
     case "count":
       return {
-        figure: floor(volume.count.toLocaleString(locale), volume.atLeast),
-        label: t(
-          volume.count === 1 && !volume.atLeast
-            ? "Shared.homeWorkspace.summary.payments.one"
-            : "Shared.homeWorkspace.summary.payments.other"
+        figure: volume.count.toLocaleString(locale),
+        label: labelled(
+          t(
+            volume.count === 1
+              ? "Shared.homeWorkspace.summary.payments.one"
+              : "Shared.homeWorkspace.summary.payments.other"
+          ),
+          volume.provisional
         ),
       };
     default:

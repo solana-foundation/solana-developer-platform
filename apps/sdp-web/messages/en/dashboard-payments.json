@@ -1226,6 +1226,7 @@
       "clearWallet": "Clear wallet filter",
       "clearToken": "Clear token filter",
       "loadFailed": "Unable to load transactions",
+      "refreshFailed": "Couldn’t refresh activity. Showing the last rows loaded.",
       "module": "Module",
       "noTransactionsFound": "No transactions found",
       "updatingActivity": "Updating activity",
