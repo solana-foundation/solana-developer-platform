@@ -4,7 +4,10 @@ import { createPaymentRecurringPaymentsRepository } from "@/db/repositories/repo
 import { internalError } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
-import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
+import {
+  RECURRING_PAYMENT_ACCOUNT_USE,
+  resolveSolanaCounterpartyAccount,
+} from "@/services/payments/counterparty-account-resolution";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 import { assertRecurringPaymentTerms } from "./shared";
@@ -45,6 +48,7 @@ export async function createRecurringPayment(input: {
       env: input.env,
     }),
     resolveSolanaCounterpartyAccount({
+      use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,
