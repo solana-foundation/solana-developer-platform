@@ -640,6 +640,9 @@ export function withoutPayoutKeys<
   T extends { intent: object; terms: object; result: object | null },
 >(operation: T): T {
   const omit = <V extends object>(value: V, keys: readonly string[]): V =>
+    // SAFETY: each key in OPERATION_PAYOUT_KEYS is optional wherever it is declared (the
+    // operation schemas' intent, terms and result) and undeclared on a stored body's loose
+    // read, so a value without them still satisfies V; every other own key is kept.
     Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key))) as V;
   return {
     ...operation,
