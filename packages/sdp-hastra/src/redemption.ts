@@ -6,6 +6,7 @@ import type {
 } from "@sdp/earn/types";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { type Address, address } from "@solana/kit";
+import { z } from "zod";
 import type { HastraClusterConfig } from "./addresses";
 import {
   addressBytes,
@@ -195,42 +196,50 @@ async function assertRedemptionRequestReuseSafe(
  * of the reuse window. Two requests, made only when the address has history.
  */
 async function recentBlockWindowStart(runtime: HastraRuntime): Promise<number> {
-  const tip = await rpcRequest<number>(
-    runtime,
-    "getSlot",
-    [{ commitment: "finalized" }],
-    "REQUEST_UNREADABLE",
-    "reading the finalized Solana slot"
+  const tip = slotSchema.safeParse(
+    await rpcRequest<unknown>(
+      runtime,
+      "getSlot",
+      [{ commitment: "finalized" }],
+      "REQUEST_UNREADABLE",
+      "reading the finalized Solana slot"
+    )
   );
-  if (!nonNegativeSafeInteger(tip)) {
+  if (!tip.success) {
     throw new SdpHastraError("REQUEST_UNREADABLE", "The Solana RPC returned a malformed slot.");
   }
-  const blocks = await rpcRequest<number[]>(
-    runtime,
-    "getBlocks",
-    [Math.max(0, tip - RECENT_BLOCK_SLOT_SPAN), tip, { commitment: "finalized" }],
-    "REQUEST_UNREADABLE",
-    "listing recent finalized Solana blocks"
-  );
   const window = HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1;
-  if (
-    !Array.isArray(blocks) ||
-    !blocks.every(nonNegativeSafeInteger) ||
-    blocks.some((slot, index) => index > 0 && slot <= (blocks[index - 1] ?? -1)) ||
-    blocks.at(-1) !== tip ||
-    blocks.length < window
-  ) {
+  const blocks = recentBlocksSchema(tip.data, window).safeParse(
+    await rpcRequest<unknown>(
+      runtime,
+      "getBlocks",
+      [Math.max(0, tip.data - RECENT_BLOCK_SLOT_SPAN), tip.data, { commitment: "finalized" }],
+      "REQUEST_UNREADABLE",
+      "listing recent finalized Solana blocks"
+    )
+  );
+  if (!blocks.success) {
     throw new SdpHastraError(
       "REQUEST_UNREADABLE",
       "The Solana RPC could not list the recent finalized blocks the reuse window needs."
     );
   }
-  const start = blocks[blocks.length - window];
+  const start = blocks.data[blocks.data.length - window];
   if (start === undefined) {
     throw new SdpHastraError("REQUEST_UNREADABLE", "The recent-block window is empty.");
   }
   return start;
 }
+
+const slotSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/** `getBlocks` up to `tip`: strictly ascending slots, ending at `tip`, at least `window` of them. */
+const recentBlocksSchema = (tip: number, window: number) =>
+  z
+    .array(slotSchema)
+    .min(window)
+    .refine((slots) => slots.every((slot, index) => index === 0 || slot > (slots[index - 1] ?? -1)))
+    .refine((slots) => slots.at(-1) === tip);
 
 type ParRedemptionSource =
   | { kind: "shares"; shares: { text: string; atoms: bigint } }
