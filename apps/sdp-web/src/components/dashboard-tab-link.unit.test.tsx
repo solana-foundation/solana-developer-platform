@@ -44,6 +44,19 @@ describe("DashboardTabLink", () => {
     }
   );
 
+  it("clears the params it names unless its href sets them", () => {
+    const payments = "/dashboard/prj_test_sandbox/payments";
+    window.history.replaceState(null, "", `${payments}?tab=activity&kind=batch_pay&status=failed`);
+    render(
+      <DashboardTabLink href={`${payments}?tab=activity`} clears={["kind", "status", "token"]}>
+        View activity
+      </DashboardTabLink>
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "View activity" }));
+    expect(window.location.search).toBe("?tab=activity");
+  });
+
   it("follows a link to another page", () => {
     window.history.replaceState(null, "", `${EARN}?tab=customers`);
     const link = renderLink("/dashboard/prj_test_sandbox/payments?tab=playground");

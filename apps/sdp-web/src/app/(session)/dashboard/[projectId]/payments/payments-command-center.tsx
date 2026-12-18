@@ -10,6 +10,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { ArrowDownIcon, Link2Icon, ReceiptTextIcon, Repeat2Icon } from "lucide-react";
 import Link from "next/link";
 import { Fragment, Suspense } from "react";
+import { toTransactionUrlUpdates } from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import {
@@ -75,6 +76,12 @@ import {
 } from "./payments-presentation";
 import { fetchRecurringPayments } from "./recurring/recurring-payments.data";
 import { fetchPaymentRequests } from "./requests/payment-requests-page.data";
+
+/**
+ * Every param the Activity tab filters on: an overview link opens exactly the filters it names,
+ * never ones left from an earlier visit.
+ */
+const LEDGER_FILTER_PARAMS = Object.keys(toTransactionUrlUpdates({ cursors: [] }));
 
 type ApiClientPromise = Promise<{ request: SdpApiClient["request"] }>;
 type Translate = Awaited<ReturnType<typeof getTranslations>>;
@@ -349,7 +356,9 @@ function ActivityList({
         description={empty.description}
         action={
           <Button asChild variant="outline">
-            <DashboardTabLink href={viewAll.href}>{empty.actionLabel}</DashboardTabLink>
+            <DashboardTabLink href={viewAll.href} clears={LEDGER_FILTER_PARAMS}>
+              {empty.actionLabel}
+            </DashboardTabLink>
           </Button>
         }
       />
@@ -367,7 +376,9 @@ function ActivityList({
         </ul>
       )}
       <Button asChild variant="outline" size="sm" className="mt-6">
-        <DashboardTabLink href={viewAll.href}>{viewAll.label}</DashboardTabLink>
+        <DashboardTabLink href={viewAll.href} clears={LEDGER_FILTER_PARAMS}>
+          {viewAll.label}
+        </DashboardTabLink>
       </Button>
     </>
   );
