@@ -2,6 +2,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { formatDecimalAmount } from "@sdp/solana/amount";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
@@ -837,7 +838,7 @@ describe("settlement audit", () => {
           signature: SIGNATURE,
           slot: "1",
           // The movement's block time, read by the parser when the transaction carried none.
-          blockTime: String(Date.parse(PAYMENT_MOVEMENT.occurredAt) / 1000),
+          blockTime: String(parseStoredTimestamp(PAYMENT_MOVEMENT.occurredAt) / 1000),
           amount: "1.5",
           tokenMint: SOL_MINT,
           destination: TEST_CUSTODY_PUBLIC_KEY,
