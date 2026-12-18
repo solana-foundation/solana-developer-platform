@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
+import { DEPOSIT_INSERT_BATCH } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import {
   DEPOSIT_SYNC_WANTED_CHANNEL,
   depositSyncWantedSchema,
@@ -1394,6 +1395,40 @@ describe("deposit sync coverage", () => {
       })
     );
     expect(refused).toBeNull();
+  });
+
+  // One statement binds at most 65,535 parameters, so a page with more movements than one insert
+  // takes is written in batches inside its transaction.
+  it("records a page with more movements than one insert takes", async () => {
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const claim = await system(() =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+    if (claim === null) throw new Error("wallet not claimed");
+    const count = DEPOSIT_INSERT_BATCH * 2 + 5;
+    const deposits = Array.from({ length: count }, (_, index) => ({
+      id: `xfr_batch_${index}`,
+      signature: sig(61),
+      instructionIndex: index,
+      innerInstructionIndex: null,
+      sourceAddress: SENDER,
+      destinationAddress: WALLET_ADDRESS,
+      token: USDC,
+      amount: "1",
+      slot: 1000,
+      fee: 0,
+      occurredAt: new Date().toISOString(),
+    }));
+
+    expect(await system(() => repo.commitPage({ claim, deposits, scan: {} }))).toBe(true);
+    expect(await recordedDeposits()).toHaveLength(count);
   });
 
   // A chain change that finds the address held is noted, not dropped: the holder may have read

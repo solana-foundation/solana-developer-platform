@@ -518,8 +518,9 @@ async function scanAddress(
     // A page the budget cannot cover is cut before the first body it leaves unread, unless
     // nothing was tried yet: every sync moves.
     let over = -1;
-    if (toRead.length > run.budget && run.attempted > 0) {
-      over = page.indexOf(toRead[run.budget] as SignatureEntry);
+    const firstOver = run.attempted > 0 ? toRead[run.budget] : undefined;
+    if (firstOver !== undefined) {
+      over = page.indexOf(firstOver);
       toRead = toRead.slice(0, run.budget);
     }
     const bodies = await readBodies(toRead, context);

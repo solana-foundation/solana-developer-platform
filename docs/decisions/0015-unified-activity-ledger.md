@@ -71,8 +71,9 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    it (sender, contact, block time and network fee, read through the same
    parser), adopting the deposit the sync recorded there first. Until the
    parsed body and its block time can be read, the candidate stays unresolved. It never takes another movement in the same transaction, even an
-   equal transfer from another sender, and those stay deposits. A settlement
-   an earlier revision recorded as an SDP transfer is adopted as before.
+   equal transfer from another sender, and those stay deposits. A transaction
+   an SDP operation already recorded is that operation's, and the request
+   never settles on it.
 5. **The existing crons keep it fresh; reads only ask.** A list that can
    include deposits (`GET /v1/transactions`, `GET /v1/payments/transfers`,
    with or without `includeObserved`) marks up to 200 of the project's

@@ -153,7 +153,7 @@ function statusIn(column: string, statuses: readonly string[]): { sql: string; v
  * stops part way leaves it due; any other status stands.
  */
 const REOPENED_FROM = WALLET_DEPOSIT_SYNC_TRANSITIONS.reading.filter(
-  (status) => !(WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES as readonly string[]).includes(status)
+  (status) => !WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES.some((unfinished) => unfinished === status)
 );
 
 function reopenedStatus(column: string, flagSql: string): { sql: string; values: string[] } {
@@ -397,6 +397,9 @@ async function recordableMints(
   for (const row of rows) recordable.add(row.mint);
   return recordable;
 }
+
+/** Movements one deposit insert writes: 15,000 parameters, well under the 65,535 limit. */
+export const DEPOSIT_INSERT_BATCH = 1_000;
 
 /** Longest a failing wallet waits before its next try. */
 const MAX_BACKOFF_SECONDS = 15 * 60;
@@ -755,8 +758,12 @@ async function insertDeposits(
       custodyWalletId: claim.custodyWalletId,
       walletId: claim.walletId,
     }));
-  if (recorded.length === 0) return;
-  // One statement for the page: a page holds at most `pageSize` signatures' movements.
-  const insert = observedMovementsInsert(recorded, { unlessOwned: false });
-  await tx.execute(insert.sql, insert.values);
+  // A statement per batch, all in the page's transaction: a page's transactions can hold any
+  // number of movements, and one statement binds at most 65,535 parameters (15 a movement).
+  for (let start = 0; start < recorded.length; start += DEPOSIT_INSERT_BATCH) {
+    const insert = observedMovementsInsert(recorded.slice(start, start + DEPOSIT_INSERT_BATCH), {
+      unlessOwned: false,
+    });
+    await tx.execute(insert.sql, insert.values);
+  }
 }
