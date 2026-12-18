@@ -11,6 +11,7 @@ import {
   signatureHistoryEntry,
   syntheticAddress,
 } from "@/test/helpers/parsed-transactions";
+import { required } from "@/test/helpers/required";
 import {
   buildObservedTransfersForSignatures,
   PARSED_TRANSACTION_CACHE_MAX_ENTRIES,
@@ -41,7 +42,7 @@ function solTransferReply(requestedSignature: string): ClusterRpcReply {
   return {
     result: parsedTransactionResult({
       signature: requestedSignature,
-      slot: slotBySignature.get(requestedSignature) ?? 42,
+      slot: required(slotBySignature.get(requestedSignature)),
       blockTime: 1700000000,
       accountKeys: [PAYER, WALLET_ADDRESS],
       instructions: [
