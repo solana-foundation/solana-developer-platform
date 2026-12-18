@@ -8,7 +8,7 @@ import {
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { type State, SWRConfig, unstable_serialize } from "swr";
+import useSWR, { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
@@ -202,15 +202,46 @@ function renderOverCache(cached: TransactionsPageResult, initialResult?: Transac
   );
 }
 
+/** Home's Recent activity, reading the workspace's first-page key before it mounts. */
+function EarlierView() {
+  const { data } = useSWR(
+    paymentsQueryKeys.transactions({ query: "limit=25" }),
+    async (): Promise<TransactionsPageResult> => ({ transactions: [ROW], nextCursor: null })
+  );
+  return <p>{data === undefined ? "reading" : "read"}</p>;
+}
+
 describe("TransactionsWorkspace cached pages", () => {
-  // Home's Recent activity caches the same key; SWR would show it over the server's newer read.
-  it("reads a page again when an earlier view cached it", async () => {
-    renderOverCache(
-      { transactions: [ROW], nextCursor: null },
-      { transactions: [], nextCursor: null }
+  // Home's Recent activity reads the same key just before; within SWR's dedupe window a read on
+  // mount would reuse that request, so the server's newer page must replace it.
+  it("shows the server's page over one an earlier view just read", async () => {
+    setWindowPathname(TRANSACTIONS_PATH);
+    const cache = new Map<string, State<unknown, unknown>>();
+    const tree = (children: ReactNode) => (
+      <SWRConfig value={{ provider: () => cache }}>
+        <EnglishI18n>{children}</EnglishI18n>
+      </SWRConfig>
+    );
+    const view = render(tree(<EarlierView />));
+    await screen.findByText("read");
+
+    view.rerender(
+      tree(
+        <TransactionsWorkspace
+          initialFilters={{ cursors: [] }}
+          initialResult={{ transactions: [], nextCursor: null }}
+          issuedTokensByMint={{}}
+          wallets={[]}
+          counterparties={[]}
+          modules={UNIFIED_TRANSACTION_MODULES}
+          paymentKinds={enabledPaymentTransactionKinds({ ramps: true })}
+        />
+      )
     );
 
-    await expectListReads(["/api/dashboard/payments/transactions?limit=25"]);
+    expect(await screen.findByText("No transactions found")).toBeDefined();
+    expect(screen.queryByText("Treasury")).toBeNull();
+    expect(sentDashboardRequests(fetchMock)).toEqual([]);
   });
 
   it("keeps the loaded rows with a warning when a refresh fails", async () => {

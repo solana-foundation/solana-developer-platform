@@ -11,7 +11,7 @@ import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { unstable_serialize, useSWRConfig } from "swr";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
@@ -90,8 +90,10 @@ function TransactionSearch({
  * up and the notice clears when the update ends; a later page keeps its place.
  *
  * Home's Recent activity shares the ten-row key, and SWR prefers a cached page over the server's
- * newer one, so a key already cached at mount is read again. `ownRows` says whether `data` is
- * this query's page rather than the previous query's, kept on screen while this one loads.
+ * newer one, so the server's page is written over a key already cached at mount, before paint.
+ * A write, not a read again: a read within SWR's dedupe window would reuse Home's request.
+ * `ownRows` says whether `data` is this query's page rather than the previous query's, kept on
+ * screen while this one loads.
  */
 function useTransactionsPage(
   filters: TransactionFilters,
@@ -102,19 +104,23 @@ function useTransactionsPage(
   const apiQuery = transactionsApiQuery(filters);
   const firstPage = filters.cursor === undefined;
   const key = paymentsQueryKeys.transactions({ query: apiQuery });
-  const { cache } = useSWRConfig();
+  const { cache, mutate } = useSWRConfig();
   const cached = () => cache.get(unstable_serialize(key))?.data !== undefined;
   const [cachedAtMount] = useState(cached);
   const seeded = apiQuery === initialQuery && initialResult !== undefined;
+  // Once, on mount: the server's page replaces an earlier view's cached one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once for the page the server read.
+  useLayoutEffect(() => {
+    if (seeded && cachedAtMount) void mutate(key, initialResult, { revalidate: false });
+  }, []);
   const page = useDepositSyncSWR<TransactionsPageResult>(
     key,
     () => fetchTransactionsPageFromDashboard(apiQuery),
     0,
     {
       fallbackData: apiQuery === initialQuery ? initialResult : undefined,
-      // A page the server read is shown as read; one it did not, or one an earlier view cached
-      // (which SWR shows over the server's read), is read here.
-      revalidateOnMount: initialResult === undefined || cachedAtMount,
+      // A page the server read is shown as read; one it did not is read here.
+      revalidateOnMount: initialResult === undefined,
       keepPreviousData: true,
       revalidateOnFocus: false,
     },
