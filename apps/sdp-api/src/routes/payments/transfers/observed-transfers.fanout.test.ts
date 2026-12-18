@@ -835,6 +835,13 @@ describe("readObservedMovements: unknown block time", () => {
   });
 });
 
+/** The commitment a captured request's options name, if any. */
+function commitmentOf(options: unknown): unknown {
+  return typeof options === "object" && options !== null && "commitment" in options
+    ? options.commitment
+    : undefined;
+}
+
 // The durable scan records what the history saw land, and SOL moved by either System transfer.
 describe("readObservedMovements: finalized bodies", () => {
   const rpc = installClusterRpcResponder();
@@ -877,9 +884,7 @@ describe("readObservedMovements: finalized bodies", () => {
     const reads = rpc.requests.filter((request) => request.method === "getTransaction");
     expect(reads).toHaveLength(2);
     // Kit sends no commitment for finalized, the RPC's default; a confirmed read would name it.
-    expect(
-      reads.map((request) => (request.params[1] as { commitment?: string }).commitment)
-    ).toEqual([undefined, undefined]);
+    expect(reads.map((request) => commitmentOf(request.params[1]))).toEqual([undefined, undefined]);
   });
 
   it("records SOL moved by transferWithSeed", async () => {
