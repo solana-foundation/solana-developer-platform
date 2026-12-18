@@ -11,6 +11,11 @@ import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
 const slippage = z.object({ quoteRequired: z.literal(true), defaultToleranceBps: z.number() });
+// A withdrawal may accept a tolerance without applying one by default.
+const withdrawalSlippage = z.object({
+  quoteRequired: z.literal(true),
+  defaultToleranceBps: z.number().nullable(),
+});
 const intermediate = z.object({
   mint: z.string(),
   amount: z.string(),
@@ -122,7 +127,7 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       riskMetadata: z.record(z.string(), z.unknown()).optional(),
       status: z.enum(["active", "paused", "deprecated"]),
       depositSlippage: slippage.nullable(),
-      withdrawalSlippage: slippage.nullable(),
+      withdrawalSlippage: withdrawalSlippage.nullable(),
       hostCluster: z.enum(SOLANA_CLUSTERS),
       fundable: z.boolean(),
       feeSponsored: z.boolean(),

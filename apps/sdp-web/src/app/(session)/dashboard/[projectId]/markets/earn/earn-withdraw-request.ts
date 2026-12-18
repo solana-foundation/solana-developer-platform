@@ -15,12 +15,18 @@ import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
  * directive: nothing here renders.
  */
 
-/** Only off-shelf positions lack discovery's answer. An explicit null means no floor. */
+/**
+ * The tolerance a withdrawal opens with, or undefined for none, which hides the control. Only
+ * off-shelf positions lack discovery's answer. A null policy means the exit can't enforce a
+ * floor; a null default means it can but applies none, so a vault exit never fails because its
+ * rate fell between preparation and signing.
+ */
 export function defaultWithdrawalSlippageBps(
   provider: string,
   policy: EarnStrategy["withdrawalSlippage"] | undefined
 ): number | undefined {
-  return (policy === undefined ? earnWithdrawSlippageFloor(provider) : policy)?.defaultToleranceBps;
+  const resolved = policy === undefined ? earnWithdrawSlippageFloor(provider) : policy;
+  return resolved?.defaultToleranceBps ?? undefined;
 }
 
 /** Where a withdrawal takes from: the position's shares, or the par intermediate it holds. */

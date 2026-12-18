@@ -131,8 +131,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
-- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
-  If it's `null`, omit the tolerance control. Check the selected route's
+- `withdrawalSlippage.defaultToleranceBps` is the tolerance an instant
+  withdrawal uses when you omit `slippageBps`. A `null` default sets no payout
+  minimum unless you send one. If `withdrawalSlippage` is `null`, the strategy
+  can't enforce a minimum, so omit the tolerance control. Check the selected route's
   [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's

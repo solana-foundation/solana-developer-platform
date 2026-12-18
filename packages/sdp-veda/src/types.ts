@@ -94,7 +94,7 @@ export interface VedaAcceptedAmounts {
   minSharesOut?: string;
   /** Shares redeemed, canonical to the share mint's decimals. */
   shares?: string;
-  /** Exit floor, canonical to the deposit mint's decimals. */
+  /** Exit floor, canonical to the deposit mint's decimals; absent when the exit encodes none. */
   minAmountOut?: string;
 }
 
@@ -163,10 +163,11 @@ export interface VedaWithdrawInput {
   shares: string;
   /**
    * Minimum deposit-token amount to accept, in the vault asset's own units.
-   * REQUIRED: Veda's SDK refuses an implicit slippage tolerance on the way out
-   * exactly as it does on the way in, and SDP does not invent one.
+   * Omitted, the plan encodes a zero floor and reports no accepted
+   * `minAmountOut`: Veda's SDK still gets an explicit protection, never an
+   * implicit slippage tolerance.
    */
-  minAmountOut: string;
+  minAmountOut?: string;
 }
 
 export interface VedaWithdrawQuoteInput {

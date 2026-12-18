@@ -21,12 +21,18 @@ export interface YieldStrategy {
   fundable: boolean;
   capabilities: { deposit: boolean };
   depositSlippage: SlippagePolicy | null;
-  withdrawalSlippage: SlippagePolicy | null;
+  withdrawalSlippage: WithdrawalSlippagePolicy | null;
 }
 
 export interface SlippagePolicy {
   quoteRequired: true;
   defaultToleranceBps: number;
+}
+
+/** A null default sets no payout minimum unless the caller sends `slippageBps`. */
+export interface WithdrawalSlippagePolicy {
+  quoteRequired: true;
+  defaultToleranceBps: number | null;
 }
 
 export interface YieldPosition {

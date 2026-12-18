@@ -480,6 +480,16 @@ describe("JupiterLendVaultDirectClient", () => {
       expect(sdk.redeemWithMinAmountOut).toHaveBeenCalledWith(new BN(4_500_000), new BN(4_700_000));
     });
 
+    it("redeems with a zero floor and accepts none when the caller names no minimum", async () => {
+      const plan = await client().buildVaultWithdrawal(runtime, {
+        providerReference: market.assetMint,
+        owner: owner.toBase58(),
+        shares: "4.5",
+      });
+      expect(plan.accepted).toEqual({ shares: "4.5" });
+      expect(sdk.redeemWithMinAmountOut).toHaveBeenCalledWith(new BN(4_500_000), new BN(0));
+    });
+
     it("quotes live deposit and withdrawal rates in token units", async () => {
       await expect(
         client().quoteVaultDeposit(runtime, {
@@ -771,7 +781,7 @@ describe("JupiterLendVaultDirectClient", () => {
       ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
     });
 
-    it("refuses devnet and missing slippage floors", async () => {
+    it("refuses devnet and a missing deposit floor", async () => {
       const integration = client();
       await expect(
         integration.buildVaultDeposit(
@@ -789,13 +799,6 @@ describe("JupiterLendVaultDirectClient", () => {
           providerReference: market.assetMint,
           owner: owner.toBase58(),
           amount: "1",
-        })
-      ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
-      await expect(
-        integration.buildVaultWithdrawal(runtime, {
-          providerReference: market.assetMint,
-          owner: owner.toBase58(),
-          shares: "1",
         })
       ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
     });
