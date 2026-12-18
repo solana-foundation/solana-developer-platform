@@ -5,7 +5,7 @@ import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
-import { parseTokenAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { GENESIS_HASH_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
@@ -53,7 +53,8 @@ import type { Env } from "@/types/env";
  * 3. Settle it as Hastra's operator would (`complete_redeem`), after the fork adds a test key to
  *    vault-mint's rewards administrators, and check the USDC credit, the closed request and the
  *    decoded lifecycle events.
- * 4. Deposit from a second wallet, request, cancel: the wYLDS stays as `parIntermediate`.
+ * 4. Do the same for a $50 request, well under Hastra's documented $2,000 batching figure.
+ * 5. Deposit from another wallet, request, cancel: the wYLDS stays as `parIntermediate`.
  *
  * Needs Surfpool 1.11 or later.
  * surfpool start --rpc-url https://api.mainnet.solana.com --no-deploy --no-tui --no-studio
@@ -62,7 +63,8 @@ import type { Env } from "@/types/env";
 
 const MAINNET = "mainnet-beta";
 const DEPOSIT = "3000";
-const SECOND_DEPOSIT = "50";
+const SMALL_DEPOSIT = "50";
+const CANCEL_DEPOSIT = "10";
 const TOKEN_PROGRAM = TOKEN_PROGRAM_ADDRESS;
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const mainnetDeployment = HASTRA_DEPLOYMENTS[MAINNET];
@@ -374,91 +376,116 @@ await runInEnvironmentClusterScope("production", async () => {
   const admin = await getAddressFromPublicKey(adminSigner.publicKey);
   await cheat("surfnet_setAccount", [admin, { lamports: 1_000_000_000 }]);
   const { config, redeemVault } = await grantRewardsAdministrator(admin);
-  const amount = parseTokenAmount(parQuote.intermediateAmount, 6);
-  await fundRedeemVault(redeemVault, amount);
   const [redeemAuthority] = await getProgramDerivedAddress({
     programAddress: address(deployment.vaultMintProgramAddress),
     seeds: ["redeem_vault_authority"],
   });
-  const userUsdc = await ata(owner, USDC);
-  const usdcBefore = await balanceOf(userUsdc);
-  const completed = await send(
-    [
-      completeRedeem({
-        admin,
-        user: owner,
-        request,
-        userWylds: await ata(owner, deployment.wYldsMint),
-        userUsdc,
-        redeemVault,
-        redeemAuthority,
-        config,
-        amount,
-      }),
-    ],
-    admin,
-    [adminSigner]
-  );
-  const usdcCredit = (await balanceOf(userUsdc)) - usdcBefore;
-  assert.equal(usdcCredit, amount);
-  assert.equal(await rawAccount(request), null);
-  assert.equal(
-    (
-      await hastra().par.readParRedemptionRequest(runtime, {
-        ...reference,
-        requestAddress: request,
-      })
-    ).status,
-    "closedOrUnknown"
-  );
-  const fulfilled = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
-    ...reference,
-    requestAddress: request,
-    logs: completed.logs,
-    blockTime: completed.blockTime,
-    shareDecimals: 6,
-    assetDecimals: 6,
-  });
-  assert.ok(fulfilled.some((event) => event.kind === "redemptionFulfilled"));
+  const settleAsOperator = async (user: Address, userRequest: Address, wylds: string) => {
+    const atoms = parseTokenAmount(wylds, 6);
+    await fundRedeemVault(redeemVault, atoms);
+    const userUsdc = await ata(user, USDC);
+    const usdcBefore = await balanceOf(userUsdc);
+    const completed = await send(
+      [
+        completeRedeem({
+          admin,
+          user,
+          request: userRequest,
+          userWylds: await ata(user, deployment.wYldsMint),
+          userUsdc,
+          redeemVault,
+          redeemAuthority,
+          config,
+          amount: atoms,
+        }),
+      ],
+      admin,
+      [adminSigner]
+    );
+    const usdcCredit = (await balanceOf(userUsdc)) - usdcBefore;
+    assert.equal(usdcCredit, atoms);
+    assert.equal(await rawAccount(userRequest), null);
+    const read = await hastra().par.readParRedemptionRequest(runtime, {
+      ...reference,
+      requestAddress: userRequest,
+    });
+    assert.equal(read.status, "closedOrUnknown");
+    const events = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
+      ...reference,
+      requestAddress: userRequest,
+      logs: completed.logs,
+      blockTime: completed.blockTime,
+      shareDecimals: 6,
+      assetDecimals: 6,
+    });
+    assert.ok(events.some((event) => event.kind === "redemptionFulfilled"));
+    return { usdcCredit: formatDecimalAmount(usdcCredit, 6), events: events.map((e) => e.kind) };
+  };
   console.log(
     JSON.stringify({
       step: "operator completion",
-      usdcCredit: usdcCredit.toString(),
-      events: fulfilled.map((event) => event.kind),
+      ...(await settleAsOperator(owner, request, parQuote.intermediateAmount)),
     })
   );
 
-  // 4. A second wallet requests and cancels.
-  const second = await fundedWallet(SECOND_DEPOSIT);
-  await sendPlan(
-    await hastra().direct.buildVaultDeposit(runtime, {
+  /** A fresh wallet that deposits `usdc` and opens a par request for its whole position. */
+  const depositAndRequest = async (usdc: string) => {
+    const wallet = await fundedWallet(usdc);
+    await sendPlan(
+      await hastra().direct.buildVaultDeposit(runtime, {
+        ...reference,
+        owner: wallet.owner,
+        amount: usdc,
+      }),
+      wallet.owner,
+      wallet.signer
+    );
+    const [held] = await hastra().direct.readVaultPositions(runtime, {
+      owner: wallet.owner,
+      providerReferences: [],
+    });
+    if (!held) throw new Error(`The ${usdc} USDC deposit left no position`);
+    const quoted = await hastra().par.quoteParRedemption(runtime, {
       ...reference,
-      owner: second.owner,
-      amount: SECOND_DEPOSIT,
-    }),
-    second.owner,
-    second.signer
+      shares: held.shares,
+    });
+    assert.deepEqual(quoted.blockingIssues, []);
+    const plan = await hastra().par.buildParRedemptionRequest(runtime, {
+      ...reference,
+      owner: wallet.owner,
+      shares: held.shares,
+    });
+    await sendPlan(plan, wallet.owner, wallet.signer);
+    return {
+      ...wallet,
+      requestAddress: address(plan.requestAddress),
+      wylds: quoted.intermediateAmount,
+    };
+  };
+
+  // 4. A request well under Hastra's documented $2,000 batching figure settles the same way:
+  //    the program has no such floor. Whether the real operator batches is off-chain policy.
+  const small = await depositAndRequest(SMALL_DEPOSIT);
+  console.log(
+    JSON.stringify({
+      step: "sub-$2,000 operator completion",
+      usdcIn: SMALL_DEPOSIT,
+      wyldsRequested: small.wylds,
+      ...(await settleAsOperator(small.owner, small.requestAddress, small.wylds)),
+    })
   );
-  const [held] = await hastra().direct.readVaultPositions(runtime, {
-    owner: second.owner,
-    providerReferences: [],
-  });
-  if (!held) throw new Error("The second deposit left no position");
-  const secondRequest = await hastra().par.buildParRedemptionRequest(runtime, {
-    ...reference,
-    owner: second.owner,
-    shares: held.shares,
-  });
-  await sendPlan(secondRequest, second.owner, second.signer);
+
+  // 5. Another wallet requests and cancels.
+  const cancelling = await depositAndRequest(CANCEL_DEPOSIT);
   const cancel = await hastra().par.buildParRedemptionCancel(runtime, {
     ...reference,
-    owner: second.owner,
-    requestAddress: secondRequest.requestAddress,
+    owner: cancelling.owner,
+    requestAddress: cancelling.requestAddress,
   });
-  const cancelled = await sendPlan(cancel, second.owner, second.signer);
+  const cancelled = await sendPlan(cancel, cancelling.owner, cancelling.signer);
   const cancelEvents = await hastra().par.decodeParRedemptionLifecycleEvents(runtime, {
     ...reference,
-    requestAddress: secondRequest.requestAddress,
+    requestAddress: cancelling.requestAddress,
     logs: cancelled.logs,
     blockTime: cancelled.blockTime,
     shareDecimals: 6,
@@ -466,7 +493,7 @@ await runInEnvironmentClusterScope("production", async () => {
   });
   assert.ok(cancelEvents.some((event) => event.kind === "redemptionCancelled"));
   const [afterCancel] = await hastra().direct.readVaultPositions(runtime, {
-    owner: second.owner,
+    owner: cancelling.owner,
     providerReferences: [],
   });
   assert.equal(afterCancel?.parIntermediate?.amount, cancel.redemptionAmount);
