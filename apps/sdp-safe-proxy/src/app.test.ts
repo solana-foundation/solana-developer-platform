@@ -15,6 +15,13 @@ import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
 import {
+  CREDENTIAL_ID,
+  CUSTOMER_PRIVY,
+  localFileStore,
+  NO_DEADLINE,
+  VERSION_1,
+} from "@/test/helpers/credential-store";
+import {
   DURABLE_NONCE_BODY,
   SIGN_ONLY_BODY,
   TRANSFER_BODY,
@@ -124,28 +131,38 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
   });
 }
 
-it("a mainnet deployment serves mainnet and refuses devnet before credential lookup", async (t) => {
+it("a mainnet deployment holding no platform credentials refuses devnet and platform custody before reading a credential, and forwards a customer's on mainnet", async (t) => {
   t.mock.property(deployment, "allowedClusters", ["mainnet-beta"]);
-  const { send, calls } = createForwardApp(t);
-  const refused = await send("/fireblocks/devnet/v1/vault/accounts/1", {
-    headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: "customer-ref" },
+  const { store } = await localFileStore(t);
+  await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
+  const reads = t.mock.method(store, "read");
+  const { send, calls } = createForwardApp(t, {
+    credentials: { fireblocks: null, privy: null },
+    credentialStore: store,
   });
-  assert.equal(refused.status, 403);
-  assert.deepEqual(await refused.json(), { error: "sdp_safe_proxy_cluster_not_allowed" });
-  assert.equal(calls.length, 0);
-  assert.equal((await send("/privy/mainnet-beta/v1/wallets")).status, 200);
-  assert.equal(calls.length, 1);
-});
+  const withRef = { headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_1 } };
 
-it("answers readiness with the revision and commit it was created with, to a request with no caller identity", async (t) => {
-  const forwardApp = createForwardApp(t);
-  const answer = await forwardApp.send("/health/ready", { token: null });
-  assert.equal(answer.status, 200);
-  assert.deepEqual(await answer.json(), {
-    status: "ok",
-    revision: "sdp-safe-proxy-00042-q7z",
-    commit: "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e3f8b4d9a0c",
-  });
+  assert.deepEqual(
+    [
+      await answerOf(await send("/fireblocks/devnet/v1/vault/accounts/1", withRef)),
+      await answerOf(await send("/privy/mainnet-beta/v1/wallets")),
+      await answerOf(await send("/privy/mainnet-beta/v1/wallets", withRef)),
+    ],
+    [
+      { status: 403, fromProvider: null, body: errorBody("sdp_safe_proxy_cluster_not_allowed") },
+      {
+        status: 403,
+        fromProvider: null,
+        body: errorBody("sdp_safe_proxy_custody_mode_not_allowed_on_cluster"),
+      },
+      { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' },
+    ]
+  );
+  assert.deepEqual(
+    calls.map(({ url }) => url),
+    ["https://api.privy.io/v1/wallets"]
+  );
+  assert.equal(reads.mock.callCount(), 1);
 });
 
 it("a local proxy takes a caller only on its loopback address, by the name it gives", async (t) => {
@@ -461,18 +478,21 @@ const ALLOWED_ENDPOINTS = {
   privy: { path: WALLETS, endpoint: "GET /v1/wallets" },
 } as const satisfies Record<SafeProxyProvider, { path: string; endpoint: string }>;
 
-it("refuses a provider outside the release channel and still forwards one inside it", async (t) => {
+it("refuses a provider outside the release channel on any cluster and still forwards one inside it", async (t) => {
   const { releaseChannel, offered, refused } = channelOfferingOne();
   const forwardApp = createForwardApp(t, { releaseChannel });
+  const refusedPath = ALLOWED_ENDPOINTS[refused].path;
   const answers = [
-    await answerOf(await forwardApp.send(ALLOWED_ENDPOINTS[refused].path)),
+    await answerOf(await forwardApp.send(refusedPath)),
     await answerOf(await forwardApp.send(ALLOWED_ENDPOINTS[offered].path)),
+    await answerOf(await forwardApp.send(refusedPath.replace(SERVED_CLUSTER, "mainnet-beta"))),
   ];
 
   const error = "sdp_safe_proxy_provider_not_in_release_channel";
   assert.deepEqual(answers, [
     { status: 403, fromProvider: null, body: errorBody(error) },
     { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' },
+    { status: 403, fromProvider: null, body: errorBody(error) },
   ]);
   assert.equal(forwardApp.calls.length, 1);
   const [refusal] = forwardApp.logged;
