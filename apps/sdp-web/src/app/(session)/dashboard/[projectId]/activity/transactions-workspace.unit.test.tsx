@@ -251,7 +251,7 @@ describe("TransactionsWorkspace cached pages", () => {
     renderOverCache({ transactions: [ROW], nextCursor: null });
 
     expect(
-      await screen.findByText("Couldn’t refresh activity. Showing the last rows loaded.")
+      await screen.findByText("Couldn’t refresh activity. It may be out of date.")
     ).toBeDefined();
     expect(screen.queryByText("Unable to load transactions")).toBeNull();
     expect(screen.getAllByText("Treasury").length).toBeGreaterThan(0);

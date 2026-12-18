@@ -37,6 +37,7 @@ import {
   syncClaimedWallet,
   tokenAccountsToScan,
   toMovement,
+  withSendsBackfill,
 } from "./deposit-sync";
 
 const chain = createFakeChain("no-body");
@@ -92,11 +93,13 @@ function send(
   position: string,
   to: string,
   amount = "5",
-  toWalletAddress = true
+  toWalletAddress = true,
+  receivedAmount?: string
 ): ObservedMovement {
   return {
     position,
     toWalletAddress,
+    receivedAmount,
     row: observedRow({
       walletId,
       signature,
@@ -166,6 +169,18 @@ async function afterResumeDelay(): Promise<void> {
     getDb(env).execute(
       "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
       [custodyWalletId]
+    )
+  );
+}
+
+/** Drop `keys` from each address's saved scan state, as a revision that does not know them writes it. */
+async function stripScanKeys(keys: string[]): Promise<void> {
+  await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+    getDb(env).execute(
+      `UPDATE wallet_deposit_syncs
+          SET scan = (SELECT jsonb_object_agg(e.key, e.value - ?::text[]) FROM jsonb_each(scan) e)
+        WHERE address = ?`,
+      [keys, WALLET_ADDRESS]
     )
   );
 }
@@ -272,14 +287,7 @@ describe("deposit sync", () => {
     setHistory([tx]);
     chain.movements.set(tx, [deposit(tx, "0", "4")]);
     await syncOnce();
-    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      getDb(env).execute(
-        `UPDATE wallet_deposit_syncs
-            SET scan = (SELECT jsonb_object_agg(e.key, e.value - 'sends') FROM jsonb_each(scan) e)
-          WHERE address = ?`,
-        [WALLET_ADDRESS]
-      )
-    );
+    await stripScanKeys(["sends"]);
     // What the earlier revision dropped, and what arrived since its checkpoint.
     chain.movements.set(tx, [deposit(tx, "0", "4"), send(tx, "1", SENDER, "1")]);
     const newer = sig(6);
@@ -297,6 +305,34 @@ describe("deposit sync", () => {
     ]);
     // Once: the next sync reads nothing it already read.
     expect(chain.bodyReads).toBe(reads);
+  });
+
+  // A previous revision that takes a backfill over (a rollback mid-rollout) drops its `floor`
+  // and `sends`, and finishes what is left as its own interval: down to the old checkpoint,
+  // every deposit included. The next sync of this revision backfills again.
+  it("loses no deposit when a previous revision takes a backfill over", async () => {
+    const checkpoint = sig(9_000);
+    setHistory([checkpoint]);
+    chain.movements.set(checkpoint, []);
+    await syncOnce();
+    await stripScanKeys(["sends"]);
+    const count = 450;
+    const fresh = Array.from({ length: count }, (_, index) => sig(index + 10));
+    setHistory([...fresh, checkpoint]);
+    for (const signature of fresh) chain.movements.set(signature, [deposit(signature, "0")]);
+
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+    // The previous revision's read: the same interval, without what it does not know.
+    await stripScanKeys(["sends", "floor"]);
+    await afterResumeDelay();
+    await syncOnce();
+    expect(await recordedDeposits()).toHaveLength(count);
+    expect((await syncRow())?.status).toBe("read");
+
+    await syncOnce();
+    expect(await recordedDeposits()).toHaveLength(count);
+    expect((await syncRow())?.status).toBe("read");
   });
 
   it("records a send into another wallet's other token account itself, as an internal transfer", async () => {
@@ -318,22 +354,28 @@ describe("deposit sync", () => {
     ]);
   });
 
-  it("records a move between two of the project's wallets once, by the receiving wallet", async () => {
+  // The sending wallet writes the receiver's row, at what it can spend: no wait on a read of the
+  // receiving wallet, which may never come or never reach the move. That read finds it recorded.
+  it("records a move between two of the project's wallets once, as the receiver's row", async () => {
     const other = await seedOtherWallet();
     const tx = sig(3);
     setHistory([tx]);
-    // The wallet's own read sees the move out, and a move to itself (a self-transfer).
-    chain.movements.set(tx, [send(tx, "0", OTHER_ADDRESS, "2"), send(tx, "1", WALLET_ADDRESS)]);
+    // The move out, with a fee the mint withheld, and a move to the wallet itself.
+    chain.movements.set(tx, [
+      send(tx, "0", OTHER_ADDRESS, "2", true, "1.9"),
+      send(tx, "1", WALLET_ADDRESS),
+    ]);
     await syncOnce();
+    const recorded = [
+      {
+        direction: "inbound",
+        kind: "internal_transfer",
+        amount: "1.9",
+        source_address: WALLET_ADDRESS,
+      },
+    ];
     expect(await recordedMovements()).toEqual([]);
-    // The receiving wallet's sync is woken, so the move is recorded even if nobody reads it.
-    const woken = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      getDb(env).queryOne<{ woken: boolean }>(
-        "SELECT woken_at IS NOT NULL AS woken FROM wallet_deposit_syncs WHERE address = ?",
-        [OTHER_ADDRESS]
-      )
-    );
-    expect(woken?.woken).toBe(true);
+    expect(await recordedMovements(other.id)).toEqual(recorded);
 
     chain.history.set(OTHER_ADDRESS, [{ signature: tx, err: null, slot: 1000n }]);
     chain.movements.set(tx, [
@@ -345,22 +387,14 @@ describe("deposit sync", () => {
           sourceAddress: WALLET_ADDRESS,
           destinationAddress: OTHER_ADDRESS,
           token: USDC,
-          amount: "2",
+          amount: "1.9",
           direction: "inbound",
         }),
       },
     ]);
     await syncOnce(other.id);
-    await syncOnce();
 
-    expect(await recordedMovements(other.id)).toEqual([
-      {
-        direction: "inbound",
-        kind: "internal_transfer",
-        amount: "2",
-        source_address: WALLET_ADDRESS,
-      },
-    ]);
+    expect(await recordedMovements(other.id)).toEqual(recorded);
   });
 
   it("reads only signatures newer than the last finished one", async () => {
@@ -1917,13 +1951,31 @@ describe("deposit sync scan position", () => {
     sends: true,
   };
 
-  // A backfill reads what arrived since its old checkpoint whole: the cap ends it only past it.
-  it("keeps a backfill going until it reads past its floor", () => {
+  // A backfill reads down to its old checkpoint as an ordinary interval, uncapped, then goes on
+  // below it as a first interval from the last signature it read, so the checkpoint is read too.
+  it("backfills below the old checkpoint only once it has read down to it", () => {
     const old = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs - 1);
-    const floored = { ...first, read: DEPOSIT_SYNC_LIMITS.firstSyncSignatures, floor: sig(999) };
-    expect(nextAddressScan(floored, old, old.length, false, NOW)?.done).toBe(false);
-    const passing = [...old.slice(0, -1), { signature: sig(999), blockTime: old[0]?.blockTime }];
-    expect(nextAddressScan(floored, passing, passing.length, false, NOW)?.done).toBe(true);
+    const [backfill] = Object.values(
+      withSendsBackfill({
+        [WALLET_ADDRESS]: {
+          stage: "current",
+          until: sig(999),
+          checkedAt: new Date(NOW).toISOString(),
+          account: "open",
+          closedAt: null,
+          sends: false,
+        },
+      })
+    );
+    expect(backfill).toMatchObject({ stage: "reading", until: sig(999), first: false });
+    if (backfill?.stage !== "reading") throw new Error("not reading");
+    const full = nextAddressScan(backfill, old, old.length, false, NOW);
+    expect(full).toMatchObject({ done: false, state: { until: sig(999), floor: sig(999) } });
+    const rest = old.slice(0, 10);
+    expect(nextAddressScan(backfill, rest, rest.length, false, NOW)).toMatchObject({
+      done: false,
+      state: { stage: "reading", until: null, before: sig(9), first: true, floor: null },
+    });
   });
 
   it("keeps a first read going until it reaches back a day", () => {

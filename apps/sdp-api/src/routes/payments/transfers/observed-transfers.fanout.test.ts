@@ -599,6 +599,38 @@ describe("buildObservedTransfersForSignatures", () => {
     ]);
   });
 
+  // A send into another wallet of the project is recorded as that wallet's row, at what it can
+  // spend: the sender's read carries that amount beside what left.
+  it("carries what another project wallet receives on a send into its associated account", async () => {
+    // At the body's slot: a durable read never steps past a body the history disagrees with.
+    const observed = { ...signatureHistoryEntry(110, "finalized"), slot: 45n };
+    rpc.answer(
+      "getTransaction",
+      pyusdDepositResult({
+        signature: observed.signature,
+        type: "transferCheckedWithFee",
+        extraInfo: { feeAmount: pyusdAmount("10000") },
+        received: "990000",
+      })
+    );
+
+    const movements = await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      readObservedMovements(observed, {
+        ...context,
+        walletIdsByAddress: new Map([[SOURCE_TOKEN_ACCOUNT, "wal_sender"]]),
+        receivingAddresses: new Set([WALLET_ADDRESS]),
+      })
+    );
+
+    expect(movements).toMatchObject([
+      {
+        toWalletAddress: true,
+        receivedAmount: "0.99",
+        row: { direction: "outbound", amount: "1", destination_address: WALLET_ADDRESS },
+      },
+    ]);
+  });
+
   it("records a Token-2022 transferChecked deposit as the recipient's balance gain", async () => {
     // A fee-bearing mint withholds the fee from the recipient, so the instruction's gross overstates it.
     const observed = signatureHistoryEntry(109, "confirmed");

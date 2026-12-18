@@ -28,6 +28,7 @@ import {
   type DepositSyncState,
   type ObservedDepositInput,
   type ReadingAddressScan,
+  type ReceivingWallet,
   type WalletDepositSyncsRepository,
   type WalletScan,
 } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
@@ -272,6 +273,9 @@ async function scanWallet(
     return { kind: "lost" };
   }
   const addresses = [String(owner), ...tokenAccountsToScan(scan, tokenAccounts)];
+  // A move into another wallet of the project is that wallet's inbound row, written here, so it
+  // never waits on that wallet's own read (which may not reach it, or come).
+  const receivers = await repo.receivingWallets(claim);
   // The owner alone: a token account resolves to the wallet through its owner, and a System
   // transfer counts only to the owner's address, never as SOL paid into a token account.
   const context: ObservedTransferContext = {
@@ -280,9 +284,11 @@ async function scanWallet(
     walletIdsByAddress: new Map([[String(owner), claim.walletId]]),
     // A deposit in these is never recorded, so their fee schedules are never read.
     unrecordedMints: new Set(held.map(({ mint }) => mint).filter((mint) => !recordable.has(mint))),
+    receivingAddresses: new Set(receivers.keys()),
   };
   const run: ScanRun = {
     scan,
+    receivers,
     budget: DEPOSIT_SYNC_LIMITS.bodiesPerSync,
     attempted: 0,
     read: new Set(),
@@ -403,11 +409,12 @@ export function dropSettledClosedAccounts(
 }
 
 /**
- * The scan with each address read through by a revision that did not record sends read again as
- * a first interval from its newest signature: back `firstSyncCoversMs` and at least
- * `firstSyncSignatures`, the history the live wallet read showed (ADR 0015). The first sync's cap
- * applies only past the old checkpoint (`floor`), so what arrived since it is read whole, as it
- * would have been, and the checkpoint is read again. An interval part read by such a revision
+ * The scan with each address read through by a revision that did not record sends read again
+ * from its newest signature, in two steps (ADR 0015). First down to the old checkpoint (`floor`),
+ * uncapped: an ordinary interval above `until`, which a previous revision that takes the address
+ * over finishes as its own, every deposit included. Then, from the last signature that step read,
+ * a first interval back `firstSyncCoversMs` and at least `firstSyncSignatures`, the history the
+ * live wallet read showed, the checkpoint read again. An interval part read by such a revision
  * finishes first, then is backfilled.
  */
 export function withSendsBackfill(scan: WalletScan): WalletScan {
@@ -424,10 +431,10 @@ export function withSendsBackfill(scan: WalletScan): WalletScan {
         ? { ...state, sends: true }
         : {
             stage: "reading",
-            until: null,
+            until: state.until,
             upper: null,
             before: null,
-            first: true,
+            first: false,
             read: 0,
             checkedAt: state.checkedAt,
             floor: state.until,
@@ -519,6 +526,8 @@ export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[
 
 interface ScanRun {
   scan: WalletScan;
+  /** The project's other wallets, by address (`toMovement`). */
+  receivers: ReadonlyMap<string, ReceivingWallet>;
   /** Transaction bodies this sync may still read. */
   budget: number;
   /** Body reads this sync dispatched, whether the node had the body or not. */
@@ -586,7 +595,9 @@ async function scanAddress(
     const cutAt = firstCut(gap, over);
     const taken = cutAt === -1 ? page : page.slice(0, cutAt);
     const deposits = taken.flatMap((entry) =>
-      (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toMovement(movement, claim))
+      (bodies.get(String(entry.signature)) ?? []).flatMap((movement) =>
+        toMovement(movement, claim, run.receivers)
+      )
     );
     for (const entry of taken) run.read.add(String(entry.signature));
 
@@ -645,11 +656,22 @@ export function nextAddressScan(
   if (cut && last === undefined) return null;
   const upper = state.upper ?? (page[0] === undefined ? state.until : String(page[0].signature));
   const read = state.read + taken;
-  const floor =
-    state.floor !== null &&
-    page.slice(0, taken).some((entry) => String(entry.signature) === state.floor)
-      ? null
-      : state.floor;
+  // A backfill reached its old checkpoint: it goes on below it as a first interval, from the last
+  // signature read above it (none: from the newest), so the checkpoint is read again.
+  if (state.floor !== null && !cut && page.length < DEPOSIT_SYNC_LIMITS.pageSize) {
+    return {
+      state: {
+        ...state,
+        until: null,
+        upper,
+        before: last === undefined ? state.before : String(last.signature),
+        first: true,
+        read,
+        floor: null,
+      },
+      done: false,
+    };
+  }
   const reachedBack =
     last?.blockTime != null &&
     Number(last.blockTime) * 1_000 <= nowMs - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs;
@@ -657,10 +679,7 @@ export function nextAddressScan(
     last === undefined ||
     (!cut &&
       (page.length < DEPOSIT_SYNC_LIMITS.pageSize ||
-        (state.first &&
-          floor === null &&
-          read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures &&
-          reachedBack)));
+        (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures && reachedBack)));
   return done
     ? {
         state: {
@@ -682,7 +701,7 @@ export function nextAddressScan(
           first: state.first,
           read,
           checkedAt: state.checkedAt,
-          floor,
+          floor: state.floor,
           account: state.account,
           closedAt: state.closedAt,
           sends: state.sends,
@@ -709,32 +728,45 @@ async function readBodies(
 
 /**
  * One movement of this wallet to record, in or out, or none when it is not money moving through
- * it. A move into another wallet of the project is filtered when it is written.
+ * it. A move into another wallet of the project (its address, or its associated token account)
+ * is recorded as that wallet's inbound row, at what it can spend: the row its own read writes,
+ * so the move is one row whichever wallet is read first.
  */
 export function toMovement(
   movement: ObservedMovement,
-  claim: Pick<ClaimedWalletSync, "walletId">
+  claim: Pick<ClaimedWalletSync, "walletId">,
+  receivers: ReadonlyMap<string, ReceivingWallet> = new Map()
 ): ObservedDepositInput[] {
   const { row, position } = movement;
   if (row.status === "failed" || row.wallet_id !== claim.walletId) return [];
   // A move to the wallet's own address (between its own accounts) is not money leaving it.
   if (row.direction === "outbound" && row.destination_address === row.source_address) return [];
-  const receiverRecords = row.direction === "outbound" && movement.toWalletAddress === true;
+  const receiver =
+    row.direction === "outbound" &&
+    movement.toWalletAddress === true &&
+    row.destination_address !== null
+      ? receivers.get(row.destination_address)
+      : undefined;
   const [outer, inner] = position.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isInteger(outer) || row.signature === null || row.source_address === null) return [];
   if (row.destination_address === null) return [];
   return [
     {
       id: generatePaymentTransferId(),
-      direction: row.direction,
-      receiverRecords,
+      direction: receiver === undefined ? row.direction : "inbound",
+      receiver,
       signature: row.signature,
       instructionIndex: outer,
       innerInstructionIndex: inner === undefined || !Number.isInteger(inner) ? null : inner,
       sourceAddress: row.source_address,
       destinationAddress: row.destination_address,
       token: row.token,
-      amount: row.amount,
+      // A System transfer's amount is the same on both sides; a token transfer's received amount
+      // leaves out a fee the mint withheld.
+      amount:
+        receiver === undefined || movement.receivedAmount === undefined
+          ? row.amount
+          : movement.receivedAmount,
       slot: row.slot,
       fee: row.fee,
       occurredAt: row.created_at,

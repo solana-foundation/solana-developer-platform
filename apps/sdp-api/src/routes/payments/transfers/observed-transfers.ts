@@ -104,6 +104,12 @@ export interface ObservedTransferContext {
    * fee schedules are not read, and a movement in one is listed without an amount.
    */
   unrecordedMints?: ReadonlySet<string>;
+  /**
+   * The project's other wallets: a token transfer from a context wallet into one's associated
+   * account carries what that wallet can spend (`ObservedMovement.receivedAmount`), as its own
+   * read would record it.
+   */
+  receivingAddresses?: ReadonlySet<string>;
 }
 
 type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
@@ -121,6 +127,12 @@ export interface ObservedMovement {
    * account a wallet owns is not that wallet's deposit (`resolveWalletIdForTokenAccount`).
    */
   toWalletAddress?: boolean;
+  /**
+   * For a token transfer out to the associated account of an address in `receivingAddresses`:
+   * what the receiver can spend, the amount its own read records (null when a fee the mint
+   * withheld cannot be known).
+   */
+  receivedAmount?: string | null;
 }
 
 /**
@@ -851,14 +863,34 @@ function buildObservedTransferRows(
         : rawAmount;
     // A fee SDP cannot know (a schedule the mint no longer keeps) leaves the amount unknown: the
     // movement is still listed, never at a guessed amount.
-    let resolvedUiAmount: string | null;
-    if (amount === null) {
-      resolvedUiAmount = null;
-    } else if (amount === rawAmount) {
-      resolvedUiAmount = tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals);
-    } else {
-      resolvedUiAmount = formatDecimalAmount(amount, resolvedDecimals);
-    }
+    const uiAmount = (value: bigint | null): string | null => {
+      if (value === null) return null;
+      if (value === rawAmount) {
+        return tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals);
+      }
+      return formatDecimalAmount(value, resolvedDecimals);
+    };
+    const resolvedUiAmount = uiAmount(amount);
+    const toWalletAddress =
+      destinationOwner !== null && associatedTokenAccounts.has(destinationTokenAccount);
+    // Into another wallet of the project: the amount it can spend, as its own read records it.
+    const receivedAmount =
+      direction === "outbound" &&
+      toWalletAddress &&
+      context.receivingAddresses?.has(destinationOwner) === true
+        ? uiAmount(
+            spendableAmount({
+              parsedType,
+              info,
+              token2022: isToken2022Instruction(instruction),
+              gross: rawAmount,
+              destination: destinationTokenAccount,
+              received: tokenAccounts.received,
+              mentions,
+              fee: fees.get(mint),
+            })
+          )
+        : undefined;
     // A source whose owner changed in the transaction is named by its token account: neither owner
     // is known to have sent it, so no contact is matched to it.
     const sourceAddress = tokenAccounts.ownerChanged.has(sourceTokenAccount)
@@ -868,8 +900,8 @@ function buildObservedTransferRows(
 
     observedRows.push({
       position,
-      toWalletAddress:
-        destinationOwner !== null && associatedTokenAccounts.has(destinationTokenAccount),
+      toWalletAddress,
+      receivedAmount,
       row: {
         id: observedTransferRowId({
           walletId,
@@ -1182,7 +1214,12 @@ function feeAmbiguousMints(
         tokenAccounts.metadata.get(account)?.owner ?? null,
         tokenAccounts.associated
       );
-    if (walletOf(source) || !walletOf(destination)) continue;
+    const destinationOwner = tokenAccounts.metadata.get(destination)?.owner ?? null;
+    const intoReceiver =
+      destinationOwner !== null &&
+      tokenAccounts.associated.has(destination) &&
+      context.receivingAddresses?.has(destinationOwner) === true;
+    if (walletOf(source) ? !intoReceiver : !walletOf(destination)) continue;
     const mint =
       readInstructionInfoString(info, "mint") ??
       tokenAccounts.metadata.get(destination)?.mint ??

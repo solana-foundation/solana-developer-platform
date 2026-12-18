@@ -381,7 +381,17 @@ describe("Overview", () => {
     expect((await activityRow("Pay")).textContent).toContain("500.00 USDC");
     expect((await activityRow("Deposit")).textContent).toContain("1,250.00 USDC");
     expect(
-      await screen.findByText("Couldn’t refresh activity. Showing the last rows loaded.")
+      await screen.findByText("Couldn’t refresh activity. It may be out of date.")
+    ).toBeTruthy();
+  });
+
+  it("says a refresh failed over an empty list too", async () => {
+    const fetchMock = stubLedger(() => dashboardErrorResponse(503, "upstream unavailable"));
+    await renderView(wallet, "overview", page([]));
+
+    await waitFor(() => expect(ledgerRequests(fetchMock)).not.toHaveLength(0));
+    expect(
+      await screen.findByText("Couldn’t refresh activity. It may be out of date.")
     ).toBeTruthy();
   });
 

@@ -35,8 +35,8 @@ export function useLedgerActivity(
 /**
  * Ledger rows as every activity list draws them: the Transactions table, each row opening the
  * transaction's page. While SDP is still recording deposits it says so, and never claims there
- * is nothing; a failed first read says that instead, and a failed refresh keeps the rows with a
- * note that they may be out of date.
+ * is nothing; a failed first read says that instead, and a failed refresh keeps what it has, rows
+ * or an empty list, with a note that it may be out of date.
  */
 export function LedgerActivityRows({
   response: { data, error },
@@ -55,6 +55,13 @@ export function LedgerActivityRows({
   const t = useTranslations();
   const updating = isUpdatingDeposits(data);
   const rows = data?.transactions ?? [];
+  // A failed refresh keeps what it has, and says it may be out of date.
+  const refreshFailed =
+    error !== undefined && data !== undefined ? (
+      <p className="mt-2 text-meta text-error" role="status">
+        {t("DashboardPayments.transactions.refreshFailed")}
+      </p>
+    ) : null;
   if (rows.length > 0) {
     return (
       <>
@@ -63,12 +70,7 @@ export function LedgerActivityRows({
             {t("DashboardPayments.transactions.updatingActivity")}
           </p>
         ) : null}
-        {/* A failed refresh keeps the rows it has, and says they may be out of date. */}
-        {error === undefined ? null : (
-          <p className="mt-2 text-meta text-error" role="status">
-            {t("DashboardPayments.transactions.refreshFailed")}
-          </p>
-        )}
+        {refreshFailed}
         <div className="mt-3">
           <TransactionsTable
             transactions={rows}
@@ -89,14 +91,20 @@ export function LedgerActivityRows({
   }
   if (updating) {
     return (
-      <p className="mt-4 text-body text-tertiary" role="status">
-        {t("DashboardPayments.transactions.updatingActivity")}
-      </p>
+      <>
+        {refreshFailed}
+        <p className="mt-4 text-body text-tertiary" role="status">
+          {t("DashboardPayments.transactions.updatingActivity")}
+        </p>
+      </>
     );
   }
   return (
-    <p className="mt-4 text-body text-tertiary">
-      {data === undefined ? t("Shared.homeWorkspace.loadingRecentActivity") : emptyMessage}
-    </p>
+    <>
+      {refreshFailed}
+      <p className="mt-4 text-body text-tertiary">
+        {data === undefined ? t("Shared.homeWorkspace.loadingRecentActivity") : emptyMessage}
+      </p>
+    </>
   );
 }
