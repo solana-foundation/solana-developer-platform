@@ -5,10 +5,12 @@ import {
   type UnifiedTransaction,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   dashboardDataResponse,
   sentDashboardRequests,
@@ -20,7 +22,6 @@ import { stubMatchMedia } from "@/test/media-queries";
 import { required } from "@/test/required";
 import { FreshSWRCache } from "@/test/swr";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
-import { paymentsQueryKeys } from "../payments/payments-query-key";
 import { enabledPaymentTransactionKinds } from "./transaction-modules";
 import type { TransactionsPageResult } from "./transactions-page.data";
 import type { TransactionFilters } from "./transactions-query";
@@ -171,7 +172,7 @@ const ROW: UnifiedTransaction = {
   projectId: "prj_test",
   custodyWalletId: "cwlt_1",
   custodyWalletLabel: "Treasury",
-  token: "So11111111111111111111111111111111111111112",
+  token: SOL_MINT,
   amount: "12.5",
   counterpartyId: null,
   signature: "sig_cached",
