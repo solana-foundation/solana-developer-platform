@@ -649,9 +649,9 @@ interface OperationKeySet {
   result: readonly string[];
 }
 
-type OperationShaped = { intent: object; terms: object; result: object | null };
+type OperationFields = { intent: object; terms: object; result: object | null };
 
-function withoutKeys<T extends OperationShaped>(operation: T, keys: OperationKeySet): T {
+function withoutKeys<T extends OperationFields>(operation: T, keys: OperationKeySet): T {
   const omit = <V extends object>(value: V, omitted: readonly string[]): V =>
     // SAFETY: each key in OPERATION_PAYOUT_KEYS and OPERATION_PAYOUT_MOVEMENT_KEYS is optional
     // wherever it is declared (the operation schemas' intent, terms and result) and undeclared
@@ -666,16 +666,16 @@ function withoutKeys<T extends OperationShaped>(operation: T, keys: OperationKey
   };
 }
 
-/** An operation-shaped value without {@link OPERATION_PAYOUT_KEYS}; other fields pass through. */
-export function withoutPayoutKeys<T extends OperationShaped>(operation: T): T {
+/** An operation without {@link OPERATION_PAYOUT_KEYS}; other fields pass through. */
+export function withoutPayoutKeys<T extends OperationFields>(operation: T): T {
   return withoutKeys(operation, OPERATION_PAYOUT_KEYS);
 }
 
 /**
- * An operation-shaped value with only the optional fields its reader advertised: strict readers
- * in older tabs reject keys they don't know. Other fields pass through.
+ * An operation with only the optional fields its reader advertised: strict readers in older
+ * tabs reject keys they don't know. Other fields pass through.
  */
-export function withAdvertisedKeys<T extends OperationShaped>(
+export function withAdvertisedKeys<T extends OperationFields>(
   operation: T,
   features: readonly OperationFeature[]
 ): T {
