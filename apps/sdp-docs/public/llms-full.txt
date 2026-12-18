@@ -1417,7 +1417,11 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "termsUrl": "https://kamino.com/terms",
   "jurisdictionRules": {
     "basis": "provider_terms",
-    "prohibited": ["BY", "CU", "GB", "IR", "KP", "PA", "RU", "SY", "US", "..."],
+    "prohibited": [
+      "AS", "BY", "CD", "CI", "CU", "GB", "GU", "IQ", "IR",
+      "KP", "LY", "ML", "MM", "MP", "NI", "PA", "PR", "RU",
+      "SD", "SO", "SY", "UA", "UM", "US", "VI", "YE", "ZW"
+    ],
     "qualifiedOnly": []
   },
   "rate": { "value": null, "observedAt": null },

@@ -1,3 +1,4 @@
+import type { CountryCode } from "./countries";
 import type {
   EarnStrategy,
   EarnVaultPosition,
@@ -36,9 +37,9 @@ export interface EarnDepositEligibilityOnboarding {
 export interface EarnStrategyJurisdictionRules {
   basis: "provider_terms" | "provider_screens" | "unreviewed";
   /** Where an owner may not be located, resident or organized; always includes sanctioned countries. */
-  prohibited: string[];
+  prohibited: CountryCode[];
   /** Open only to qualified, professional or accredited investors. */
-  qualifiedOnly: string[];
+  qualifiedOnly: CountryCode[];
 }
 
 /** A strategy with explicit rate provenance and adapter capabilities. */
