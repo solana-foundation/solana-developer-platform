@@ -419,8 +419,9 @@ export function createPostgresWalletDepositSyncsRepository(
       const values: unknown[] = [params.organizationId, params.projectId];
       if (params.custodyWalletId !== undefined) values.push(params.custodyWalletId);
       const unfinished = statusIn("w.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
-      // The addresses least recently synced first, so a project with more wallets than one read
-      // marks has every address marked in turn. An address that is due is named on the worker
+      // The addresses never wanted first, then the least recently wanted, so a project with more
+      // wallets than one read marks has every address marked in turn, even while some back off
+      // and never finish a sync. An address that is due is named on the worker
       // channel (by the wallet that reads it) in the same statement, so its sync starts within
       // seconds, not at the next tick.
       const row = await db.queryOne<{ pending: boolean; synced_at: string | null }>(
@@ -431,7 +432,7 @@ export function createPostgresWalletDepositSyncsRepository(
          -- one outside the batch still part way through a read keeps the answer updating.
          wallets AS (
            SELECT * FROM covered c
-            ORDER BY (SELECT s.synced_at FROM wallet_deposit_syncs s
+            ORDER BY (SELECT s.wanted_at FROM wallet_deposit_syncs s
                        WHERE s.organization_id = c.organization_id
                          AND s.project_id = c.project_id AND s.address = c.public_key)
                      NULLS FIRST, c.public_key
@@ -440,7 +441,9 @@ export function createPostgresWalletDepositSyncsRepository(
          wanted AS (
            INSERT INTO wallet_deposit_syncs
              (organization_id, project_id, environment, address, wanted_at)
+           -- In address order, so two reads lock the rows they share in the same order.
            SELECT organization_id, project_id, environment, public_key, now() FROM wallets
+            ORDER BY public_key
            ON CONFLICT (organization_id, project_id, address) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
                 OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
@@ -557,8 +560,9 @@ export function createPostgresWalletDepositSyncsRepository(
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
       const chainChange = params.dueBeforeMs === null;
       // A chain change reopens an address read through (`reopenedStatus`), so a wake that fails
-      // or stops part way stays due without a reader.
-      const reopened = reopenedStatus("s.status", "?::boolean");
+      // or stops part way stays due without a reader. So does one queued while another worker held
+      // the address (`woken_at`), whichever claim takes it, as `claimDue` does.
+      const reopened = reopenedStatus("s.status", "(?::boolean OR s.woken_at IS NOT NULL)");
       const row = await db.queryOne(
         `WITH address AS (
            SELECT me.organization_id, me.project_id, p.environment, me.public_key
