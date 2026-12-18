@@ -2295,6 +2295,7 @@ redemption can pay at par or net asset value.
 | Kamino vaults | `direct` | None. |
 | Jupiter Lend USDC and USDT | `direct` | None. |
 | Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. |
+| Hastra PRIME | None. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. |
 
 ## Recoveries
 
@@ -4669,7 +4670,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`, `hastra`
 
           - **`available`** · `boolean` · required · always `true`
 
@@ -4677,7 +4678,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`, `hastra`
 
           - **`available`** · `boolean` · required · always `false`
 
