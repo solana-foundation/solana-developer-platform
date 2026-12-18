@@ -1079,14 +1079,15 @@ function getPaymentsPageConfig(
   if (pathname === "/dashboard/payments") {
     return {
       title: t("Shared.dashboardShell.payments"),
-      // Payments' own activity sits between its overview and its playground, as Earn's does.
+      // Payments' own activity sits between its overview and its playground, as Earn's does. A
+      // phone keeps Overview and Activity; the playground is desktop only, as before.
       headerTabs: {
         tabs: [
           { id: "overview", label: t("Shared.tabs.overview") },
           { id: "activity", label: t("Shared.tabs.activity") },
-          { id: "playground", label: t("Shared.tabs.apiPlayground") },
+          { id: "playground", label: t("Shared.tabs.apiPlayground"), desktopOnly: true },
         ],
-        hideOnMobile: true,
+        hideOnMobile: false,
       },
       contentWidthClass: PAGE_WIDTH,
     };
