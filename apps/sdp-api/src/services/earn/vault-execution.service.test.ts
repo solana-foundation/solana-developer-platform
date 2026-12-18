@@ -717,13 +717,12 @@ describe("vault lookup-table reads", () => {
     }
 
     /** `swapped`, too large for v0 even with its tables, so a v1-capable build moves to v1. */
-    const oversizedSwapped = {
+    const oversizedSwapped: EarnVaultTransactionPlan = {
       ...swapped,
-      instructions: [
-        { ...swapped.instructions[0], data: Buffer.alloc(1_300).toString("base64") },
-        ...swapped.instructions.slice(1),
-      ],
-    } as typeof swapped;
+      instructions: swapped.instructions.map((instruction, index) =>
+        index === 0 ? { ...instruction, data: Buffer.alloc(1_300).toString("base64") } : instruction
+      ),
+    };
 
     it("resolves loaded addresses in message order and permits the vault's own CPI", async () => {
       lookupTableSend.mockResolvedValue(
