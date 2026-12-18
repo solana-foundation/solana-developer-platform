@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
+import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
+import { createClusterRpc } from "@sdp/rpc/factory";
+import { confirmTransaction } from "@sdp/rpc/solana";
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
+import { GENESIS_HASH_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import {
+  type AccountRole,
+  type Address,
+  address,
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  createTransactionMessage,
+  generateKeyPair,
+  getAddressDecoder,
+  getAddressEncoder,
+  getAddressFromPublicKey,
+  getBase64EncodedWireTransaction,
+  getBase64Encoder,
+  getProgramDerivedAddress,
+  type Instruction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransaction,
+} from "@solana/kit";
+import {
+  findAssociatedTokenPda,
+  getTokenDecoder,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
+import { z } from "zod";
+import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import {
+  resolveVaultDirectClient,
+  resolveVaultParRedemptionClient,
+} from "@/services/earn/execution-registry";
+import { earnRuntime } from "@/services/earn/runtime";
+import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import type { Env } from "@/types/env";
+
+/**
+ * Prove Hastra PRIME's par lifecycle against a Mainnet fork: SDP's builders, Hastra's live
+ * v0.0.6 programs, Chainlink price and mint state, all real.
+ *
+ * 1. Deposit USDC -> wYLDS -> PRIME and read the position back.
+ * 2. Send lamports to the owner's request PDA first, then open a par request over it: Anchor's
+ *    `init` must create the request over the prefunded system account.
+ * 3. Settle it as Hastra's operator would (`complete_redeem`), after the fork adds a test key to
+ *    vault-mint's rewards administrators, and check the USDC credit, the closed request and the
+ *    decoded lifecycle events.
+ * 4. Deposit from a second wallet, request, cancel: the wYLDS stays as `parIntermediate`.
+ *
+ * Needs Surfpool 1.11 or later.
+ * surfpool start --rpc-url https://api.mainnet.solana.com --no-deploy --no-tui --no-studio
+ * EARN_SWAP_FORK_RPC_URL=http://127.0.0.1:8899 pnpm --filter @sdp/api verify:earn-hastra:surfpool
+ */
+
+const MAINNET = "mainnet-beta";
+const DEPOSIT = "3000";
+const SECOND_DEPOSIT = "50";
+const TOKEN_PROGRAM = TOKEN_PROGRAM_ADDRESS;
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+const mainnetDeployment = HASTRA_DEPLOYMENTS[MAINNET];
+if (!mainnetDeployment) throw new Error("Hastra has no verified mainnet deployment");
+const deployment = mainnetDeployment;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints[MAINNET].address;
+
+const { EARN_SWAP_FORK_RPC_URL: forkUrl } = z
+  .object({
+    EARN_SWAP_FORK_RPC_URL: z
+      .url()
+      .transform((value) => new URL(value))
+      .refine(
+        (url) =>
+          url.protocol === "http:" &&
+          ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+          url.username === "" &&
+          url.password === "",
+        "Surfpool RPC must be an unauthenticated loopback HTTP URL"
+      ),
+  })
+  .parse(process.env);
+
+// The proof reads Mainnet programs through Surfpool and submits only there.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith("SOLANA_RPC_") && key.endsWith("_MAINNET_API_KEY_URL")) {
+    delete process.env[key];
+  }
+}
+process.env.SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL = forkUrl.toString();
+
+async function cheat(method: string, params: readonly unknown[]): Promise<unknown> {
+  const response = await fetch(forkUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const reply = z
+    .union([
+      z.object({ result: z.unknown() }),
+      z.object({ error: z.object({ message: z.string() }) }),
+    ])
+    .parse(await response.json());
+  if ("error" in reply) throw new Error(`${method}: ${reply.error.message}`);
+  return reply.result;
+}
+
+const ata = async (owner: Address, mint: string) =>
+  (
+    await findAssociatedTokenPda({
+      owner,
+      mint: address(mint),
+      tokenProgram: address(TOKEN_PROGRAM),
+    })
+  )[0];
+
+async function rawAccount(account: Address) {
+  const { value } = await createClusterRpc()
+    .getAccountInfo(account, { commitment: "confirmed", encoding: "base64" })
+    .send();
+  return value === null
+    ? null
+    : { ...value, bytes: Buffer.from(getBase64Encoder().encode(value.data[0])) };
+}
+
+async function balanceOf(account: Address): Promise<bigint> {
+  const value = await rawAccount(account);
+  return value === null ? 0n : getTokenDecoder().decode(value.bytes).amount;
+}
+
+const toInstruction = (ix: EarnVaultTransactionPlan["instructions"][number]): Instruction => ({
+  programAddress: address(ix.programAddress),
+  accounts: ix.accounts.map((account) => ({
+    address: address(account.address),
+    role: account.role as AccountRole,
+  })),
+  data: Buffer.from(ix.data, "base64"),
+});
+
+async function send(instructions: Instruction[], payer: Address, signers: CryptoKeyPair[]) {
+  const rpc = createClusterRpc();
+  const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(payer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m)
+  );
+  const signed = await signTransaction(signers, compileTransaction(message));
+  const signature = await rpc
+    .sendTransaction(getBase64EncodedWireTransaction(signed), {
+      encoding: "base64",
+      skipPreflight: true,
+    })
+    .send();
+  const confirmation = await confirmTransaction(rpc, signature, {
+    timeoutMs: 20_000,
+    pollIntervalMs: 200,
+  });
+  const landed = await rpc
+    .getTransaction(signature, {
+      commitment: "confirmed",
+      encoding: "json",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+    })
+    .send();
+  const logs = landed?.meta?.logMessages ?? [];
+  assert.equal(confirmation.err, null, logs.join("\n"));
+  return { signature, logs: [...logs], blockTime: String(landed?.blockTime ?? 0) };
+}
+
+const sendPlan = (plan: EarnVaultTransactionPlan, owner: Address, signer: CryptoKeyPair) =>
+  send(plan.instructions.map(toInstruction), owner, [signer]);
+
+async function fundedWallet(usdc: string) {
+  const signer = await generateKeyPair();
+  const owner = await getAddressFromPublicKey(signer.publicKey);
+  await cheat("surfnet_setAccount", [owner, { lamports: 1_000_000_000 }]);
+  await cheat("surfnet_setTokenAccount", [
+    owner,
+    USDC,
+    { amount: Number(BigInt(usdc) * 1_000_000n) },
+    TOKEN_PROGRAM,
+  ]);
+  return { signer, owner };
+}
+
+/** Put `admin` first among vault-mint's rewards administrators, on the fork only. */
+async function grantRewardsAdministrator(admin: Address) {
+  const [config] = await getProgramDerivedAddress({
+    programAddress: address(deployment.vaultMintProgramAddress),
+    seeds: ["config"],
+  });
+  const account = await rawAccount(config);
+  if (!account) throw new Error("The fork is missing vault-mint's config");
+  const data = Buffer.from(account.bytes);
+  // Config: discriminator, vault, mint, freeze_administrators: Vec<Pubkey>, rewards_administrators.
+  const freezeCount = data.readUInt32LE(72);
+  const rewardsAt = 76 + 32 * freezeCount;
+  const rewardsCount = data.readUInt32LE(rewardsAt);
+  assert.ok(rewardsCount > 0, "vault-mint has no rewards administrator to replace");
+  Buffer.from(getAddressEncoder().encode(admin)).copy(data, rewardsAt + 4);
+  await cheat("surfnet_setAccount", [config, { data: data.toString("hex") }]);
+  // Then vault_authority and redeem_vault.
+  const redeemAt = rewardsAt + 4 + 32 * rewardsCount + 32;
+  const redeemVault = getAddressDecoder().decode(data.subarray(redeemAt, redeemAt + 32));
+  return { config, redeemVault };
+}
+
+/** Make sure the redeem vault can pay `atoms`, as Hastra's operator would before settling. */
+async function fundRedeemVault(redeemVault: Address, atoms: bigint) {
+  const account = await rawAccount(redeemVault);
+  if (!account) throw new Error("The fork is missing Hastra's redeem vault");
+  const data = Buffer.from(account.bytes);
+  if (data.readBigUInt64LE(64) >= atoms) return;
+  data.writeBigUInt64LE(atoms, 64);
+  await cheat("surfnet_setAccount", [redeemVault, { data: data.toString("hex") }]);
+}
+
+function completeRedeem(args: {
+  admin: Address;
+  user: Address;
+  request: Address;
+  userWylds: Address;
+  userUsdc: Address;
+  redeemVault: Address;
+  redeemAuthority: Address;
+  config: Address;
+  amount: bigint;
+}): Instruction {
+  const discriminator = createHash("sha256").update("global:complete_redeem").digest();
+  const amount = Buffer.alloc(8);
+  amount.writeBigUInt64LE(args.amount);
+  return {
+    programAddress: address(deployment.vaultMintProgramAddress),
+    accounts: [
+      { address: args.admin, role: 2 as AccountRole },
+      { address: args.user, role: 1 as AccountRole },
+      { address: args.request, role: 1 as AccountRole },
+      { address: args.userWylds, role: 1 as AccountRole },
+      { address: args.userUsdc, role: 1 as AccountRole },
+      { address: args.redeemVault, role: 1 as AccountRole },
+      { address: address(deployment.wYldsMint), role: 1 as AccountRole },
+      { address: args.redeemAuthority, role: 0 as AccountRole },
+      { address: args.config, role: 0 as AccountRole },
+      { address: address(TOKEN_PROGRAM), role: 0 as AccountRole },
+    ],
+    data: Buffer.concat([discriminator.subarray(0, 8), amount]),
+  };
+}
+
+const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" } as Env;
+const atomsOf = (amount: string) => {
+  const [whole = "0", fraction = ""] = amount.split(".");
+  return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0").slice(0, 6));
+};
+
+await runInEnvironmentClusterScope("production", async () => {
+  const rpc = createClusterRpc();
+  assert.equal(await rpc.getGenesisHash().send(), GENESIS_HASH_BY_CLUSTER[MAINNET]);
+  const direct = resolveVaultDirectClient(env, "hastra", createVaultDeadline());
+  const par = resolveVaultParRedemptionClient(env, "hastra", createVaultDeadline());
+  if (!direct || !par) throw new Error("The API resolved no Hastra client");
+  const runtime = earnRuntime(env);
+  const reference = { providerReference: deployment.primeMint };
+
+  // 1. Deposit.
+  const { signer, owner } = await fundedWallet(DEPOSIT);
+  if (!supportsVaultDepositQuote(direct)) throw new Error("Hastra quotes no deposit");
+  const quote = await direct.quoteVaultDeposit(runtime, { ...reference, amount: DEPOSIT });
+  const deposit = await direct.buildVaultDeposit(runtime, {
+    ...reference,
+    owner,
+    amount: DEPOSIT,
+  });
+  await sendPlan(deposit, owner, signer);
+  const primeAta = await ata(owner, deployment.primeMint);
+  const prime = await balanceOf(primeAta);
+  assert.ok(prime > 0n, "the deposit minted no PRIME");
+  const [position] = await direct.readVaultPositions(runtime, { owner, providerReferences: [] });
+  assert.ok(position, "the deposit left no position");
+  console.log(
+    JSON.stringify({
+      step: "deposit",
+      usdcIn: DEPOSIT,
+      quotedShares: quote.sharesOut,
+      prime: position.shares,
+      withdrawableShares: position.withdrawableShares,
+      tokenValue: position.tokenValue,
+    })
+  );
+
+  // 2. Dust the request PDA, then open the par request over it.
+  const [request] = await getProgramDerivedAddress({
+    programAddress: address(deployment.vaultMintProgramAddress),
+    seeds: ["redemption_request", getAddressEncoder().encode(owner)],
+  });
+  await cheat("surfnet_setAccount", [request, { lamports: 1_000, owner: SYSTEM_PROGRAM }]);
+  const dust = await rawAccount(request);
+  assert.equal(dust?.owner, SYSTEM_PROGRAM);
+  assert.equal(dust?.bytes.length, 0);
+  assert.equal(
+    (await par.readParRedemptionRequest(runtime, { ...reference, requestAddress: request })).status,
+    "closedOrUnknown"
+  );
+  const parQuote = await par.quoteParRedemption(runtime, { ...reference, shares: position.shares });
+  assert.deepEqual(parQuote.blockingIssues, []);
+  const requestPlan = await par.buildParRedemptionRequest(runtime, {
+    ...reference,
+    owner,
+    shares: position.shares,
+  });
+  const requested = await sendPlan(requestPlan, owner, signer);
+  const pending = await par.readParRedemptionRequest(runtime, {
+    ...reference,
+    requestAddress: request,
+  });
+  assert.equal(pending.status, "pending");
+  assert.equal(pending.request?.intermediateAmount, parQuote.intermediateAmount);
+  const requestedEvents = await par.decodeParRedemptionLifecycleEvents(runtime, {
+    ...reference,
+    requestAddress: request,
+    logs: requested.logs,
+    blockTime: requested.blockTime,
+    shareDecimals: 6,
+    assetDecimals: 6,
+  });
+  assert.ok(requestedEvents.some((event) => event.kind === "redemptionRequested"));
+  console.log(
+    JSON.stringify({
+      step: "par request over a dusted PDA",
+      shares: position.shares,
+      wyldsDelegated: pending.request?.intermediateAmount,
+      events: requestedEvents.map((event) => event.kind),
+    })
+  );
+
+  // 3. Settle as Hastra's operator.
+  const adminSigner = await generateKeyPair();
+  const admin = await getAddressFromPublicKey(adminSigner.publicKey);
+  await cheat("surfnet_setAccount", [admin, { lamports: 1_000_000_000 }]);
+  const { config, redeemVault } = await grantRewardsAdministrator(admin);
+  const amount = atomsOf(parQuote.intermediateAmount);
+  await fundRedeemVault(redeemVault, amount);
+  const [redeemAuthority] = await getProgramDerivedAddress({
+    programAddress: address(deployment.vaultMintProgramAddress),
+    seeds: ["redeem_vault_authority"],
+  });
+  const userUsdc = await ata(owner, USDC);
+  const usdcBefore = await balanceOf(userUsdc);
+  const completed = await send(
+    [
+      completeRedeem({
+        admin,
+        user: owner,
+        request,
+        userWylds: await ata(owner, deployment.wYldsMint),
+        userUsdc,
+        redeemVault,
+        redeemAuthority,
+        config,
+        amount,
+      }),
+    ],
+    admin,
+    [adminSigner]
+  );
+  const usdcCredit = (await balanceOf(userUsdc)) - usdcBefore;
+  assert.equal(usdcCredit, amount);
+  assert.equal(await rawAccount(request), null);
+  assert.equal(
+    (await par.readParRedemptionRequest(runtime, { ...reference, requestAddress: request })).status,
+    "closedOrUnknown"
+  );
+  const fulfilled = await par.decodeParRedemptionLifecycleEvents(runtime, {
+    ...reference,
+    requestAddress: request,
+    logs: completed.logs,
+    blockTime: completed.blockTime,
+    shareDecimals: 6,
+    assetDecimals: 6,
+  });
+  assert.ok(fulfilled.some((event) => event.kind === "redemptionFulfilled"));
+  console.log(
+    JSON.stringify({
+      step: "operator completion",
+      usdcCredit: usdcCredit.toString(),
+      events: fulfilled.map((event) => event.kind),
+    })
+  );
+
+  // 4. A second wallet requests and cancels.
+  const second = await fundedWallet(SECOND_DEPOSIT);
+  await sendPlan(
+    await direct.buildVaultDeposit(runtime, {
+      ...reference,
+      owner: second.owner,
+      amount: SECOND_DEPOSIT,
+    }),
+    second.owner,
+    second.signer
+  );
+  const [held] = await direct.readVaultPositions(runtime, {
+    owner: second.owner,
+    providerReferences: [],
+  });
+  if (!held) throw new Error("The second deposit left no position");
+  const secondRequest = await par.buildParRedemptionRequest(runtime, {
+    ...reference,
+    owner: second.owner,
+    shares: held.shares,
+  });
+  await sendPlan(secondRequest, second.owner, second.signer);
+  const cancel = await par.buildParRedemptionCancel(runtime, {
+    ...reference,
+    owner: second.owner,
+    requestAddress: secondRequest.requestAddress,
+  });
+  const cancelled = await sendPlan(cancel, second.owner, second.signer);
+  const cancelEvents = await par.decodeParRedemptionLifecycleEvents(runtime, {
+    ...reference,
+    requestAddress: secondRequest.requestAddress,
+    logs: cancelled.logs,
+    blockTime: cancelled.blockTime,
+    shareDecimals: 6,
+    assetDecimals: 6,
+  });
+  assert.ok(cancelEvents.some((event) => event.kind === "redemptionCancelled"));
+  const [afterCancel] = await direct.readVaultPositions(runtime, {
+    owner: second.owner,
+    providerReferences: [],
+  });
+  assert.equal(afterCancel?.parIntermediate?.amount, cancel.redemptionAmount);
+  console.log(
+    JSON.stringify({
+      step: "request then cancel",
+      wyldsRetained: afterCancel?.parIntermediate?.amount,
+      events: cancelEvents.map((event) => event.kind),
+    })
+  );
+});
