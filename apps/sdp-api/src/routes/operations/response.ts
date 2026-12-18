@@ -7,6 +7,7 @@ import {
   type operationsPageSchema,
   splitOperationQuote,
   withoutOperationPayout,
+  withoutPayoutKeys,
 } from "@sdp/types/operations";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -50,16 +51,13 @@ export function operationSuccess(
 }
 
 /**
- * A stored operation, read only as far as the payout swap's fields: everything else passes
- * through untouched, so a body stored by an older or newer revision still replays.
+ * A stored operation, read only as far as where the payout swap's fields sit: everything else
+ * passes through untouched, so a body stored by an older or newer revision still replays.
  */
 const storedOperationSchema = z.looseObject({
-  intent: z.looseObject({
-    payoutMint: z.string().optional(),
-    payoutSlippageBps: z.number().optional(),
-  }),
-  terms: z.looseObject({ payout: z.unknown().optional() }),
-  result: z.looseObject({ settledPayout: z.unknown().optional() }).nullable(),
+  intent: z.looseObject({}),
+  terms: z.looseObject({}),
+  result: z.looseObject({}).nullable(),
 });
 
 /** A stored success envelope holding one operation. */
@@ -71,17 +69,6 @@ const storedOperationAnswerSchema = z.looseObject({
 const storedOperationsPageSchema = z.looseObject({
   data: z.looseObject({ operations: z.array(storedOperationSchema) }),
 });
-
-/** A stored operation's JSON, without the payout swap's fields. */
-function withoutStoredPayout(operation: z.infer<typeof storedOperationSchema>) {
-  const { payoutMint: _mint, payoutSlippageBps: _bps, ...intent } = operation.intent;
-  const { payout: _payout, ...terms } = operation.terms;
-  const result =
-    operation.result === null
-      ? null
-      : (({ settledPayout: _settled, ...rest }) => rest)(operation.result);
-  return { ...operation, intent, terms, result };
-}
 
 /**
  * The stored body a retry replays, in the format this request asks for. A dashboard response
@@ -103,7 +90,7 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
     const { data } = answer.data;
     return JSON.stringify({
       ...answer.data,
-      data: { ...data, operation: withoutStoredPayout(data.operation) },
+      data: { ...data, operation: withoutPayoutKeys(data.operation) },
     });
   }
   const page = storedOperationsPageSchema.safeParse(json);
@@ -111,7 +98,10 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
     const { data } = page.data;
     return JSON.stringify({
       ...page.data,
-      data: { ...data, operations: data.operations.map(withoutStoredPayout) },
+      data: {
+        ...data,
+        operations: data.operations.map((operation) => withoutPayoutKeys(operation)),
+      },
     });
   }
   return body;

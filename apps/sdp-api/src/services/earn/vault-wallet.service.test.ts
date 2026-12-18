@@ -83,7 +83,7 @@ const RPC_UNREACHABLE = {
   error: { code: SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR, message: "rpc unreachable" },
 } as const;
 
-// `prependSwapLegToVaultPlan` stays REAL — instruction ordering is part of
+// `addSwapLegToVaultPlan` stays REAL — instruction ordering is part of
 // what the swap-funded cases prove. Only the Jupiter HTTP boundary is stubbed.
 vi.mock("./jupiter-swap.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./jupiter-swap.service")>()),
@@ -2415,7 +2415,12 @@ describe("wallet withdrawals", () => {
     it.each([
       {
         scenario: "the balance check fails",
-        logs: [`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`],
+        logs: [
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
+        ],
       },
       {
         scenario: "the swap runs the account short",

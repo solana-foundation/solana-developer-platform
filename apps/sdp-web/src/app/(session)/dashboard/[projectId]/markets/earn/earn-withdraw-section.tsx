@@ -564,12 +564,15 @@ function useEarnWithdrawForm({
       void send(next);
     },
     changeAmount: (value: string) => edit({ amount: value, max: undefined }),
-    /** Takes another wallet's position; the amount asked of the last one goes with it. */
+    /**
+     * Takes another wallet's position; the amount and payout asked of the last one go with it,
+     * so the new position's own suggestion applies.
+     */
     switchPosition: (choose: () => void) => {
       // As in edit: a locked From only moves when a read took its position away.
       if (section.inputsLocked) return;
       choose();
-      edit({ amount: "", max: undefined });
+      edit({ amount: "", max: undefined, payout: undefined });
     },
     takeMax: (offer: { amount: string; max: EarnWithdrawMax | undefined }) =>
       edit({ amount: offer.amount, max: offer.max }),

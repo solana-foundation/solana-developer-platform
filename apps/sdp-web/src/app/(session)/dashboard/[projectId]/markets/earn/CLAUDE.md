@@ -248,7 +248,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   from `earn-transaction-fields.tsx`, which both sections share, so keep them
   free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
-  strategy, and changing it clears the amount, as does a read that changes
+  strategy, and changing it clears the amount and any chosen payout, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so
   typed digits never change meaning. Amount, Max and the hint read
   the live position (`earnWithdrawLimit`): Max takes the free shares, All once

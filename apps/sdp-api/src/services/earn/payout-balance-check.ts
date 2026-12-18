@@ -134,9 +134,20 @@ export async function payoutSwapBalanceCheck(input: {
   };
 }
 
-/** Whether a failed simulation's logs show the balance check refusing. */
+/**
+ * Whether a failed simulation's logs show the delta assertion refusing. The transaction invokes
+ * Lighthouse three times at the top level (MemoryWrite, AssertAccountDelta, MemoryClose), so a
+ * failure on the second invocation is the assertion; one on the first (the memory account's rent,
+ * say) is not a short payout.
+ */
 export function failedBalanceCheck(logs: readonly string[]): boolean {
-  return logs.some((line) => line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`));
+  let invocations = 0;
+  for (const line of logs) {
+    if (line === `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`) invocations += 1;
+    else if (line.startsWith(`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed`))
+      return invocations === 2;
+  }
+  return false;
 }
 
 function u16(value: number): number[] {

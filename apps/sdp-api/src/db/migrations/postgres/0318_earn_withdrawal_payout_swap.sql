@@ -13,7 +13,9 @@
 -- swap delivered in the payout token is its own observation.
 --
 -- All columns are nullable and unset on every existing row: a withdrawal
--- without a payout swap is unchanged.
+-- without a payout swap is unchanged. Both CHECKs are added NOT VALID, so adding
+-- them scans no existing row under the table lock; every row they skip has the
+-- new columns NULL and passes, and every write from now on is checked.
 
 -- Keep the strict terms and intent JSON readable by the previous API and worker images:
 -- the payout swap review and the request fields that ask for it live beside them.
@@ -37,7 +39,7 @@ ALTER TABLE earn_wallet_transactions
         AND payout_swap_input ~ '^\d+(\.\d+)?$'
         AND payout_swap_input ~ '[1-9]'
       )
-    );
+    ) NOT VALID;
 
 ALTER TABLE earn_movements
   ADD COLUMN payout_swap_mint TEXT,
@@ -66,7 +68,7 @@ ALTER TABLE earn_movements
           )
         )
       )
-    );
+    ) NOT VALID;
 
 COMMENT ON COLUMN earn_movements.payout_swap_mint IS
   'Stablecoin a withdrawal''s same-transaction swap pays out in. NULL when the withdrawal pays in the deposit token.';

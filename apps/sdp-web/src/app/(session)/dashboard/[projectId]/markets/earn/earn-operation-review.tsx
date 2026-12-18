@@ -885,7 +885,7 @@ export function EarnPayoutSwapRows({
         }
       >
         {t("DashboardEarn.core.payoutSwapRoute", {
-          from,
+          input: formatReviewAmount(payout.swapInput, shareMint, locale, t),
           to: tokenSymbol(payout.quotedOutput.mint),
         })}
       </DetailRow>
@@ -897,7 +897,9 @@ export function EarnPayoutSwapRows({
         label={
           <EarnSummaryLabel
             hint={t("DashboardEarn.core.payoutMinimumHelp")}
-            label={t("DashboardEarn.core.minimumReceived")}
+            label={t("DashboardEarn.core.payoutMinimumReceived", {
+              token: tokenSymbol(payout.minimumOutput.mint),
+            })}
           />
         }
       >

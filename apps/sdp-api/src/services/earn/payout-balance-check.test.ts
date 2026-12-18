@@ -104,12 +104,25 @@ describe("payoutSwapBalanceCheck", () => {
 });
 
 describe("failedBalanceCheck", () => {
-  it("matches only the balance check's own failure line", () => {
+  const invoke = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`;
+  const success = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`;
+  const failed = `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`;
+
+  it("matches a failure of the delta assertion, Lighthouse's second invocation", () => {
+    expect(failedBalanceCheck([invoke, success, invoke, failed])).toBe(true);
+  });
+
+  it("ignores a failure of the memory write, such as its rent running short", () => {
     expect(
       failedBalanceCheck([
-        `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
+        invoke,
+        `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1`,
       ])
-    ).toBe(true);
-    expect(failedBalanceCheck([`Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`])).toBe(false);
+    ).toBe(false);
+    expect(failedBalanceCheck([invoke, success, invoke, success, invoke, failed])).toBe(false);
+  });
+
+  it("is false when Lighthouse never failed", () => {
+    expect(failedBalanceCheck([invoke, success])).toBe(false);
   });
 });

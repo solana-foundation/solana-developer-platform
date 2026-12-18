@@ -621,14 +621,30 @@ export function operationPayoutMint(operation: Pick<Operation, "intent">): strin
  * unknown keys, so a tab that doesn't advertise `payout-terms` gets the operation as before.
  */
 export function withoutOperationPayout(operation: Operation): Operation {
-  const { payout: _payout, ...terms } = operation.terms;
-  const intent =
-    operation.intent.kind === "earn.withdraw"
-      ? (({ payoutMint: _mint, payoutSlippageBps: _bps, ...rest }) => rest)(operation.intent)
-      : operation.intent;
-  const result =
-    operation.result === null
-      ? null
-      : (({ settledPayout: _settled, ...rest }) => rest)(operation.result);
-  return { ...operation, intent, terms, result };
+  return withoutPayoutKeys(operation);
+}
+
+/**
+ * Every field the payout swap adds to an operation, by where it sits. Whatever drops them for an
+ * older reader (the response projection, a stored body's replay) drops these, so a new field
+ * goes here once.
+ */
+export const OPERATION_PAYOUT_KEYS = {
+  intent: ["payoutMint", "payoutSlippageBps"],
+  terms: ["payout"],
+  result: ["settledPayout"],
+} as const;
+
+/** An operation-shaped value without {@link OPERATION_PAYOUT_KEYS}; other fields pass through. */
+export function withoutPayoutKeys<
+  T extends { intent: object; terms: object; result: object | null },
+>(operation: T): T {
+  const omit = <V extends object>(value: V, keys: readonly string[]): V =>
+    Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key))) as V;
+  return {
+    ...operation,
+    intent: omit(operation.intent, OPERATION_PAYOUT_KEYS.intent),
+    terms: omit(operation.terms, OPERATION_PAYOUT_KEYS.terms),
+    result: operation.result === null ? null : omit(operation.result, OPERATION_PAYOUT_KEYS.result),
+  };
 }

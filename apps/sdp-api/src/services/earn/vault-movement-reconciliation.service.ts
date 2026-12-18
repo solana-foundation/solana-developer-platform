@@ -1047,10 +1047,6 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 }
 
 /**
- * A fixed-input deposit credits shares, a withdrawal credits the deposit
- * token. Count only a proven positive change at the mint's own decimals.
- */
-/**
  * An observed credit: shares for a deposit, the deposit token for a withdrawal,
  * plus what a withdrawal's payout swap delivered.
  */
@@ -1064,6 +1060,10 @@ function deliveredDelta(evidence: ReturnType<typeof tokenBalanceEvidence>) {
   return "reason" in evidence ? null : evidence.delta;
 }
 
+/**
+ * A fixed-input deposit credits shares, a withdrawal credits the deposit
+ * token. Count only a proven positive change at the mint's own decimals.
+ */
 async function observeMovementCredit(
   {
     rpc,

@@ -86,19 +86,19 @@ export interface IdempotencyOptions {
    */
   canonicalize?: (body: JsonValue) => JsonValue;
   /**
-   * Earlier forms of a domain row's fingerprint: the `canonicalize` used
-   * (defaulting to the current one) and the `operation` it was mounted at
-   * (defaulting to the current path), each as of that era. A domain row saved
-   * under any of them can answer a retry across a rename or canonical-form
-   * change instead of returning 422. Canonicalizers must be pure.
-   */
-  /**
    * Rewrites a stored body before it is replayed, for a route whose response format
    * follows a request header the fingerprint leaves out (the operation features a
    * dashboard tab advertises). It changes only what the replay shows, never the key's
    * outcome. Must be pure.
    */
   replayBody?: (c: Context<{ Bindings: Env }>, body: string) => string;
+  /**
+   * Earlier forms of a domain row's fingerprint: the `canonicalize` used
+   * (defaulting to the current one) and the `operation` it was mounted at
+   * (defaulting to the current path), each as of that era. A domain row saved
+   * under any of them can answer a retry across a rename or canonical-form
+   * change instead of returning 422. Canonicalizers must be pure.
+   */
   previousForms?: {
     canonicalize?: (body: JsonValue) => JsonValue;
     /** The full `METHOD /path` string, exactly as {@link idempotencyOperation} built it. */

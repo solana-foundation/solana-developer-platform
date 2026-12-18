@@ -26,7 +26,10 @@ import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
-import { offersInstantDirectWithdrawal } from "@/services/earn/execution-registry";
+import {
+  offersInstantDirectWithdrawal,
+  resolveVaultQueuedWithdrawClient,
+} from "@/services/earn/execution-registry";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
@@ -83,7 +86,8 @@ const DEPOSIT_FUNDING_READ_LIMIT = 50;
 /**
  * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
  * discovered holding has no recorded deposits, and a history longer than the read suggests
- * nothing, since an older deposit could disagree. Undefined, so the field is left out, where
+ * nothing, since an older deposit could disagree, and so does a strategy that can also queue an
+ * exit, whose instant route may be closed. Undefined, so the field is left out, where
  * this deployment doesn't offer payout swaps or the strategy has no instant direct exit.
  */
 async function suggestPayoutMint(
@@ -102,6 +106,10 @@ async function suggestPayoutMint(
     !offersInstantDirectWithdrawal(c.env, row.provider, createVaultDeadline())
   )
     return undefined;
+  // Where the instant exit can close and a queued one prepare instead, a default payout would
+  // turn that withdrawal into a `delayed_route` 400; the caller can still name one.
+  if (resolveVaultQueuedWithdrawClient(c.env, row.provider, createVaultDeadline()) !== null)
+    return null;
   if (discovered || row.token_mint === null) return null;
   const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
     organizationId: row.organization_id,

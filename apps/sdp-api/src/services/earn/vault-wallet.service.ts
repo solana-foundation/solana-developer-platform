@@ -8,7 +8,7 @@ import { notImplemented } from "@sdp/earn/errors";
 import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
-import { EARN_PAYOUT_SWAP_UNAVAILABLE } from "@sdp/types/earn";
+import { EARN_PAYOUT_SWAP_UNAVAILABLE, type EarnPayoutSwapCause } from "@sdp/types/earn";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import {
@@ -40,13 +40,12 @@ import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
 import {
-  appendSwapLegToVaultPlan,
+  addSwapLegToVaultPlan,
   bufferedComputeUnitLimit,
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
   MAX_COMPUTE_UNIT_LIMIT,
-  prependSwapLegToVaultPlan,
   requireEarnSwapMintMetadata,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
@@ -395,7 +394,7 @@ export function bindSwapDeposit(
   compact: boolean
 ): EarnVaultTransactionPlan {
   return appendVaultRequestMemo(
-    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    addSwapLegToVaultPlan(built, swap, "before", { includeFallbackTable: compact }),
     "strategy-deposit",
     transactionId,
     { compact }
@@ -731,8 +730,8 @@ export type WalletWithdrawalBuildInput = WalletBuildContext & {
   minAmountOut?: string;
   /**
    * Pay out in another stablecoin: an ExactIn swap after the exit, in the same
-   * transaction. `inputAmount` is in deposit-token units and must not exceed what the exit
-   * is guaranteed to pay, or the transaction fails.
+   * transaction. `inputAmount` is in deposit-token units: the exit's quote less a small margin,
+   * so an exit that pays under it fails the transaction (no exit here guarantees a minimum).
    */
   payoutSwap?: { mint: string; inputAmount: string; slippageBps: number };
 };
@@ -744,19 +743,19 @@ export type WalletWithdrawalBuildResult = WalletBuiltTransaction & {
 
 /** The 400 for a payout swap SDP can't add; the withdrawal in the deposit token still works. */
 export function payoutSwapUnavailable(
-  cause: "no_route" | "too_large" | "delayed_route" | "unsupported" | "short_payout",
+  cause: EarnPayoutSwapCause,
   payoutMint: string,
   depositTokenMint: string
 ): AppError {
-  const message = {
+  const messages: Record<EarnPayoutSwapCause, string> = {
     no_route: "No supported swap route can pay this withdrawal in the chosen token.",
     too_large: "This withdrawal and its payout swap can't fit in one Solana transaction.",
     delayed_route: "This route pays out later, so it can't swap the payout.",
     unsupported:
       "Payout swaps aren't available here. Where offered, they run on Mainnet instant routes into a supported stablecoin.",
     short_payout: "The vault would pay less than the payout swap needs.",
-  }[cause];
-  return badRequest(`${message} Withdraw in the strategy's deposit token instead.`, {
+  };
+  return badRequest(`${messages[cause]} Withdraw in the strategy's deposit token instead.`, {
     reason: EARN_PAYOUT_SWAP_UNAVAILABLE,
     cause,
     payoutMint,
@@ -864,7 +863,7 @@ export async function buildWalletWithdrawalTransaction(
       const composed = withBalanceCheck(
         swapLeg === undefined
           ? built
-          : appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact }),
+          : addSwapLegToVaultPlan(built, swapLeg, "after", { includeFallbackTable: compact }),
         balanceCheck
       );
       return appendVaultRequestMemo(composed, "strategy-withdrawal", transactionId, { compact });

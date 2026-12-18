@@ -101,10 +101,19 @@ export function suggestedEarnPayoutMint(
 
 /**
  * `details.reason` of the 400 a withdrawal answers when it can't pay out in the requested
- * stablecoin. `details.cause` says why: `no_route`, `too_large`, `delayed_route`,
- * `unsupported` or `short_payout`. The same withdrawal in the deposit token still works.
+ * stablecoin. `details.cause` says why, one of {@link EARN_PAYOUT_SWAP_CAUSES}. The same
+ * withdrawal in the deposit token still works.
  */
 export const EARN_PAYOUT_SWAP_UNAVAILABLE = "payout_swap_unavailable";
+/** Every `details.cause` of a {@link EARN_PAYOUT_SWAP_UNAVAILABLE} refusal. */
+export const EARN_PAYOUT_SWAP_CAUSES = [
+  "no_route",
+  "too_large",
+  "delayed_route",
+  "unsupported",
+  "short_payout",
+] as const;
+export type EarnPayoutSwapCause = (typeof EARN_PAYOUT_SWAP_CAUSES)[number];
 export const EARN_SWAP_MAX_SLIPPAGE_BPS = 500;
 
 export const EARN_STRATEGY_SOURCE_KINDS = ["defi", "rwa"] as const;

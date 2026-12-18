@@ -1604,6 +1604,28 @@ describe("payout stablecoin", () => {
     expect(menu()?.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("drops a payout chosen for one position when From switches to another", async () => {
+    const user = userEvent.setup();
+    const treasury = position({ id: "position-chose-usdg" });
+    const reserve = { ...reservePosition(), id: "position-suggests-usdt" };
+    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) =>
+      detail(id, id === reserve.id ? USDT : null)
+    );
+    renderWithdraw({
+      strategy: mainnet,
+      initialPosition: treasury,
+      positions: [treasury, reserve],
+    });
+    await openMoreOptions(user);
+    await user.click(await receiveAs("USDC"));
+    await user.click(await screen.findByRole("option", { name: "USDG" }));
+    await receiveAs("USDG");
+
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's own suggestion applies, not the payout chosen for Treasury.
+    await receiveAs("USDT");
+  });
+
   it("pays in the position's token until another is chosen", async () => {
     const user = userEvent.setup();
     vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));
@@ -1645,14 +1667,14 @@ describe("payout stablecoin", () => {
       "Minimum received",
       "Swap",
       "You receive",
-      "Minimum received",
+      "Minimum USDT received",
       "Paid to",
       "Paid out",
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Swap")).toBe("USDC to USDT, in the same transaction");
+    expect(row("Swap")).toBe("9.94 USDC to USDT, in the same transaction");
     expect(row("You receive")).toBe("9.938 USDT");
-    expect(screen.getByText("9.936 USDT")).toBeDefined();
+    expect(row("Minimum USDT received")).toBe("9.936 USDT");
   });
 });

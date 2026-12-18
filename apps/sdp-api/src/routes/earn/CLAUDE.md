@@ -201,7 +201,8 @@ Withdrawals carry no balance check of their own: a run or bad debt must never
 stop a holder from exiting, so Lighthouse appears only with a payout swap.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
 preparation and the position read's `suggestedPayoutMint` (left out on a cluster
-with no swap stablecoins, as on devnet): an older revision
+with no swap stablecoins, as on devnet, and null for a strategy that can also
+queue an exit, whose instant route may close): an older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so
 turn it on only once every API and worker revision is swap-aware.
 

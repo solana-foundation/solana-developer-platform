@@ -70,8 +70,8 @@ Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## Receive another stablecoin
 
-On mainnet, an instant withdrawal can pay out in USDC, USDG, PYUSD or USDT
-instead of the deposit token. Add `payoutMint`:
+Where SDP offers payout swaps, an instant mainnet withdrawal can pay out in
+USDC, USDG, PYUSD or USDT instead of the deposit token. Add `payoutMint`:
 
 ```json title="withdrawal-payout.json"
 {
@@ -88,9 +88,18 @@ SDP swaps the proceeds in the same transaction, so both happen or neither does.
 `result.settledAmount` stay in the deposit token.
 
 If SDP can't swap the payout, preparation returns `400` with `details.reason`
-`payout_swap_unavailable` and a `details.cause`. If the withdrawal pays less
-than quoted when it lands, the transaction fails and nothing moves. Either way,
-withdraw without `payoutMint`.
+`payout_swap_unavailable` and a `details.cause`:
+
+| `details.cause` | Why |
+| --- | --- |
+| `no_route` | No supported swap route pays this withdrawal in that token. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction. |
+| `delayed_route` | The route pays out later, so it can't swap. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps. |
+| `short_payout` | The vault would pay less than the swap needs. |
+
+If the withdrawal pays less than quoted when it lands, the transaction fails
+and nothing moves. Either way, withdraw without `payoutMint`.
 
 A position read's `suggestedPayoutMint` names the stablecoin the position's
 deposits were swapped from, a good default for `payoutMint`. It's `null` when

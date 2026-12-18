@@ -2147,8 +2147,8 @@ Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## Receive another stablecoin
 
-On mainnet, an instant withdrawal can pay out in USDC, USDG, PYUSD or USDT
-instead of the deposit token. Add `payoutMint`:
+Where SDP offers payout swaps, an instant mainnet withdrawal can pay out in
+USDC, USDG, PYUSD or USDT instead of the deposit token. Add `payoutMint`:
 
 ```json title="withdrawal-payout.json"
 {
@@ -2165,9 +2165,18 @@ SDP swaps the proceeds in the same transaction, so both happen or neither does.
 `result.settledAmount` stay in the deposit token.
 
 If SDP can't swap the payout, preparation returns `400` with `details.reason`
-`payout_swap_unavailable` and a `details.cause`. If the withdrawal pays less
-than quoted when it lands, the transaction fails and nothing moves. Either way,
-withdraw without `payoutMint`.
+`payout_swap_unavailable` and a `details.cause`:
+
+| `details.cause` | Why |
+| --- | --- |
+| `no_route` | No supported swap route pays this withdrawal in that token. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction. |
+| `delayed_route` | The route pays out later, so it can't swap. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps. |
+| `short_payout` | The vault would pay less than the swap needs. |
+
+If the withdrawal pays less than quoted when it lands, the transaction fails
+and nothing moves. Either way, withdraw without `payoutMint`.
 
 A position read's `suggestedPayoutMint` names the stablecoin the position's
 deposits were swapped from, a good default for `payoutMint`. It's `null` when
@@ -37587,7 +37596,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is `no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
