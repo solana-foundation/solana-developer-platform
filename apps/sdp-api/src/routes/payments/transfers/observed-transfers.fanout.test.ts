@@ -6,6 +6,7 @@ import { address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { extension, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { resetTransferFeeScheduleCache } from "@/services/payments/transfer-fee";
 import { clearEpochScheduleCacheForTests } from "@/services/payments/transfer-fees";
 import {
@@ -835,12 +836,8 @@ describe("readObservedMovements: unknown block time", () => {
   });
 });
 
-/** The commitment a captured request's options name, if any. */
-function commitmentOf(options: unknown): unknown {
-  return typeof options === "object" && options !== null && "commitment" in options
-    ? options.commitment
-    : undefined;
-}
+/** A captured `getTransaction` request's options: always sent, naming a commitment only below finalized. */
+const transactionReadOptionsSchema = z.object({ commitment: z.string().optional() });
 
 // The durable scan records what the history saw land, and SOL moved by either System transfer.
 describe("readObservedMovements: finalized bodies", () => {
@@ -884,7 +881,9 @@ describe("readObservedMovements: finalized bodies", () => {
     const reads = rpc.requests.filter((request) => request.method === "getTransaction");
     expect(reads).toHaveLength(2);
     // Kit sends no commitment for finalized, the RPC's default; a confirmed read would name it.
-    expect(reads.map((request) => commitmentOf(request.params[1]))).toEqual([undefined, undefined]);
+    expect(
+      reads.map((request) => transactionReadOptionsSchema.parse(request.params[1]).commitment)
+    ).toEqual([undefined, undefined]);
   });
 
   it("records SOL moved by transferWithSeed", async () => {
