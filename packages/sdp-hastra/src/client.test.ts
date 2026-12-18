@@ -524,6 +524,26 @@ describe("Hastra DEX withdrawal", () => {
     expect(quoteSwap).not.toHaveBeenCalled();
   });
 
+  it("closes the PRIME par quote, not the held-wYLDS one, while the stake vault is short", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(fixture.stakeVault, {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.wYldsMint, fixture.addresses.stakeVaultAuthority, 1n),
+    });
+    stubRpc(fixture.accounts);
+    const client = makeClient();
+    const prime = await client.quoteParRedemption(CTX, {
+      providerReference: DEPLOYMENT.primeMint,
+      shares: "100",
+    });
+    expect(prime.blockingIssues.map((issue) => issue.code)).toEqual(["HASTRA_STAKE_VAULT_SHORT"]);
+    const held = await client.quoteParRedemption(CTX, {
+      providerReference: DEPLOYMENT.primeMint,
+      intermediateAmount: "100",
+    });
+    expect(held.blockingIssues).toEqual([]);
+  });
+
   it("redeems PRIME to the exact quoted wYLDS input, then applies an explicit Jupiter floor", async () => {
     const fixture = fixtureState();
     fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
@@ -1058,6 +1078,43 @@ describe("Hastra par redemption", () => {
       );
     });
 
+    it("treats lamports sent to the request PDA as no request", async () => {
+      const dusted = heldWylds(2_000_000_000n);
+      const request = pda(DEPLOYMENT.vaultMintProgramAddress, "redemption_request", key(OWNER))[0];
+      dusted.accounts.set(request, {
+        owner: "11111111111111111111111111111111",
+        data: Buffer.alloc(0),
+      });
+      stubRpc(dusted.accounts);
+      const client = makeClient();
+      await expect(client.buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
+        requestAddress: request,
+      });
+      await expect(
+        client.readParRedemptionRequest(CTX, {
+          providerReference: DEPLOYMENT.primeMint,
+          requestAddress: request,
+        })
+      ).resolves.toEqual({ requestAddress: request, status: "closedOrUnknown", request: null });
+      await expect(
+        client.buildParRedemptionCancel(CTX, {
+          providerReference: DEPLOYMENT.primeMint,
+          owner: OWNER,
+          requestAddress: request,
+        })
+      ).rejects.toThrow(/already closed/);
+
+      // Only an empty system account is skipped: anything else still decodes.
+      dusted.accounts.set(request, {
+        owner: "11111111111111111111111111111111",
+        data: Buffer.alloc(1),
+      });
+      stubRpc(dusted.accounts);
+      await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+        /already has an open Hastra redemption request/
+      );
+    });
+
     it("refuses wYLDS the owner does not hold or cannot move", async () => {
       stubRpc(heldWylds(1_999_999_999n).accounts);
       await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
@@ -1257,6 +1314,29 @@ describe("Hastra positions and deployment guardrails", () => {
         shareMint: DEPLOYMENT.primeMint,
       },
     ]);
+  });
+
+  it("reports as withdrawable only the PRIME the stake vault can redeem now", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 100_000_000n),
+    });
+    // 50 wYLDS at 1.25 wYLDS per PRIME redeems exactly 40 PRIME.
+    fixture.accounts.set(fixture.stakeVault, {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(
+        DEPLOYMENT.wYldsMint,
+        fixture.addresses.stakeVaultAuthority,
+        50_000_000n
+      ),
+    });
+    stubRpc(fixture.accounts);
+    const [position] = await makeClient().readVaultPositions(CTX, {
+      owner: OWNER,
+      providerReferences: [],
+    });
+    expect(position).toMatchObject({ shares: "100", withdrawableShares: "40", tokenValue: "125" });
   });
 
   it("keeps PRIME holdings without a value while Hastra's oracle is reset", async () => {

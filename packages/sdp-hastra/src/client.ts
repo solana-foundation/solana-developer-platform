@@ -50,6 +50,7 @@ import {
   assetsForShares,
   canonicalAmount,
   formatAtoms,
+  maxSharesForAssets,
   minimumSharesForPar,
   sharesForAssets,
 } from "./amounts";
@@ -85,6 +86,7 @@ import {
   admitParRequest,
   decodeLegacyTicket,
   decodeRedemptionRequest,
+  openRequestAccount,
   parRedemptionSource,
   parseParLifecycleEvents,
 } from "./redemption";
@@ -101,6 +103,7 @@ import {
   decodeTokenAccount,
   loadHastraState,
   readHastraState,
+  type StakePriceState,
 } from "./state";
 import type { HastraRuntime } from "./types";
 
@@ -611,7 +614,9 @@ export class HastraVaultDirectClient
           shares,
           // Hastra exposes freeze administration on PRIME. Frozen tokens stay
           // the owner's holding but the token program will reject a burn.
-          withdrawableShares: prime?.frozen ? "0" : shares,
+          withdrawableShares: prime?.frozen
+            ? "0"
+            : formatAtoms(liquidShares(atoms, state.stakeVaultLiquidity, state.stakePrice)),
           tokenValue: parValue,
           tokenMint: config.depositMint,
           shareMint: config.deployment.primeMint,
@@ -676,6 +681,14 @@ export class HastraVaultDirectClient
         blockingIssues.push({
           code: "HASTRA_REDEMPTION_DUST",
           message: "The request is too small to redeem one wYLDS atom at Hastra's live rate.",
+        });
+      }
+      // The PRIME source redeems out of the stake vault first, which the build
+      // refuses when it runs short; held wYLDS never touches it.
+      else if (source.kind === "shares" && state.stakeVaultLiquidity < intermediate) {
+        blockingIssues.push({
+          code: "HASTRA_STAKE_VAULT_SHORT",
+          message: "Hastra's PRIME vault does not currently hold enough wYLDS for this redemption.",
         });
       }
       return {
@@ -898,7 +911,7 @@ export class HastraVaultDirectClient
         if (requestRead.status === "rejected") throw requestRead.reason;
         const state = stateRead.value;
         const [requestWire, userWyldsWire] = requestRead.value;
-        const account = decodeRpcAccount(requestWire ?? null, request);
+        const account = openRequestAccount(decodeRpcAccount(requestWire ?? null, request));
         if (!account) {
           throw new SdpHastraError("REDEMPTION_REFUSED", "The Hastra request is already closed.");
         }
@@ -944,7 +957,9 @@ export class HastraVaultDirectClient
       async (runtime, config) => {
         this.assertKnownReference(config, input.providerReference);
         await loadHastraState(runtime, config);
-        const account = await getAccount(runtime, requestAddress, "REQUEST_UNREADABLE");
+        const account = openRequestAccount(
+          await getAccount(runtime, requestAddress, "REQUEST_UNREADABLE")
+        );
         if (!account) return { requestAddress, status: "closedOrUnknown", request: null };
         const decoded = await decodeRedemptionRequest(account, config, requestAddress);
         return {
@@ -971,4 +986,15 @@ export class HastraVaultDirectClient
     this.assertKnownReference(config, input.providerReference);
     return await parseParLifecycleEvents(config, input);
   }
+}
+
+/**
+ * PRIME the stake vault can redeem now. Every exit burns PRIME for wYLDS out of
+ * that vault first. With no usable rate the shares stay as they are: an
+ * unavailable rate is not a zero balance.
+ */
+function liquidShares(shares: bigint, liquidity: bigint, price: StakePriceState): bigint {
+  if (price.price <= 0n) return shares;
+  const cap = maxSharesForAssets(liquidity, price);
+  return shares < cap ? shares : cap;
 }

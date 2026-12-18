@@ -122,6 +122,12 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   wait more than 200 finalized block heights so every ordinary
   recent-blockhash action from the prior cycle is expired. Ignore arbitrary or
   failed mentions of the PDA. Operator completions must not use durable nonces.
+- Anyone can send lamports to the request PDA. A system-owned, empty account
+  there is not a request (`openRequestAccount`): admission, cancel and the poll
+  all read it as absent, and `request_redeem`'s Anchor `init` creates over it.
+- Every exit burns PRIME for wYLDS out of the stake vault first, so positions
+  cap `withdrawableShares` at what that vault can redeem now, and a PRIME-sourced
+  par quote reports `HASTRA_STAKE_VAULT_SHORT` like the DEX quote does.
 - `request_redeem` hardcodes the owner as request-account rent payer and rent
   recipient — the program has no payer knob. Sponsored par requests therefore
   charge the builder-controlled creates (idempotent ATAs, the transient redeem

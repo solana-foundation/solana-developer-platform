@@ -21,6 +21,7 @@ import {
   MAX_SIGNATURE_HISTORY_PAGES,
   REDEMPTION_REQUEST_ACCOUNT_BYTES,
   SIGNATURE_HISTORY_PAGE_SIZE,
+  SYSTEM_PROGRAM_ID,
   TOKEN_DECIMALS,
 } from "./constants";
 import { SdpHastraError } from "./errors";
@@ -70,7 +71,8 @@ async function assertRedemptionRequestReuseSafe(
   // A confirmed close can make the account disappear before the close itself
   // is finalized. Finalized state must also prove absence before finalized
   // history is allowed to identify the prior cycle's closing event.
-  if ((await getAccount(runtime, requestAddress, "REQUEST_UNREADABLE", "finalized")) !== null) {
+  const finalized = await getAccount(runtime, requestAddress, "REQUEST_UNREADABLE", "finalized");
+  if (openRequestAccount(finalized) !== null) {
     throw new SdpHastraError(
       "REDEMPTION_REFUSED",
       "This wallet's prior Hastra request has not finalized closed yet."
@@ -258,6 +260,18 @@ export function parRedemptionSource(input: EarnVaultParRedemptionQuoteInput): Pa
 }
 
 /**
+ * The live request account, or `null` when no request is open. Anyone can send
+ * lamports to the owner-derived PDA, which leaves a system-owned account with
+ * no data. Only vault-mint can allocate or assign the PDA, and
+ * `request_redeem`'s Anchor `init` tops such an account up and creates the
+ * request over it, so it is not a request.
+ */
+export function openRequestAccount(account: RpcAccount | null): RpcAccount | null {
+  if (account?.owner === SYSTEM_PROGRAM_ID && account.data.length === 0) return null;
+  return account;
+}
+
+/**
  * The request half both par sources share, so neither can skip it: one open
  * request per owner, the reuse cooldown for its nonce-less PDA, and the
  * sponsor's prefund of the rent `request_redeem` charges the owner.
@@ -269,16 +283,17 @@ export async function admitParRequest(args: {
   sponsor: Address | undefined;
 }): Promise<{ request: Address; prefund: EarnVaultInstruction | undefined }> {
   const request = await redemptionRequestAddress(args.config.deployment, args.owner);
-  if ((await getAccount(args.runtime, request, "REQUEST_UNREADABLE")) !== null) {
+  if (openRequestAccount(await getAccount(args.runtime, request, "REQUEST_UNREADABLE")) !== null) {
     throw new SdpHastraError(
       "REDEMPTION_REFUSED",
       "This wallet already has an open Hastra redemption request; complete or cancel it first."
     );
   }
   await assertRedemptionRequestReuseSafe(args.runtime, args.config, request);
-  // The reuse check above proves the request PDA absent at build time, so a
-  // sponsor's prefund is exactly one account's rent and the program's create
-  // consumes it at execution. A PDA created in between leaves the owner the
+  // The reuse check above proves no request open at build time, so a
+  // sponsor's prefund is one account's rent and the program's create consumes
+  // it at execution. Lamports someone already sent to the PDA lower what the
+  // create takes, and the owner keeps that difference. A PDA created in between leaves the owner the
   // prefund as dust, the same bounded residual the Veda allowed-user prefund
   // accepts.
   if (!args.sponsor) return { request, prefund: undefined };
