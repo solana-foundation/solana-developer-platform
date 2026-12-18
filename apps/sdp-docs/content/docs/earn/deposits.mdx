@@ -35,7 +35,9 @@ or the provider refuses it.
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you set `feePayer`, retry without it.
+to `transaction_too_large`. If you set `feePayer`, retry without it. For
+`source.walletId`, when the wallet's custody provider signs v1 transactions,
+SDP builds one v1 transaction instead of refusing.
 
 If the wallet paying fees is a program the transaction invokes, preparation
 returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
