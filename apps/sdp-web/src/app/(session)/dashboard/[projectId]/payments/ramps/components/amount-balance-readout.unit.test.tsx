@@ -34,7 +34,7 @@ describe("AmountBalanceReadout", () => {
       { wrapper }
     );
 
-    expect(screen.getByText("5 USDC")).toBeTruthy();
+    expect(screen.getByText("5.00 USDC")).toBeTruthy();
     expect(screen.getByRole("button", { name: "MAX" })).toBeTruthy();
   });
 });

@@ -12,6 +12,7 @@ import { isAddress } from "@solana/kit";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatExactAmount, formatListTokenAmount } from "@/lib/token-amount-format";
 import type { PaymentsIssuedTokenSymbol } from "./payments-page.data";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -134,9 +135,10 @@ export function resolveTransferTokenLabel(
 const TOKEN_AMOUNT_PATTERN = /^-?\d+(?:\.\d+)?$/;
 
 /**
- * Formats a token amount for display with locale-appropriate grouping and
- * decimal separators. Exact decimal strings keep every input digit; other
- * numeric input falls back to standard number formatting.
+ * Formats a SOL amount (a network fee, a rent minimum) with locale-appropriate grouping and
+ * decimal separators. Exact decimal strings keep every input digit, since these amounts sit far
+ * below a hundredth; other numeric input falls back to standard number formatting. Every other
+ * token amount uses `formatListTokenAmount`.
  *
  * @param value - The amount as a number or exact decimal string.
  * @param locale - Locale used for grouping and decimal separators.
@@ -229,19 +231,21 @@ export function resolveTokenByMint(
   };
 }
 
+/** A token or fiat amount by the dashboard's two-place rule, with its unit. */
 export function formatDisplayAmount(value?: string, token?: string, locale?: string): string {
   if (!value) {
     return token ? `- ${token}` : "-";
   }
-
-  const numericValue = Number(value);
+  const trimmed = value.trim();
+  if (/^[-+]?\d+(\.\d+)?$/.test(trimmed)) return formatListTokenAmount(trimmed, locale, token);
+  const numericValue = Number(trimmed);
   const formattedValue = Number.isFinite(numericValue)
     ? new Intl.NumberFormat(locale, {
-        minimumFractionDigits: numericValue >= 100 ? 0 : 2,
-        maximumFractionDigits: 6,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+        roundingMode: "trunc",
       }).format(numericValue)
     : value;
-
   return token ? `${formattedValue} ${token}` : formattedValue;
 }
 
@@ -405,7 +409,11 @@ export function resolveTransferFlow(transfer: TransferRecord): {
       : null;
   // What the recipient got is the provider's reported payout once it pays, not the quote.
   const payoutLabel = transfer.fiatPayout
-    ? formatDisplayAmount(transfer.fiatPayout.amount, transfer.fiatPayout.currency.toUpperCase())
+    ? formatExactAmount(
+        transfer.fiatPayout.amount,
+        undefined,
+        transfer.fiatPayout.currency.toUpperCase()
+      )
     : null;
   return isInbound
     ? { send: fiatLabel, receive: cryptoLabel }

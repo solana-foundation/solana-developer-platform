@@ -5,7 +5,6 @@ import { ArrowUpRightIcon, BanIcon, CheckCircle2Icon, ClockIcon, XIcon } from "l
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import {
-  formatDisplayAmount,
   formatTokenAmount,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
@@ -153,7 +152,7 @@ export default async function PayPage({ params }: { params: Promise<{ token: str
               <Badge variant="info">{SOLANA_CLUSTER_LABELS[request.network]}</Badge>
             </div>
             <p className="text-amount font-medium tabular-nums text-primary">
-              {formatDisplayAmount(request.amount, undefined, locale)}{" "}
+              {formatTokenAmount(request.amount, locale)}{" "}
               <span className="text-secondary">{request.tokenSymbol}</span>
             </p>
           </div>

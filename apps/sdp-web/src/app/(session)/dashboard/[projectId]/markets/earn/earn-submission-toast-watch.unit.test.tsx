@@ -92,7 +92,7 @@ describe("Earn submission toast", () => {
     const { rerender } = renderWatch();
     expect(watched).toHaveBeenLastCalledWith("deposit-1", true);
     expect(toast.loading).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250 USDC requested",
+      "Deposit of 250.00 USDC requested",
       expect.objectContaining({
         id: TOAST_ID,
         description: "Veda counts it once it reads it onchain. You can leave this page.",
@@ -122,7 +122,7 @@ describe("Earn submission toast", () => {
       "Deposit confirmed",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "Deposited 250 USDC into Prime USDC from Treasury.",
+        description: "Deposited 250.00 USDC into Prime USDC from Treasury.",
         duration: undefined,
         action: expect.objectContaining({ label: "View transaction" }),
       })
@@ -136,7 +136,7 @@ describe("Earn submission toast", () => {
     expect(earnSubmissionsForTest()[0]?.moving).toBe(true);
     act(() => vi.advanceTimersByTime(EARN_OPERATION_WATCH_WINDOW_MS));
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250 USDC requested",
+      "Deposit of 250.00 USDC requested",
       expect.objectContaining({ id: TOAST_ID, duration: Number.POSITIVE_INFINITY })
     );
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
@@ -150,7 +150,7 @@ describe("Earn submission toast", () => {
     readError = new Error("An operation observation is unavailable");
     rerender(watch());
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250 USDC requested",
+      "Deposit of 250.00 USDC requested",
       expect.objectContaining({
         id: TOAST_ID,
         description: "Status could not be refreshed. Showing the last known state.",
@@ -229,7 +229,7 @@ describe("Earn submission toast", () => {
     expect(watched).toHaveBeenCalledTimes(renders);
     act(() => vi.advanceTimersByTime(1));
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250 USDC requested",
+      "Deposit of 250.00 USDC requested",
       expect.objectContaining({
         id: TOAST_ID,
         description: "The approval window has closed. SDP is checking the original request.",

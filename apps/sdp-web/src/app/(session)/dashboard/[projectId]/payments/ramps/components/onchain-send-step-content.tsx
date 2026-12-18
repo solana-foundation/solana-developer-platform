@@ -12,13 +12,11 @@ import { LandmarkIcon, PlusIcon } from "lucide-react";
 import { useMemo } from "react";
 import { NewSolanaAddressForm } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/new-solana-address-form";
 import { isFireblocksByokWallet } from "@/app/(session)/dashboard/[projectId]/payments/fireblocks-wallet";
-import {
-  formatTokenAmount,
-  shortenAddress,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { OnchainSendWizard } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-onchain-send-wizard";
 import { walletComboboxOptions } from "@/app/(session)/dashboard/[projectId]/payments/ramps/wallet-options";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { ContactCombobox, type ContactControls } from "./contact-combobox";
 import { FireblocksTransferPolicy } from "./fireblocks-transfer-policy";
 import { OnchainSendResult } from "./onchain-send-result";
@@ -253,7 +251,7 @@ function PayAmountFields({ wizard }: { wizard: OnchainSendWizard }) {
       {availableAmount === null ? null : (
         <p className={cn("text-meta", exceedsBalance ? "text-error" : "text-tertiary")}>
           {t("DashboardPayments.payForm.available", {
-            amount: formatTokenAmount(availableAmount, locale),
+            amount: formatListTokenAmount(availableAmount, locale),
             asset: WELL_KNOWN_TOKEN_BY_MINT.get(assetLabel)?.symbol ?? assetLabel,
           })}
         </p>

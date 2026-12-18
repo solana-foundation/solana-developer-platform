@@ -314,7 +314,7 @@ describe("Activity rows", () => {
     const landed = row("landed").textContent;
     expect(landed).toContain("Deposit");
     expect(landed).toContain("Treasury USDC");
-    expect(landed).toContain("−99.5 USDC");
+    expect(landed).toContain("−99.50 USDC");
     expect(landed).not.toContain("100 USDC");
     expect(landed).toContain("Deposited");
     expect(landed).toContain("Treasury");
@@ -328,7 +328,7 @@ describe("Activity rows", () => {
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
 
-  it("shows exact delivered amounts and leaves an unknown payout unresolved", () => {
+  it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
     const terms = {
       ...deposit("swap", "completed").terms,
       inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
@@ -358,10 +358,10 @@ describe("Activity rows", () => {
     renderActivity();
     const amount = (id: string) =>
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
-    expect(amount("paid")).toBe("+6.999 USDC");
+    expect(amount("paid")).toBe("+6.99 USDC");
     expect(amount("unknown")).toBe("—");
     expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
-    expect(amount("swap")).toBe("6.999999 USDC");
+    expect(amount("swap")).toBe("6.99 USDC");
     expect(amount("swap-missing")).toBe("—");
   });
 
@@ -408,7 +408,7 @@ describe("Activity rows", () => {
     expect(row("settling-early").textContent).toContain("Withdrawing");
     expect(row("settling-early").textContent).not.toContain("Withdrawn");
     expect(row("returned").textContent).toContain("Shares returned");
-    expect(row("returned").textContent).toContain("10 shares");
+    expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
     expect(row("lapsed").textContent).toContain("The transaction expired before signing");

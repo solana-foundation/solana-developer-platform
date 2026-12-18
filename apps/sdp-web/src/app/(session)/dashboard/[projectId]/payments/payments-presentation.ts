@@ -8,7 +8,11 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatListTokenAmount } from "@/lib/token-amount-format";
+import {
+  formatExactAmount,
+  formatListTokenAmount,
+  formatReviewTokenAmount,
+} from "@/lib/token-amount-format";
 
 /** Whether a transfer brought value into the wallet: a buy, or anything inbound. */
 export function isInboundTransfer(transfer: PaymentTransferSummary): boolean {
@@ -80,33 +84,64 @@ export const ACTIVITY_KIND_MESSAGE_KEYS = {
 const DECIMAL_AMOUNT = /^-?\d+(\.\d+)?$/;
 
 /**
- * A decimal amount with grouping and at least two fraction digits ("12,000.00"), keeping every
- * digit the value has: the string is formatted as written, not through a float, so no nonzero
- * amount rounds to "0.00" and a large one keeps its last digits. A point with no digit before
- * or after it (".5", "5.") is written too. Non-numeric input passes through.
+ * A decimal amount by the dashboard's rule (`formatListTokenAmount`): grouping, two places, cut
+ * not rounded, "<0.01" for dust. A point with no digit before or after it (".5", "5.") is written
+ * too. Non-numeric input passes through.
  *
  * @param value - Decimal string.
  * @param locale - Formatting locale.
  * @returns The formatted amount.
  */
 export function formatDecimalAmount(value: string, locale?: string): string {
-  // ".000001" and "5." as typed, spelled "0.000001" and "5" so they take the exact path.
-  const decimal = value
+  const decimal = spellDecimal(value);
+  if (!DECIMAL_AMOUNT.test(decimal)) return formatNumericFallback(decimal, value, locale);
+  return formatListTokenAmount(decimal, locale);
+}
+
+/**
+ * A decimal amount on a review screen, by the dashboard's review rule (`formatReviewTokenAmount`):
+ * up to six significant digits, at least two places, cut not rounded. Non-numeric input passes
+ * through.
+ *
+ * @param value - Decimal string.
+ * @param locale - Formatting locale.
+ * @returns The formatted amount.
+ */
+export function formatReviewDecimalAmount(value: string, locale?: string): string {
+  const decimal = spellDecimal(value);
+  if (!DECIMAL_AMOUNT.test(decimal)) return formatNumericFallback(decimal, value, locale);
+  return formatReviewTokenAmount(decimal, locale);
+}
+
+/**
+ * Every digit a decimal amount has, with grouping and at least two places: for a network fee,
+ * which sits far below the hundredth `formatDecimalAmount` shows.
+ *
+ * @param value - Decimal string.
+ * @param locale - Formatting locale.
+ * @returns The formatted amount.
+ */
+export function formatExactDecimalAmount(value: string, locale?: string): string {
+  const decimal = spellDecimal(value);
+  if (!DECIMAL_AMOUNT.test(decimal)) return formatNumericFallback(decimal, value, locale);
+  return formatExactAmount(decimal, locale);
+}
+
+/** ".000001" and "5." as typed, spelled "0.000001" and "5" so they take the exact path. */
+function spellDecimal(value: string): string {
+  return value
     .trim()
     .replace(/^(-?)\.(?=\d)/, "$10.")
     .replace(/(\d)\.$/, "$1");
-  if (!DECIMAL_AMOUNT.test(decimal)) {
-    const numeric = Number(decimal);
-    return decimal !== "" && Number.isFinite(numeric)
-      ? new Intl.NumberFormat(locale, { minimumFractionDigits: 2 }).format(numeric)
-      : value;
-  }
-  const fractionDigits = decimal.split(".")[1]?.length ?? 0;
-  // SAFETY: DECIMAL_AMOUNT matched, so `decimal` is a decimal literal Intl formats exactly.
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: Math.min(Math.max(2, fractionDigits), 100),
-  }).format(decimal as `${number}`);
+}
+
+function formatNumericFallback(decimal: string, value: string, locale?: string): string {
+  const numeric = Number(decimal);
+  return decimal !== "" && Number.isFinite(numeric)
+    ? new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+        numeric
+      )
+    : value;
 }
 
 /**
@@ -126,14 +161,14 @@ export function rampFiatSide(
 /** What a sale paid out, for display (see `rampFiatSide`). */
 export function saleFiatLabel(transfer: PaymentTransferSummary, locale?: string): string | null {
   const sold = rampFiatSide(transfer);
-  return sold ? `${formatDecimalAmount(sold.amount, locale)} ${sold.currency.toUpperCase()}` : null;
+  return sold ? formatExactAmount(sold.amount, locale, sold.currency.toUpperCase()) : null;
 }
 
 /**
  * An amount with the sign of its direction and its asset: "+18.40 SOL", "−2,400.00 USDC".
  * A token amount reads at two places, as every list writes one (`formatListTokenAmount`); a fiat
- * amount keeps every digit it has (`formatDecimalAmount`), since a currency such as KWD has
- * three. Uses the typographic minus so signed columns align.
+ * amount keeps every digit it has (`formatExactDecimalAmount`), since a currency such as KWD
+ * has three. Uses the typographic minus so signed columns align.
  *
  * @param amount - Unsigned or signed decimal string.
  * @param direction - "inbound" signs +, "outbound" signs −, anything else is unsigned.
@@ -154,7 +189,7 @@ export function formatSignedAmount(
   const unsigned =
     kind === "token"
       ? formatListTokenAmount(magnitude, locale)
-      : formatDecimalAmount(magnitude, locale);
+      : formatExactDecimalAmount(magnitude, locale);
   const sign = direction === "inbound" ? "+" : direction === "outbound" ? "−" : "";
   return `${sign}${unsigned}${asset ? ` ${asset}` : ""}`;
 }
