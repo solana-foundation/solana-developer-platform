@@ -31,6 +31,7 @@ import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
+import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
@@ -158,6 +159,7 @@ function EarnActivityToolbar({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const href = useProjectHref();
   const anyLabel = t("Shared.SharedComponents.any");
   const words = useMemo(() => {
     const collator = new Intl.Collator(locale, { sensitivity: "base" });
@@ -233,14 +235,18 @@ function EarnActivityToolbar({
         placeholder={t("DashboardEarn.activity.search")}
         value={query.search}
       />
+      <Button asChild variant="outline" size="sm" className="shrink-0">
+        <Link href={href(ACTIVITY_HREF)}>{t("Shared.dashboardShell.viewAllActivity")}</Link>
+      </Button>
     </ListToolbar>
   );
 }
 
 /**
  * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
- * it started. A row still moving opens its review; one that has ended opens its strategy's
- * record, and stays a plain row when no shelf lists the strategy.
+ * it started. A row still moving opens its review, where it is acted on; one that has ended opens
+ * its transaction's page, as every activity list does, or its strategy's record before SDP has
+ * recorded the movement, and stays a plain row when it has neither.
  */
 function EarnActivityRowView({
   linked,
@@ -265,7 +271,11 @@ function EarnActivityRowView({
   }, [linked]);
   const { operation } = row;
   const pending = !isEarnOperationTerminal(operation);
-  const record = pending ? undefined : row.record;
+  const movementId =
+    !pending && operation.resourceRef?.kind === "earn.movement"
+      ? operation.resourceRef.id
+      : undefined;
+  const record = pending || movementId !== undefined ? undefined : row.record;
   const identity = (
     <EarnRowIdentity asset={row.asset} detail={row.name ?? "—"} name={row.direction} />
   );
@@ -285,6 +295,20 @@ function EarnActivityRowView({
         {identity}
       </button>
     );
+  } else if (movementId !== undefined) {
+    opener = (
+      <Link
+        aria-label={t("DashboardEarn.activity.openTransaction", {
+          movement: [row.direction, row.name].filter(Boolean).join(", "),
+        })}
+        className={cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left")}
+        data-earn-activity-row={operation.id}
+        href={href(transactionHref(movementId))}
+        prefetch={false}
+      >
+        {identity}
+      </Link>
+    );
   } else if (record) {
     opener = (
       <Link
@@ -303,7 +327,7 @@ function EarnActivityRowView({
     <TableRow
       aria-current={linked ? "true" : undefined}
       className={cn(
-        (pending || record) && DASHBOARD_TABLE_ROW_LINK.row,
+        (pending || movementId !== undefined || record) && DASHBOARD_TABLE_ROW_LINK.row,
         // The linked row takes the rail's wash.
         linked && "bg-primary/4"
       )}

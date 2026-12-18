@@ -1400,6 +1400,7 @@
       "created": "Created",
       "review": "Review {movement}",
       "openStrategy": "Open {name}",
+      "openTransaction": "Open {movement}",
       "noMatchTitle": "No movements match",
       "noMatchDescription": "Drop a filter or change the search to widen the list.",
       "noMatchSoFar": "No movement read so far matches. Load more to look further back, or drop a filter.",

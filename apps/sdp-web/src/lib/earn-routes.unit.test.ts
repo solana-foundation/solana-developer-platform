@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { testEarnOperation } from "@/test/earn-operations";
 import {
   EARN_ACTION_PARAMS,
   EARN_MOVEMENT_PARAM,
   EARN_STRATEGY_PARAM,
+  earnMovementRowHref,
   earnStrategyHref,
   earnTabHref,
 } from "./earn-routes";
@@ -51,5 +53,24 @@ describe("earnStrategyHref", () => {
       "/dashboard/markets/earn/strat_1?deposit=1"
     );
     expect(earnStrategyHref("strat_1", {})).toBe("/dashboard/markets/earn/strat_1");
+  });
+});
+
+describe("earnMovementRowHref", () => {
+  it("opens an ended movement SDP recorded at its transaction's page", () => {
+    const operation = testEarnOperation({
+      resourceRef: { kind: "earn.movement", id: "em_1" },
+    });
+    expect(earnMovementRowHref(operation)).toBe("/dashboard/activity/em_1");
+  });
+
+  it("opens work in flight, or a movement SDP has not recorded, on Earn's Activity", () => {
+    const recorded = { kind: "earn.movement", id: "em_1" } as const;
+    expect(
+      earnMovementRowHref(testEarnOperation({ status: "submitted", resourceRef: recorded }))
+    ).toBe("/dashboard/markets/earn?tab=movements&transaction=deposit-1");
+    expect(earnMovementRowHref(testEarnOperation())).toBe(
+      "/dashboard/markets/earn?tab=movements&transaction=deposit-1"
+    );
   });
 });
