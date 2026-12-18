@@ -13,7 +13,7 @@
 // biome-ignore lint/style/noRestrictedImports: the deposit sync reads wallet signature history through the Helius-first pool
 import { createClusterHistoryRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
+import { getSignaturesForAddress } from "@sdp/rpc/solana";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { address, type Signature, signature } from "@solana/kit";
 import { z } from "zod";
@@ -162,7 +162,7 @@ export async function syncClaimedWallet(
   claim: ClaimedWalletSync
 ): Promise<void> {
   try {
-    const outcome = await scanWallet(repo, claim, createClusterHistoryRpc());
+    const outcome = await scanWallet(repo, claim);
     if (outcome.kind === "lost") {
       getLogger().warn(
         { event: "sdp_api_deposit_sync_lost", custodyWalletId: claim.custodyWalletId },
@@ -220,8 +220,7 @@ type ScanOutcome = z.infer<typeof scanOutcomeSchema>;
 
 async function scanWallet(
   repo: WalletDepositSyncsRepository,
-  claim: ClaimedWalletSync,
-  rpc: SolanaRpc
+  claim: ClaimedWalletSync
 ): Promise<ScanOutcome> {
   const owner = address(claim.address);
   const nowMs = Date.now();
@@ -229,7 +228,7 @@ async function scanWallet(
   // name, and the open-account read runs at `confirmed`, ahead of the finalized history. So a
   // closed account stays in the scan as `closed`, from `closedAt`, until a read finishes `closedSettleMs`
   // after it closed; then it is dropped. One that opens again is an open account once more.
-  const held = await getSplTokenAccountMints(rpc, owner);
+  const held = await getSplTokenAccountMints(createClusterHistoryRpc(), owner);
   const open = new Set(held.map(({ tokenAccount }) => String(tokenAccount)));
   // Only accounts in a mint a deposit is recorded in are read: anyone can open token accounts
   // for junk mints on a wallet, and reading those would crowd the real ones out of the rotation.
@@ -304,7 +303,7 @@ async function scanWallet(
     // The owner is first; the share held back opens once it is done.
     if (index === 1) run.budget += reserved;
     const capped = account === String(owner) || firstSync;
-    const result = await scanAddress(repo, claim, rpc, context, run, account, capped);
+    const result = await scanAddress(repo, claim, context, run, account, capped);
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
     if (result === "finished") finished.add(account);
@@ -501,12 +500,12 @@ interface ScanRun {
 async function scanAddress(
   repo: WalletDepositSyncsRepository,
   claim: ClaimedWalletSync,
-  rpc: SolanaRpc,
   context: ObservedTransferContext,
   run: ScanRun,
   account: string,
   capped: boolean
 ): Promise<"finished" | "unfinished" | "lost"> {
+  const rpc = createClusterHistoryRpc();
   let state = intervalToRead(run.scan[account], capped);
   let resumed = state.upper !== null;
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
