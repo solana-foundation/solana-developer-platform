@@ -221,7 +221,8 @@ is unreadable, leave only the routes that need it uncached for retry.
 
 With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
 `pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair
-without signing. Add `--sponsored` to model sponsorship where supported.
+without signing. Add `--sponsored` to model sponsorship where supported, and
+`--v1` to model a custody wallet whose provider signs v1.
 An unavailable check exits nonzero. A route that cannot fit is a valid result.
 
 The picker previously made no route reads. A cache hit still adds none.
