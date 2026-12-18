@@ -260,6 +260,47 @@ describe("EarnRepository (postgres)", () => {
     });
   });
 
+  describe("stored cluster ids across the mainnet rename", () => {
+    it("stores mainnet-beta and reads rows a later migration rewrote to mainnet", async () => {
+      const db = getDb(env);
+      const input = strategyInput({
+        provider: "kamino",
+        providerReference: "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E",
+        hostCluster: "mainnet",
+        environment: "production",
+        shareMint: "rename-test-shares",
+      });
+      const strategy = await seedStrategy(input);
+      const stored = async () =>
+        (
+          await db
+            .prepare("SELECT host_cluster FROM earn_strategies WHERE id = ?")
+            .bind(strategy.id)
+            .first<{ host_cluster: string }>()
+        )?.host_cluster;
+      expect(await stored()).toBe("mainnet-beta");
+
+      await db
+        .prepare("UPDATE earn_strategies SET host_cluster = 'mainnet' WHERE id = ?")
+        .bind(strategy.id)
+        .run();
+      const minted = await repo.listShareMintedStrategies({
+        environment: "production",
+        hostCluster: "mainnet",
+      });
+      expect(minted.map((row) => [row.id, row.host_cluster, row.display_name])).toEqual([
+        [strategy.id, "mainnet", "Steakhouse USDC"],
+      ]);
+      const page = await repo.listStrategies({
+        environment: "production",
+        hostCluster: "mainnet",
+        limit: 10,
+        offset: 0,
+      });
+      expect(page.rows.map((row) => row.id)).toEqual([strategy.id]);
+    });
+  });
+
   describe("saved display titles", () => {
     const mainnetVaults = [
       ["BoZDRc1RDY9FzUZZ19WT4GbtTnnbXQ8AGSU5ByEw3ut5", "Steakhouse USDG High Yield"],

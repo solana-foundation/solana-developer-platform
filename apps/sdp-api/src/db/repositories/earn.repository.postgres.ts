@@ -23,7 +23,7 @@ import type {
 } from "./earn.repository";
 import { EARN_STRATEGY_FIGURE_KEYS, generateEarnStrategyId } from "./earn.repository";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
-import { readStoredCluster, storedCluster } from "./stored-cluster";
+import { clusterSql, readStoredCluster, storedCluster } from "./stored-cluster";
 
 /**
  * `host_cluster` is NULLABLE in the schema on purpose (migration 0057 is the
@@ -115,17 +115,17 @@ const STORED_FIGURES_SQL = `jsonb_strip_nulls(jsonb_build_object(${EARN_STRATEGY
 
 // The stored row's cluster, with mapStrategyRow's NULL rule (a pre-0057 row
 // means the environment's own cluster). Static SQL from CLUSTER_BY_SDP_ENVIRONMENT.
-const STORED_HOST_CLUSTER_SQL = `COALESCE(earn_strategies.host_cluster, CASE earn_strategies.environment ${Object.entries(
+const STORED_HOST_CLUSTER_SQL = `COALESCE(${clusterSql("earn_strategies.host_cluster")}, CASE earn_strategies.environment ${Object.entries(
   CLUSTER_BY_SDP_ENVIRONMENT
 )
-  .map(([environment, cluster]) => `WHEN '${environment}' THEN '${storedCluster(cluster)}'`)
+  .map(([environment, cluster]) => `WHEN '${environment}' THEN '${cluster}'`)
   .join(" ")} END)`;
 
 // A sandbox reference can move between its own devnet lane and the mainnet
 // mirror lane. Each lane stamps its own provider read, so stamps order writes
 // only within one lane: a write from the other lane replaces the row whatever
 // its stamp, as before stamping existed.
-const OTHER_LANE_SQL = `EXCLUDED.host_cluster IS DISTINCT FROM ${STORED_HOST_CLUSTER_SQL}`;
+const OTHER_LANE_SQL = `${clusterSql("EXCLUDED.host_cluster")} IS DISTINCT FROM ${STORED_HOST_CLUSTER_SQL}`;
 
 // Whether the incoming catalogue snapshot read its figures after the stored
 // ones (its figures were read with `catalogue_observed_at`). A NULL stored stamp
@@ -633,11 +633,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         .prepare(
           `SELECT ${STRATEGY_LIST_READ_SQL.columns} FROM ${STRATEGY_LIST_READ_SQL.from}
              WHERE earn_strategies.environment = ?
-               AND earn_strategies.host_cluster = ?
+               AND ${clusterSql("earn_strategies.host_cluster")} = ?
                AND earn_strategies.share_mint IS NOT NULL
              ORDER BY earn_strategies.created_at ASC, earn_strategies.id ASC`
         )
-        .bind(params.environment, storedCluster(params.hostCluster))
+        .bind(params.environment, params.hostCluster)
         .all<Record<string, unknown>>();
       return (result.results ?? []).map(mapStrategyRow);
     },
@@ -679,11 +679,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // COALESCE mirrors mapStrategyRow's NULL rule: a row an older writer left
         // unset means the environment's own cluster, so a delist scoped to that
         // cluster governs it and a mainnet-scoped delist leaves it alone.
-        conditions.push("COALESCE(host_cluster, ?) = ?");
-        bindings.push(
-          storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]),
-          storedCluster(input.hostCluster)
-        );
+        conditions.push(`COALESCE(${clusterSql("host_cluster")}, ?) = ?`);
+        bindings.push(CLUSTER_BY_SDP_ENVIRONMENT[input.environment], input.hostCluster);
       }
       if (input.listedProviderReferences.length > 0) {
         conditions.push("NOT (provider_reference = ANY(?))");
@@ -740,11 +737,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // COALESCE mirrors mapStrategyRow's NULL rule (a pre-0057 row means the
         // environment's own cluster), so the default devnet view cannot drop a
         // legacy row the read layer would report as devnet.
-        conditions.push("COALESCE(earn_strategies.host_cluster, ?) = ?");
-        bindings.push(
-          storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]),
-          storedCluster(input.hostCluster)
-        );
+        conditions.push(`COALESCE(${clusterSql("earn_strategies.host_cluster")}, ?) = ?`);
+        bindings.push(CLUSTER_BY_SDP_ENVIRONMENT[input.environment], input.hostCluster);
       }
       if (input.sourceKind) {
         conditions.push("earn_strategies.source_kind = ?");
@@ -805,14 +799,14 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // is the live-metrics one for a row the metrics refresh covers and the
         // catalogue one otherwise, and a row with no stamp never matches.
         const freshness = input.figureFreshness;
-        const environmentCluster = storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]);
-        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR (
+        const environmentCluster = CLUSTER_BY_SDP_ENVIRONMENT[input.environment];
+        conditions.push(`(COALESCE(${clusterSql("earn_strategies.host_cluster")}, ?) = 'devnet' OR (
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
             ELSE FALSE END
           AND earn_strategies.figures_status = 'observed'
           AND earn_strategies.metrics_observed_at >= CASE
-            WHEN COALESCE(earn_strategies.host_cluster, ?) = ?
+            WHEN COALESCE(${clusterSql("earn_strategies.host_cluster")}, ?) = ?
               AND earn_strategies.provider = ANY(?)
               THEN ?::timestamptz
             ELSE ?::timestamptz

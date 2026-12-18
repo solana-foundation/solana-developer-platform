@@ -9,7 +9,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { DatabaseClient } from "@/db/client";
 import type { EarnStrategyRow } from "./earn.repository";
-import { readStoredCluster, storedCluster } from "./stored-cluster";
+import { clusterSql, readStoredCluster } from "./stored-cluster";
 
 const claimSchema = z.object({
   provider_reference: z.string(),
@@ -53,7 +53,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
             AND existing.provider_reference = strategy.provider_reference
             AND existing.host_cluster = strategy.host_cluster
           WHERE strategy.provider = ? AND strategy.environment = ANY(?::text[])
-            AND strategy.host_cluster = ANY(?::text[]) AND strategy.status <> 'deprecated'
+            AND ${clusterSql("strategy.host_cluster")} = ANY(?::text[]) AND strategy.status <> 'deprecated'
             AND (existing.last_attempt_slot IS NULL OR
               existing.last_attempt_slot < floor(extract(epoch from now()) / ?)::bigint)
           ORDER BY existing.last_attempt_slot ASC NULLS FIRST,
@@ -70,7 +70,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
           provider,
           [...environments],
-          clusters.map(storedCluster),
+          [...clusters],
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
         ]
       );
@@ -85,14 +85,14 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
       const parsed = earnCachedVaultCompositionSchema.parse(snapshot);
       await db
         .prepare(`UPDATE earn_vault_compositions SET snapshot = ?::jsonb
-        WHERE provider = ? AND provider_reference = ? AND host_cluster = ?
+        WHERE provider = ? AND provider_reference = ? AND ${clusterSql("host_cluster")} = ?
           AND last_attempt_slot = ?
           AND (snapshot IS NULL OR (snapshot->>'asOf')::timestamptz <= ?::timestamptz)`)
         .bind(
           JSON.stringify(parsed),
           provider,
           claim.provider_reference,
-          storedCluster(claim.host_cluster),
+          claim.host_cluster,
           claim.last_attempt_slot,
           parsed.asOf
         )
@@ -110,7 +110,10 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
         `
         SELECT requested.id, cache.snapshot
         FROM jsonb_to_recordset(?::jsonb) AS requested(id text, provider text, provider_reference text, host_cluster text)
-        JOIN earn_vault_compositions cache USING (provider, provider_reference, host_cluster)
+        JOIN earn_vault_compositions cache
+          ON cache.provider = requested.provider
+          AND cache.provider_reference = requested.provider_reference
+          AND ${clusterSql("cache.host_cluster")} = requested.host_cluster
         WHERE cache.snapshot IS NOT NULL`,
         [
           JSON.stringify(
@@ -118,7 +121,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
               id,
               provider,
               provider_reference,
-              host_cluster: storedCluster(host_cluster),
+              host_cluster,
             }))
           ),
         ]
