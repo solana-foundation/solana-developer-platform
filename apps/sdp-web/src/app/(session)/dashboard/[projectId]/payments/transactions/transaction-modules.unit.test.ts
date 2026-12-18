@@ -41,10 +41,12 @@ describe("enabledTransactionModules", () => {
 describe("enabledTransactionModules on stable", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("leaves out a private preview module even when its flag is on (ADR 0005)", () => {
+  // The Earn flag is on only for an organization allowlisted for its preview (ADR 0005), and
+  // the ledger lists that organization's Earn rows.
+  it("shows a private preview module whose flag is on", () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
-    expect(enabledTransactionModules(ALL_ON)).not.toContain("earn");
-    expect(enabledTransactionModules(ALL_ON)).toContain("payments");
+    expect(enabledTransactionModules(ALL_ON)).toContain("earn");
+    expect(enabledTransactionModules({ ...ALL_ON, earn: false })).not.toContain("earn");
   });
 });
 

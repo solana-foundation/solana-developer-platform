@@ -3,12 +3,9 @@ import {
   type PaymentTransactionKind,
   // biome-ignore lint/style/noRestrictedImports: this is the gated list; it filters the tuple by the channel-capped flags
   UNIFIED_TRANSACTION_MODULES,
-  // biome-ignore lint/style/noRestrictedImports: maps each listed module to the SDP module whose channel caps it
-  UNIFIED_TRANSACTION_SDP_MODULES,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import type { DashboardFlags } from "@/flags/dashboard";
-import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 
 export type TransactionModuleFlags = Pick<
   DashboardFlags,
@@ -24,10 +21,10 @@ const TRANSACTION_MODULE_ENABLED = {
 } as const satisfies Record<UnifiedTransactionModule, (flags: TransactionModuleFlags) => boolean>;
 
 /**
- * The transaction modules the dashboard shows tabs and filters for. A module's flag is
- * already capped at the release channel, but a private preview opens it for an allowlisted
- * organization, and `GET /v1/transactions` lists only what the channel itself publishes
- * (ADR 0005). So a module must be both on and in the deployment's release channel.
+ * The transaction modules the dashboard shows tabs and filters for: each module whose area is on.
+ * A module's flag is already capped at the release channel and opened by a private preview the
+ * organization is allowlisted for, and `GET /v1/transactions` lists a preview module's rows for
+ * that organization too (ADR 0005), so the flag alone decides.
  *
  * @param flags - The dashboard's flag snapshot.
  * @returns The enabled modules, in tab order.
@@ -35,11 +32,7 @@ const TRANSACTION_MODULE_ENABLED = {
 export function enabledTransactionModules(
   flags: TransactionModuleFlags
 ): UnifiedTransactionModule[] {
-  return UNIFIED_TRANSACTION_MODULES.filter(
-    (module) =>
-      TRANSACTION_MODULE_ENABLED[module](flags) &&
-      isModuleInDeploymentReleaseChannel(UNIFIED_TRANSACTION_SDP_MODULES[module])
-  );
+  return UNIFIED_TRANSACTION_MODULES.filter((module) => TRANSACTION_MODULE_ENABLED[module](flags));
 }
 
 /**
