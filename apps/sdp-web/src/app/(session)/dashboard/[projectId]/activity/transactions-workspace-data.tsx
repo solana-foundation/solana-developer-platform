@@ -14,29 +14,17 @@ import { TransactionsWorkspace } from "./transactions-workspace";
 // API's maximum page size; a contact beyond it still filters by id from a deep link.
 const CONTACT_OPTION_LIMIT = 100;
 
-/**
- * The ledger's workspace, read on the server from the URL's filters: every module the dashboard
- * shows (Activity), or one module's (`lockedModule`, as Payments' Activity tab).
- */
-export async function TransactionsWorkspaceData({
-  params,
-  lockedModule,
-}: {
-  params: Record<string, string | string[] | undefined>;
-  lockedModule?: UnifiedTransactionModule;
-}) {
+/** What the workspace's filters offer, read on the server for every ledger workspace. */
+export async function readTransactionsWorkspaceOptions(lockedModule?: UnifiedTransactionModule) {
   const flags = await getDashboardFlags();
   const enabled = enabledTransactionModules(flags);
   const modules =
     lockedModule === undefined ? enabled : enabled.filter((module) => module === lockedModule);
-  const parsed = parseTransactionFilters(params, modules);
-  const filters = lockedModule === undefined ? parsed : { ...parsed, module: lockedModule };
-  const trace = createTimedTrace("dashboard.activity.workspace");
+  const trace = createTimedTrace("dashboard.activity.options");
   const apiClient = await trace.step("create_sdp_api_client", () =>
     createSdpApiClient(trace.childContext("dashboard.activity.api"))
   );
-  const [result, issuedTokensByMint, wallets, counterparties] = await Promise.all([
-    trace.step("fetch_transactions_page", () => fetchTransactionsPage(apiClient, filters)),
+  const [issuedTokensByMint, wallets, counterparties] = await Promise.all([
     trace.step("fetch_issued_tokens", () =>
       fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
     ),
@@ -45,25 +33,38 @@ export async function TransactionsWorkspaceData({
       fetchCounterparties(apiClient.request, { page: 1, pageSize: CONTACT_OPTION_LIMIT })
     ),
   ]);
-  trace.log({ ok: true, lockedModule, resultCount: result.transactions.length });
+  trace.log({ ok: true, lockedModule });
+  return {
+    apiClient,
+    modules,
+    paymentKinds: enabledPaymentTransactionKinds(flags),
+    issuedTokensByMint,
+    wallets: (wallets.data ?? []).map((wallet) => ({
+      id: wallet.id,
+      label: wallet.label,
+      publicKey: wallet.publicKey,
+    })),
+    counterparties: counterparties.data.map((counterparty) => ({
+      id: counterparty.id,
+      name: counterparty.displayName,
+    })),
+  };
+}
 
-  return (
-    <TransactionsWorkspace
-      initialFilters={filters}
-      modules={modules}
-      paymentKinds={enabledPaymentTransactionKinds(flags)}
-      lockedModule={lockedModule}
-      initialResult={result}
-      issuedTokensByMint={issuedTokensByMint}
-      wallets={(wallets.data ?? []).map((wallet) => ({
-        id: wallet.id,
-        label: wallet.label,
-        publicKey: wallet.publicKey,
-      }))}
-      counterparties={counterparties.data.map((counterparty) => ({
-        id: counterparty.id,
-        name: counterparty.displayName,
-      }))}
-    />
-  );
+/** The filter options a client-read workspace (Payments' Activity tab) starts from. */
+export type TransactionsWorkspaceOptions = Omit<
+  Awaited<ReturnType<typeof readTransactionsWorkspaceOptions>>,
+  "apiClient"
+>;
+
+/** Activity: the ledger's workspace across every module, read on the server from the URL. */
+export async function TransactionsWorkspaceData({
+  params,
+}: {
+  params: Record<string, string | string[] | undefined>;
+}) {
+  const { apiClient, ...options } = await readTransactionsWorkspaceOptions();
+  const filters = parseTransactionFilters(params, options.modules);
+  const result = await fetchTransactionsPage(apiClient, filters);
+  return <TransactionsWorkspace initialFilters={filters} initialResult={result} {...options} />;
 }

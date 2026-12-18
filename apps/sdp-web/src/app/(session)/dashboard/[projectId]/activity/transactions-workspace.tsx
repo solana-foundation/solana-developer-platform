@@ -111,7 +111,7 @@ function TransactionSearch({
 function useTransactionsPage(
   filters: TransactionFilters,
   initialFilters: TransactionFilters,
-  initialResult: TransactionsPageResult
+  initialResult: TransactionsPageResult | undefined
 ) {
   const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
   const apiQuery = transactionsApiQuery(filters);
@@ -122,7 +122,8 @@ function useTransactionsPage(
     0,
     {
       fallbackData: apiQuery === initialQuery ? initialResult : undefined,
-      revalidateOnMount: false,
+      // A page the server read is shown as read; one it did not is read here.
+      revalidateOnMount: initialResult === undefined,
       keepPreviousData: true,
       revalidateOnFocus: false,
     },
@@ -142,7 +143,8 @@ export function TransactionsWorkspace({
   lockedModule,
 }: {
   initialFilters: TransactionFilters;
-  initialResult: TransactionsPageResult;
+  /** The first page as the server read it; without one, the workspace reads it. */
+  initialResult?: TransactionsPageResult;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   wallets: readonly TransactionWalletOption[];
   counterparties: readonly TransactionCounterpartyOption[];

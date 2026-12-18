@@ -4,8 +4,11 @@ import {
 } from "@sdp/types/unified-transactions";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TransactionsWorkspaceData } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
 import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
+import {
+  readTransactionsWorkspaceOptions,
+  TransactionsWorkspaceData,
+} from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
 import * as dashboardFlags from "@/flags/dashboard";
 import * as sdpApi from "@/lib/sdp-api";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
@@ -64,15 +67,11 @@ function emptyApiClient(): sdpApi.SdpApiClient {
   };
 }
 
-async function renderStablePage(
-  searchParams: Record<string, string>,
-  lockedModule?: "payments"
-): Promise<WorkspaceProps> {
+async function renderStablePage(searchParams: Record<string, string>): Promise<WorkspaceProps> {
   vi.spyOn(dashboardFlags, "getDashboardFlags").mockResolvedValue(dashboardFlagsAt("stable"));
   // SAFETY: the loader returns its workspace element, whose props include `WorkspaceProps`.
   const element = (await TransactionsWorkspaceData({
     params: searchParams,
-    lockedModule,
   })) as ReactElement<WorkspaceProps>;
   return element.props;
 }
@@ -111,12 +110,10 @@ describe("transactions page on the stable channel", () => {
 });
 
 describe("Payments' Activity tab", () => {
-  it("reads and filters Payments alone, whatever module the link names", async () => {
-    const { modules, initialFilters } = await renderStablePage({ module: "earn" }, "payments");
+  it("offers Payments alone and leaves the list to the tab's own read", async () => {
+    vi.spyOn(dashboardFlags, "getDashboardFlags").mockResolvedValue(dashboardFlagsAt("stable"));
+    const { modules } = await readTransactionsWorkspaceOptions("payments");
     expect(modules).toEqual(["payments"]);
-    expect(initialFilters).toEqual({ module: "payments", cursors: [] });
-    expect(requestedPaths.filter((path) => path.startsWith("/v1/transactions"))).toEqual([
-      "/v1/transactions?limit=25&module=payments",
-    ]);
+    expect(requestedPaths.filter((path) => path.startsWith("/v1/transactions"))).toEqual([]);
   });
 });
