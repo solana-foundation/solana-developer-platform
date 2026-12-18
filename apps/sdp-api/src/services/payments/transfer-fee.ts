@@ -13,6 +13,7 @@ import {
   type TransferFeeSchedule,
   transferFeeScheduleOf,
 } from "@/services/payments/transfer-fee-schedule";
+import { preFeeAmountForBps, transferFeeForBps } from "./transfer-fee-math";
 
 /**
  * What a payer sends so the recipient's balance rises by `net`: the gross transfer amount and the
@@ -31,33 +32,24 @@ export interface TransferFeeQuote {
   pinned: boolean;
 }
 
-const ONE_IN_BASIS_POINTS = 10_000n;
-
 /**
  * The fee Token-2022 withholds from a transfer of `amount`, as `TransferFee::calculate_fee`
- * computes it: the basis points rounded up, capped at the maximum fee.
+ * computes it: the basis points rounded up, capped at the maximum fee. The arithmetic is
+ * `transferFeeForBps` in `transfer-fee-math.ts`, where LemmaScript proves it never exceeds
+ * the amount or the cap.
  */
 export function calculateTransferFee(schedule: TransferFee, amount: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n || amount === 0n) return 0n;
-  const raw = (amount * bps + ONE_IN_BASIS_POINTS - 1n) / ONE_IN_BASIS_POINTS;
-  if (raw > schedule.maximumFee) return schedule.maximumFee;
-  return raw;
+  return transferFeeForBps(BigInt(schedule.transferFeeBasisPoints), schedule.maximumFee, amount);
 }
 
 /**
  * The gross amount whose transfer leaves `net` after the fee, as
- * `TransferFee::calculate_pre_fee_amount` computes it.
+ * `TransferFee::calculate_pre_fee_amount` computes it. The arithmetic is `preFeeAmountForBps`
+ * in `transfer-fee-math.ts`, where LemmaScript proves the fee round trip:
+ * `gross - transferFeeForBps(bps, maximumFee, gross) === net` for every `net >= 0`.
  */
 function calculatePreFeeAmount(schedule: TransferFee, net: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n) return net;
-  if (bps === ONE_IN_BASIS_POINTS) return net + schedule.maximumFee;
-  if (net === 0n) return 0n;
-  const numerator = net * ONE_IN_BASIS_POINTS;
-  const denominator = ONE_IN_BASIS_POINTS - bps;
-  const rawPreFee = (numerator + denominator - 1n) / denominator;
-  return rawPreFee - net >= schedule.maximumFee ? net + schedule.maximumFee : rawPreFee;
+  return preFeeAmountForBps(BigInt(schedule.transferFeeBasisPoints), schedule.maximumFee, net);
 }
 
 /** The schedule in effect in `epoch`, as `TransferFeeConfig::get_epoch_fee` picks it. */
@@ -76,6 +68,8 @@ export function quoteTransferFeeFor(schedule: TransferFee, net: bigint): Transfe
     throw badRequest("Payment amount plus the token's transfer fee exceeds the token's range");
   }
   const fee = calculateTransferFee(schedule, gross);
+  // Formally verified in transfer-fee-math.ts for every valid schedule and net >= 0; kept as
+  // a runtime guard for the wrapper's unverified BigInt() conversion and callers' inputs.
   if (gross - fee !== net) {
     throw internalError(`Transfer fee inverse did not round-trip for ${net}`);
   }
