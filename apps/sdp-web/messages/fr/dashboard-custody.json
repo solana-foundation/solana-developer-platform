@@ -1565,6 +1565,14 @@
       "revokeDescription": "Tout ce qui l'utilise s'arrête immédiatement. Cette action est irréversible.",
       "revokeAction": "Révoquer la clé…",
       "revokeConfirm": "Révoquer la clé"
-    }
+    },
+    "ipAllowlistSetup": "Configuration de l'allowlist IP",
+    "outboundIpHint": "Vous pouvez restreindre l'accès API aux adresses IP sortantes de SDP dans les paramètres de votre fournisseur.",
+    "showOutboundIps": "Afficher les adresses IP sortantes",
+    "outboundIp": "Adresse IP sortante de SDP",
+    "outboundIps": "Adresses IP sortantes de SDP",
+    "privyAllowlist": "Ajoutez chaque adresse à l'allowlist IP de votre application Privy.",
+    "fireblocksAllowlist": "Ajoutez chaque adresse à l'allowlist IP du nouvel utilisateur API Fireblocks.",
+    "outboundIpFailed": "Impossible de charger les adresses IP sortantes de SDP."
   }
 }

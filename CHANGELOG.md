@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.92.0](https://github.com/solana-foundation/solana-developer-platform/compare/v0.91.1...v0.92.0) (2026-12-18)
+
+### Features
+
+* **safe-proxy:** hold platform provider keys only where a served cluster allows managed custody ([#3317](https://github.com/solana-foundation/solana-developer-platform/pull/3317)) ([f64f0f0](https://github.com/solana-foundation/solana-developer-platform/commit/f64f0f0c1790d756abe131ed9ad65feb81e77acc))
+* **earn:** no default payout minimum on vault withdrawals ([#3310](https://github.com/solana-foundation/solana-developer-platform/pull/3310)) ([b071706](https://github.com/solana-foundation/solana-developer-platform/commit/b071706a909c004235243dd2d92f7817ac6ead6d))
+* **earn:** pay withdrawals out in another stablecoin ([#3296](https://github.com/solana-foundation/solana-developer-platform/pull/3296)) ([23717bd](https://github.com/solana-foundation/solana-developer-platform/commit/23717bd98b2150fe4819647c8a1958f7ba1f4408))
+* **web:** one Activity view across SDP, read from the ledger ([#3313](https://github.com/solana-foundation/solana-developer-platform/pull/3313)) ([a03f5bc](https://github.com/solana-foundation/solana-developer-platform/commit/a03f5bc2f41651a4c3d9c28e06aee020e283cc1a))
+* **payments:** record wallet deposits in the activity ledger ([#3311](https://github.com/solana-foundation/solana-developer-platform/pull/3311)) ([577cda4](https://github.com/solana-foundation/solana-developer-platform/commit/577cda4a3ed67039f05125e3e322ad5b06f30bd1))
+* **solana:** build v1 transactions behind a release switch, off ([#3259](https://github.com/solana-foundation/solana-developer-platform/pull/3259)) ([5e45080](https://github.com/solana-foundation/solana-developer-platform/commit/5e450803eb4737369993e7833a1abee00aca662b))
+* **earn:** recover deposits and withdrawals broadcast by wallets ([#3287](https://github.com/solana-foundation/solana-developer-platform/pull/3287)) ([5651270](https://github.com/solana-foundation/solana-developer-platform/commit/56512705e011bebd16a4ee1f4d56302018f71d6e))
+* **custody:** show outbound IP addresses during provider setup ([#3301](https://github.com/solana-foundation/solana-developer-platform/pull/3301)) ([ae1f50c](https://github.com/solana-foundation/solana-developer-platform/commit/ae1f50c9d666dd5b6383bc9692d5b90ddc1e422d))
+
+### Bug Fixes
+
+* **payments:** settle a payment request on its recorded movement ([#3312](https://github.com/solana-foundation/solana-developer-platform/pull/3312)) ([85f9309](https://github.com/solana-foundation/solana-developer-platform/commit/85f9309a0da08046599b7422b78ffed9a29f6993))
+
+### Documentation
+
+* **earn:** say where withdrawal slippageBps is enforced ([#3304](https://github.com/solana-foundation/solana-developer-platform/pull/3304)) ([41d769f](https://github.com/solana-foundation/solana-developer-platform/commit/41d769f326fb8c9450fa421cd4b248ac972df7b6))
+
+### Maintenance
+
+* **api:** drop the unread CUSTODY_KMS_KEY_NAME setting ([#3316](https://github.com/solana-foundation/solana-developer-platform/pull/3316)) ([189c2c9](https://github.com/solana-foundation/solana-developer-platform/commit/189c2c9e7b2bbc6000f55ed150cda79aa522ef02))
+* **node:** move to Node 24.24.0 for the December 2026 security release ([#3315](https://github.com/solana-foundation/solana-developer-platform/pull/3315)) ([3cb55eb](https://github.com/solana-foundation/solana-developer-platform/commit/3cb55ebe502ef68dfc591b21f6795b3dd51ced67))
+* **payments:** decode a transfer event the deployed subscriptions program emitted ([#3294](https://github.com/solana-foundation/solana-developer-platform/pull/3294)) ([f97fc04](https://github.com/solana-foundation/solana-developer-platform/commit/f97fc042ec7abbc979b16ae3201af014a0e89635))
+
 ## [0.91.1](https://github.com/solana-foundation/solana-developer-platform/compare/v0.91.0...v0.91.1) (2026-12-17)
 
 ### Bug Fixes

@@ -1535,6 +1535,14 @@
       "revokeDescription": "Mọi thứ đang dùng key sẽ ngừng ngay lập tức. Hành động này không thể hoàn tác.",
       "revokeAction": "Thu hồi key…",
       "revokeConfirm": "Thu hồi key"
-    }
+    },
+    "ipAllowlistSetup": "Thiết lập IP allowlist",
+    "outboundIpHint": "Bạn có thể giới hạn quyền truy cập API với các IP outbound của SDP trong tùy chọn nhà cung cấp của bạn.",
+    "showOutboundIps": "Hiển thị địa chỉ IP outbound",
+    "outboundIp": "Địa chỉ IP outbound của SDP",
+    "outboundIps": "Các địa chỉ IP outbound của SDP",
+    "privyAllowlist": "Thêm từng địa chỉ vào IP allowlist của app Privy của bạn.",
+    "fireblocksAllowlist": "Thêm từng địa chỉ vào IP allowlist của người dùng Fireblocks API mới.",
+    "outboundIpFailed": "Không thể tải các địa chỉ IP outbound của SDP."
   }
 }

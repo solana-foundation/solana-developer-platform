@@ -843,7 +843,9 @@
       "emptySandboxLine": "Depois de preparar um depósito de teste na devnet, qualquer saldo que a Wallet tiver nessa estratégia aparece aqui.",
       "empty": "Nenhuma posição de cliente ainda",
       "emptyLine": "Depois de preparar um depósito para uma Wallet de cliente, qualquer saldo que ela tiver nessa estratégia aparece aqui.",
-      "openEmbed": "Abrir o Embed"
+      "openEmbed": "Abrir o Embed",
+      "walletHoldings": "Saldos da Wallet",
+      "walletHoldingsHint": "Inclui fundos depositados fora da SDP."
     },
     "embeddedYield": {
       "eyebrow": "Embedded yield",
@@ -1663,7 +1665,15 @@
       "returnedTo": "Devolvido para",
       "queueNote": "Suas cotas são separadas enquanto o provedor conclui a retirada. Se não concluir, você pode recuperar suas cotas após a data exibida.",
       "slippageWithdrawHelp": "Retiradas instantâneas falham se {provider} pagar menos que o mínimo exibido.",
-      "withdrawal": "Retirada"
+      "withdrawal": "Retirada",
+      "payoutReceiveAs": "Receber como",
+      "moreOptions": "Mais opções",
+      "payoutYouReceive": "Você recebe",
+      "payoutMinimumReceived": "Mínimo de {token} recebido",
+      "payoutMinimumHelp": "O swap paga pelo menos esse valor; caso contrário, a retirada falha e nada é movido.",
+      "payoutSwap": "Swap",
+      "payoutSwapRoute": "{input} para {to}, na mesma transação",
+      "payoutSwapRouteHelp": "Qualquer {from} acima do input do swap permanece na Wallet."
     },
     "refreshHoldings": "Atualizar posições, saldos e atividade",
     "activity": {
@@ -1688,7 +1698,8 @@
       "errorTitle": "Não foi possível carregar a atividade",
       "errorDescription": "Atualize para tentar novamente.",
       "readFailed": "Nem toda a atividade para este filtro pôde ser lida. Atualize para tentar novamente.",
-      "olderFailed": "Não foi possível ler a atividade mais antiga. Tente novamente."
+      "olderFailed": "Não foi possível ler a atividade mais antiga. Tente novamente.",
+      "openTransaction": "Abrir {movement}"
     },
     "needsYou": {
       "title": "Precisa de ação",
@@ -1756,7 +1767,8 @@
       "withdrawalFailed": "Falha na retirada",
       "withdrawalExpired": "Retirada expirada",
       "withdrawalCancelled": "Retirada cancelada",
-      "nothingMoved": "Nada foi movido."
+      "nothingMoved": "Nada foi movido.",
+      "payoutSwapFailedRetry": "Se o vault pagou menos do que o cotado, tente novamente e receba {token} em vez disso."
     }
   }
 }

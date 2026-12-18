@@ -1543,7 +1543,9 @@
       "filterToken": "Token",
       "filterContact": "Liên hệ",
       "filterDate": "Ngày",
-      "searchIdOrSignature": "Tìm id hoặc chữ ký"
+      "searchIdOrSignature": "Tìm id hoặc chữ ký",
+      "refreshFailed": "Không thể làm mới hoạt động. Hiển thị các dòng đã tải gần nhất.",
+      "updatingActivity": "Đang cập nhật hoạt động"
     },
     "requests": {
       "loadFailed": "Không tải được yêu cầu thanh toán",

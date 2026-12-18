@@ -362,7 +362,9 @@
     },
     "readOnly": "Solo lectura",
     "readOnlyEmptyNote": "Tienes acceso de solo lectura. Pide a un compañero que pueda hacer cambios que agregue el primero.",
-    "wallet": "Wallet"
+    "wallet": "Wallet",
+    "activity": "Actividad",
+    "viewAllActivity": "Ver toda la actividad"
   },
   "validation": {
     "allowlistValueRequired": "El valor de la Allowlist es obligatorio",
@@ -478,7 +480,8 @@
         "one": "pago de hoy",
         "other": "pagos de hoy"
       },
-      "atLeast": "{figure}+"
+      "atLeast": "{figure}+",
+      "updating": "{label}, actualizando"
     },
     "recentActivity": "Actividad reciente",
     "activityStatus": "{type} {status}",

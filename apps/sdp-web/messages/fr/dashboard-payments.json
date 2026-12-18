@@ -1623,7 +1623,9 @@
       "filterToken": "Token",
       "filterContact": "Contact",
       "filterDate": "Date",
-      "searchIdOrSignature": "Rechercher un id ou une signature"
+      "searchIdOrSignature": "Rechercher un id ou une signature",
+      "refreshFailed": "Impossible d'actualiser l'activité. Affichage des dernières lignes chargées.",
+      "updatingActivity": "Mise à jour de l'activité"
     },
     "signingUnavailable": "La signature est désactivée pour ce Wallet.",
     "restricted": "Restreint",
