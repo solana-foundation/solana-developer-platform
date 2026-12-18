@@ -12,8 +12,8 @@ describe("explorerTxUrl", () => {
     );
   });
 
-  it("omits the cluster query for mainnet-beta (explorer default)", () => {
-    expect(explorerTxUrl("5sig", "mainnet-beta")).toBe("https://explorer.solana.com/tx/5sig");
+  it("omits the cluster query for mainnet (explorer default)", () => {
+    expect(explorerTxUrl("5sig", "mainnet")).toBe("https://explorer.solana.com/tx/5sig");
   });
 
   it("encodes the signature", () => {
@@ -30,10 +30,8 @@ describe("explorerAddressUrl", () => {
     );
   });
 
-  it("omits the cluster query for mainnet-beta", () => {
-    expect(explorerAddressUrl("addr", "mainnet-beta")).toBe(
-      "https://explorer.solana.com/address/addr"
-    );
+  it("omits the cluster query for mainnet", () => {
+    expect(explorerAddressUrl("addr", "mainnet")).toBe("https://explorer.solana.com/address/addr");
   });
 
   it("encodes the address", () => {
@@ -72,7 +70,7 @@ describe("a configured explorer RPC endpoint", () => {
   it("overrides mainnet's empty query too", () => {
     vi.stubEnv("NEXT_PUBLIC_SOLANA_EXPLORER_RPC_URL", "http://127.0.0.1:18899");
 
-    expect(explorerTxUrl("5sig", "mainnet-beta")).toContain("cluster=custom");
+    expect(explorerTxUrl("5sig", "mainnet")).toContain("cluster=custom");
   });
 
   it("ignores a value that is not a URL rather than building a broken link", () => {

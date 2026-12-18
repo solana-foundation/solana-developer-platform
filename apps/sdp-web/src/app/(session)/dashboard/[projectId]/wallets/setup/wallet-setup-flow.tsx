@@ -726,7 +726,7 @@ function CreatedWithSummary({
     projects.find((project) => project.id === selectedProjectId)?.name ??
     t("DashboardCustody.projectValue");
   const environmentLabel = `${t(ENVIRONMENT_LABEL_KEYS[environment])} · ${
-    cluster === "mainnet-beta" ? "mainnet" : cluster
+    cluster === "mainnet" ? "mainnet" : cluster
   }`;
 
   return (

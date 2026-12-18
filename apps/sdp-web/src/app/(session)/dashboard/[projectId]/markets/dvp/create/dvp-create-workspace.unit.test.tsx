@@ -57,7 +57,7 @@ const context: DvpCreateContext = {
 
 function renderForm(
   overrides: Partial<DvpCreateContext> = {},
-  cluster: "devnet" | "mainnet-beta" = "devnet"
+  cluster: "devnet" | "mainnet" = "devnet"
 ) {
   return render(
     <EnglishTestI18n>
@@ -312,7 +312,7 @@ describe("DvpCreateWorkspace", () => {
   // The program is devnet-only, so filling in the whole form on another
   // cluster would end in a refusal at submit.
   it("warns before you start when the project is not on devnet", () => {
-    renderForm({}, "mainnet-beta");
+    renderForm({}, "mainnet");
 
     expect(screen.getByText(/deployed on devnet only/i)).toBeTruthy();
   });

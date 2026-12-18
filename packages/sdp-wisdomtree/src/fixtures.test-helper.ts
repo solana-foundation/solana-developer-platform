@@ -4,7 +4,7 @@ import type { WisdomTreeChainReader } from "./chain";
 import { TRANSFER_HOOK_EXECUTE_DISCRIMINATOR } from "./transfer-hook";
 
 /**
- * The LIVE WTGXX mint account, captured verbatim from mainnet-beta on
+ * The LIVE WTGXX mint account, captured verbatim from mainnet on
  * 2026-08-28 (`getAccountInfo Em46fxx…`, base64). Real bytes on purpose: the
  * mint parser and the build-time verification are tested against the exact
  * account the production path will read, not a hand-built approximation.

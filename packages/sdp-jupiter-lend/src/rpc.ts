@@ -124,7 +124,7 @@ export function withJupiterLendReadSharing(send: typeof fetch): typeof fetch {
   };
 }
 
-const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
+const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"]);
 const LENDING_DISCRIMINATOR_BASE58 = "PiDuNSLmEPr";
 const LENDING_DISCRIMINATOR = Buffer.from([135, 199, 82, 16, 249, 131, 182, 241]);
 const LENDING_SHARE_MINT_OFFSET = 40;

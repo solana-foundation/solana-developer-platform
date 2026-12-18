@@ -102,7 +102,7 @@ beforeEach(() => {
     const url = String(input);
     requests.push({ url, method });
     if (method === "getGenesisHash") {
-      const cluster = url === poolUrl("mainnet") ? "mainnet-beta" : "devnet";
+      const cluster = url === poolUrl("mainnet") ? "mainnet" : "devnet";
       return Response.json({ jsonrpc: "2.0", id, result: GENESIS_HASH_BY_CLUSTER[cluster] });
     }
     if (failNextRead) {
@@ -140,7 +140,7 @@ describe("pins", () => {
   });
 
   it("do not include classic SPL deposit mints", () => {
-    expect(token2022DepositMints("mainnet-beta").map(({ symbol }) => symbol)).not.toContain("USDC");
+    expect(token2022DepositMints("mainnet").map(({ symbol }) => symbol)).not.toContain("USDC");
   });
 });
 
@@ -210,7 +210,7 @@ describe("detectMintDrift", () => {
 describe("guardDepositMints", () => {
   it.each([
     ["sandbox", "devnet", "devnet"],
-    ["production", "mainnet-beta", "mainnet"],
+    ["production", "mainnet", "mainnet"],
   ] as const)(
     "reads every pinned mint of the %s scope's cluster (%s) in one request, from its pool",
     async (environment, cluster, pool) => {
@@ -227,7 +227,7 @@ describe("guardDepositMints", () => {
     }
   );
 
-  it.each(token2022DepositMints("mainnet-beta"))(
+  it.each(token2022DepositMints("mainnet"))(
     "emits a drift event for $symbol without reporting other issuers as drift",
     async ({ symbol, mint: changedMint }) => {
       accountFor.mockImplementation((mint) => {
@@ -248,7 +248,7 @@ describe("guardDepositMints", () => {
       expect(mocks.logEvent).toHaveBeenCalledTimes(1);
       expect(mocks.logEvent).toHaveBeenCalledWith("error", {
         event: EARN_DEPOSIT_MINT_DRIFT_EVENT,
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         symbol,
         mint: changedMint,
         field: "transfer_hook_program",
@@ -276,7 +276,7 @@ describe("guardDepositMints", () => {
         level,
         expect.objectContaining({
           event: EARN_DEPOSIT_MINT_GUARD_SKIPPED_EVENT,
-          cluster: "mainnet-beta",
+          cluster: "mainnet",
           error_code: "RPC_UNAVAILABLE",
         })
       );

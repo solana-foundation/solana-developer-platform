@@ -25,9 +25,7 @@ beforeEach(() => {
   genesisFor
     .mockReset()
     .mockImplementation((url) =>
-      url.includes("mainnet")
-        ? GENESIS_HASH_BY_CLUSTER["mainnet-beta"]
-        : GENESIS_HASH_BY_CLUSTER.devnet
+      url.includes("mainnet") ? GENESIS_HASH_BY_CLUSTER["mainnet"] : GENESIS_HASH_BY_CLUSTER.devnet
     );
   vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const { id, method } = parseJsonRpcRequest(init);
@@ -62,7 +60,7 @@ describe("earnProviderEndpointUrls", () => {
       endpoint("devnet-triton"),
       endpoint("devnet-helius"),
     ]);
-    expect(runInClusterScope(PRODUCTION, () => earnProviderEndpointUrls("mainnet-beta"))).toEqual([
+    expect(runInClusterScope(PRODUCTION, () => earnProviderEndpointUrls("mainnet"))).toEqual([
       endpoint("mainnet-triton"),
     ]);
     expect(requests).toEqual([]);
@@ -71,9 +69,7 @@ describe("earnProviderEndpointUrls", () => {
   it("lists none when the scope's cluster has no pool, instead of the other cluster's", () => {
     vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
 
-    expect(runInClusterScope(PRODUCTION, () => earnProviderEndpointUrls("mainnet-beta"))).toEqual(
-      []
-    );
+    expect(runInClusterScope(PRODUCTION, () => earnProviderEndpointUrls("mainnet"))).toEqual([]);
     expect(requests).toEqual([]);
   });
 
@@ -84,7 +80,7 @@ describe("earnProviderEndpointUrls", () => {
     expect(() => runInClusterScope(PRODUCTION, () => earnProviderEndpointUrls("devnet"))).toThrow(
       expect.objectContaining({
         code: "CLUSTER_SCOPE_CONFLICT",
-        details: { openCluster: "mainnet-beta", requestedCluster: "devnet" },
+        details: { openCluster: "mainnet", requestedCluster: "devnet" },
       })
     );
     expect(() => earnProviderEndpointUrls("devnet")).toThrow(
@@ -119,7 +115,7 @@ describe("assertClusterEndpoint", () => {
 
   it("refuses an endpoint that serves another cluster, probing it once per cooldown", async () => {
     vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
-    genesisFor.mockReturnValue(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
+    genesisFor.mockReturnValue(GENESIS_HASH_BY_CLUSTER["mainnet"]);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await expect(
@@ -127,7 +123,7 @@ describe("assertClusterEndpoint", () => {
       ).rejects.toMatchObject({
         code: "PROVIDER_NOT_CONFIGURED",
         message: expect.stringContaining(
-          `reports genesis ${GENESIS_HASH_BY_CLUSTER["mainnet-beta"]}, not ${GENESIS_HASH_BY_CLUSTER.devnet}`
+          `reports genesis ${GENESIS_HASH_BY_CLUSTER["mainnet"]}, not ${GENESIS_HASH_BY_CLUSTER.devnet}`
         ),
       });
     }

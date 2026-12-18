@@ -1,4 +1,5 @@
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
+import { storedCluster } from "./stored-cluster";
 
 /** Display-only overrides for catalogue names and retained holding labels. */
 type EarnTitleTable = "earn_strategies" | "earn_positions";
@@ -10,7 +11,7 @@ type EarnTitleTable = "earn_strategies" | "earn_positions";
  */
 function environmentClusterSql(table: EarnTitleTable): string {
   const whens = Object.entries(CLUSTER_BY_SDP_ENVIRONMENT)
-    .map(([environment, cluster]) => `WHEN '${environment}' THEN '${cluster}'`)
+    .map(([environment, cluster]) => `WHEN '${environment}' THEN '${storedCluster(cluster)}'`)
     .join(" ");
   return `CASE ${table}.environment ${whens} END`;
 }

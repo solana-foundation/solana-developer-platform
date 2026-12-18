@@ -141,7 +141,7 @@ describe("coinbase account creation", () => {
     await createCoinbaseWallet(keyed, {});
     await createCoinbaseWallet({ ...keyed, organizationId: "org_other" }, {});
     await createCoinbaseWallet({ ...keyed, projectId: "proj_2" }, {});
-    await inClusterScope("mainnet-beta", () =>
+    await inClusterScope("mainnet", () =>
       createKeychainWallet(
         "coinbase_cdp",
         COINBASE_ENV,
@@ -313,7 +313,7 @@ describe("coinbase account creation", () => {
 describe("utila wallet creation", () => {
   it.each([
     ["devnet", "networks/solana-devnet"],
-    ["mainnet-beta", "networks/solana-mainnet"],
+    ["mainnet", "networks/solana-mainnet"],
   ] as const)(
     "creates the %s wallet on %s under the normalized vault ID, named by its label",
     async (cluster, network) => {

@@ -35,7 +35,7 @@ export function createJupiterSwapPort(
 ): EarnSwapPort {
   /** Jupiter routes mainnet only; a devnet request here is a wiring bug. */
   const assertMainnet = (cluster: string) => {
-    if (cluster !== "mainnet-beta") {
+    if (cluster !== "mainnet") {
       throw new Error(`${subject} are mainnet-only; refusing a ${cluster} swap request`);
     }
   };

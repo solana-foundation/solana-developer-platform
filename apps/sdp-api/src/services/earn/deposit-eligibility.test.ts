@@ -28,7 +28,7 @@ const baseClient = {
 describe("assertVaultDepositEligible", () => {
   it("preserves RPC outage identity for the API's RPC_UNAVAILABLE retry response", async () => {
     const outage = new RpcUnavailableError("upstream_unavailable", "RPC unavailable", {
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
     });
     const client = Object.assign(Object.create(baseClient), {
       checkDepositEligibility: vi.fn().mockRejectedValue(outage),

@@ -12,7 +12,7 @@ import { readPlumeComposition } from "./composition";
 
 export class PlumeEarnClient extends StubEarnClient {
   readonly provider = "plume" as const;
-  readonly compositionClusters = ["mainnet-beta"] as const;
+  readonly compositionClusters = ["mainnet"] as const;
 
   readStrategyComposition(providerReference: string) {
     return readPlumeComposition(providerReference);
@@ -24,7 +24,7 @@ export class PlumeEarnClient extends StubEarnClient {
 
   override async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     if (ctx.environment !== "production") return [];
-    const usdc = wellKnownMint("USDC", "mainnet-beta");
+    const usdc = wellKnownMint("USDC", "mainnet");
     if (usdc === undefined) throw internalError("Plume requires the canonical mainnet USDC mint");
     return Promise.all(
       PLUME_VAULTS.map(async (vault): Promise<ProviderStrategySnapshot> => {

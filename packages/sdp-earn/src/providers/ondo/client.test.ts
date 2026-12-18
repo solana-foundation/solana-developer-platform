@@ -18,10 +18,10 @@ import { ONDO_ASSETS_API_URL } from "./usdy-rate";
 
 const client = new OndoEarnClient();
 
-const MAINNET = ONDO_DEPLOYMENTS["mainnet-beta"];
+const MAINNET = ONDO_DEPLOYMENTS["mainnet"];
 assert.ok(MAINNET, "test premise: the mainnet deployment is filled in");
 const USDY_MINT = MAINNET.usdyMint;
-const USDC_MAINNET = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC_MAINNET = wellKnownMint("USDC", "mainnet") as string;
 const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 /**
@@ -69,7 +69,7 @@ interface AccountFixture {
 /** Answers getGenesisHash and getAccountInfo the way a mainnet RPC would. */
 function stubRpc(
   fixture: AccountFixture,
-  genesis: string = GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
+  genesis: string = GENESIS_HASH_BY_CLUSTER["mainnet"],
   assets: AssetsFixture = {}
 ) {
   mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
@@ -105,7 +105,7 @@ function stubTwoClusterRpc(urls: { devnet: string; mainnet: string }) {
       return Response.json({
         jsonrpc: "2.0",
         id: 1,
-        result: GENESIS_HASH_BY_CLUSTER[onMainnet ? "mainnet-beta" : "devnet"],
+        result: GENESIS_HASH_BY_CLUSTER[onMainnet ? "mainnet" : "devnet"],
       });
     }
     if (body.method === "getAccountInfo") {
@@ -129,7 +129,7 @@ afterEach(() => {
 
 describe("ondo deployment registry", () => {
   it("is mainnet-only", () => {
-    assert.ok(ondoDeployment("mainnet-beta"));
+    assert.ok(ondoDeployment("mainnet"));
     assert.equal(ondoDeployment("devnet"), null);
   });
 });
@@ -162,8 +162,8 @@ describe("OndoEarnClient.listStrategies", () => {
       },
     });
     assert.equal(snapshots.length, 1);
-    assert.equal(snapshots[0]?.hostCluster, "mainnet-beta");
-    assert.deepEqual(askedFor, ["mainnet-beta"]);
+    assert.equal(snapshots[0]?.hostCluster, "mainnet");
+    assert.deepEqual(askedFor, ["mainnet"]);
 
     for (const catalogueRpcUrl of [() => urls.devnet, undefined]) {
       await assert.rejects(
@@ -176,7 +176,7 @@ describe("OndoEarnClient.listStrategies", () => {
 
   it("maps the USDY instrument into one rwa strategy row", async () => {
     stubRpc({});
-    const snapshots = await client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET);
+    const snapshots = await client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET);
 
     assert.equal(snapshots.length, 1);
     const snapshot = snapshots[0];
@@ -185,7 +185,7 @@ describe("OndoEarnClient.listStrategies", () => {
     assert.equal(snapshot.shareMint, USDY_MINT);
     assert.deepEqual(snapshot.depositMints, [USDC_MAINNET]);
     assert.equal(snapshot.sourceKind, "rwa");
-    assert.equal(snapshot.hostCluster, "mainnet-beta");
+    assert.equal(snapshot.hostCluster, "mainnet");
     assert.equal(snapshot.liquidityTerm, "instant");
     assert.equal(snapshot.redemptionDelayDays, undefined);
     // The issuer's published APY (3.5999…%, Sep 2026) as a truncated fraction:
@@ -216,9 +216,9 @@ describe("OndoEarnClient.listStrategies", () => {
   });
 
   it("fails the pass when the issuer API is unreachable (rows keep their last figures)", async () => {
-    stubRpc({}, GENESIS_HASH_BY_CLUSTER["mainnet-beta"], { status: 502 });
+    stubRpc({}, GENESIS_HASH_BY_CLUSTER["mainnet"], { status: 502 });
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       (error: unknown) => error instanceof SdpEarnError && error.code !== "PROVIDER_NOT_CONFIGURED"
     );
   });
@@ -226,7 +226,7 @@ describe("OndoEarnClient.listStrategies", () => {
   it("refuses an endpoint that serves the wrong chain", async () => {
     stubRpc({}, GENESIS_HASH_BY_CLUSTER.devnet);
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       (error: unknown) => error instanceof SdpEarnError && error.code === "PROVIDER_NOT_CONFIGURED"
     );
   });
@@ -234,7 +234,7 @@ describe("OndoEarnClient.listStrategies", () => {
   it("fails the pass when the mint account is missing (never an empty shelf)", async () => {
     stubRpc({ missing: true });
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       (error: unknown) => error instanceof SdpEarnError && error.code === "INTERNAL_ERROR"
     );
   });
@@ -242,7 +242,7 @@ describe("OndoEarnClient.listStrategies", () => {
   it("fails the pass when the account is not an SPL token mint", async () => {
     stubRpc({ owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" });
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       (error: unknown) => error instanceof SdpEarnError && error.code === "INTERNAL_ERROR"
     );
   });
@@ -252,7 +252,7 @@ describe("OndoEarnClient.listStrategies", () => {
     data[45] = 0;
     stubRpc({ data: data.toString("base64") });
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       SdpEarnError
     );
   });
@@ -260,7 +260,7 @@ describe("OndoEarnClient.listStrategies", () => {
   it("fails the pass when the mint's decimals drift from what SDP expects", async () => {
     stubRpc({ data: mintAccountData(9) });
     await assert.rejects(
-      client._listUsdyStrategy("https://rpc.test", "mainnet-beta", MAINNET),
+      client._listUsdyStrategy("https://rpc.test", "mainnet", MAINNET),
       (error: unknown) => error instanceof SdpEarnError && error.code === "INTERNAL_ERROR"
     );
   });

@@ -104,7 +104,7 @@ const SERVES_DEVNET: Endpoint = {
   answer: { kind: "result" },
 };
 const SERVES_MAINNET: Endpoint = {
-  genesis: { kind: "hash", genesisHash: GENESIS_HASH_BY_CLUSTER["mainnet-beta"] },
+  genesis: { kind: "hash", genesisHash: GENESIS_HASH_BY_CLUSTER["mainnet"] },
   answer: { kind: "result" },
 };
 const DEVNET_FETCH_FAILS: Endpoint = {
@@ -796,10 +796,10 @@ describe("createClusterRpc", () => {
 
     assert.throws(() => runInClusterScope(PRODUCTION, createClusterRpc), {
       name: "RpcUnavailableError",
-      message: "No RPC endpoint is configured for mainnet-beta",
+      message: "No RPC endpoint is configured for mainnet",
       code: "RPC_UNAVAILABLE",
       statusCode: 503,
-      details: { reason: "not_configured", cluster: "mainnet-beta" },
+      details: { reason: "not_configured", cluster: "mainnet" },
     });
   });
 
@@ -867,7 +867,7 @@ describe("createClusterRpc", () => {
         details: {
           reason: "cluster_mismatch",
           cluster: "devnet",
-          genesisHash: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
+          genesisHash: GENESIS_HASH_BY_CLUSTER["mainnet"],
         },
       });
     }
@@ -1009,12 +1009,12 @@ describe("createClusterRpc", () => {
     assert.equal(await runInClusterScope(SANDBOX, createClusterRpc).getSlot().send(), BigInt(SLOT));
     await assert.rejects(runInClusterScope(PRODUCTION, createClusterRpc).getSlot().send(), {
       name: "RpcUnavailableError",
-      message: "An RPC endpoint configured for mainnet-beta serves a different cluster",
+      message: "An RPC endpoint configured for mainnet serves a different cluster",
       code: "RPC_UNAVAILABLE",
       statusCode: 503,
       details: {
         reason: "cluster_mismatch",
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         genesisHash: GENESIS_HASH_BY_CLUSTER.devnet,
       },
     });
@@ -1582,10 +1582,10 @@ describe("managed endpoint URL validation", () => {
       SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL: "placeholder",
     });
 
-    assert.deepEqual(configuredManagedRpcProviders("mainnet-beta"), []);
+    assert.deepEqual(configuredManagedRpcProviders("mainnet"), []);
     assert.throws(() => runInClusterScope(PRODUCTION, createClusterRpc), {
-      message: "No RPC endpoint is configured for mainnet-beta",
-      details: { reason: "not_configured", cluster: "mainnet-beta" },
+      message: "No RPC endpoint is configured for mainnet",
+      details: { reason: "not_configured", cluster: "mainnet" },
     });
   });
 
@@ -1727,7 +1727,7 @@ describe("Earn's URL helpers", () => {
     configurePool({ SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: devnet });
 
     assert.deepEqual(
-      runInClusterScope(PRODUCTION, () => earnClusterEndpointUrls("mainnet-beta")),
+      runInClusterScope(PRODUCTION, () => earnClusterEndpointUrls("mainnet")),
       []
     );
 
@@ -1736,7 +1736,7 @@ describe("Earn's URL helpers", () => {
       SOLANA_RPC_TRITON_MAINNET_API_KEY_URL: mainnet,
     });
     assert.deepEqual(
-      runInClusterScope(PRODUCTION, () => earnClusterEndpointUrls("mainnet-beta")),
+      runInClusterScope(PRODUCTION, () => earnClusterEndpointUrls("mainnet")),
       [mainnet]
     );
   });
@@ -1749,10 +1749,10 @@ describe("Earn's URL helpers", () => {
     });
     const calls = stubEndpoints({ [devnet]: SERVES_DEVNET });
 
-    assert.throws(() => runInClusterScope(SANDBOX, () => earnClusterEndpointUrls("mainnet-beta")), {
+    assert.throws(() => runInClusterScope(SANDBOX, () => earnClusterEndpointUrls("mainnet")), {
       name: "SdpRpcError",
       code: "CLUSTER_SCOPE_CONFLICT",
-      details: { openCluster: "devnet", requestedCluster: "mainnet-beta" },
+      details: { openCluster: "devnet", requestedCluster: "mainnet" },
     });
     await assert.rejects(
       runInClusterScope(PRODUCTION, () => proveEarnClusterEndpoint("devnet", devnet)),
@@ -2126,8 +2126,8 @@ describe("createKoraUpstreamRpc", () => {
       [
         ["kora-upstream", "devnet", "getGenesisHash"],
         ["kora-upstream", "devnet", "getSlot"],
-        ["kora-upstream", "mainnet-beta", "getGenesisHash"],
-        ["kora-upstream", "mainnet-beta", "getSlot"],
+        ["kora-upstream", "mainnet", "getGenesisHash"],
+        ["kora-upstream", "mainnet", "getSlot"],
       ]
     );
   });
@@ -2144,10 +2144,10 @@ describe("createKoraUpstreamRpc", () => {
     });
     assert.throws(() => runInClusterScope(PRODUCTION, createKoraUpstreamRpc), {
       name: "RpcUnavailableError",
-      message: "No Kora upstream RPC is configured for mainnet-beta: set KORA_MAINNET_RPC_URL",
+      message: "No Kora upstream RPC is configured for mainnet: set KORA_MAINNET_RPC_URL",
       code: "RPC_UNAVAILABLE",
       statusCode: 503,
-      details: { reason: "not_configured", cluster: "mainnet-beta" },
+      details: { reason: "not_configured", cluster: "mainnet" },
     });
   });
 

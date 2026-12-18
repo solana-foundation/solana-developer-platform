@@ -14,7 +14,7 @@ import { encodeWisdomTreeFundTokenAccount } from "./token-account";
 import type { WisdomTreeRuntime } from "./types";
 
 const WTGXX = WISDOMTREE_FUNDS[0];
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC = wellKnownMint("USDC", "mainnet") as string;
 const TOKEN_2022 = SPL_TOKEN_PROGRAMS["token-2022"];
 const SPL_TOKEN = SPL_TOKEN_PROGRAMS["spl-token"];
 
@@ -22,7 +22,7 @@ const SPL_TOKEN = SPL_TOKEN_PROGRAMS["spl-token"];
 const OWNER = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const ON_RECEIPT = "ComputeBudget111111111111111111111111111111";
 
-const runtime: WisdomTreeRuntime = { cluster: "mainnet-beta", rpcUrl: "http://offline.invalid" };
+const runtime: WisdomTreeRuntime = { cluster: "mainnet", rpcUrl: "http://offline.invalid" };
 
 async function ata(owner: string, mint: string, tokenProgram: string): Promise<string> {
   const [derived] = await findAssociatedTokenPda({
@@ -51,7 +51,7 @@ describe("parseFundMint against the live WTGXX bytes", () => {
     expect(parsed.decimals).toBe(9);
     expect(parsed.initialized).toBe(true);
     expect(parsed.paused).toBe(false);
-    expect(parsed.transferHookProgram).toBe(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"]);
+    expect(parsed.transferHookProgram).toBe(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"]);
   });
 });
 
@@ -83,7 +83,7 @@ describe("verifyFundMint", () => {
     drifted[403] = drifted[403] === 0 ? 1 : 0;
     const parsedHook = parseFundMint(drifted).transferHookProgram;
     // Fixture sanity: the flip landed inside the hook program bytes.
-    expect(parsedHook).not.toBe(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"]);
+    expect(parsedHook).not.toBe(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"]);
 
     const reader = fakeReader({ [WTGXX.mint]: { owner: TOKEN_2022, data: drifted } });
     await expect(verifyFundMint(reader, runtime, WTGXX, "deposit")).rejects.toThrowError(
@@ -159,7 +159,7 @@ describe("buildWisdomTreeDepositPlan", () => {
 
     const plan = await buildWisdomTreeDepositPlan(reader, runtime, depositInput());
 
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     expect(plan.createsShareAccount).toBe(true);
     expect(plan.accepted).toEqual({ amount: "25.5" });
     expect(plan.assetIdentity).toEqual({

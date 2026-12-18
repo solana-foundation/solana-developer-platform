@@ -25,7 +25,7 @@ describe("createJupiterSwapPort", () => {
     const jupiter = jupiterReturning();
 
     const leg = await createJupiterSwapPort(env, "Jupiter swaps", jupiter).buildSwapLeg({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       inputMint: "usdc",
       outputMint: "usdy",
       amount: "100",

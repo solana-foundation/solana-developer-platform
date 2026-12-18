@@ -45,14 +45,14 @@ describe("Fireblocks cluster boundaries", () => {
   it.each([
     ["devnet", "SOL_TEST", true],
     ["devnet", "SOL", false],
-    ["mainnet-beta", "SOL", true],
-    ["mainnet-beta", "SOL_TEST", false],
+    ["mainnet", "SOL", true],
+    ["mainnet", "SOL_TEST", false],
   ] as const)("on %s, reads a recorded %s asset as native: %s", (cluster, asset, native) => {
     expect(inClusterScope(cluster, () => isFireblocksNativeAsset(asset))).toBe(native);
   });
   it.each([
     ["devnet", "SOL_TEST"],
-    ["mainnet-beta", "SOL"],
+    ["mainnet", "SOL"],
   ] as const)(
     "creates the %s vault and %s asset wallet, then reads its address, under stable idempotency keys",
     async (cluster, asset) => {

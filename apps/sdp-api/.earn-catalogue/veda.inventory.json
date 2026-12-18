@@ -45,7 +45,7 @@
       ]
     },
     {
-      "cluster": "mainnet-beta",
+      "cluster": "mainnet",
       "skipped": null,
       "configuredVaults": 2,
       "rows": [

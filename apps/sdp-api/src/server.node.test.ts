@@ -112,7 +112,7 @@ describe("server boot checks", () => {
       (channel) => {
         vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", "");
         expect(() => assertRequiredEnv(makeEnv({ SDP_RELEASE_CHANNEL: channel }))).toThrow(
-          /two independent RPC providers for mainnet-beta/
+          /two independent RPC providers for mainnet/
         );
         enableCorroboratingTestRpc();
         expect(() => assertRequiredEnv(makeEnv({ SDP_RELEASE_CHANNEL: channel }))).not.toThrow();
@@ -139,9 +139,9 @@ describe("server boot checks", () => {
     it("refuses stage and prod without a mainnet pool", () => {
       clearPool("MAINNET");
 
-      expect(() => assertRequiredEnv(makeEnv({}))).toThrow(/mainnet-beta/);
+      expect(() => assertRequiredEnv(makeEnv({}))).toThrow(/mainnet/);
       expect(() => assertRequiredEnv(makeEnv({ SDP_ALLOW_PRODUCTION_PROJECTS: "true" }))).toThrow(
-        /mainnet-beta/
+        /mainnet/
       );
     });
 

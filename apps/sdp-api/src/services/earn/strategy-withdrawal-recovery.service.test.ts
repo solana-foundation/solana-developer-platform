@@ -734,7 +734,7 @@ describe("current redemption release preparation", () => {
   });
 
   it.each([
-    { cluster: "mainnet-beta" as const },
+    { cluster: "mainnet" as const },
     { assetIdentity: { depositTokenMint: "foreign", shareMint: position.shareMint } },
     { assetIdentity: { depositTokenMint: position.tokenMint, shareMint: "foreign" } },
   ])("refuses a builder outside the reviewed instrument: %j", async (changed) => {

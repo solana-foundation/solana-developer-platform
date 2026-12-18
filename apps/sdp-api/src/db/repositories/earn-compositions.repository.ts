@@ -5,14 +5,22 @@ import {
   earnCachedVaultCompositionSchema,
 } from "@sdp/types/earn-composition";
 import type { EarnProviderId } from "@sdp/types/provider-access";
-import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { DatabaseClient } from "@/db/client";
 import type { EarnStrategyRow } from "./earn.repository";
+import { readStoredCluster, storedCluster } from "./stored-cluster";
 
 const claimSchema = z.object({
   provider_reference: z.string(),
-  host_cluster: z.enum(SOLANA_CLUSTERS),
+  host_cluster: z.string().transform((value, ctx): SolanaCluster => {
+    const cluster = readStoredCluster(value);
+    if (cluster === null) {
+      ctx.addIssue({ code: "custom", message: "host_cluster is required" });
+      return z.NEVER;
+    }
+    return cluster;
+  }),
   last_attempt_slot: z.coerce.number().int(),
 });
 export type CompositionClaim = z.infer<typeof claimSchema>;
@@ -62,7 +70,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
           provider,
           [...environments],
-          [...clusters],
+          clusters.map(storedCluster),
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
         ]
       );
@@ -84,7 +92,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
           JSON.stringify(parsed),
           provider,
           claim.provider_reference,
-          claim.host_cluster,
+          storedCluster(claim.host_cluster),
           claim.last_attempt_slot,
           parsed.asOf
         )
@@ -110,7 +118,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
               id,
               provider,
               provider_reference,
-              host_cluster,
+              host_cluster: storedCluster(host_cluster),
             }))
           ),
         ]

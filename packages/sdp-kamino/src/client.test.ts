@@ -237,9 +237,9 @@ describe("KaminoVaultDirectClient capabilities", () => {
         )
         .catch(() => undefined);
     }
-    // sandbox -> devnet, production -> mainnet-beta, via CLUSTER_BY_SDP_ENVIRONMENT
+    // sandbox -> devnet, production -> mainnet, via CLUSTER_BY_SDP_ENVIRONMENT
     // rather than a second copy of that mapping.
-    expect(seen).toEqual(["devnet", "mainnet-beta"]);
+    expect(seen).toEqual(["devnet", "mainnet"]);
   });
 
   it("requires the proven RPC resolver before any chain work", async () => {

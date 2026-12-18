@@ -49,7 +49,7 @@ const proposalSchema = z
 /** The native asset a Fireblocks proposal on each cluster must use. */
 const FIREBLOCKS_ASSET_BY_CLUSTER = {
   devnet: "SOL_TEST",
-  "mainnet-beta": "SOL",
+  mainnet: "SOL",
 } as const satisfies Record<SolanaCluster, string>;
 
 /** Both the native Kit plans and the provider-neutral Earn wire plans. */

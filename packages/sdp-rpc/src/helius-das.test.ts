@@ -26,7 +26,7 @@ const CLUSTER_CASES = [
   },
   {
     environment: "production",
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
     envKey: "SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL",
     otherEnvKey: "SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL",
   },
@@ -123,7 +123,7 @@ describe("Helius DAS on the scope's cluster", () => {
       inScope("production", async () => fetchHeliusDas(DAS_REQUEST_INIT)),
       {
         name: "RpcUnavailableError",
-        details: { reason: "not_configured", cluster: "mainnet-beta" },
+        details: { reason: "not_configured", cluster: "mainnet" },
       }
     );
     assert.equal(fetchMock.mock.callCount(), 0);

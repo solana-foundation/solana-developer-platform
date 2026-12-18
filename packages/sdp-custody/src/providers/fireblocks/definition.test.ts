@@ -139,7 +139,7 @@ function fireblocksSending(answer: Sender) {
 describe("fireblocksProvider on each cluster", () => {
   it.each<[SolanaCluster, string]>([
     ["devnet", "SOL_TEST"],
-    ["mainnet-beta", "SOL"],
+    ["mainnet", "SOL"],
   ])("creates a provider-owned durable-nonce program call in %s's %s", async (cluster, assetId) => {
     const { sent, client } = fireblocksSending(async (request) =>
       request.method === "GET"
@@ -185,7 +185,7 @@ describe("fireblocksProvider on each cluster", () => {
 
   it.each<[SolanaCluster, string]>([
     ["devnet", "SOL_TEST"],
-    ["mainnet-beta", "SOL"],
+    ["mainnet", "SOL"],
   ])("answers %s's native token as %s with 9 decimals without asking", async (cluster, assetId) => {
     const { sent, transfer } = fireblocksAnswering({ status: 500, body: null });
 

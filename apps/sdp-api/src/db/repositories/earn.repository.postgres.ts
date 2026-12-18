@@ -9,7 +9,6 @@ import {
   type EarnStrategyStatus,
 } from "@sdp/types/earn";
 import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
 import { isCoveredByMetricsRefresh } from "@/services/earn/strategy-figure-freshness";
@@ -24,6 +23,7 @@ import type {
 } from "./earn.repository";
 import { EARN_STRATEGY_FIGURE_KEYS, generateEarnStrategyId } from "./earn.repository";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
+import { readStoredCluster, storedCluster } from "./stored-cluster";
 
 /**
  * `host_cluster` is NULLABLE in the schema on purpose (migration 0057 is the
@@ -64,8 +64,7 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     risk_metadata: row.risk_metadata as EarnStrategyRiskMetadata,
     status: row.status as EarnStrategyStatus,
     catalogue_delisted_at: row.catalogue_delisted_at as string | null,
-    host_cluster:
-      (row.host_cluster as SolanaCluster | null) ?? CLUSTER_BY_SDP_ENVIRONMENT[environment],
+    host_cluster: readStoredCluster(row.host_cluster) ?? CLUSTER_BY_SDP_ENVIRONMENT[environment],
     environment,
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
@@ -119,7 +118,7 @@ const STORED_FIGURES_SQL = `jsonb_strip_nulls(jsonb_build_object(${EARN_STRATEGY
 const STORED_HOST_CLUSTER_SQL = `COALESCE(earn_strategies.host_cluster, CASE earn_strategies.environment ${Object.entries(
   CLUSTER_BY_SDP_ENVIRONMENT
 )
-  .map(([environment, cluster]) => `WHEN '${environment}' THEN '${cluster}'`)
+  .map(([environment, cluster]) => `WHEN '${environment}' THEN '${storedCluster(cluster)}'`)
   .join(" ")} END)`;
 
 // A sandbox reference can move between its own devnet lane and the mainnet
@@ -276,7 +275,7 @@ function strategyBatchRecord(input: UpsertEarnStrategyInput) {
     redemption_delay_days: input.redemptionDelayDays,
     risk_metadata: input.riskMetadata ?? {},
     status: input.status,
-    host_cluster: input.hostCluster,
+    host_cluster: storedCluster(input.hostCluster),
     environment: input.environment,
     observed_at: observationStamp(input.observedAt),
     metrics_refresh_owns_figures: isCoveredByMetricsRefresh(
@@ -424,7 +423,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.redemptionDelayDays,
           JSON.stringify(input.riskMetadata ?? {}),
           input.status,
-          input.hostCluster,
+          storedCluster(input.hostCluster),
           input.environment,
           awaitsMetrics,
           observedAt,
@@ -638,7 +637,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                AND earn_strategies.share_mint IS NOT NULL
              ORDER BY earn_strategies.created_at ASC, earn_strategies.id ASC`
         )
-        .bind(params.environment, params.hostCluster)
+        .bind(params.environment, storedCluster(params.hostCluster))
         .all<Record<string, unknown>>();
       return (result.results ?? []).map(mapStrategyRow);
     },
@@ -681,7 +680,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // unset means the environment's own cluster, so a delist scoped to that
         // cluster governs it and a mainnet-scoped delist leaves it alone.
         conditions.push("COALESCE(host_cluster, ?) = ?");
-        bindings.push(CLUSTER_BY_SDP_ENVIRONMENT[input.environment], input.hostCluster);
+        bindings.push(
+          storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]),
+          storedCluster(input.hostCluster)
+        );
       }
       if (input.listedProviderReferences.length > 0) {
         conditions.push("NOT (provider_reference = ANY(?))");
@@ -739,7 +741,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // environment's own cluster), so the default devnet view cannot drop a
         // legacy row the read layer would report as devnet.
         conditions.push("COALESCE(earn_strategies.host_cluster, ?) = ?");
-        bindings.push(CLUSTER_BY_SDP_ENVIRONMENT[input.environment], input.hostCluster);
+        bindings.push(
+          storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]),
+          storedCluster(input.hostCluster)
+        );
       }
       if (input.sourceKind) {
         conditions.push("earn_strategies.source_kind = ?");
@@ -800,7 +805,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // is the live-metrics one for a row the metrics refresh covers and the
         // catalogue one otherwise, and a row with no stamp never matches.
         const freshness = input.figureFreshness;
-        const environmentCluster = CLUSTER_BY_SDP_ENVIRONMENT[input.environment];
+        const environmentCluster = storedCluster(CLUSTER_BY_SDP_ENVIRONMENT[input.environment]);
         conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR (
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
@@ -876,7 +881,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           // NULL host_cluster reads as the environment's own cluster, the
           // mapStrategyRow rule.
           host_cluster:
-            (row.host_cluster as SolanaCluster | null) ?? CLUSTER_BY_SDP_ENVIRONMENT[environment],
+            readStoredCluster(row.host_cluster) ?? CLUSTER_BY_SDP_ENVIRONMENT[environment],
           status: row.status as EarnStrategyStatus,
           current_apy: row.current_apy as string | null,
           tvl_usd: tvl !== null && Number.isFinite(tvl) ? tvl : null,

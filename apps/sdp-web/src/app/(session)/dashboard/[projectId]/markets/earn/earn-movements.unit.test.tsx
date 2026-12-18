@@ -46,7 +46,7 @@ const reads: {
   activeFilters: [],
 };
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const SHARES = "Share1111111111111111111111111111111111111";
 const OWNER = "Owner11111111111111111111111111111111111111";
 
@@ -331,7 +331,7 @@ describe("Activity rows", () => {
   it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
     const terms = {
       ...deposit("swap", "completed").terms,
-      inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
+      inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet"), value: "7.01" },
       swap: {
         quotedOutput: { mint: USDC, value: "7.001" },
         depositAmount: { mint: USDC, value: "7" },

@@ -123,7 +123,7 @@ export function ondoClusterConfig(cluster: SolanaCluster): OndoClusterConfig {
   if (!deployment) {
     throw new SdpOndoError(
       "DEPLOYMENT_NOT_CONFIGURED",
-      `Ondo has no ${cluster} deployment: USDY exists on mainnet-beta only.`
+      `Ondo has no ${cluster} deployment: USDY exists on mainnet only.`
     );
   }
   const mints = ondoDepositMints(cluster);

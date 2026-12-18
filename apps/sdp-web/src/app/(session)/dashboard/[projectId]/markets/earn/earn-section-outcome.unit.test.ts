@@ -28,8 +28,8 @@ const noProvider: EarnOutcomeContext = { ...context, provider: undefined };
 const PROVIDER = "Veda";
 const FALLBACK_PROVIDER = t("DashboardEarn.core.consentProviderFallback");
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
-const PYUSD = requiredWellKnownMint("PYUSD", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
+const PYUSD = requiredWellKnownMint("PYUSD", "mainnet");
 
 const NO_TERMS: Operation["terms"] = {
   expiresAt: null,
@@ -340,8 +340,8 @@ describe("earnWithdrawOutcome", () => {
       ...terms,
       payout: {
         swapInput: { mint: USDC, value: "24.49999" },
-        quotedOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.48" },
-        minimumOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.47" },
+        quotedOutput: { mint: requiredWellKnownMint("USDT", "mainnet"), value: "24.48" },
+        minimumOutput: { mint: requiredWellKnownMint("USDT", "mainnet"), value: "24.47" },
       },
     };
   }
@@ -516,11 +516,11 @@ describe("earnWithdrawOutcome", () => {
           kind: "earn.withdraw",
           positionId: "position-1",
           amount: ASKED,
-          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+          payoutMint: requiredWellKnownMint("USDT", "mainnet"),
         },
         result: result({
           settledAmount: SETTLED,
-          settledPayout: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.88" },
+          settledPayout: { mint: requiredWellKnownMint("USDT", "mainnet"), value: "24.88" },
           settlementOutcome: "delivered",
         }),
       }),
@@ -548,7 +548,7 @@ describe("earnWithdrawOutcome", () => {
           kind: "earn.withdraw",
           positionId: "position-1",
           amount: ASKED,
-          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+          payoutMint: requiredWellKnownMint("USDT", "mainnet"),
         },
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
@@ -825,7 +825,7 @@ describe("earnWithdrawOutcome", () => {
           kind: "earn.withdraw",
           positionId: "position-1",
           amount: ASKED,
-          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+          payoutMint: requiredWellKnownMint("USDT", "mainnet"),
         },
         error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
       }),
@@ -843,7 +843,7 @@ describe("earnWithdrawOutcome", () => {
           kind: "earn.withdraw",
           positionId: "position-1",
           amount: ASKED,
-          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+          payoutMint: requiredWellKnownMint("USDT", "mainnet"),
         },
         error: { code: "SIGNING_REJECTED", message: "The sponsor refused to sign." },
       }),

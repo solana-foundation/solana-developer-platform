@@ -33,7 +33,7 @@ const hastraRow: EarnStrategyRow = {
   risk_metadata: {},
   status: "active",
   catalogue_delisted_at: null,
-  host_cluster: "mainnet-beta",
+  host_cluster: "mainnet",
   environment: "production",
   created_at: "2026-09-22T00:00:00.000Z",
   updated_at: "2026-09-22T00:00:00.000Z",
@@ -106,7 +106,7 @@ describe("earnShelfAdmission", () => {
   const NOW = Date.parse("2026-12-14T12:00:00.000Z");
   // A real shelf entry, so the TVL classification is reached without mocking
   // the shelf: the row is listed and only its TVL figure decides.
-  const entry = earnShelfEntries("mainnet-beta").find(({ provider }) => provider === "kamino");
+  const entry = earnShelfEntries("mainnet").find(({ provider }) => provider === "kamino");
   if (entry === undefined) throw new Error("Expected a mainnet Kamino shelf entry");
   const row = (riskMetadata: EarnStrategyRow["risk_metadata"]): EarnStrategyRow => ({
     ...hastraRow,
@@ -171,7 +171,7 @@ describe("earnShelfAdmission", () => {
 
   it("gives a row only the catalogue rewrites the catalogue's bound", () => {
     // Veda reports no live metrics, so its figures refresh with the hourly sync.
-    const vedaEntry = earnShelfEntries("mainnet-beta").find(({ provider }) => provider === "veda");
+    const vedaEntry = earnShelfEntries("mainnet").find(({ provider }) => provider === "veda");
     if (vedaEntry === undefined) throw new Error("Expected a mainnet Veda shelf entry");
     const observed = (ageMs: number) => ({
       ...row({ tvlUsd: 50_000_000 }),

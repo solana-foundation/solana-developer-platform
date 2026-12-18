@@ -12,26 +12,26 @@ describe("kaminoClusterConfig", () => {
     expect(String(kaminoClusterConfig("devnet").kvaultProgramId)).toBe(
       KAMINO_KVAULT_PROGRAM_IDS.devnet
     );
-    expect(String(kaminoClusterConfig("mainnet-beta").kvaultProgramId)).toBe(
-      KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]
+    expect(String(kaminoClusterConfig("mainnet").kvaultProgramId)).toBe(
+      KAMINO_KVAULT_PROGRAM_IDS["mainnet"]
     );
   });
 
   it("keeps the two kvault programs distinct — the whole premise of the table", () => {
     expect(String(kaminoClusterConfig("devnet").kvaultProgramId)).not.toBe(
-      String(kaminoClusterConfig("mainnet-beta").kvaultProgramId)
+      String(kaminoClusterConfig("mainnet").kvaultProgramId)
     );
   });
 
   it("shares one klend program across clusters (verified deployed on both)", () => {
     expect(String(kaminoClusterConfig("devnet").klendProgramId)).toBe(
-      String(kaminoClusterConfig("mainnet-beta").klendProgramId)
+      String(kaminoClusterConfig("mainnet").klendProgramId)
     );
   });
 
   it("shares one farms program across clusters, so farms is not a second trap", () => {
     expect(String(kaminoClusterConfig("devnet").farmsProgramId)).toBe(
-      String(kaminoClusterConfig("mainnet-beta").farmsProgramId)
+      String(kaminoClusterConfig("mainnet").farmsProgramId)
     );
   });
 
@@ -43,9 +43,9 @@ describe("kaminoClusterConfig", () => {
    */
   it("carries a MEASURED, per-cluster slot duration that is not the SDK default", () => {
     const devnet = kaminoClusterConfig("devnet").slotDurationMs;
-    const mainnet = kaminoClusterConfig("mainnet-beta").slotDurationMs;
+    const mainnet = kaminoClusterConfig("mainnet").slotDurationMs;
     expect(devnet).toBe(KAMINO_SLOT_DURATION_MS.devnet);
-    expect(mainnet).toBe(KAMINO_SLOT_DURATION_MS["mainnet-beta"]);
+    expect(mainnet).toBe(KAMINO_SLOT_DURATION_MS["mainnet"]);
     expect(devnet).not.toBe(mainnet);
     // 400 is klend-sdk's DEFAULT_RECENT_SLOT_DURATION_MS; neither cluster is it.
     expect(devnet).not.toBe(400);
@@ -55,7 +55,7 @@ describe("kaminoClusterConfig", () => {
 
 describe("kaminoProgramAllowlist", () => {
   it("never contains the other cluster's kvault program", () => {
-    for (const cluster of ["devnet", "mainnet-beta"] as const) {
+    for (const cluster of ["devnet", "mainnet"] as const) {
       const allowed = kaminoProgramAllowlist(cluster);
       expect(allowed.has(foreignKvaultProgramId(cluster))).toBe(false);
       expect(allowed.has(kaminoClusterConfig(cluster).kvaultProgramId)).toBe(true);
@@ -79,8 +79,8 @@ describe("@sdp/types re-export", () => {
 
 describe("depositFloorSupported", () => {
   it("mirrors the measured per-cluster table", () => {
-    expect(kaminoClusterConfig("mainnet-beta").depositFloorSupported).toBe(
-      KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT["mainnet-beta"]
+    expect(kaminoClusterConfig("mainnet").depositFloorSupported).toBe(
+      KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT["mainnet"]
     );
     expect(kaminoClusterConfig("devnet").depositFloorSupported).toBe(
       KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT.devnet
@@ -94,7 +94,7 @@ describe("depositFloorSupported", () => {
    * table in @sdp/types and this test together — the assertion is the premise.
    */
   it("records that only mainnet can enforce a share floor today", () => {
-    expect(kaminoClusterConfig("mainnet-beta").depositFloorSupported).toBe(true);
+    expect(kaminoClusterConfig("mainnet").depositFloorSupported).toBe(true);
     expect(kaminoClusterConfig("devnet").depositFloorSupported).toBe(false);
   });
 });

@@ -16,7 +16,7 @@ import * as holdingsSummary from "./earn/holdings/use-holdings-summary";
 import { MarketsOverview } from "./markets-overview";
 import { EnglishTestI18n } from "./test-i18n";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const PROJECT = `/dashboard/${SANDBOX_PROJECT.id}`;
 
 type SummaryFixture = ReturnType<typeof holdingsSummary.useHoldingsSummary>;
@@ -38,7 +38,7 @@ const STRATEGY_DEFAULTS = {
   status: "active",
   depositSlippage: null,
   withdrawalSlippage: null,
-  hostCluster: "mainnet-beta",
+  hostCluster: "mainnet",
   fundable: true,
   feeSponsored: false,
   capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },

@@ -486,8 +486,8 @@ describe("Tokens display prices", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(
         Response.json([
-          tokensPriceRow(sol["mainnet-beta"].address, 140),
-          tokensPriceRow(usdc["mainnet-beta"].address, 0.9998),
+          tokensPriceRow(sol["mainnet"].address, 140),
+          tokensPriceRow(usdc["mainnet"].address, 0.9998),
         ])
       );
 
@@ -501,8 +501,8 @@ describe("Tokens display prices", () => {
     );
     // Upstream sees only mainnet mints, never the devnet ones or the unknown mint.
     expect(requestedMints(fetchSpy.mock.calls[0]?.[1])).toEqual([
-      sol["mainnet-beta"].address,
-      usdc["mainnet-beta"].address,
+      sol["mainnet"].address,
+      usdc["mainnet"].address,
     ]);
   });
 
@@ -510,9 +510,9 @@ describe("Tokens display prices", () => {
     const usdc = WELL_KNOWN_TOKENS.USDC.mints;
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json([tokensPriceRow(usdc["mainnet-beta"].address, 1)]));
+      .mockResolvedValue(Response.json([tokensPriceRow(usdc["mainnet"].address, 1)]));
 
-    await prices([usdc["mainnet-beta"].address]);
+    await prices([usdc["mainnet"].address]);
     expect(await prices([usdc.devnet.address], env, "sandbox")).toEqual(
       new Map([[usdc.devnet.address, 1]])
     );

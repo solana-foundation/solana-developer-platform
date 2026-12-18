@@ -51,7 +51,7 @@ describe("JupiterLendEarnClient", () => {
         underlyingSource: "Jupiter Lend",
         depositMints: [USDT_MINT],
         shareMint: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         apyType: "variable",
         currentApy: "0.0418",
         liquidityTerm: "instant",

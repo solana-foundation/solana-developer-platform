@@ -276,7 +276,7 @@ describe("EarnRepository (postgres)", () => {
         const input = strategyInput({
           provider: "kamino",
           providerReference,
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           environment: "production",
           shareMint: "title-test-shares",
           name: "Provider on-chain name",
@@ -295,7 +295,7 @@ describe("EarnRepository (postgres)", () => {
           (
             await repo.listShareMintedStrategies({
               environment: "production",
-              hostCluster: "mainnet-beta",
+              hostCluster: "mainnet",
             })
           ).map((row) => row.display_name)
         ).toEqual([title]);
@@ -319,13 +319,13 @@ describe("EarnRepository (postgres)", () => {
         strategyInput({
           provider: "kamino",
           providerReference: "unmapped-vault",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           environment: "production",
         }),
         strategyInput({
           provider: "veda",
           providerReference,
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           environment: "production",
         }),
         strategyInput({ provider: "kamino", providerReference, hostCluster: "devnet" }),
@@ -340,14 +340,14 @@ describe("EarnRepository (postgres)", () => {
       const mirror = await seedStrategy({
         provider: "kamino",
         providerReference,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       });
       expect(mirror.display_name).toBe(title);
       // Match the existing legacy NULL-cluster interpretation on production.
       const production = await seedStrategy({
         provider: "kamino",
         providerReference,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
       });
       await getDb(env)
@@ -462,7 +462,7 @@ describe("EarnRepository (postgres)", () => {
       const strategy = await seedStrategy({
         provider: "kamino",
         providerReference,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         shareMint: "title-test-shares",
         name: "Provider on-chain name",
@@ -880,19 +880,19 @@ describe("EarnRepository (postgres)", () => {
       await repo.upsertStrategy(
         strategyInput({
           observedAt: T1,
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           riskMetadata: { tvlUsd: 20_000_000 },
         })
       );
       const row = await stored();
       expect(row.status).toBe("active");
-      expect(row.host_cluster).toBe("mainnet-beta");
+      expect(row.host_cluster).toBe("mainnet");
       expect(row.risk_metadata.tvlUsd).toBe(20_000_000);
       expect(row.catalogue_observed_at).toBe(T1);
       expect(row.metrics_observed_at).toBe(T1);
       // Within the mirror lane, stamps order writes again.
       await repo.upsertStrategy(
-        strategyInput({ observedAt: T0, hostCluster: "mainnet-beta", name: "Stale name" })
+        strategyInput({ observedAt: T0, hostCluster: "mainnet", name: "Stale name" })
       );
       expect((await stored()).name).toBe("USDC Prime Vault");
     });
@@ -1081,7 +1081,7 @@ describe("EarnRepository (postgres)", () => {
       const fresh = await seedStrategy({
         provider: "kamino",
         providerReference: "kv-fresh",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         riskMetadata: { tvlUsd: 20_000_000 },
         observedAt: new Date(now - 60_000).toISOString(),
@@ -1089,7 +1089,7 @@ describe("EarnRepository (postgres)", () => {
       await seedStrategy({
         provider: "kamino",
         providerReference: "kv-stale",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         riskMetadata: { tvlUsd: 20_000_000 },
         observedAt: new Date(now - 60 * 60_000).toISOString(),
@@ -1112,7 +1112,7 @@ describe("EarnRepository (postgres)", () => {
       await seedStrategy({
         provider: "kamino",
         providerReference: "kv-stale",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "sandbox",
         riskMetadata: { tvlUsd: 20_000_000 },
         observedAt: new Date(now - 60 * 60_000).toISOString(),
@@ -1143,7 +1143,7 @@ describe("EarnRepository (postgres)", () => {
       });
       await seedStrategy({
         providerReference: "m",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         riskMetadata: { tvlUsd: 9e7 },
       });
       // Other provider and other environment: out of scope.
@@ -1151,7 +1151,7 @@ describe("EarnRepository (postgres)", () => {
       await seedStrategy({
         providerReference: "a",
         environment: "production",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       });
 
       const figures = await repo.listStrategyFigures({ provider: "veda", environment: "sandbox" });
@@ -1176,7 +1176,7 @@ describe("EarnRepository (postgres)", () => {
         {
           id: expect.any(String),
           provider_reference: "m",
-          host_cluster: "mainnet-beta",
+          host_cluster: "mainnet",
           status: "active",
           current_apy: "0.052",
           tvl_usd: 90_000_000,
@@ -1309,7 +1309,7 @@ describe("EarnRepository (postgres)", () => {
       const legacyId = "earn_strategy_pre_host_cluster";
       for (const [id, environment, expected] of [
         [legacyId, "sandbox", "devnet"],
-        [`${legacyId}_prod`, "production", "mainnet-beta"],
+        [`${legacyId}_prod`, "production", "mainnet"],
       ] as const) {
         await db
           .prepare(
@@ -1492,12 +1492,12 @@ describe("EarnRepository (postgres)", () => {
       const mirroredMainnet = await seedStrategy({
         provider: "upshift",
         providerReference: "orphaned-mainnet-vault",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       });
       const pausedMainnet = await seedStrategy({
         provider: "upshift",
         providerReference: "paused-mainnet-vault",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         status: "paused",
       });
 
@@ -1505,7 +1505,7 @@ describe("EarnRepository (postgres)", () => {
         observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: [],
         allowEmptyKeepSet: true,
       });
@@ -1546,7 +1546,7 @@ describe("EarnRepository (postgres)", () => {
       const mirroredMainnet = await seedStrategy({
         provider: "upshift",
         providerReference: "mainnet-vault",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       });
       // A row a pre-0057 writer left unset reads as the environment's own
       // cluster (mapStrategyRow), so the devnet lane must govern it too.
@@ -1578,7 +1578,7 @@ describe("EarnRepository (postgres)", () => {
         observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: ["a-mainnet-ref-still-listed"],
       });
       expect(mirrorDelisted).toEqual(["mainnet-vault"]);
@@ -1888,7 +1888,7 @@ describe("EarnRepository (postgres)", () => {
       const devnet = await seedStrategy({ providerReference: "devnet-vault" });
       const mainnet = await seedStrategy({
         providerReference: "mainnet-vault",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       });
 
       const devnetView = await repo.listStrategies({
@@ -1902,7 +1902,7 @@ describe("EarnRepository (postgres)", () => {
 
       const mainnetView = await repo.listStrategies({
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         limit: 10,
         offset: 0,
       });
@@ -1936,7 +1936,7 @@ describe("EarnRepository (postgres)", () => {
 
       const mainnetView = await repo.listStrategies({
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         limit: 10,
         offset: 0,
       });
@@ -1971,7 +1971,7 @@ describe("EarnRepository (postgres)", () => {
           await seedStrategy({
             provider: "kamino",
             providerReference: `tvl-${index}`,
-            hostCluster: "mainnet-beta",
+            hostCluster: "mainnet",
             riskMetadata: { tvlUsd },
           })
         );

@@ -19,7 +19,7 @@ import {
 function requestRow(id: string, changes: Partial<PaymentRequest>): PaymentRequest {
   return testPaymentRequest({
     id,
-    token: requiredWellKnownMint("USDC", "mainnet-beta"),
+    token: requiredWellKnownMint("USDC", "mainnet"),
     amount: "1",
     ...changes,
   });

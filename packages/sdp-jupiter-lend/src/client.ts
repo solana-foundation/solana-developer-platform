@@ -268,11 +268,11 @@ export class JupiterLendVaultDirectClient
     operation: (connection: Connection, assertActive: () => void) => Promise<T>
   ): Promise<T> {
     return this.runOperation(label, async (assertActive) => {
-      const cluster: SolanaCluster = ctx.environment === "production" ? "mainnet-beta" : "devnet";
-      if (cluster !== "mainnet-beta") {
+      const cluster: SolanaCluster = ctx.environment === "production" ? "mainnet" : "devnet";
+      if (cluster !== "mainnet") {
         throw new SdpJupiterLendError(
           "CLUSTER_UNSUPPORTED",
-          "Jupiter Lend Earn is available on mainnet-beta only"
+          "Jupiter Lend Earn is available on mainnet only"
         );
       }
       const rpcUrl = await this.resolveProvenRpcUrl(ctx, cluster);
@@ -506,7 +506,7 @@ export class JupiterLendVaultDirectClient
             .instruction();
           assertActive();
           return assertJupiterLendPlanPrograms({
-            cluster: "mainnet-beta",
+            cluster: "mainnet",
             instructions: [...ataIxs, depositIx]
               .map((ix) => rewriteAtaPayer(ix, owner, rentPayer))
               .map(toEarnInstruction),
@@ -576,7 +576,7 @@ export class JupiterLendVaultDirectClient
             .instruction();
           assertActive();
           return assertJupiterLendPlanPrograms({
-            cluster: "mainnet-beta",
+            cluster: "mainnet",
             instructions: [...ataIxs, redeemIx]
               .map((ix) => rewriteAtaPayer(ix, owner, rentPayer))
               .map(toEarnInstruction),
@@ -727,7 +727,7 @@ export class JupiterLendVaultDirectClient
                     {
                       providerReference: market.assetMint,
                       owner: owner.toBase58(),
-                      cluster: "mainnet-beta",
+                      cluster: "mainnet",
                       shares: "0",
                       withdrawableShares: "0",
                       tokenValue: "0",
@@ -749,7 +749,7 @@ export class JupiterLendVaultDirectClient
                   {
                     providerReference: market.assetMint,
                     owner: owner.toBase58(),
-                    cluster: "mainnet-beta",
+                    cluster: "mainnet",
                     shares,
                     withdrawableShares: fromAtoms(immediatelyWithdrawable, market.decimals),
                     tokenValue: fromAtoms(tokenValue, market.decimals),

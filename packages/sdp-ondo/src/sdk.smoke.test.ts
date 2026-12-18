@@ -49,8 +49,8 @@ const LITE_BASE = process.env.ONDO_SMOKE_JUPITER_BASE ?? "https://lite-api.jup.a
 
 const DEPOSIT_USDC = "100";
 const TOKEN_DECIMALS = 6;
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
-const USDY = ONDO_DEPLOYMENTS["mainnet-beta"]?.usdyMint as string;
+const USDC = wellKnownMint("USDC", "mainnet") as string;
+const USDY = ONDO_DEPLOYMENTS["mainnet"]?.usdyMint as string;
 
 interface LiteInstruction {
   programId: string;
@@ -231,7 +231,7 @@ describe.skipIf(!RPC_URL || !SIGNER_HEX)("Ondo plans against a surfpool mainnet 
       amount: DEPOSIT_USDC,
       minSharesOut: floor,
     });
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     expect(plan.assetIdentity).toEqual({ depositTokenMint: USDC, shareMint: USDY });
     expect(plan.accepted).toEqual({ amount: DEPOSIT_USDC, minSharesOut: floor });
 
