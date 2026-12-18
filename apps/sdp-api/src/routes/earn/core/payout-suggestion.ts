@@ -4,13 +4,14 @@ import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { getDb } from "@/db/client";
 import type { EarnReadablePositionRow } from "@/db/repositories/earn-movements.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
+import { internalError } from "@/lib/errors";
 import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
-import type { AppContext } from "@/routes/earn/context";
 import {
   offersInstantDirectWithdrawal,
   resolveVaultQueuedWithdrawClient,
 } from "@/services/earn/execution-registry";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import type { Env } from "@/types/env";
 
 /** Deposits read per position to suggest a payout token; a longer history suggests none. */
 const DEPOSIT_FUNDING_READ_LIMIT = 50;
@@ -31,12 +32,12 @@ type SuggestionRow = Pick<
  * one organization and environment, as one authorized read's do.
  */
 export async function suggestPayoutMints(
-  c: AppContext,
+  env: Env,
   holdings: readonly { row: SuggestionRow; discovered: boolean }[]
 ): Promise<Map<string, string | null>> {
   const suggestions = new Map<string, string | null>();
   const { cluster } = currentClusterScope();
-  if (!isEarnPayoutSwapConfigured(c.env) || earnSwapSourceTokens(cluster).length === 0)
+  if (!isEarnPayoutSwapConfigured(env) || earnSwapSourceTokens(cluster).length === 0)
     return suggestions;
   const deadline = createVaultDeadline();
   const instant = new Map<string, boolean>();
@@ -44,7 +45,7 @@ export async function suggestPayoutMints(
   const offers = (provider: string) => {
     let value = instant.get(provider);
     if (value === undefined) {
-      value = offersInstantDirectWithdrawal(c.env, provider, deadline);
+      value = offersInstantDirectWithdrawal(env, provider, deadline);
       instant.set(provider, value);
     }
     return value;
@@ -52,7 +53,7 @@ export async function suggestPayoutMints(
   const queues = (provider: string) => {
     let value = queued.get(provider);
     if (value === undefined) {
-      value = resolveVaultQueuedWithdrawClient(c.env, provider, deadline) !== null;
+      value = resolveVaultQueuedWithdrawClient(env, provider, deadline) !== null;
       queued.set(provider, value);
     }
     return value;
@@ -73,7 +74,7 @@ export async function suggestPayoutMints(
   const first = holdings[0]?.row;
   if (lookups.length === 0 || first === undefined) return suggestions;
   const fundingMints = await createOperationsRepository(
-    getDb(c.env)
+    getDb(env)
   ).readDepositFundingMintsByPosition({
     organizationId: first.organization_id,
     environment: first.environment,
@@ -81,7 +82,9 @@ export async function suggestPayoutMints(
     limitPerPosition: DEPOSIT_FUNDING_READ_LIMIT + 1,
   });
   for (const { id, tokenMint } of lookups) {
-    const mints = fundingMints.get(id) ?? [];
+    // The read answers every position it was asked about, [] for one with no deposits.
+    const mints = fundingMints.get(id);
+    if (mints === undefined) throw internalError("Earn deposit funding read omitted a position");
     suggestions.set(
       id,
       mints.length > DEPOSIT_FUNDING_READ_LIMIT
@@ -98,13 +101,13 @@ export async function suggestPayoutMints(
  * that didn't ask.
  */
 export async function attachPayoutSuggestions(
-  c: AppContext,
+  env: Env,
   positions: readonly EarnCorePosition[],
   holdings: readonly { row: SuggestionRow; discovered: boolean }[],
   requested = true
 ): Promise<void> {
   if (!requested) return;
-  const suggestions = await suggestPayoutMints(c, holdings);
+  const suggestions = await suggestPayoutMints(env, holdings);
   for (const position of positions) {
     const suggestion = suggestions.get(position.id);
     if (suggestion !== undefined) position.suggestedPayoutMint = suggestion;

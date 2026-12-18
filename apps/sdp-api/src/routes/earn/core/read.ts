@@ -508,7 +508,7 @@ async function loadEarnPositions(
     });
   });
   await attachPayoutSuggestions(
-    c,
+    c.env,
     positions,
     visible.map((row) => ({ row, discovered: discoveredIds.has(row.id) })),
     query.includePayoutSuggestions === true
