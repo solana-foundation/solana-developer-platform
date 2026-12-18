@@ -268,8 +268,10 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
     // or ordinarily resident in these jurisdictions from the app and from
     // calling its contracts directly, which is how SDP reaches the vaults.
     // It follows the FATF black and grey lists, so recheck it on each review.
-    // Nest's Terms §2 add US persons (Regulation S) and Singapore, and
-    // comprehensive US or Marshall Islands sanctions; the page covers both.
+    // The page's Singapore notice defines US persons by Regulation S. Nest's
+    // Terms §2 bar the US and Singapore by citizenship, residence,
+    // organization or location, plus comprehensive US or Marshall Islands
+    // sanctions; the page's list covers both.
     // Nest names Ukraine as a whole, not only its occupied regions. Nest's
     // TRM wallet screening is not a jurisdiction decision, so this rule stays.
     prohibited: [
