@@ -248,7 +248,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   from `earn-transaction-fields.tsx`, which both sections share, so keep them
   free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
-  strategy, and changing it clears the amount, as does a read that changes
+  strategy, and changing it clears the amount and any chosen payout, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so
   typed digits never change meaning. Amount, Max and the hint read
   the live position (`earnWithdrawLimit`): Max takes the free shares, All once
@@ -262,6 +262,26 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   separately from estimated proceeds. Invalidate an unprepared Max when its
   share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
+  On a mainnet strategy whose token is a swap stablecoin, a Receive as select
+  under More options (folded like Other ways to withdraw) lists the stablecoins
+  to receive (`earnPayoutMints`), defaulting to the position's
+  `suggestedPayoutMint`, which the holdings read asks for
+  (`includePayoutSuggestions=true`) and a targeted refresh's detail read carries,
+  so the form reads nothing of its own. More options opens on its own while the payout differs
+  from the position's token (a suggestion or a held request), so a swap is never
+  chosen out of sight. The amount always counts in the position's token. More
+  options appears only where the position carries the field, which the API leaves out while payout swaps are off
+  and for a strategy with no instant exit, so a delayed-only strategy offers none. A chosen payout adds `payoutMint`, and the summary shows the swap from
+  `terms.payout` (`EarnPayoutSwapRows`), which the review Activity opens
+  draws too, so no confirmation path leaves the swap out. Operation requests
+  advertise `payout-terms` so the API keeps those fields for this tab. Each
+  position carries its own suggestion, and switching From clears a chosen
+  payout, so one position's payout never rides on another's withdrawal.
+  A failed payout withdrawal's outcome keeps the error's message and, only for
+  an on-chain failure (`TRANSACTION_FAILED`), adds retrying in the deposit
+  token: the vault may have paid under its quote and failed the balance check. A completed payout
+  withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
+  unknown while it is.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.

@@ -66,7 +66,7 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
       cluster,
       provider,
       movement: "earn.deposit",
-      swapFundedDeposit: true,
+      swapLeg: true,
     });
   const payer = sponsored ? PROBE_PAYER : undefined;
   const allowance = execution.mode === "async" ? execution.additionalTransactionBytes : 0;

@@ -19,6 +19,7 @@ import {
 } from "@solana/kit";
 import type { EarnWalletTransactionRow } from "@/db/repositories/earn-wallet-transactions.repository";
 import { walletSignatureError } from "./vault-wallet.service";
+import { withdrawalCredit } from "./withdrawal-credit";
 
 /**
  * jsonParsed supplies signatures and the blockhash alongside parsed CPIs.
@@ -85,24 +86,37 @@ function finalizedDeltas(...legs: ReturnType<typeof tokenBalanceEvidence>[]) {
   return legs.map((leg) => ("delta" in leg ? leg.delta : null));
 }
 
-/** Both legs must land in the prepared transaction, at the same owner. */
+/**
+ * Both legs must land in the prepared transaction, at the same owner. A payout swap adds a
+ * third: the payout token it delivered, settled the same way the worker settles it.
+ */
 function verifyWithdrawalDelivery(
   build: EarnWalletTransactionRow,
   parsed: TransactionReceipt["parsed"]
 ) {
   const match = { owner: build.owner_address };
-  const [shares, payout] = finalizedDeltas(
+  const swapMint = build.payout_swap_mint ?? null;
+  const swapInput = build.payout_swap_input ?? null;
+  const legs = [
     tokenBalanceEvidence(parsed, { ...match, mint: build.share_mint }),
-    tokenBalanceEvidence(parsed, { ...match, mint: build.token_mint })
+    tokenBalanceEvidence(parsed, { ...match, mint: build.token_mint }),
+  ];
+  if (swapMint !== null) legs.push(tokenBalanceEvidence(parsed, { ...match, mint: swapMint }));
+  const [shares, payout, delivered] = finalizedDeltas(...legs);
+  const credit = withdrawalCredit(
+    payout ?? null,
+    swapMint === null || swapInput === null
+      ? null
+      : { input: swapInput, delivered: delivered ?? null }
   );
-  if (!shares || shares.baseUnits >= 0n || !payout || payout.baseUnits <= 0n)
+  if (!shares || shares.baseUnits >= 0n || !credit)
     throw new ContradictedOwnerReceipt("Finalized Earn withdrawal has no share debit or payout");
   const debitedShares = formatDecimalAmount(-shares.baseUnits, shares.decimals);
   if (compareDecimalAmounts(debitedShares, build.amount_requested) !== 0)
     throw new ContradictedOwnerReceipt(
       "Earn withdrawal share debit differs from the prepared amount"
     );
-  return { tokenAmountSettled: formatDecimalAmount(payout.baseUnits, payout.decimals) };
+  return credit;
 }
 
 function verifyDepositDelivery(

@@ -36,7 +36,10 @@ Protocol-specific builders and ledger repositories remain shared domain code.
 Use `operationSuccess` for every operation response. The API ships before web,
 so dashboard sessions omit hidden quote fields before idempotency stores the
 response. API keys receive the available inline quote. Keep this projection
-until every supported proxy strips these fields for older tabs.
+until every supported proxy strips these fields for older tabs. A stored
+dashboard body replays through `operationReplayBody` (`idempotent`'s
+`replayBody`), which drops the payout swap's fields for a retry that no longer
+advertises `payout-terms`; the key and its outcome are unchanged.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
@@ -168,6 +171,44 @@ The final route supplies the quoted output and deposit amount in `terms.swap`.
 On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
+
+A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
+only): the build appends an ExactIn Jupiter leg after the exit, sized to the
+exit's quote less 10 base units, with the same compact retry and sponsored-venue
+checks as a swap-funded deposit. Around the exit and the swap, Lighthouse
+(`payout-balance-check.ts`) snapshots the owner's deposit-token balance inside the
+transaction: `CreateIdempotent` makes sure the account exists, `MemoryWrite` copies
+its amount into a memory account derived from the rent payer and a random id, and
+after the swap `AssertAccountDelta` fails the transaction if the balance fell, then
+`MemoryClose` refunds the rent to that payer. A vault that pays under its quote
+(Kamino's exit has no on-chain floor) can never pull the owner's own tokens into
+the swap, and nothing is read ahead of time, so parallel transactions on the same
+account don't matter. The memory account is the rent payer's (the sponsor on
+sponsored withdrawals), so Kora must allow its fee payer to create an account.
+Lighthouse must be in each Kora config's `allowed_programs` for sponsored
+withdrawals. A simulation that fails that check, or runs short inside Jupiter,
+refuses as `short_payout`; a shortfall inside the vault stays
+`withdrawal_route_unavailable`. Any other route, or a swap that won't compose,
+refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
+outcome for a payout withdrawal that failed on chain suggests retrying in the
+deposit token. The
+build stores the swap's input; settlement adds it back to the deposit-token
+change, so `token_amount_settled` stays the full exit
+(migration 0318), and `payout_swap_settled` records what the swap delivered.
+Settlement records both or neither, so the repair sweep (which retries rows
+with no `token_amount_settled`) also retries an unread swap delivery.
+Withdrawals carry no balance check of their own: a run or bad debt must never
+stop a holder from exiting, so Lighthouse appears only with a payout swap.
+`EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
+preparation and `suggestedPayoutMint` (left out on a cluster with no swap
+stablecoins, as on devnet, and null for a strategy that can also queue an exit,
+whose instant route may close). `suggestPayoutMints` (`core/payout-suggestion.ts`)
+answers it for a detail read and for a dashboard list read that passes
+`includePayoutSuggestions=true`, reading every page row's last 51 finalized
+deposits in one query (`readDepositFundingMintsByPosition`), so the withdraw form
+needs no live detail read; API keys can't pass the flag. An older revision
+settles a payout swap as a plain withdrawal and records only the remainder, so
+turn it on only once every API and worker revision is swap-aware.
 
 The dashboard's deposit eligibility read sizes a sample compact transaction
 per requested funding mint. Keep the vault's fallback table on compact

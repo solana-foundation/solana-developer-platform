@@ -697,6 +697,7 @@ function EarnOperationTerms({
         <EarnEstimateRow operation={operation} shareMint={shareMint} />
       ) : null}
       {!recovery ? <EarnOperationLimits operation={operation} shareMint={shareMint} /> : null}
+      <EarnPayoutSwapRows operation={operation} shareMint={shareMint} />
       <EarnOperationCosts operation={operation} position={position} />
     </DetailList>
   );
@@ -850,6 +851,60 @@ export function EarnSwapRow({ operation }: { operation: Operation }) {
           })}
         </DetailRow>
       ) : null}
+    </>
+  );
+}
+
+/**
+ * A withdrawal paid out in another stablecoin: the swap, what it is quoted to pay and the least
+ * it pays before the transaction fails. The proceeds rows above stay in the position's token.
+ * The strategy page's summary and the review Activity opens both draw it, so no confirmation
+ * leaves the swap out.
+ */
+export function EarnPayoutSwapRows({
+  operation,
+  shareMint,
+}: {
+  operation: Operation;
+  shareMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const payout = operation.terms.payout;
+  if (payout === undefined) return null;
+  const from = tokenSymbol(payout.swapInput.mint);
+  return (
+    <>
+      <DetailRow
+        fit="wrap"
+        label={
+          <EarnSummaryLabel
+            hint={t("DashboardEarn.core.payoutSwapRouteHelp", { from })}
+            label={t("DashboardEarn.core.payoutSwap")}
+          />
+        }
+      >
+        {t("DashboardEarn.core.payoutSwapRoute", {
+          input: formatReviewAmount(payout.swapInput, shareMint, locale, t),
+          to: tokenSymbol(payout.quotedOutput.mint),
+        })}
+      </DetailRow>
+      <DetailRow fit="figure" label={t("DashboardEarn.core.payoutYouReceive")}>
+        {formatReviewAmount(payout.quotedOutput, shareMint, locale, t)}
+      </DetailRow>
+      <DetailRow
+        fit="figure"
+        label={
+          <EarnSummaryLabel
+            hint={t("DashboardEarn.core.payoutMinimumHelp")}
+            label={t("DashboardEarn.core.payoutMinimumReceived", {
+              token: tokenSymbol(payout.minimumOutput.mint),
+            })}
+          />
+        }
+      >
+        {formatReviewAmount(payout.minimumOutput, shareMint, locale, t)}
+      </DetailRow>
     </>
   );
 }

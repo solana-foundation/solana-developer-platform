@@ -1378,6 +1378,14 @@
       "paidTo": "Paid to",
       "paidOut": "Paid out",
       "paidOutSameTransaction": "In the same transaction",
+      "payoutReceiveAs": "Receive as",
+      "moreOptions": "More options",
+      "payoutYouReceive": "You receive",
+      "payoutMinimumReceived": "Minimum {token} received",
+      "payoutMinimumHelp": "The swap pays at least this much, or the withdrawal fails and nothing moves.",
+      "payoutSwap": "Swap",
+      "payoutSwapRoute": "{input} to {to}, in the same transaction",
+      "payoutSwapRouteHelp": "Any {from} above the swap's input stays in the wallet.",
       "youGetBack": "You get back",
       "returnedTo": "Returned to",
       "queueNote": "Your shares are set aside while the provider completes the withdrawal. If it doesn't, you can get your shares back after the date shown.",
@@ -1476,7 +1484,8 @@
       "withdrawalFailed": "Withdrawal failed",
       "withdrawalExpired": "Withdrawal expired",
       "withdrawalCancelled": "Withdrawal cancelled",
-      "nothingMoved": "Nothing moved."
+      "nothingMoved": "Nothing moved.",
+      "payoutSwapFailedRetry": "If the vault paid less than quoted, try again and receive {token} instead."
     }
   }
 }

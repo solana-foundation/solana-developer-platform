@@ -7,11 +7,13 @@ import {
   type OperationOption,
 } from "@sdp/types/operations";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { formatDateTime } from "@/lib/date-format";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -1462,5 +1464,197 @@ describe("Earn withdraw outcome", () => {
     expect(handedOff().operation.status).toBe("failed");
     expect(handedOff().moving).toBe(false);
     expect(mocks.onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("payout stablecoin", () => {
+  const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+  const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
+  const menu = () => screen.queryByRole("button", { name: "More options" });
+  /** Receive as, where the position read says payout swaps are offered, naming its choice. */
+  async function receiveAs(token: string) {
+    const field = await screen.findByRole("combobox", { name: "Receive as" });
+    await waitFor(() => expect(field.textContent).toBe(token));
+    return field;
+  }
+  /** Opens More options, which holds Receive as while the payout is the position's token. */
+  async function openMoreOptions(user: ReturnType<typeof userEvent.setup>) {
+    const toggle = await screen.findByRole("button", { name: "More options" });
+    await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Receive as" })).toBeNull());
+    await user.click(toggle);
+  }
+
+  /** A position as the holdings read returns it, carrying the payout SDP suggests. */
+  function suggesting(
+    suggestedPayoutMint: string | null,
+    changes: Partial<EarnVaultPosition> = {}
+  ): EarnVaultPosition {
+    return position({ ...changes, suggestedPayoutMint });
+  }
+  /** Reserve, as the holdings read returns it, carrying the payout SDP suggests. */
+  function reserveSuggesting(id: string, suggestedPayoutMint: string | null) {
+    return { ...reservePosition(), id, suggestedPayoutMint };
+  }
+
+  it("keeps the unit plain where no swap can pay out", () => {
+    renderWithdraw();
+    expect(menu()).toBeNull();
+    renderWithdraw({ strategy: { ...strategy, cluster: "devnet" } });
+    expect(menu()).toBeNull();
+  });
+
+  it("keeps the unit plain where the deployment doesn't offer payout swaps", () => {
+    // The positions read leaves suggestedPayoutMint out where payout swaps aren't offered.
+    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-off" }) });
+    expect(menu()).toBeNull();
+  });
+
+  it("offers the stablecoins apart from the amount, defaulting to the one deposits were swapped from", async () => {
+    const user = userEvent.setup();
+    const read = vi.spyOn(earnDashboardClient, "position");
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(USDT) });
+    // A suggested payout other than the position's token opens More options on its own, so the
+    // swap is never chosen out of sight.
+    await receiveAs("USDT");
+    expect(menu()?.getAttribute("aria-expanded")).toBe("true");
+    // The suggestion comes with the position: the form reads no position detail of its own.
+    expect(read).not.toHaveBeenCalled();
+    // The amount stays in the position's token.
+    expect(screen.getByLabelText("Amount").closest("div")?.parentElement?.textContent).toContain(
+      "USDC"
+    );
+
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      amount: { kind: "token", mint: USDC, value: "10" },
+      payoutMint: USDT,
+    });
+  });
+
+  it("follows the suggestion a refreshed positions read brings, since a later deposit can change it", async () => {
+    const user = userEvent.setup();
+    const props = {
+      strategy: mainnet,
+      initialPosition: suggesting(USDT, { id: "position-refreshed" }),
+    };
+    const view = renderWithdraw(props);
+    await receiveAs("USDT");
+
+    // A USDC-funded deposit landed since: deposits no longer share one funding token.
+    const refreshed = suggesting(null, { id: "position-refreshed" });
+    view.rerender(withdraw({ ...props, initialPosition: refreshed, positions: [refreshed] }));
+    await openMoreOptions(user);
+    await receiveAs("USDC");
+  });
+
+  it("pays a position without a suggestion in its own token after From switches", async () => {
+    const user = userEvent.setup();
+    const treasury = suggesting(USDT, { id: "position-treasury" });
+    const reserve = { ...reservePosition(), id: "position-switched" };
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    render(
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+        {withdraw({ strategy: mainnet, initialPosition: treasury, positions: [treasury, reserve] })}
+      </SWRConfig>
+    );
+    await receiveAs("USDT");
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's read carries no suggestion field, so its withdrawal pays in its own token.
+    await waitFor(() => expect(menu()).toBeNull());
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
+  });
+
+  it("reopens More options when another position's payout would swap, after it was closed", async () => {
+    const user = userEvent.setup();
+    const treasury = suggesting(null, { id: "position-closed-plain" });
+    const reserve = reserveSuggesting("position-closed-swap", USDT);
+    renderWithdraw({
+      strategy: mainnet,
+      initialPosition: treasury,
+      positions: [treasury, reserve],
+    });
+    await openMoreOptions(user);
+    await receiveAs("USDC");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Receive as" })).toBeNull());
+
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's deposits were swapped from USDT: its payout swaps, so the choice shows.
+    await receiveAs("USDT");
+    expect(menu()?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("drops a payout chosen for one position when From switches to another", async () => {
+    const user = userEvent.setup();
+    const treasury = suggesting(null, { id: "position-chose-usdg" });
+    const reserve = reserveSuggesting("position-suggests-usdt", USDT);
+    renderWithdraw({
+      strategy: mainnet,
+      initialPosition: treasury,
+      positions: [treasury, reserve],
+    });
+    await openMoreOptions(user);
+    await user.click(await receiveAs("USDC"));
+    await user.click(await screen.findByRole("option", { name: "USDG" }));
+    await receiveAs("USDG");
+
+    await choose(user, "From the position of", "Reserve");
+    // Reserve's own suggestion applies, not the payout chosen for Treasury.
+    await receiveAs("USDT");
+  });
+
+  it("pays in the position's token until another is chosen", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(null) });
+    // Paying in the position's token keeps Receive as folded under More options.
+    await openMoreOptions(user);
+    await user.click(await receiveAs("USDC"));
+    expect((await screen.findAllByRole("option")).map((item) => item.textContent)).toEqual([
+      "USDC",
+      "USDG",
+      "PYUSD",
+      "USDT",
+    ]);
+    await user.click(screen.getByRole("option", { name: "USDC" }));
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
+  });
+
+  it("shows the payout swap, what it is quoted to pay and the least it pays", async () => {
+    const user = userEvent.setup();
+    const prepared = withdrawal();
+    prepared.terms.payout = {
+      swapInput: { mint: USDC, value: "9.94" },
+      quotedOutput: { mint: USDT, value: "9.938" },
+      minimumOutput: { mint: USDT, value: "9.936" },
+    };
+    mocks.withdraw.mockResolvedValue(prepared);
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(USDT) });
+    await receiveAs("USDT");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await screen.findByRole("button", { name: "Confirm withdrawal" });
+    expect(labels()).toEqual([
+      "Estimated proceeds",
+      "Slippage tolerance",
+      "Minimum received",
+      "Swap",
+      "You receive",
+      "Minimum USDT received",
+      "Paid to",
+      "Paid out",
+      "Solana network fee",
+      "Account rent",
+    ]);
+    expect(row("Swap")).toBe("9.94 USDC to USDT, in the same transaction");
+    expect(row("You receive")).toBe("9.938 USDT");
+    expect(row("Minimum USDT received")).toBe("9.936 USDT");
   });
 });

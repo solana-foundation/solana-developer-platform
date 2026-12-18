@@ -7,6 +7,7 @@ import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
+  address,
   decompileTransactionMessage,
   generateKeyPair,
   getAddressDecoder,
@@ -26,6 +27,11 @@ import {
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+  findAssociatedTokenPda,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import {
@@ -49,6 +55,7 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { reserveAsyncEarnDeposit } from "./async-custody";
 import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
+import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
 import { reconcileEarnVaultMovementReadThrough } from "./vault-movement-reconciliation.service";
@@ -76,7 +83,7 @@ const RPC_UNREACHABLE = {
   error: { code: SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR, message: "rpc unreachable" },
 } as const;
 
-// `prependSwapLegToVaultPlan` stays REAL — instruction ordering is part of
+// `addSwapLegToVaultPlan` stays REAL — instruction ordering is part of
 // what the swap-funded cases prove. Only the Jupiter HTTP boundary is stubbed.
 vi.mock("./jupiter-swap.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./jupiter-swap.service")>()),
@@ -2257,6 +2264,326 @@ describe("wallet withdrawals", () => {
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: "The Veda vault is temporarily paused",
+    });
+  });
+
+  /** The plan's Lighthouse instructions' data, in order. */
+  function lighthouseChecks(plan: { instructions: { programAddress: string; data: string }[] }) {
+    return plan.instructions
+      .filter((instruction) => instruction.programAddress === LIGHTHOUSE_PROGRAM_ADDRESS)
+      .map((instruction) => [...Buffer.from(instruction.data, "base64")]);
+  }
+
+  it("reads nothing and adds no balance check without a payout swap", async () => {
+    const positionId = await seedWalletPosition();
+
+    await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
+
+    const final = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+    expect(lighthouseChecks(final)).toEqual([]);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")).toHaveLength(
+      0
+    );
+  });
+
+  describe("payout swap", () => {
+    const PAYOUT_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+    const payoutSwap = { mint: PAYOUT_MINT, inputAmount: "9.5", slippageBps: 2 };
+
+    function payoutLeg(overrides: Record<string, unknown> = {}) {
+      return {
+        instructions: [
+          {
+            programAddress: MEMO_PROGRAM_ADDRESS,
+            accounts: [],
+            data: Buffer.from("payout-swap-leg", "utf8").toString("base64"),
+          },
+        ],
+        lookupTableAddresses: [],
+        quotedAmount: "9.49",
+        minOutAmount: "9.48",
+        priceImpactPct: "0",
+        routeLabels: ["Whirlpool"],
+        slippageBps: 2,
+        ...overrides,
+      };
+    }
+
+    it("appends the swap after the exit, stores its input and stamps it on the movement", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
+
+      const built = await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { payoutSwap })
+      );
+
+      // The swap spends the deposit token the exit pays, into the payout stablecoin.
+      expect(fetchJupiterSwapLeg).toHaveBeenCalledWith(
+        env,
+        expect.anything(),
+        expect.objectContaining({
+          inputMint: TOKEN_MINT,
+          outputMint: PAYOUT_MINT,
+          amount: "9.5",
+          owner: ownerAddress,
+          sponsored: false,
+          slippageBps: 2,
+        })
+      );
+      // A probe at the maximum compute limit, then the final plan: limit, the owner's
+      // deposit-token account and its balance snapshot, exit, swap, the delta check and the
+      // snapshot's close, memo.
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+      const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
+      expect(
+        final.instructions.map(
+          (instruction: { programAddress: string }) => instruction.programAddress
+        )
+      ).toEqual([
+        "ComputeBudget111111111111111111111111111111",
+        ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        expect.any(String),
+        expect.any(String),
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        LIGHTHOUSE_PROGRAM_ADDRESS,
+        expect.any(String),
+      ]);
+      const datas = final.instructions.map((instruction: { data: string }) =>
+        Buffer.from(instruction.data, "base64").toString("utf8")
+      );
+      expect(datas[3]).toBe("provider-instruction");
+      expect(datas[4]).toBe("payout-swap-leg");
+      expect(datas[7]).toMatch(/^sdp:earn:strategy-withdrawal:/);
+
+      // The ledger still counts the exit in shares; the swap's input rides beside it.
+      expect(built.denomination).toBe(SHARE_MINT);
+      expect(built.payout_swap_mint).toBe(PAYOUT_MINT);
+      expect(built.payout_swap_input).toBe("9.5");
+      expect(built.payoutSwap?.quotedAmount).toBe("9.49");
+
+      const result = await submitPrepared(
+        built,
+        await signBuiltTransaction(built),
+        crypto.randomUUID()
+      );
+      expect(result.movement.payout_swap_mint).toBe(PAYOUT_MINT);
+      expect(
+        await getDb(env).queryOne(
+          "SELECT payout_swap_mint, payout_swap_input, payout_swap_settled FROM earn_movements"
+        )
+      ).toEqual({
+        payout_swap_mint: PAYOUT_MINT,
+        payout_swap_input: "9.5",
+        payout_swap_settled: null,
+      });
+    });
+
+    it("checks the balance change inside the transaction, with no read ahead of it", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
+
+      await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }));
+
+      // Nothing is read for the check: the transaction takes its own snapshot.
+      expect(
+        clusterRpc.calls.filter(({ method }) => method === "getMultipleAccounts")
+      ).toHaveLength(0);
+      const [tokenAccount] = await findAssociatedTokenPda({
+        owner: address(ownerAddress),
+        mint: address(TOKEN_MINT),
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+      });
+      const [write, assertDelta, close] = lighthouseChecks(
+        simulateVaultPlan.mock.calls[1]?.[0]?.plan
+      );
+      // MemoryWrite copies the amount (offset 64, 8 bytes); the delta check wants it not to fall;
+      // the close shares the write's memory id and bump.
+      expect(write?.slice(3)).toEqual([0, 0, 64, 0, 8, 0]);
+      expect(assertDelta).toEqual([4, 4, 1, 0, 64, 6, ...new Array(16).fill(0), 4]);
+      expect(close).toEqual([1, write?.[1], write?.[2]]);
+      const plan = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
+      const snapshot = plan.instructions[2];
+      expect(snapshot.accounts.at(-1)).toEqual({ address: tokenAccount, role: 0 });
+      // The owner pays the snapshot's rent here (no sponsor), and gets it back from the close.
+      expect(snapshot.accounts[2]).toEqual({ address: ownerAddress, role: 3 });
+    });
+
+    it.each([
+      {
+        scenario: "the balance check fails",
+        logs: [
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} success`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} invoke [1]`,
+          `Program ${LIGHTHOUSE_PROGRAM_ADDRESS} failed: custom program error: 0x1900`,
+        ],
+      },
+      {
+        scenario: "the swap runs the account short",
+        logs: [
+          "Program JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+          "Program log: Error: insufficient funds",
+        ],
+      },
+    ])("refuses a vault that pays under its quote when $scenario", async ({ logs }) => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "custom program error",
+        raw: '{"InstructionError":[3,{"Custom":6400}]}',
+        logs,
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "short_payout" },
+      });
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("keeps a vault shortfall a route shortfall, swap or not", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockResolvedValue({
+        ok: false,
+        fault: "caller",
+        error: "a token account does not hold enough tokens for this transaction.",
+        raw: '{"InstructionError":[1,{"Custom":1}]}',
+        logs: [
+          "Program KvauGMspG5k6rtzrqqn7WNh3oZdyKqLKwK2XWQ8FLjd invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+          "Program log: Error: insufficient funds",
+        ],
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toBeInstanceOf(service.WithdrawalTokenShortfall);
+    });
+
+    it.each([
+      { simulation: "probe", resolvedFirst: 0 },
+      { simulation: "final", resolvedFirst: 1 },
+    ])(
+      "answers a sponsored route the $simulation simulation rejects with the withdrawal's refusal",
+      async ({ resolvedFirst }) => {
+        const positionId = await seedWalletPosition();
+        fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+        const refusal = badRequest("No supported sponsored swap route", {
+          reason: "atomic_swap_route_unavailable",
+          depositTokenMint: TOKEN_MINT,
+        });
+        for (let call = 0; call < resolvedFirst; call += 1)
+          simulateVaultPlan.mockImplementationOnce(async ({ plan }) =>
+            simulatedPlan(plan, 300_000n)
+          );
+        simulateVaultPlan.mockRejectedValueOnce(refusal);
+
+        await expect(
+          buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          details: {
+            reason: "payout_swap_unavailable",
+            cause: "no_route",
+            payoutMint: PAYOUT_MINT,
+            depositTokenMint: TOKEN_MINT,
+          },
+        });
+        expect(simulateVaultPlan).toHaveBeenCalledTimes(resolvedFirst + 1);
+        expect(await countRows("earn_wallet_transactions")).toBe(0);
+      }
+    );
+
+    it("refuses a swap Jupiter can't route, persisting nothing", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockRejectedValue(
+        badRequest("Jupiter could not route this swap", { reason: "swap_route_unavailable" })
+      );
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: {
+          reason: "payout_swap_unavailable",
+          cause: "no_route",
+          payoutMint: PAYOUT_MINT,
+          depositTokenMint: TOKEN_MINT,
+        },
+      });
+      expect(buildVaultWithdrawal).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("retries compactly, then refuses an exit and swap that can't share a transaction", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockRejectedValue(
+        new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
+      );
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "too_large" },
+      });
+      // The second route asks Jupiter for its compact width.
+      expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+        { inputMint: TOKEN_MINT },
+        { inputMint: TOKEN_MINT, maxAccounts: 24, maxBytes: 700 },
+      ]);
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("retries compactly when Jupiter needs an intermediate account on the first route", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg
+        .mockRejectedValueOnce(new JupiterIntermediateAtaRequiredError())
+        .mockResolvedValueOnce(payoutLeg());
+
+      const built = await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { payoutSwap })
+      );
+
+      expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+        { inputMint: TOKEN_MINT },
+        { inputMint: TOKEN_MINT, maxAccounts: 24, maxBytes: 700 },
+      ]);
+      expect(built.payout_swap_input).toBe("9.5");
+    });
+
+    it("refuses as no route when the compact route needs an intermediate account too", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockRejectedValue(new JupiterIntermediateAtaRequiredError());
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "no_route" },
+      });
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("adds no swap when none is asked for", async () => {
+      const positionId = await seedWalletPosition();
+      const built = await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
+      expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(1);
+      expect(built.payout_swap_mint).toBeNull();
+      expect(built).not.toHaveProperty("payoutSwap");
     });
   });
 

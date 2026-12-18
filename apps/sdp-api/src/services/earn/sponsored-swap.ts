@@ -14,6 +14,7 @@ import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { z } from "zod";
 import { badRequest, serviceUnavailable } from "@/lib/errors";
+import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
 
 const index = z.union([z.number(), z.bigint().transform(Number)]).pipe(z.int().min(0).max(255));
 const trace = z.array(
@@ -71,7 +72,9 @@ function isSharedProgram(parent: string, program: string): boolean {
   return (
     tokenPrograms.has(program) ||
     program === MEMO_PROGRAM_ADDRESS ||
-    (parent === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && program === SYSTEM_PROGRAM_ADDRESS)
+    // Creating an account: a token account, or a payout swap's Lighthouse balance snapshot.
+    ((parent === ASSOCIATED_TOKEN_PROGRAM_ADDRESS || parent === LIGHTHOUSE_PROGRAM_ADDRESS) &&
+      program === SYSTEM_PROGRAM_ADDRESS)
   );
 }
 

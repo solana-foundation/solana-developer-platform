@@ -61,6 +61,7 @@ import {
 } from "@/db/repositories/earn-customer-routes.repository";
 import {
   claimDiscoveredStrategyPosition,
+  createPostgresEarnMovementsRepository,
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
 import {
@@ -72,6 +73,7 @@ import {
   createPostgresEarnWalletTransactionsRepository,
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
@@ -1067,6 +1069,72 @@ describe("Earn customer balances", () => {
     );
     await expectFigures("5.25", "0.5");
   });
+
+  it.each([
+    { scenario: "change left over", input: "4.49999", left: "10000010" },
+    { scenario: "the whole exit swapped", input: "4.5", left: "10000000" },
+  ])(
+    "settles an owner-broadcast payout withdrawal from both sides of its swap ($scenario)",
+    async ({ input, left }) => {
+      const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+      const { operation, entry, receipt } = await externalWithdrawal();
+      const db = getDb(env);
+      // As a payout-swap build records it; the swap spends `input` of the 4.5 exit.
+      await db.execute(
+        "UPDATE earn_wallet_transactions SET payout_swap_mint = ?, payout_swap_input = ? WHERE direction = 'withdrawal'",
+        [usdt, input]
+      );
+      const payoutBalance = (amount: string) => ({
+        accountIndex: 3,
+        mint: usdt,
+        owner,
+        uiTokenAmount: { amount, decimals: 6 },
+      });
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: {
+          ...receipt.meta,
+          preBalances: [...receipt.meta.preBalances, 0],
+          postBalances: [...receipt.meta.postBalances, 2_039_280],
+          preTokenBalances: [...receipt.meta.preTokenBalances, payoutBalance("0")],
+          postTokenBalances: [
+            receipt.meta.postTokenBalances[0],
+            { ...receipt.meta.postTokenBalances[1], uiTokenAmount: { amount: left, decimals: 6 } },
+            payoutBalance("4490000"),
+          ],
+        },
+        transaction: {
+          ...receipt.transaction,
+          message: {
+            ...receipt.transaction.message,
+            accountKeys: [
+              ...receipt.transaction.message.accountKeys,
+              { pubkey: usdt, signer: false, writable: true },
+            ],
+          },
+        },
+      });
+
+      await observe();
+
+      expect(
+        await db.queryOne(
+          `SELECT status, signature, token_amount_settled, payout_swap_mint, payout_swap_settled
+             FROM earn_movements WHERE direction = 'withdrawal'`
+        )
+      ).toEqual({
+        status: "finalized",
+        signature: entry.signature,
+        token_amount_settled: "4.5",
+        payout_swap_mint: usdt,
+        payout_swap_settled: "4.49",
+      });
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        status: "completed",
+        result: { signature: entry.signature, settledAmount: { mint: TOKEN, value: "4.5" } },
+      });
+    }
+  );
 
   it("leaves a concurrently submitted owner withdrawal to the execution worker", async () => {
     const { operation } = await externalWithdrawal();
@@ -3553,6 +3621,133 @@ describe("Earn core operation HTTP flow", () => {
     const retried = await request("earn/deposit", "POST", body, "prepare-at-limit");
     expect(retried.status, await retried.clone().text()).toBe(202);
     expect(mocks.build).toHaveBeenCalledTimes(2);
+  });
+
+  describe("withdrawal payout swaps", () => {
+    async function seedOwnerPosition() {
+      mocks.withdrawalEnabled = true;
+      const positionId = generateEarnPositionId();
+      await getDb(env).execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
+      );
+      return positionId;
+    }
+    const amount = { kind: "shares", value: "10" } as const;
+
+    it("refuses a payout swap off mainnet before planning or building", async () => {
+      const positionId = await seedOwnerPosition();
+      const response = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount, payoutMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address },
+        "payout-devnet"
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: {
+          details: {
+            reason: "payout_swap_unavailable",
+            cause: "unsupported",
+            depositTokenMint: TOKEN,
+          },
+        },
+      });
+      expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+    });
+
+    it("refuses a payout tolerance without a payout token", async () => {
+      const positionId = await seedOwnerPosition();
+      const response = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount, payoutSlippageBps: 5 },
+        "payout-tolerance-alone"
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { message: "payoutSlippageBps requires payoutMint" },
+      });
+      expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+    });
+
+    it("treats the deposit token as a payout as a plain withdrawal", async () => {
+      const positionId = await seedOwnerPosition();
+      const response = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount, payoutMint: TOKEN },
+        "payout-deposit-token"
+      );
+      expect(response.status, await response.clone().text()).toBe(202);
+      const operation = await readOperation(response);
+      expect(operation.terms.payout).toBeUndefined();
+      expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+      expect(mocks.withdrawBuild.mock.calls[0]?.[1]?.payoutSwap).toBeUndefined();
+    });
+
+    it("reads each finalized deposit's funding token through its operation, by key", async () => {
+      const operation = await prepare();
+      await request(`operations/${operation.id}/submit`, "POST", action(operation), "execute-fund");
+      await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+      const progressed = await readOperation(await request(`operations/${operation.id}`));
+      const movementId = progressed.resourceRef?.id ?? "";
+      const movements = createPostgresEarnMovementsRepository(getDb(env));
+      const movement = await movements.getMovementById({
+        organizationId: tenant.org.id,
+        movementId,
+      });
+      if (movement === null) throw new Error("The deposit recorded no movement");
+      const untouched = generateEarnPositionId();
+      const read = (limitPerPosition = 50) =>
+        createOperationsRepository(getDb(env)).readDepositFundingMintsByPosition({
+          organizationId: tenant.org.id,
+          environment: "sandbox",
+          positionIds: [movement.position_id, untouched],
+          limitPerPosition,
+        });
+      // Only finalized deposits count: one still under way says nothing yet, and a position
+      // with no deposits still answers, empty.
+      expect(await read()).toEqual(
+        new Map([
+          [movement.position_id, []],
+          [untouched, []],
+        ])
+      );
+      await movements.advanceVaultMovement({
+        movementId,
+        organizationId: tenant.org.id,
+        toStatus: "finalized",
+        confirmedAt: new Date().toISOString(),
+        settledAt: new Date().toISOString(),
+      });
+      expect((await read()).get(movement.position_id)).toEqual([TOKEN]);
+      // An older deposit no operation records: newest first, and each position stops at its
+      // own limit, so one long history never crowds out another position on the page.
+      await getDb(env).execute(
+        `INSERT INTO earn_movements
+         SELECT (jsonb_populate_record(NULL::earn_movements, to_jsonb(m) || jsonb_build_object(
+           'id', ?::text, 'request_id', ?::text, 'signature', ?::text, 'idempotency_key', ?::text,
+           'created_at', '2020-01-01T00:00:00.000Z'))).*
+           FROM earn_movements m WHERE m.id = ?`,
+        [
+          `${movementId}-older`,
+          `${movementId}-older`,
+          `${movementId}-older`,
+          `${movementId}-older`,
+          movementId,
+        ]
+      );
+      expect((await read()).get(movement.position_id)).toEqual([TOKEN, null]);
+      expect((await read(1)).get(movement.position_id)).toEqual([TOKEN]);
+      expect((await read(1)).get(untouched)).toEqual([]);
+    });
   });
 
   it("withdraws an owner-address position while the partner deposit limit is full", async () => {

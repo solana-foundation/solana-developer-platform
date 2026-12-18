@@ -8,6 +8,7 @@ import { normalizeDecimalString } from "./idempotency";
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
+  payoutTerms: "payout-terms",
 } as const satisfies Record<string, Lowercase<string>>;
 
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */
@@ -244,6 +245,14 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     route: identifier
       .optional()
       .describe("The exit the withdrawal request named, when it named one."),
+    payoutMint: identifier
+      .optional()
+      .describe(
+        "Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction."
+      ),
+    payoutSlippageBps: operationSlippage.describe(
+      "Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%)."
+    ),
   }),
 ]);
 
@@ -269,6 +278,17 @@ export const operationSwapTermsSchema = z.strictObject({
   ),
   depositAmount: operationAmountSchema.describe(
     "Amount encoded in the deposit instruction, backed by the swap's minimum output."
+  ),
+});
+
+/** Reviewed amounts for the swap that pays an Earn withdrawal out in another stablecoin. */
+export const operationPayoutTermsSchema = z.strictObject({
+  swapInput: operationAmountSchema.describe(
+    "Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token."
+  ),
+  quotedOutput: operationAmountSchema.describe("Quoted swap output in the payout token."),
+  minimumOutput: operationAmountSchema.describe(
+    "The least the swap can pay in the payout token. The transaction fails rather than pay less."
   ),
 });
 
@@ -318,6 +338,9 @@ export const operationTermsSchema = z.strictObject({
     ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
+  payout: operationPayoutTermsSchema
+    .optional()
+    .describe("For a withdrawal paid out in another stablecoin, the payout swap's amounts."),
   fees: z
     .array(operationAmountSchema.extend({ kind: z.enum(OPERATION_NETWORK_FEE_KIND).optional() }))
     .max(32)
@@ -513,6 +536,12 @@ export const operationSchema = z.strictObject({
       signature: z.string().nullable(),
       source: operationSourceSchema,
       settledAmount: operationAmountSchema.nullable(),
+      settledPayout: operationAmountSchema
+        .nullable()
+        .optional()
+        .describe(
+          "For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it."
+        ),
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
         .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
@@ -581,3 +610,36 @@ export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
 export type RefreshOperation = z.infer<typeof refreshOperationSchema>;
 export type OperationResponse = z.infer<typeof operationResponseSchema>;
+
+/** Whether an operation names a payout swap: a withdrawal paid out in another stablecoin. */
+export function operationPayoutMint(operation: Pick<Operation, "intent">): string | undefined {
+  return operation.intent.kind === "earn.withdraw" ? operation.intent.payoutMint : undefined;
+}
+
+/**
+ * Every field the payout swap adds to an operation, by where it sits. Whatever drops them for an
+ * older reader (the response projection, a stored body's replay) drops these, so a new field
+ * goes here once.
+ */
+export const OPERATION_PAYOUT_KEYS = {
+  intent: ["payoutMint", "payoutSlippageBps"],
+  terms: ["payout"],
+  result: ["settledPayout"],
+} as const;
+
+/** An operation-shaped value without {@link OPERATION_PAYOUT_KEYS}; other fields pass through. */
+export function withoutPayoutKeys<
+  T extends { intent: object; terms: object; result: object | null },
+>(operation: T): T {
+  const omit = <V extends object>(value: V, keys: readonly string[]): V =>
+    // SAFETY: each key in OPERATION_PAYOUT_KEYS is optional wherever it is declared (the
+    // operation schemas' intent, terms and result) and undeclared on a stored body's loose
+    // read, so a value without them still satisfies V; every other own key is kept.
+    Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key))) as V;
+  return {
+    ...operation,
+    intent: omit(operation.intent, OPERATION_PAYOUT_KEYS.intent),
+    terms: omit(operation.terms, OPERATION_PAYOUT_KEYS.terms),
+    result: operation.result === null ? null : omit(operation.result, OPERATION_PAYOUT_KEYS.result),
+  };
+}

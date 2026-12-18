@@ -3,13 +3,14 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { DetailRow } from "@sdp/ui/detail-list";
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
 import { formatBasisPoints, formatReviewAmount, formatShareAmount } from "./earn-format";
-import { EarnOperationCosts } from "./earn-operation-review";
+import { EarnOperationCosts, EarnPayoutSwapRows } from "./earn-operation-review";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import {
@@ -33,6 +34,8 @@ export interface EarnWithdrawStrategy {
   readonly shareMint: string | undefined;
   /** Absent only for positions no longer listed in discovery. */
   readonly withdrawalSlippage?: EarnStrategy["withdrawalSlippage"];
+  /** The cluster the strategy runs on; payout swaps run only where deposit swaps do. */
+  readonly cluster?: SolanaCluster;
 }
 
 interface SummaryProps {
@@ -130,6 +133,7 @@ function InstantSummary(props: SummaryProps) {
   return (
     <>
       <ExpectedProceedsRows {...props} />
+      <EarnPayoutSwapRows operation={props.operation} shareMint={props.strategy.shareMint} />
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paidOut")}>
         {t("DashboardEarn.core.paidOutSameTransaction")}

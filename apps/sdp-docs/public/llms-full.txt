@@ -2145,6 +2145,43 @@ and available liquidity can change.
 After delivery, show the verified `result.settledAmount` in its own mint.
 Keep all significant decimals. If it's `null`, leave the payout unknown.
 
+## Receive another stablecoin
+
+Where SDP offers payout swaps, an instant mainnet withdrawal can pay out in
+USDC, USDG, PYUSD or USDT instead of the deposit token. Add `payoutMint`:
+
+```json title="withdrawal-payout.json"
+{
+  "positionId": "<position-id>",
+  "amount": { "kind": "all" },
+  "payoutMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+}
+```
+
+SDP swaps the proceeds in the same transaction, so both happen or neither does.
+`payoutSlippageBps` sets the swap's tolerance (default 2, or 0.02%).
+`terms.payout` shows the quoted output and the least the swap pays;
+`result.settledPayout` is what arrived. The amount, `terms.estimate` and
+`result.settledAmount` stay in the deposit token.
+
+If SDP can't swap the payout, preparation returns `400` with `details.reason`
+`payout_swap_unavailable` and a `details.cause`:
+
+| `details.cause` | Why |
+| --- | --- |
+| `no_route` | No supported swap route pays this withdrawal in that token. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction. |
+| `delayed_route` | The route pays out later, so it can't swap. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
+| `short_payout` | The vault would pay less than the swap needs. |
+
+If the withdrawal pays less than quoted when it lands, the transaction fails
+and nothing moves. Either way, withdraw without `payoutMint`.
+
+A position read's `suggestedPayoutMint` names the stablecoin the position's
+deposits were swapped from, a good default for `payoutMint`. It's `null` when
+SDP can't name one, and absent where payout swaps aren't offered.
+
 ## How SDP picks the route
 
 Unless you specify a route, SDP selects the first open route in this order.
@@ -36323,6 +36360,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         On a position detail read, the accepted movement establishing minimumSlot. Retain this ID as that position's freshness floor instead of accumulating completed movements.
 
+    - **`suggestedPayoutMint`** · `string | null`
+
+      The stablecoin this position's deposits were swapped from, a default for a withdrawal's `payoutMint`. null when SDP can't name one. Absent where payout swaps aren't offered.
+
   - **`meta`** · `object` · required
 
     Response metadata.
@@ -36645,6 +36686,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -36752,6 +36801,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36866,6 +36943,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37282,6 +37367,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Choose a route from `terms.options`. By default, SDP tries instant routes before delayed ones. A closed route returns 400. If SDP can't check the route, it returns 503.
 
+- **`payoutMint`** · `string` · min length 1 · max length 256
+
+  Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+- **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+  Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
 ## Responses
 
 - **`200`** Current state recovered from the original preparation.
@@ -37398,6 +37491,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -37505,6 +37606,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37624,6 +37753,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -37664,7 +37801,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is `no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -38149,6 +38286,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -38256,6 +38401,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38370,6 +38543,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38827,6 +39008,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -38934,6 +39123,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39048,6 +39265,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39448,6 +39673,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -39555,6 +39788,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39669,6 +39930,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40079,6 +40348,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -40186,6 +40463,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40300,6 +40605,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40723,6 +41036,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             The exit the withdrawal request named, when it named one.
 
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -40830,6 +41151,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40944,6 +41293,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
               The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution.
 
         - **`settledAmount`** · `object | null` · required
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 

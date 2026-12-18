@@ -334,6 +334,18 @@ describe("earnWithdrawOutcome", () => {
     return { ...NO_TERMS, estimate, options: [option], selectedOptionId: option.id };
   }
 
+  /** Terms whose transaction swaps the payout from USDC into USDT. */
+  function swapped(terms: Operation["terms"]): Operation["terms"] {
+    return {
+      ...terms,
+      payout: {
+        swapInput: { mint: USDC, value: "24.49999" },
+        quotedOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.48" },
+        minimumOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.47" },
+      },
+    };
+  }
+
   function withdrawal(
     terms: Operation["terms"],
     changes: Partial<Operation> = {},
@@ -495,6 +507,52 @@ describe("earnWithdrawOutcome", () => {
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
       expected: confirmed("24.9 USDC"),
+    },
+    {
+      name: "a payout withdrawal names what the swap delivered, not the deposit token",
+      operation: withdrawal(swapped(routed(DIRECT)), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({
+          settledAmount: SETTLED,
+          settledPayout: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.88" },
+          settlementOutcome: "delivered",
+        }),
+      }),
+      expected: confirmed("24.88 USDT"),
+    },
+    {
+      name: "a payoutMint naming the deposit token is a plain withdrawal, its amount known",
+      operation: withdrawal(routed(DIRECT), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: USDC,
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: confirmed("24.9 USDC"),
+    },
+    {
+      name: "a payout withdrawal whose swap delivery is unknown claims no amount",
+      operation: withdrawal(swapped(routed(DIRECT)), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: unavailable,
     },
     {
       name: "instant, landed with a settled amount but no delivery, does not claim the amount asked",
@@ -757,6 +815,42 @@ describe("earnWithdrawOutcome", () => {
         tone: "ended",
         title: t("DashboardEarn.outcome.withdrawalCancelled"),
         note: nothingMoved,
+      },
+    },
+    {
+      name: "a payout swap that failed on chain keeps its reason and points to the deposit token",
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: `custom program error: 0x1900 ${t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" })}`,
+      },
+    },
+    {
+      name: "a payout withdrawal refused before it landed keeps its own reason",
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "SIGNING_REJECTED", message: "The sponsor refused to sign." },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: "The sponsor refused to sign.",
       },
     },
     {

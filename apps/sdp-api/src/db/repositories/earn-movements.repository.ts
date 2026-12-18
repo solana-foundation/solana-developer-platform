@@ -35,6 +35,7 @@ import {
 } from "./earn-observation-claims";
 import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
+import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
 /**
  * The unified Earn movement ledger (PRO-1705, migrations 0062-0065).
@@ -188,6 +189,14 @@ export interface EarnMovementRow {
   shares_out: string | null;
   /** Legacy custodial payout stablecoin symbol; NOT the asset identity. */
   payout_token: string | null;
+  /**
+   * A withdrawal's same-transaction payout swap (0318): the stablecoin it pays in, the
+   * deposit-token amount it spends, and what it delivered once observed. Absent or null
+   * when the withdrawal pays in the deposit token.
+   */
+  payout_swap_mint?: string | null;
+  payout_swap_input?: string | null;
+  payout_swap_settled?: string | null;
   custody_wallet_id: string | null;
   /** The wallet address whose owner signed this movement; exactly one of this and
    * `custody_wallet_id` is set on a vault row (PRO-1722). */
@@ -350,7 +359,19 @@ export interface EarnMovementsRepository {
     movementId: string;
     organizationId: string;
     tokenAmountSettled: string;
+    /** What a payout swap delivered in its payout token, when the movement has one. */
+    payoutSwapSettled?: string | null;
   }): Promise<boolean>;
+  /**
+   * Stamp a withdrawal's payout swap on its movement, in the transaction that records the
+   * signed intent. Writes once: a replay that finds it stamped changes nothing.
+   */
+  attachPayoutSwap(params: {
+    movementId: string;
+    organizationId: string;
+    mint: string;
+    input: string;
+  }): Promise<void>;
   /** Bounded, retry-spaced receipt repair in one environment, including historical Kamino deposits. */
   claimUnvaluedDeposits(params: {
     environment: SdpEnvironment;
@@ -688,6 +709,8 @@ interface AdvanceVaultMovementInput {
    * Kamino deposits use depositReceipt instead of this generic payout field.
    */
   tokenAmountSettled?: string | null;
+  /** Finalizing only. What a payout swap delivered, in its payout token (0318). */
+  payoutSwapSettled?: string | null;
 }
 
 interface CreateSignedVaultWithdrawalIntentInput extends ShareAccountRentAttribution {
@@ -844,6 +867,7 @@ function _vaultSettlementFilter(
 }
 
 function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
+  const payout = payoutSwapColumnsSchema.parse(row);
   // Old revisions populated these columns from the requested maximum. Keep
   // rolling deployments compatible without exposing that projection as fact.
   const unobservedKaminoDeposit =
@@ -875,6 +899,9 @@ function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
     min_shares_out: row.min_shares_out as string | null,
     shares_out: unobservedKaminoDeposit ? null : (row.shares_out as string | null),
     payout_token: row.payout_token as string | null,
+    payout_swap_mint: payout.payout_swap_mint,
+    payout_swap_input: payout.payout_swap_input,
+    payout_swap_settled: payout.payout_swap_settled,
     custody_wallet_id: row.custody_wallet_id as string | null,
     owner_address: row.owner_address as string | null,
     strategy_reference: (row.strategy_reference ?? row.vault_address) as string | null,
@@ -1310,7 +1337,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const row = await db
         .prepare(
           `UPDATE earn_movements
-              SET token_amount_settled = ?, updated_at = sdp_iso_now()
+              SET token_amount_settled = ?,
+                  payout_swap_settled = CASE WHEN payout_swap_mint IS NULL THEN NULL
+                    ELSE COALESCE(payout_swap_settled, ?) END,
+                  updated_at = sdp_iso_now()
             WHERE id = ? AND organization_id = ?
               AND execution_model = 'vault_direct'
               AND direction = 'withdrawal'
@@ -1318,9 +1348,35 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
               AND token_amount_settled IS NULL
             RETURNING id`
         )
-        .bind(params.tokenAmountSettled, params.movementId, params.organizationId)
+        .bind(
+          params.tokenAmountSettled,
+          params.payoutSwapSettled ?? null,
+          params.movementId,
+          params.organizationId
+        )
         .first<{ id: string }>();
       return Boolean(row);
+    },
+
+    async attachPayoutSwap(params) {
+      const row = await db
+        .prepare(
+          `UPDATE earn_movements
+              SET payout_swap_mint = ?, payout_swap_input = ?, updated_at = sdp_iso_now()
+            WHERE id = ? AND organization_id = ? AND direction = 'withdrawal'
+              AND (payout_swap_mint IS NULL OR (payout_swap_mint = ? AND payout_swap_input = ?))
+            RETURNING id`
+        )
+        .bind(
+          params.mint,
+          params.input,
+          params.movementId,
+          params.organizationId,
+          params.mint,
+          params.input
+        )
+        .first<{ id: string }>();
+      if (!row) throw new Error("Withdrawal movement already names a different payout swap");
     },
 
     async claimUnvaluedDeposits(params) {
@@ -2043,6 +2099,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     ELSE ? END) END`
         );
         values.push(input.depositReceipt?.amount ?? null, input.tokenAmountSettled ?? null);
+        if (input.payoutSwapSettled != null) {
+          assignments.push(`payout_swap_settled = CASE WHEN payout_swap_mint IS NULL THEN NULL
+             ELSE COALESCE(payout_swap_settled, ?) END`);
+          values.push(input.payoutSwapSettled);
+        }
         if (input.depositReceipt) {
           assignments.push("shares_out = ?", "deposit_receipt_observed_at = sdp_iso_now()");
           values.push(input.depositReceipt.sharesOut);

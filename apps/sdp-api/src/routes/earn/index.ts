@@ -9,6 +9,7 @@ import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
+import { operationReplayBody } from "@/routes/operations/response";
 import type { Env } from "@/types/env";
 import { getEarnDepositEligibility } from "./core/deposit-eligibility";
 import { getEarnPosition } from "./core/position-detail";
@@ -65,6 +66,7 @@ earn.post(
     key: "required",
     serverErrors: "rerun",
     committedServerErrors: "store",
+    replayBody: operationReplayBody,
     recovery: "record",
   }),
   replayFromRecord(findEarnPreparationReplay),
@@ -81,6 +83,7 @@ earn.post(
     key: "required",
     serverErrors: "rerun",
     committedServerErrors: "store",
+    replayBody: operationReplayBody,
     recovery: "record",
   }),
   replayFromRecord(findEarnPreparationReplay),

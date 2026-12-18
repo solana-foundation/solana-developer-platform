@@ -27,7 +27,15 @@ import {
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
 const OPERATION_READ_HEADERS = {
-  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.custodyDeadline,
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.custodyDeadline,
+    OPERATION_FEATURES.payoutTerms,
+  ].join(", "),
+};
+
+/** Writes answer with the operation too, so they ask for a payout swap's terms. */
+const OPERATION_WRITE_HEADERS = {
+  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.payoutTerms,
 };
 
 /** Filters refer to strategies, while admission remains a server decision. */
@@ -60,6 +68,8 @@ export interface EarnPositionsQuery {
   includePositions?: boolean;
   /** Dashboard only. Include balances for wallets and strategies this project prepared deposits for. */
   includeCustomerRoutes?: boolean;
+  /** Dashboard only. Add each position's `suggestedPayoutMint`, as a detail read returns it. */
+  includePayoutSuggestions?: boolean;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */
@@ -149,6 +159,7 @@ export function createEarnClient(transport: EarnTransport) {
       headers: {
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey,
+        ...OPERATION_WRITE_HEADERS,
       },
       body: JSON.stringify(body),
       signal,

@@ -103,9 +103,15 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
     example: "0.37",
   }),
 });
+const suggestedPayoutMintSchema = z.string().nullable().optional().openapi({
+  description:
+    "The stablecoin this position's deposits were swapped from, a default for a withdrawal's `payoutMint`. null when SDP can't name one. Absent where payout swaps aren't offered.",
+});
+
 /** Detail reads attach the floor needed for a paired wallet balance refresh. */
 export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
   balanceReadContext: earnBalanceReadContextSchema.optional(),
+  suggestedPayoutMint: suggestedPayoutMintSchema,
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
@@ -145,22 +151,36 @@ const coreSummarySchema = summarySchema.extend({
 });
 
 /** Scope totals include the complete selected scope, not just the current position page. */
-export const earnPositionsResponseSchema = successResponseSchema(
-  withOpenApi(
-    z.object({
-      positions: z.array(earnCorePositionSchema),
-      hasMore: z.boolean(),
-      nextCursor: z.string().nullable(),
-      balanceReadContext: earnBalanceReadContextSchema.optional(),
-      summary: coreSummarySchema.optional(),
-      coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
-      discovery: z
-        .object({
-          strategyCount: z.number().int().nonnegative(),
-          unavailableStrategyCount: z.number().int().nonnegative(),
-        })
-        .optional(),
+function positionsPageSchema(position: typeof earnCorePositionSchema) {
+  return successResponseSchema(
+    withOpenApi(
+      z.object({
+        positions: z.array(position),
+        hasMore: z.boolean(),
+        nextCursor: z.string().nullable(),
+        balanceReadContext: earnBalanceReadContextSchema.optional(),
+        summary: coreSummarySchema.optional(),
+        coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
+        discovery: z
+          .object({
+            strategyCount: z.number().int().nonnegative(),
+            unavailableStrategyCount: z.number().int().nonnegative(),
+          })
+          .optional(),
+      }),
+      { example: EARN_POSITIONS_EXAMPLE }
+    )
+  );
+}
+
+export const earnPositionsResponseSchema = positionsPageSchema(earnCorePositionSchema);
+
+/** A dashboard list read can opt in to each position's payout suggestion. */
+export const earnDashboardPositionsResponseSchema = positionsPageSchema(
+  earnCorePositionSchema.extend({
+    suggestedPayoutMint: suggestedPayoutMintSchema.openapi({
+      description:
+        "With includePayoutSuggestions=true, as a position detail read returns it. Absent otherwise.",
     }),
-    { example: EARN_POSITIONS_EXAMPLE }
-  )
+  })
 );

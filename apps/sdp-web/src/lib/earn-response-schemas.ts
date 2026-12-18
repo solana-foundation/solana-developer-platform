@@ -82,6 +82,7 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   earned: ledgerFigure,
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   feeSponsored: z.boolean(),
+  suggestedPayoutMint: z.string().nullable().optional(),
 });
 
 /** Runtime validation keeps an invalid or older response from hiding holdings. */

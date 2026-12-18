@@ -68,6 +68,26 @@ export interface StrategyTransactionScope {
   custodyWalletId: string | null;
 }
 
+/**
+ * Stamp a withdrawal build's payout swap on the movement it just recorded, in the same
+ * transaction, so settlement can add the swap's input back (0318).
+ */
+async function attachBuiltPayoutSwap(
+  ledger: ReturnType<typeof createPostgresEarnMovementsRepository>,
+  built: Pick<EarnWalletTransactionRow, "payout_swap_mint" | "payout_swap_input">,
+  movement: EarnMovementRow
+): Promise<EarnMovementRow> {
+  const { payout_swap_mint: mint, payout_swap_input: input } = built;
+  if (mint == null || input == null) return movement;
+  await ledger.attachPayoutSwap({
+    movementId: movement.id,
+    organizationId: movement.organization_id,
+    mint,
+    input,
+  });
+  return { ...movement, payout_swap_mint: mint, payout_swap_input: input };
+}
+
 /** Exact prepared bytes plus their named admission action, shared by all steps. */
 export type PreparedStrategySigningTarget = Pick<
   EarnWalletTransactionRow,
@@ -81,7 +101,7 @@ export type PreparedStrategySigningTarget = Pick<
   | "fee_payer"
 > & {
   movement: MovementOf<"earn">;
-  swapFundedDeposit: boolean;
+  swapLeg: boolean;
   release?: Pick<
     EarnWalletWithdrawalRequestTransactionRow,
     | "request_address"
@@ -177,7 +197,7 @@ export async function sponsorPreparedStrategyTransaction(
     deadline,
     movement: built.movement,
     provider: findEarnProviderId(built.provider),
-    swapFundedDeposit: built.swapFundedDeposit,
+    swapLeg: built.swapLeg,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");
@@ -416,6 +436,7 @@ async function recordStrategyTransaction(
               custodyWalletId,
               walletAddress: built.owner_address,
             });
+      recorded.movement = await attachBuiltPayoutSwap(ledger, built, recorded.movement);
     }
     // The wallet ledger writer consumes its own build under the same lock.
     if (custodyWalletId !== null) {

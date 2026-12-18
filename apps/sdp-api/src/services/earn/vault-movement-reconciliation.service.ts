@@ -61,6 +61,7 @@ import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
 } from "./vault-recovery-observation";
+import { type WithdrawalCredit, withdrawalCredit } from "./withdrawal-credit";
 
 type EarnMovementsLedger = ReturnType<typeof createPostgresEarnMovementsRepository>;
 
@@ -828,10 +829,7 @@ export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  delivery?:
-    | { depositReceipt: KaminoDepositReceipt }
-    | { sharesOut: string }
-    | { tokenAmountSettled: string }
+  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string } | WithdrawalCredit
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -924,8 +922,8 @@ async function settleMovement(
     confirmedAt: observedAt,
     settledAt: observedAt,
     ...(movement.direction === "withdrawal"
-      ? { tokenAmountSettled: credit }
-      : credit && { sharesOut: credit }),
+      ? { tokenAmountSettled: credit?.amount, payoutSwapSettled: credit?.payoutSwapSettled }
+      : credit && { sharesOut: credit.amount }),
     ...(depositReceipt ? { depositReceipt } : {}),
   });
   // Bounded observation leaves empty-position closure to the next hydrated
@@ -1023,9 +1021,10 @@ export async function repairUnvaluedDeposits(
         else if (await ledger.recordKaminoDepositReceipt({ ...identity, ...receipt }))
           stats.repaired += 1;
       } else {
-        const sharesOut = await observeMovementCredit({ rpc }, movement, position);
-        if (!sharesOut) stats.unobserved += 1;
-        else if (await ledger.recordDepositShares({ ...identity, sharesOut })) stats.repaired += 1;
+        const credit = await observeMovementCredit({ rpc }, movement, position);
+        if (!credit) stats.unobserved += 1;
+        else if (await ledger.recordDepositShares({ ...identity, sharesOut: credit.amount }))
+          stats.repaired += 1;
       }
     } catch (error) {
       stats.errors += 1;
@@ -1048,6 +1047,20 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 }
 
 /**
+ * An observed credit: shares for a deposit, the deposit token for a withdrawal,
+ * plus what a withdrawal's payout swap delivered.
+ */
+interface MovementCredit {
+  amount: string;
+  payoutSwapSettled?: string | null;
+}
+
+/** A leg's change, or null when the receipt can't show it. */
+function deliveredDelta(evidence: ReturnType<typeof tokenBalanceEvidence>) {
+  return "reason" in evidence ? null : evidence.delta;
+}
+
+/**
  * A fixed-input deposit credits shares, a withdrawal credits the deposit
  * token. Count only a proven positive change at the mint's own decimals.
  */
@@ -1059,7 +1072,7 @@ async function observeMovementCredit(
   }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
   position: EarnPositionRow
-): Promise<string | null> {
+): Promise<MovementCredit | null> {
   const deposit = movement.direction === "deposit";
   const receiver = deposit
     ? (position.owner_address ?? movement.source_address)
@@ -1084,8 +1097,26 @@ async function observeMovementCredit(
       return null;
     }
     const { delta } = evidence;
-    if (!delta || delta.baseUnits <= 0n) return null;
-    return formatDecimalAmount(delta.baseUnits, delta.decimals);
+    if (deposit) {
+      if (!delta || delta.baseUnits <= 0n) return null;
+      return { amount: formatDecimalAmount(delta.baseUnits, delta.decimals) };
+    }
+    const payoutSwap =
+      movement.payout_swap_mint == null || movement.payout_swap_input == null
+        ? null
+        : {
+            input: movement.payout_swap_input,
+            delivered: deliveredDelta(
+              tokenBalanceEvidence(transaction, {
+                mint: movement.payout_swap_mint,
+                owner: receiver,
+              })
+            ),
+          };
+    const credit = withdrawalCredit(delta, payoutSwap);
+    return (
+      credit && { amount: credit.tokenAmountSettled, payoutSwapSettled: credit.payoutSwapSettled }
+    );
   } catch (error) {
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, error: errorMessage(error) },
@@ -1226,7 +1257,8 @@ export async function repairUnvaluedWithdrawalPayouts(
       const recorded = await ledger.recordWithdrawalPayout({
         movementId: movement.id,
         organizationId: movement.organization_id,
-        tokenAmountSettled: payout,
+        tokenAmountSettled: payout.amount,
+        payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });
       if (recorded) stats.repaired += 1;
     } catch (error) {
