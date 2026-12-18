@@ -11,6 +11,7 @@ import { ArrowDownIcon, Link2Icon, ReceiptTextIcon, Repeat2Icon } from "lucide-r
 import Link from "next/link";
 import { Fragment, Suspense } from "react";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import {
   dashboardOverviewColumnsClassName,
   dashboardOverviewTilesClassName,
@@ -337,6 +338,7 @@ function ActivityList({
   /** The design's empty state: what would show here, and the one way on from it. */
   empty: { title: string; description: string; actionLabel: string };
   unavailable: string;
+  /** The Payments page's Activity tab, switched to in place. */
   viewAll: { href: string; label: string };
 }) {
   if (rows !== null && rows.length === 0) {
@@ -347,7 +349,7 @@ function ActivityList({
         description={empty.description}
         action={
           <Button asChild variant="outline">
-            <Link href={viewAll.href}>{empty.actionLabel}</Link>
+            <DashboardTabLink href={viewAll.href}>{empty.actionLabel}</DashboardTabLink>
           </Button>
         }
       />
@@ -365,7 +367,7 @@ function ActivityList({
         </ul>
       )}
       <Button asChild variant="outline" size="sm" className="mt-6">
-        <Link href={viewAll.href}>{viewAll.label}</Link>
+        <DashboardTabLink href={viewAll.href}>{viewAll.label}</DashboardTabLink>
       </Button>
     </>
   );
