@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
@@ -55,6 +56,8 @@ import type { Env } from "@/types/env";
  *    decoded lifecycle events.
  * 4. Do the same for a $50 request, well under Hastra's documented $2,000 batching figure.
  * 5. Deposit from another wallet, request, cancel: the wYLDS stays as `parIntermediate`.
+ * 6. Reopen that wallet's request: refused while the cancel is in the 201 most recent blocks,
+ *    admitted once the fork has moved past them.
  *
  * Needs Surfpool 1.11 or later.
  * surfpool start --rpc-url https://api.mainnet.solana.com --no-deploy --no-tui --no-studio
@@ -499,6 +502,39 @@ await runInEnvironmentClusterScope("production", async () => {
       step: "request then cancel",
       wyldsRetained: afterCancel?.parIntermediate?.amount,
       events: cancelEvents.map((event) => event.kind),
+    })
+  );
+
+  // 6. The cancelled request's address is reused only once its close leaves the 201 most
+  //    recent blocks: refused at once, admitted after the fork moves past the window.
+  const retained = afterCancel?.parIntermediate?.amount;
+  if (!retained) throw new Error("The cancel left no wYLDS to redeem");
+  const reRequest = () =>
+    hastra().par.buildParRedemptionRequest(runtime, {
+      ...reference,
+      owner: cancelling.owner,
+      intermediateAmount: retained,
+    });
+  await assert.rejects(reRequest, /closed too recently/);
+  // Time travel skips slots without producing blocks, and the window counts produced
+  // blocks, so wait for the fork to produce 201 of them (about 45 seconds).
+  const waitStarted = Date.now();
+  let reopened: Awaited<ReturnType<typeof reRequest>> | undefined;
+  while (!reopened) {
+    if (Date.now() - waitStarted > 180_000) throw new Error("The reuse window never passed");
+    await delay(5_000);
+    reopened = await reRequest().catch((error: unknown) => {
+      if (error instanceof Error && /closed too recently/.test(error.message)) return undefined;
+      throw error;
+    });
+  }
+  await sendPlan(reopened, cancelling.owner, cancelling.signer);
+  console.log(
+    JSON.stringify({
+      step: "reuse after the recent-block window",
+      refusedRightAfterCancel: true,
+      admittedAfterSeconds: Math.round((Date.now() - waitStarted) / 1_000),
+      reopenedFor: reopened.expectedRequest.intermediateAmount,
     })
   );
 });

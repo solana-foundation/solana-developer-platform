@@ -140,11 +140,12 @@ still need written confirmation before SDP's production launch.
   boundary cannot change what a still-valid transaction authorizes on-chain:
   a prior signed cancellation can target a quickly recreated PDA, and a prior
   operator completion can target a recreated request when its expected amount
-  is identical. The adapter therefore proves the PDA absent at confirmed and
-  finalized state, locates its latest successful close from authenticated
+  is identical. The adapter therefore proves the PDA absent at finalized state,
+  then refuses reuse while a successful close, read from authenticated
   vault-mint lifecycle logs (ignoring arbitrary and failed address mentions),
-  and refuses reuse until more than 200 finalized block heights after that
-  close. The operator must use ordinary recent blockhashes rather than durable
+  sits in the 201 most recent finalized produced blocks. It lists those blocks
+  with `getBlocks` and stops reading history at the oldest one's slot. A
+  per-request nonce in Hastra's program would remove the cooldown altogether. The operator must use ordinary recent blockhashes rather than durable
   nonces for completion; durable-nonce transactions would defeat any finite
   reuse cooldown.
 - Both composed exits fix the wYLDS amount when the transaction is built, while
