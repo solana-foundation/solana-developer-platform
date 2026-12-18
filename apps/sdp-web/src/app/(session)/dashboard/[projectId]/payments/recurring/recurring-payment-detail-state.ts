@@ -4,6 +4,7 @@ import {
   type PaymentsDashboardWallet,
 } from "@sdp/types/payments";
 import { IdempotencyOutcomeUnknownError } from "@/lib/idempotency";
+import { formatListTokenAmount, formatReviewTokenAmount } from "@/lib/token-amount-format";
 import { RecurringPaymentChangedError } from "./recurring-payments.data";
 
 /**
@@ -75,4 +76,18 @@ export function refreshIfOutcomeUnknown(cause: unknown, refresh: () => void): vo
   ) {
     refresh();
   }
+}
+
+/**
+ * A schedule's amount: by the review rule while it waits on Activate, since the page is where
+ * someone approves it, and by the display rule once it runs.
+ */
+export function formatScheduleAmount(
+  recurringPayment: { amount: string; status: string },
+  locale: string,
+  tokenLabel: string
+): string {
+  return recurringPayment.status === "pending_activation"
+    ? formatReviewTokenAmount(recurringPayment.amount, locale, tokenLabel)
+    : formatListTokenAmount(recurringPayment.amount, locale, tokenLabel);
 }

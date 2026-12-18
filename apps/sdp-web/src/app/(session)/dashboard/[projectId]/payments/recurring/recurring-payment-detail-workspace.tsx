@@ -17,13 +17,11 @@ import { useRouter } from "next/navigation";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  formatDisplayAmount,
   isHttpUrl,
   resolveTokenByMint,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
@@ -45,6 +43,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { RecurringPaymentRunHistory } from "./recurring-payment-collection-history";
 import {
+  formatScheduleAmount,
   getRecurringPaymentDetailState,
   refreshIfOutcomeUnknown,
 } from "./recurring-payment-detail-state";
@@ -541,7 +540,7 @@ function SchedulePlan({
   return (
     <dl>
       <RecordLine label={t("DashboardPayments.recurring.pays")}>
-        {formatDecimalAmount(recurringPayment.amount, locale)} {tokenLabel}
+        {formatScheduleAmount(recurringPayment, locale, tokenLabel)}
       </RecordLine>
       <RecordLine label={t("DashboardPayments.recurring.detailTo")}>
         <Link
@@ -836,7 +835,7 @@ export function RecurringPaymentDetailWorkspace({
     resolveTokenByMint(mint, issuedTokensByMint, resolveTokenLabel(mint, wallets)).tokenName;
   const tokenLabel = tokenLabelForMint(recurringPayment.token);
   const scheduleTitle = t("DashboardPayments.recurring.amountToCounterparty", {
-    amount: formatDisplayAmount(recurringPayment.amount, tokenLabel, locale),
+    amount: formatScheduleAmount(recurringPayment, locale, tokenLabel),
     counterparty: counterpartyLabel,
   });
   const scheduleLabel = formatPeriodHours(recurringPayment.periodHours, t);
