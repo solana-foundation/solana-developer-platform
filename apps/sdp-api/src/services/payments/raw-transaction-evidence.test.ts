@@ -24,6 +24,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   stringifiedBigInt,
   stringifiedNumber,
+  unixTimestamp,
 } from "@solana/kit";
 import { getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
@@ -38,7 +39,7 @@ import {
   getTransferCheckedInstruction as getToken2022TransferCheckedInstruction,
   TOKEN_2022_PROGRAM_ADDRESS,
 } from "@solana-program/token-2022";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   observedMovementsIn,
   readInboundAmountIn,
@@ -47,12 +48,19 @@ import {
 import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
 import type { TransactionResponse } from "./payment-request-transfer";
 import { transactionEvidenceFromRaw } from "./raw-transaction-evidence";
+import * as transferFees from "./transfer-fees";
 
-// A fee mint's schedule: 1%, whichever body asks.
-vi.mock("./transfer-fees", () => ({
-  readTransferFees: async (mints: readonly string[]) =>
-    new Map(mints.map((mint) => [mint, (gross: bigint) => gross / 100n])),
-}));
+type RawMeta = NonNullable<NonNullable<TransactionResponse>["meta"]>;
+type RawTokenBalance = NonNullable<RawMeta["preTokenBalances"]>[number];
+type RawInnerInstructions = NonNullable<RawMeta["innerInstructions"]>;
+type RawInnerData = RawInnerInstructions[number]["instructions"][number]["data"];
+
+beforeEach(() => {
+  // A fee mint's schedule: 1%, whichever body asks.
+  vi.spyOn(transferFees, "readTransferFees").mockImplementation(
+    async (mints) => new Map(mints.map((mint) => [mint, (gross: bigint) => gross / 100n]))
+  );
+});
 
 const OWNER = syntheticAddress(900);
 const SENDER = createNoopSigner(syntheticAddress(901));
@@ -62,7 +70,7 @@ const SENDER_TOKENS = syntheticAddress(904);
 const MINT = syntheticAddress(905);
 const LOOKUP_TABLE = syntheticAddress(906);
 const SIGNATURE = syntheticSignature(907);
-const BLOCK_TIME = 1_700_000_000n;
+const BLOCK_TIME = unixTimestamp(1_700_000_000n);
 const WALLET_ID = "wal_parity";
 
 /** A raw transaction and its jsonParsed body, as the RPC serves the same transaction. */
@@ -141,20 +149,11 @@ function tokenBalance(
 function rawResponse(
   compiled: ReturnType<typeof compile>,
   meta: {
-    pre: readonly unknown[];
-    post: readonly unknown[];
-    inner?: readonly {
-      index: number;
-      instructions: readonly {
-        programIdIndex: number;
-        accounts: readonly number[];
-        data: string;
-      }[];
-    }[];
+    pre: readonly RawTokenBalance[];
+    post: readonly RawTokenBalance[];
+    inner?: RawInnerInstructions;
   }
 ): NonNullable<TransactionResponse> {
-  // SAFETY: a fixture of the finalized base64 response; the fields the normalizer reads are set,
-  // and the token balances follow the RPC's shape (checked per entry by the builder's schema).
   return {
     slot: 1n,
     blockTime: BLOCK_TIME,
@@ -173,7 +172,7 @@ function rawResponse(
       loadedAddresses: { readonly: [], writable: [...compiled.loaded] },
     },
     transaction: [compiled.wire, "base64"],
-  } as unknown as NonNullable<TransactionResponse>;
+  };
 }
 
 function parsedBody(
@@ -319,8 +318,9 @@ async function freshAccountPayment(): Promise<Case> {
   ]);
   const index = (account: Address) => compiled.keys.indexOf(account);
   const base58 = getBase58Decoder();
+  // SAFETY: the base58 decoder's output is base58 text; Kit brands it only through RPC responses.
   const bytes = (...parts: (number[] | Uint8Array)[]) =>
-    base58.decode(Uint8Array.from(parts.flatMap((part) => [...part])));
+    base58.decode(Uint8Array.from(parts.flatMap((part) => [...part]))) as RawInnerData;
   const u64 = (value: bigint) => {
     const out = new Uint8Array(8);
     new DataView(out.buffer).setBigUint64(0, value, true);
