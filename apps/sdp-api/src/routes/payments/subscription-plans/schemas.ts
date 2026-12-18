@@ -1,4 +1,7 @@
-import { PAYMENT_SUBSCRIPTION_PLAN_STATUSES } from "@sdp/types/payments";
+import {
+  PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES,
+  PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+} from "@sdp/types/payments";
 import { z } from "zod";
 import {
   paymentAmountSchema,
@@ -12,6 +15,10 @@ export const subscriptionPlanIdParamsSchema = z.object({
 });
 
 export const paymentSubscriptionPlanStatusSchema = z.enum(PAYMENT_SUBSCRIPTION_PLAN_STATUSES);
+/** A status a caller may write: never one SDP holds while a job is in flight. */
+export const paymentSubscriptionPlanCallerStatusSchema = z.enum(
+  PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES
+);
 
 export const createSubscriptionPlanSchema = z.object({
   ownerWalletId: z.string().min(1),
@@ -31,7 +38,7 @@ export const createSubscriptionPlanSchema = z.object({
     .url({ protocol: /^https?$/ })
     .max(128)
     .optional(),
-  status: paymentSubscriptionPlanStatusSchema.default("draft"),
+  status: paymentSubscriptionPlanCallerStatusSchema.default("draft"),
 });
 
 export const updateSubscriptionPlanSchema = z
@@ -45,7 +52,7 @@ export const updateSubscriptionPlanSchema = z
       .max(128)
       .nullable()
       .optional(),
-    status: paymentSubscriptionPlanStatusSchema.optional(),
+    status: paymentSubscriptionPlanCallerStatusSchema.optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "At least one field must be provided",

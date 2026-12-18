@@ -27,23 +27,23 @@ export const subscriptionPlans = new Hono<{ Bindings: Env }>();
 
 subscriptionPlans.post(
   "/",
-  requireAction("recurring.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(createSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanCreate),
   idempotent({ key: "accepted", serverErrors: "store", canonicalize: canonicalizePaymentBody }),
   createSubscriptionPlan
 );
-subscriptionPlans.get("/", requireAction("recurring.read"), listSubscriptionPlans);
+subscriptionPlans.get("/", requireAction("subscriptions.read"), listSubscriptionPlans);
 subscriptionPlans.post(
   "/:planId/create/build-unsigned-transaction",
-  requireAction("recurring.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionPlanCreateSchema),
   prepareCreateSubscriptionPlan
 );
-subscriptionPlans.get("/:planId", requireAction("recurring.read"), getSubscriptionPlan);
+subscriptionPlans.get("/:planId", requireAction("subscriptions.read"), getSubscriptionPlan);
 subscriptionPlans.patch(
   "/:planId",
-  requireAction("recurring.execute"),
+  requireAction("subscriptions.execute"),
   validateParams(subscriptionPlanIdParamsSchema),
   validateBody(updateSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanUpdate),

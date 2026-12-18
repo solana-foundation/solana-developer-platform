@@ -104,6 +104,7 @@ export async function seedAuthoritySubscription(
   const subscriptions = createPostgresPaymentSubscriptionsRepository(db);
   const plan = required(
     await subscriptions.createPlan({
+      recurringOwned: input.recurring !== null,
       id: `plan_authority_${sequence}`,
       organizationId: TEST_ORG.id,
       projectId: tenant.projectId,
@@ -126,6 +127,7 @@ export async function seedAuthoritySubscription(
   );
   const subscription = required(
     await subscriptions.createSubscription({
+      recurringOwned: input.recurring !== null,
       id: `sub_authority_${sequence}`,
       organizationId: TEST_ORG.id,
       projectId: tenant.projectId,
