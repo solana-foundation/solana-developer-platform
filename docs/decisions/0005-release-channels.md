@@ -107,7 +107,9 @@ already names the Private Channels module.
   to belong to a module or to core.
 - Lists that span modules leave out excluded ones: `GET /v1/transactions` drops
   their rows, and an excluded ramp provider's transfers, and refuses a filter
-  that names an excluded module.
+  that names an excluded module. A module in private preview is not excluded
+  for an allowlisted organization: its rows list as they will once the module
+  is `stable` (amended 2026-12-18).
 - Code for excluded modules still ships in the image.
 - Excluding a module also stops its exits: routes, webhooks and reconcilers for
   money already in flight (for example Earn withdrawals, DvP settlement, a ramp
