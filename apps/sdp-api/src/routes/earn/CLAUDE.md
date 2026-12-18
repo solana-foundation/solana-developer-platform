@@ -243,7 +243,8 @@ is unreadable, leave only the routes that need it uncached for retry.
 
 With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
 `pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair
-without signing. Add `--sponsored` to model sponsorship where supported.
+without signing. Add `--sponsored` to model sponsorship where supported, and
+`--v1` to model a custody wallet whose provider signs v1.
 An unavailable check exits nonzero. A route that cannot fit is a valid result.
 
 The picker previously made no route reads. A cache hit still adds none.
@@ -251,6 +252,21 @@ Each missing source costs one Jupiter build. All sources share one vault
 build and one lookup-table batch. With a warm RPC pool, the mainnet check
 used two Solana requests for Jupiter Lend and three for Kamino or Veda.
 Veda's first compatibility check raised that to 28 per vault (PRO-2728).
+
+Strategy transactions build v0. A custody wallet whose provider signs v1
+(`custodyProviderMaxTransactionVersion`) falls back to v1 only when v0 can't fit:
+a plan without lookup tables is sized before any read, and one with tables moves
+to v1 after its tables leave the v0 message oversized, keeping the blockhash and
+dropping the tables (`compileVaultSimulation`). So a sponsored payout swap on
+Jupiter Lend, which compacts to 1,248 bytes at v0, lands as one v1 transaction,
+and v0-only providers and owner-address wallets keep the compact retry. That retry
+compacts in two steps (`VaultBuildWidth`): first the compact memo and the vault's
+fallback table on the same Jupiter route, which costs the caller nothing and asks
+Jupiter nothing new, then a narrowed route (`COMPACT_SWAP_ROUTE`), which can price
+worse, as the last resort; each step may still move to v1. The
+dashboard's funding route check (`sizeVaultPlans`) applies the same rule with the
+wallet's version, cached per version. This is
+independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at v0.
 
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is

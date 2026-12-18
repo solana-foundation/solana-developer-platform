@@ -4,6 +4,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import { custodyExecutionProfile } from "@/services/custody/execution-mode";
+import { custodyProviderMaxTransactionVersion } from "@/services/custody/transaction-version";
 import { readVaultDepositEligibility } from "@/services/earn/deposit-eligibility";
 import { checkDepositSwapRoutes } from "@/services/earn/deposit-swap-routes";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
@@ -47,6 +48,7 @@ export async function getEarnDepositEligibility(c: AppContext) {
           depositMint: strategy.deposit_mints[0],
           requested: query.swapMints.split(","),
           deadline,
+          allowedVersion: custodyProviderMaxTransactionVersion(source.wallet.provider),
         })
       : undefined;
   c.header("Cache-Control", "no-store");
