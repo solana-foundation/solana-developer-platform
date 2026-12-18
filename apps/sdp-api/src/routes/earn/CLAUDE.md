@@ -237,7 +237,11 @@ a plan without lookup tables is sized before any read, and one with tables moves
 to v1 after its tables leave the v0 message oversized, keeping the blockhash and
 dropping the tables (`compileVaultSimulation`). So a sponsored payout swap on
 Jupiter Lend, which compacts to 1,248 bytes at v0, lands as one v1 transaction,
-and v0-only providers and owner-address wallets keep the compact retry. The
+and v0-only providers and owner-address wallets keep the compact retry. That retry
+compacts in two steps (`VaultBuildWidth`): first the compact memo and the vault's
+fallback table on the same Jupiter route, which costs the caller nothing and asks
+Jupiter nothing new, then a narrowed route (`COMPACT_SWAP_ROUTE`), which can price
+worse, as the last resort; each step may still move to v1. The
 dashboard's funding route check (`sizeVaultPlans`) applies the same rule with the
 wallet's version, cached per version. This is
 independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at v0.

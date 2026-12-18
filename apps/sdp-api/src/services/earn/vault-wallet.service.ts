@@ -343,8 +343,35 @@ function directDepositTooLarge(fee: VaultFeeMode) {
   );
 }
 
+/**
+ * How far a build compacts to fit, in order: the full request; a compact memo and the vault's
+ * fallback table on the same swap route, which changes nothing the caller receives; then a
+ * narrowed Jupiter route, which can price worse, as the last resort. Each step still moves to v1
+ * where every signer takes it (`simulateVaultPlan`).
+ */
+export type VaultBuildWidth = "full" | "compact_memo" | "narrow_route";
+
+/** Retry `attempt` one width narrower while it's too large; a direct build has no route to narrow. */
+async function buildWithWidthLadder<T>(
+  attempt: (width: VaultBuildWidth) => Promise<T>,
+  retryable: (error: unknown) => boolean,
+  swap: boolean
+): Promise<T> {
+  const widths: readonly VaultBuildWidth[] = swap
+    ? ["full", "compact_memo", "narrow_route"]
+    : ["full", "compact_memo"];
+  for (const [index, width] of widths.entries()) {
+    try {
+      return await attempt(width);
+    } catch (error) {
+      if (index === widths.length - 1 || !retryable(error)) throw error;
+    }
+  }
+  throw internalError("Unreachable build width");
+}
+
 async function buildDepositWithCompactRetry(
-  attemptBuild: (compact?: boolean) => Promise<WalletDepositAttempt>,
+  attemptBuild: (width: VaultBuildWidth) => Promise<WalletDepositAttempt>,
   fee: VaultFeeMode,
   swapDepositMint: string | undefined
 ): Promise<WalletDepositAttempt> {
@@ -354,19 +381,14 @@ async function buildDepositWithCompactRetry(
     error instanceof VaultTransactionTooLargeError ||
     (swapDepositMint !== undefined &&
       isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES));
+  const intermediateAta = (error: unknown) =>
+    swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError;
   try {
-    return await attemptBuild();
-  } catch (error) {
-    if (
-      !tooLarge(error) &&
-      !(swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError)
-    ) {
-      throw error;
-    }
-  }
-
-  try {
-    return await attemptBuild(true);
+    return await buildWithWidthLadder(
+      attemptBuild,
+      (error) => tooLarge(error) || intermediateAta(error),
+      swapDepositMint !== undefined
+    );
   } catch (error) {
     if (swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError) {
       throw badRequest(
@@ -455,7 +477,7 @@ export async function buildWalletDepositTransaction(
     { organizationId: input.organizationId, projectId: input.projectId, database: env }
   );
 
-  const buildSwap = async (compact: boolean) => {
+  const fetchSwap = async (narrow: boolean) => {
     if (!input.swap) return undefined;
     try {
       return await fetchJupiterSwapLeg(env, deadline, {
@@ -466,7 +488,7 @@ export async function buildWalletDepositTransaction(
         payer: rentPayer,
         sponsored,
         slippageBps: input.swap.slippageBps,
-        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
+        ...(narrow ? COMPACT_SWAP_ROUTE : undefined),
       });
     } catch (error) {
       if (
@@ -481,15 +503,24 @@ export async function buildWalletDepositTransaction(
       throw error;
     }
   };
+  // The full route is fetched once: a compact memo reuses it, so only a narrowed route asks
+  // Jupiter again. A rejected fetch is kept too, so its refusal isn't asked twice.
+  let fullRoute: ReturnType<typeof fetchSwap> | undefined;
+  const buildSwap = (width: VaultBuildWidth) => {
+    if (width === "narrow_route") return fetchSwap(true);
+    fullRoute ??= fetchSwap(false);
+    return fullRoute;
+  };
 
   /**
-   * One build attempt at a given swap route width. Swap-funded builds may run
-   * it twice: the composed transaction's size is only knowable after
-   * lookup-table compression. A compact route can also replace a route that
-   * needs an intermediate token account. Each route has its own output floor.
+   * One build attempt at a given width (`VaultBuildWidth`). Swap-funded builds may run it three
+   * times: the composed transaction's size is only knowable after lookup-table compression. A
+   * narrowed route can also replace one that needs an intermediate token account. Each route has
+   * its own output floor.
    */
-  const attemptBuild = async (compact = false): Promise<WalletDepositAttempt> => {
-    const swapLeg = await buildSwap(compact);
+  const attemptBuild = async (width: VaultBuildWidth): Promise<WalletDepositAttempt> => {
+    const compact = width !== "full";
+    const swapLeg = await buildSwap(width);
     // ExactIn only guarantees its floor. Any excess stays with the owner.
     const depositAmount = swapLeg?.minOutAmount ?? input.amount;
 
@@ -822,7 +853,7 @@ export async function buildWalletWithdrawalTransaction(
           memoryId: randomInt(256),
         });
 
-  const buildSwap = async (compact: boolean): Promise<EarnSwapLeg | undefined> => {
+  const fetchSwap = async (narrow: boolean): Promise<EarnSwapLeg | undefined> => {
     if (payoutSwap === undefined) return undefined;
     try {
       return await fetchJupiterSwapLeg(env, deadline, {
@@ -833,7 +864,7 @@ export async function buildWalletWithdrawalTransaction(
         payer: rentPayer,
         sponsored,
         slippageBps: payoutSwap.slippageBps,
-        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
+        ...(narrow ? COMPACT_SWAP_ROUTE : undefined),
       });
     } catch (error) {
       if (error instanceof AppError && error.details?.reason === "swap_route_unavailable")
@@ -841,9 +872,18 @@ export async function buildWalletWithdrawalTransaction(
       throw error;
     }
   };
+  // As for a swap-funded deposit: a compact memo reuses the full route; only a narrowed route
+  // asks Jupiter again.
+  let fullRoute: ReturnType<typeof fetchSwap> | undefined;
+  const buildSwap = (width: VaultBuildWidth) => {
+    if (width === "narrow_route") return fetchSwap(true);
+    fullRoute ??= fetchSwap(false);
+    return fullRoute;
+  };
 
-  const buildPlan = async (compact = false): Promise<EarnVaultTransactionPlan> => {
-    swapLeg = await buildSwap(compact);
+  const buildPlan = async (width: VaultBuildWidth): Promise<EarnVaultTransactionPlan> => {
+    const compact = width !== "full";
+    swapLeg = await buildSwap(width);
     try {
       if (
         input.redemptionMode !== undefined &&
@@ -994,33 +1034,26 @@ export async function buildWalletWithdrawalTransaction(
       (isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES) ||
         error instanceof JupiterIntermediateAtaRequiredError));
 
-  // One build and simulation at a route width. Jupiter can ask for an intermediate account
-  // while building the swap, before anything simulates, so the build sits inside the retry.
-  const attempt = async (compact: boolean) => {
-    const built = await buildPlan(compact);
+  // One build and simulation at a width (`VaultBuildWidth`). Jupiter can ask for an intermediate
+  // account while building the swap, before anything simulates, so the build sits inside the retry.
+  const attempt = async (width: VaultBuildWidth) => {
+    const built = await buildPlan(width);
     assertPlan(built);
     return simulateAndCompile(built);
   };
 
   let compiled: { unsigned: UnsignedVaultTransaction; plan: EarnVaultTransactionPlan };
   try {
-    compiled = await attempt(false);
+    compiled = await buildWithWidthLadder(attempt, tooLarge, payoutSwap !== undefined);
   } catch (error) {
-    if (!tooLarge(error)) {
-      throw error;
-    }
-    try {
-      compiled = await attempt(true);
-    } catch (compactError) {
-      if (!tooLarge(compactError)) throw compactError;
-      if (payoutSwap !== undefined)
-        throw payoutSwapUnavailable(
-          compactError instanceof JupiterIntermediateAtaRequiredError ? "no_route" : "too_large",
-          payoutSwap.mint,
-          input.tokenMint
-        );
-      throw withdrawalTooLargeRefusal(fee);
-    }
+    if (!tooLarge(error)) throw error;
+    if (payoutSwap !== undefined)
+      throw payoutSwapUnavailable(
+        error instanceof JupiterIntermediateAtaRequiredError ? "no_route" : "too_large",
+        payoutSwap.mint,
+        input.tokenMint
+      );
+    throw withdrawalTooLargeRefusal(fee);
   }
 
   const { unsigned, plan } = compiled;
