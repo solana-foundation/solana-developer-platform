@@ -58,11 +58,9 @@ export const DEPOSIT_SYNC_LIMITS = {
   wantedForMs: 10 * 60_000,
   /** How long a worker holds a wallet; every page commit checks it still does. */
   leaseMs: 2 * 60_000,
-  /** Wallets one claim takes per environment, oldest sync first. */
-  walletsPerRun: 12,
   /** How long one cron run keeps claiming due wallets, under the minute between runs. */
   runBudgetMs: 45_000,
-  /** Wallets synced at once. */
+  /** Wallets synced at once: each worker claims one, oldest sync first, only when it starts it. */
   walletConcurrency: 3,
   /** Wallets one read marks. */
   maxWalletsPerRead: 200,
@@ -110,22 +108,25 @@ export function requestDepositSync(
 /** The cron's run: sync the current environment's wanted wallets that are due. */
 export async function syncDueWalletDeposits(env: Env): Promise<void> {
   const repo = createDepositSyncsRepository(env);
+  const environment = currentClusterScope().environment;
   const startedAt = Date.now();
-  // Claim in batches until nothing is due or the run's budget is spent, so throughput follows
-  // demand rather than a fixed count per minute.
-  while (Date.now() - startedAt < DEPOSIT_SYNC_LIMITS.runBudgetMs) {
-    const claims = await repo.claimDue({
-      environment: currentClusterScope().environment,
-      wantedSinceMs: DEPOSIT_SYNC_LIMITS.wantedForMs,
-      staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
-      leaseMs: DEPOSIT_SYNC_LIMITS.leaseMs,
-      limit: DEPOSIT_SYNC_LIMITS.walletsPerRun,
-    });
-    if (claims.length === 0) return;
-    await mapWithConcurrency(claims, DEPOSIT_SYNC_LIMITS.walletConcurrency, (claim) =>
-      syncClaimedWallet(repo, claim)
-    );
-  }
+  // Each worker claims a wallet only when it can start it, so no lease runs out on a wallet
+  // waiting its turn, and claims until nothing is due or the run's budget is spent: throughput
+  // follows demand rather than a fixed count per minute.
+  const worker = async (): Promise<void> => {
+    while (Date.now() - startedAt < DEPOSIT_SYNC_LIMITS.runBudgetMs) {
+      const [claim] = await repo.claimDue({
+        environment,
+        wantedSinceMs: DEPOSIT_SYNC_LIMITS.wantedForMs,
+        staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
+        leaseMs: DEPOSIT_SYNC_LIMITS.leaseMs,
+        limit: 1,
+      });
+      if (claim === undefined) return;
+      await syncClaimedWallet(repo, claim);
+    }
+  };
+  await Promise.all(Array.from({ length: DEPOSIT_SYNC_LIMITS.walletConcurrency }, worker));
 }
 
 /**
@@ -246,9 +247,9 @@ async function scanWallet(
   ];
   // A token account found after the wallet's first full read reads its whole history: it was
   // opened (or became recordable) since, so the first sync's cap would skip deposits nothing
-  // else records. The cap holds until the first full read, however many passes its rotation
-  // takes, and again for an address whose scan started over (its owner has no state).
-  const firstSync = claim.syncedAt === null || claim.scan[String(owner)] === undefined;
+  // else records. The cap holds while the address is `unread`, however many passes its first
+  // read takes, and for an address whose scan started over (its owner has no state).
+  const firstSync = claim.status === "unread" || claim.scan[String(owner)] === undefined;
   // Every account found is saved before any of its history is read, those the rotation defers
   // included: one that closes before its first page is taken stays in the scan as `closed`, so
   // its deposits are still read.
@@ -272,6 +273,8 @@ async function scanWallet(
     organizationId: claim.organizationId,
     projectId: claim.projectId,
     walletIdsByAddress: new Map([[String(owner), claim.walletId]]),
+    // A deposit in these is never recorded, so their fee schedules are never read.
+    unrecordedMints: new Set(held.map(({ mint }) => mint).filter((mint) => !recordable.has(mint))),
   };
   const run: ScanRun = {
     scan,
@@ -493,6 +496,8 @@ async function scanAddress(
   let state = intervalToRead(run.scan[account], capped);
   let resumed = state.upper !== null;
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
+    // A spent budget lists no more pages; the next sync starts here.
+    if (run.budget <= 0 && run.attempted > 0) return "unfinished";
     const page = await getSignaturesForAddress(rpc, address(account), {
       commitment: "finalized",
       limit: DEPOSIT_SYNC_LIMITS.pageSize,
@@ -509,9 +514,14 @@ async function scanAddress(
       claim,
       unread.map((entry) => String(entry.signature))
     );
-    const toRead = unread.filter((entry) => !owned.has(String(entry.signature)));
-    // Stop before a page the budget cannot cover, unless nothing was tried yet: every sync moves.
-    if (toRead.length > run.budget && run.attempted > 0) return "unfinished";
+    let toRead = unread.filter((entry) => !owned.has(String(entry.signature)));
+    // A page the budget cannot cover is cut before the first body it leaves unread, unless
+    // nothing was tried yet: every sync moves.
+    let over = -1;
+    if (toRead.length > run.budget && run.attempted > 0) {
+      over = page.indexOf(toRead[run.budget] as SignatureEntry);
+      toRead = toRead.slice(0, run.budget);
+    }
     const bodies = await readBodies(toRead, context);
     // Every read dispatched is charged, whether the node had the body or not.
     run.budget -= toRead.length;
@@ -520,14 +530,16 @@ async function scanAddress(
     // A finalized signature the node has no body for yet is a gap, never an empty transaction:
     // the page is taken up to it, and the next sync resumes there without backing off.
     const gap = page.findIndex((entry) => bodies.get(String(entry.signature)) === null);
-    const taken = gap === -1 ? page : page.slice(0, gap);
     if (gap !== -1) run.gaps++;
+    const cut = [gap, over].filter((index) => index !== -1);
+    const cutAt = cut.length === 0 ? -1 : Math.min(...cut);
+    const taken = cutAt === -1 ? page : page.slice(0, cutAt);
     const deposits = taken.flatMap((entry) =>
       (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toDeposit(movement, claim))
     );
     for (const entry of taken) run.read.add(String(entry.signature));
 
-    const next = nextAddressScan(state, page, taken.length, gap !== -1, Date.now());
+    const next = nextAddressScan(state, page, taken.length, cutAt !== -1, Date.now());
     if (next === null) return "unfinished";
     run.scan = { ...run.scan, [account]: next.state };
     state = intervalToRead(next.state);
@@ -539,7 +551,7 @@ async function scanAddress(
       resumed = false;
       continue;
     }
-    if (gap !== -1) return "unfinished";
+    if (cutAt !== -1) return "unfinished";
   }
   return "unfinished";
 }

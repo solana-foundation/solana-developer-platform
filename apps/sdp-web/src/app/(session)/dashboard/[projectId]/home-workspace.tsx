@@ -299,7 +299,6 @@ function BalanceSummary({
   walletCount,
   issuedTokensByMint,
   todaysVolume,
-  todaysVolumeUnavailable,
 }: {
   totalBalance: number | null;
   totalBalanceError: string | null;
@@ -311,8 +310,8 @@ function BalanceSummary({
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  /** Null while it loads or when the read failed: the census shows a dash, never $0.00. */
   todaysVolume: TodaysVolume | null;
-  todaysVolumeUnavailable: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -351,9 +350,7 @@ function BalanceSummary({
     },
   ];
   const volumeCensus = volumeCensusEntry(
-    todaysVolumeUnavailable || todaysVolume === null
-      ? null
-      : priceTodaysVolume(todaysVolume, balances),
+    todaysVolume === null ? null : priceTodaysVolume(todaysVolume, balances),
     locale,
     t
   );
@@ -606,13 +603,10 @@ function RecentActivityNotice({
  * Today's volume, totalled by the ledger: the same payments and deposits Recent activity lists.
  * Before the first wallet the census is not on screen, so `enabled` is false and nothing is read.
  */
-function useTodaysVolume(enabled: boolean) {
+function useTodaysVolume(enabled: boolean): TodaysVolume | null {
   const { data, error } = useTodaysVolumeSummary(enabled);
-  return {
-    todaysVolume: data === undefined ? null : todaysVolumeFromSummary(data),
-    // A failed read shows a dash, never a measured $0.00.
-    todaysVolumeUnavailable: Boolean(error) || data === undefined,
-  };
+  // A failed read shows a dash, never a measured $0.00 or the last good total.
+  return error || data === undefined ? null : todaysVolumeFromSummary(data);
 }
 
 /**
@@ -668,7 +662,7 @@ export function HomeWorkspace({
     issuedTokens.map((token) => [token.mintAddress, token])
   );
   const network = useOverviewNetwork();
-  const { todaysVolume, todaysVolumeUnavailable } = useTodaysVolume(!firstRun);
+  const todaysVolume = useTodaysVolume(!firstRun);
   const counterpartyNames = new Map(
     counterparties.map((counterparty) => [counterparty.id, counterparty.name])
   );
@@ -740,7 +734,6 @@ export function HomeWorkspace({
             walletCount={walletCount}
             issuedTokensByMint={issuedTokensByMint}
             todaysVolume={todaysVolume}
-            todaysVolumeUnavailable={todaysVolumeUnavailable}
           />
         )}
         <OverviewActions tiles={tiles} />

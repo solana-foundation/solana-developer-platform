@@ -3,8 +3,10 @@ import { assertNever } from "@sdp/types/payments";
 import {
   DEPOSIT_SCAN_ACCOUNT_STATUSES,
   type DepositSyncStatus,
+  WALLET_DEPOSIT_SYNC_STATUSES,
   WALLET_DEPOSIT_SYNC_TRANSITIONS,
   WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES,
+  type WalletDepositSyncStatus,
 } from "@sdp/types/unified-transactions";
 import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
@@ -12,7 +14,7 @@ import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
 import { DEPOSIT_SYNC_WANTED_CHANNEL } from "@/db/wallet-watch-notifications";
 import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
-import { type ObservedMovementRecord, observedMovementInsert } from "./observed-movement-insert";
+import { type ObservedMovementRecord, observedMovementsInsert } from "./observed-movement-insert";
 
 /**
  * Where one address's deposit scan stands (ADR 0015). `until` is the newest signature read
@@ -85,6 +87,8 @@ export interface ClaimedWalletSync {
   environment: SdpEnvironment;
   address: string;
   scan: WalletScan;
+  /** `unread` until the address's first full read finishes. */
+  status: WalletDepositSyncStatus;
   leaseToken: string;
   failures: number;
   /** When the address's last full read finished; null before its first. */
@@ -115,6 +119,7 @@ const claimedRowSchema = z.object({
   // Strict: a scan state this code cannot read fails the claim rather than restarting a scan
   // that would cover only the newest history.
   scan: walletScanSchema,
+  status: z.enum(WALLET_DEPOSIT_SYNC_STATUSES),
   lease_token: z.string(),
   failures: z.coerce.number(),
   synced_at: z.union([z.null(), z.coerce.date()]),
@@ -130,6 +135,7 @@ function toClaimed(row: unknown): ClaimedWalletSync {
     environment: parsed.environment,
     address: parsed.address,
     scan: parsed.scan,
+    status: parsed.status,
     leaseToken: parsed.lease_token,
     failures: parsed.failures,
     syncedAt: parsed.synced_at,
@@ -139,6 +145,36 @@ function toClaimed(row: unknown): ClaimedWalletSync {
 /** `IN (...)` over a status set, with its values: statuses are never spelled in SQL here. */
 function statusIn(column: string, statuses: readonly string[]): { sql: string; values: string[] } {
   return { sql: `${column} IN (${buildInClause(statuses.length)})`, values: [...statuses] };
+}
+
+/**
+ * The status a claim leaves when `flagSql` says the chain changed since the last read: a `read`
+ * address reopens as `reading` (`WALLET_DEPOSIT_SYNC_TRANSITIONS`), so a sync that then fails or
+ * stops part way leaves it due; any other status stands.
+ */
+const REOPENED_FROM = WALLET_DEPOSIT_SYNC_TRANSITIONS.reading.filter(
+  (status) => !(WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES as readonly string[]).includes(status)
+);
+
+function reopenedStatus(column: string, flagSql: string): { sql: string; values: string[] } {
+  const from = statusIn(column, REOPENED_FROM);
+  return {
+    sql: `CASE WHEN ${flagSql} AND ${from.sql} THEN ? ELSE ${column} END`,
+    values: [...from.values, "reading"],
+  };
+}
+
+/**
+ * The status a partial sync leaves: a first read stopped part way stays `unread`, a later one
+ * reads `reading` (`WALLET_DEPOSIT_SYNC_TRANSITIONS`).
+ */
+function partialStatus(column: string): { sql: string; values: string[] } {
+  const stays = statusIn(column, WALLET_DEPOSIT_SYNC_TRANSITIONS.unread);
+  const reading = statusIn(column, WALLET_DEPOSIT_SYNC_TRANSITIONS.reading);
+  return {
+    sql: `CASE WHEN ${stays.sql} THEN ? WHEN ${reading.sql} THEN ? END`,
+    values: [...stays.values, "unread", ...reading.values, "reading"],
+  };
 }
 
 /** Wake notifications name at most this many wallets each, far under the 8000-byte payload cap. */
@@ -173,7 +209,7 @@ const READER_JOIN = `JOIN custody_wallets cw ON cw.organization_id = s.organizat
 
 /** Columns a claim returns: the sync row, with the custody wallet that reads it (`READER_JOIN`). */
 const CLAIM_RETURNING = `cw.id AS custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
-       s.environment, s.address, s.scan, s.lease_token, s.failures, s.synced_at`;
+       s.environment, s.address, s.scan, s.status, s.lease_token, s.failures, s.synced_at`;
 
 /** A claim's sync row, by its key: bind `rowKey(claim)`. */
 const ROW_KEY = "organization_id = ? AND project_id = ? AND address = ?";
@@ -262,17 +298,22 @@ export interface WalletDepositSyncsRepository {
 }
 
 /**
- * The signatures, among `signatures`, of an SDP operation recorded in the project: any ledger
- * row but an observed one (a recorded deposit, or a payment request settled at its instruction).
- * One indexed probe per source table through the ledger view.
+ * Ledger row `u` is an SDP operation's: any but an observed one (a recorded deposit, or a payment
+ * request settled at its instruction).
+ */
+const OPERATION_ROW_SQL = (u: string) => `NOT (${u}.module = 'payments' AND EXISTS (
+         SELECT 1 FROM payment_transfers own
+          WHERE own.id = ${u}.module_id AND own.observed_at IS NOT NULL))`;
+
+/**
+ * The signatures, among `signatures`, of an SDP operation recorded in the project
+ * (`OPERATION_ROW_SQL`). One indexed probe per source table through the ledger view.
  */
 const OPERATION_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT u.signature AS signature
   FROM unified_transactions u
  WHERE u.organization_id = ? AND u.project_id = ?
    AND u.signature IN (${buildInClause(count)})
-   AND NOT (u.module = 'payments' AND EXISTS (
-         SELECT 1 FROM payment_transfers own
-          WHERE own.id = u.module_id AND own.observed_at IS NOT NULL))`;
+   AND ${OPERATION_ROW_SQL("u")}`;
 
 /**
  * An Earn withdrawal a provider settles delivers into the wallet in its own transaction, which
@@ -400,14 +441,14 @@ export function createPostgresWalletDepositSyncsRepository(
            ON CONFLICT (organization_id, project_id, address) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
                 OR wallet_deposit_syncs.wanted_at < now() - interval '1 minute'
-           RETURNING address, synced_at, status
+           RETURNING address, synced_at, status, woken_at
          ),
          -- An address wanted within the minute is not written again; the statement reads it as
          -- it stood before.
          marked AS (
-           SELECT address, synced_at, status FROM wanted
+           SELECT address, synced_at, status, woken_at FROM wanted
            UNION ALL
-           SELECT s.address, s.synced_at, s.status
+           SELECT s.address, s.synced_at, s.status, s.woken_at
              FROM wallet_deposit_syncs s
              JOIN covered c ON c.organization_id = s.organization_id
               AND c.project_id = s.project_id AND c.public_key = s.address
@@ -417,7 +458,8 @@ export function createPostgresWalletDepositSyncsRepository(
            SELECT c.custody_wallet_id, w.synced_at, c.environment,
                   EXISTS (SELECT 1 FROM wallets b WHERE b.custody_wallet_id = c.custody_wallet_id)
                     AS marked_now,
-                  (w.synced_at IS NULL OR ${unfinished.sql}) AS unfinished,
+                  (w.synced_at IS NULL OR ${unfinished.sql} OR w.woken_at IS NOT NULL)
+                    AS unfinished,
                   (w.synced_at IS NULL
                    OR w.synced_at < now() - make_interval(secs => ?::double precision / 1000)
                   ) AS due,
@@ -462,6 +504,7 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async claimDue(params) {
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
+      const reopened = reopenedStatus("s.status", "s.woken_at IS NOT NULL");
       const rows = await db.queryMany(
         `WITH due AS (
            SELECT s.organization_id, s.project_id, s.address FROM wallet_deposit_syncs s
@@ -470,12 +513,12 @@ export function createPostgresWalletDepositSyncsRepository(
                            WHERE held.organization_id = s.organization_id
                              AND held.project_id = s.project_id
                              AND held.public_key = s.address AND held.status = 'active')
-              -- Wanted and due, or with history still to read whoever started it: a chain
-              -- change whose last sync stopped part way is not left for a reader to find.
+              -- Wanted and due, or with history still to read whoever started it, or woken by
+              -- a chain change it was held through: none is left for a reader to find.
               AND ((s.wanted_at > now() - make_interval(secs => ?::double precision / 1000)
                     AND (s.synced_at IS NULL
                          OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)))
-                   OR ${unfinished.sql})
+                   OR ${unfinished.sql} OR s.woken_at IS NOT NULL)
               AND (s.retry_at IS NULL OR s.retry_at <= now())
               AND (s.lease_until IS NULL OR s.lease_until < now())
             ORDER BY s.synced_at NULLS FIRST, s.address
@@ -486,6 +529,7 @@ export function createPostgresWalletDepositSyncsRepository(
            UPDATE wallet_deposit_syncs s
               SET lease_token = gen_random_uuid()::text,
                   lease_until = now() + make_interval(secs => ?::double precision / 1000),
+                  status = ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
              FROM due
             WHERE s.organization_id = due.organization_id AND s.project_id = due.project_id
@@ -500,6 +544,7 @@ export function createPostgresWalletDepositSyncsRepository(
           ...unfinished.values,
           params.limit,
           params.leaseMs,
+          ...reopened.values,
         ]
       );
       return rows.map(toClaimed);
@@ -507,8 +552,10 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async claimWallet(params) {
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
-      // A chain change on an address read through reads `reading` until a sync finishes, so a
-      // wake that fails or stops part way stays due without a reader.
+      const chainChange = params.dueBeforeMs === null;
+      // A chain change reopens an address read through (`reopenedStatus`), so a wake that fails
+      // or stops part way stays due without a reader.
+      const reopened = reopenedStatus("s.status", "?::boolean");
       const row = await db.queryOne(
         `WITH address AS (
            SELECT me.organization_id, me.project_id, p.environment, me.public_key
@@ -529,8 +576,7 @@ export function createPostgresWalletDepositSyncsRepository(
              FROM address
            ON CONFLICT (organization_id, project_id, address) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  status = CASE WHEN ?::boolean AND s.status = 'read' THEN 'reading'
-                                ELSE s.status END,
+                  status = ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
               -- An address backing off after a failure waits out its retry, whatever woke it.
@@ -546,13 +592,29 @@ export function createPostgresWalletDepositSyncsRepository(
           params.custodyWalletId,
           params.environment,
           params.leaseMs,
-          params.dueBeforeMs === null,
+          chainChange,
+          ...reopened.values,
           params.dueBeforeMs,
           params.dueBeforeMs,
           ...unfinished.values,
         ]
       );
-      return row === null ? null : toClaimed(row);
+      if (row !== null) return toClaimed(row);
+      if (chainChange) {
+        // Held by another worker or backing off: note the change, so the next claim reads the
+        // address again even if the holder finishes before the change is finalized.
+        await db.execute(
+          `UPDATE wallet_deposit_syncs s
+              SET woken_at = now(), updated_at = now()
+             FROM custody_wallets me
+             JOIN projects p ON p.id = me.project_id AND p.organization_id = me.organization_id
+            WHERE me.id = ? AND p.environment = ?
+              AND s.organization_id = me.organization_id AND s.project_id = me.project_id
+              AND s.address = me.public_key`,
+          [params.custodyWalletId, params.environment]
+        );
+      }
+      return null;
     },
 
     async ownedSignatures(claim, signatures) {
@@ -597,15 +659,15 @@ export function createPostgresWalletDepositSyncsRepository(
           return;
         case "partial": {
           // Not a backoff: a part-read wallet resumes within seconds, never in a tight loop.
-          const from = statusIn("status", WALLET_DEPOSIT_SYNC_TRANSITIONS.reading);
+          const status = partialStatus("status");
           await db.execute(
             `UPDATE wallet_deposit_syncs
                 SET lease_token = NULL, lease_until = NULL, failures = 0, last_error = NULL,
-                    status = 'reading',
+                    status = ${status.sql},
                     retry_at = now() + make_interval(secs => ?::double precision / 1000),
                     updated_at = now()
-              WHERE ${ROW_KEY} AND lease_token = ? AND ${from.sql}`,
-            [outcome.resumeAfterMs, ...rowKey(claim), claim.leaseToken, ...from.values]
+              WHERE ${ROW_KEY} AND lease_token = ?`,
+            [...status.values, outcome.resumeAfterMs, ...rowKey(claim), claim.leaseToken]
           );
           return;
         }
@@ -616,10 +678,10 @@ export function createPostgresWalletDepositSyncsRepository(
           await db.execute(
             `UPDATE wallet_deposit_syncs
                 SET lease_token = NULL, lease_until = NULL, failures = 0, retry_at = NULL,
-                    last_error = NULL, status = 'read', synced_at = ?::timestamptz,
+                    last_error = NULL, status = ?, synced_at = ?::timestamptz,
                     updated_at = now()
               WHERE ${ROW_KEY} AND lease_token = ? AND ${from.sql}`,
-            [new Date().toISOString(), ...rowKey(claim), claim.leaseToken, ...from.values]
+            ["read", new Date().toISOString(), ...rowKey(claim), claim.leaseToken, ...from.values]
           );
           return;
         }
@@ -647,9 +709,7 @@ export function createPostgresWalletDepositSyncsRepository(
                    SELECT 1 FROM unified_transactions u
                     WHERE u.organization_id = pt.organization_id AND u.project_id = pt.project_id
                       AND u.signature = pt.signature AND u.module_id <> pt.id
-                      AND NOT (u.module = 'payments' AND EXISTS (
-                            SELECT 1 FROM payment_transfers own
-                             WHERE own.id = u.module_id AND own.observed_at IS NOT NULL)))
+                      AND ${OPERATION_ROW_SQL("u")})
                  OR EXISTS (
                    SELECT 1 FROM earn_movements em
                     WHERE ${EARN_DELIVERY_SQL}
@@ -686,18 +746,17 @@ async function insertDeposits(
     claim,
     deposits.map((deposit) => deposit.token)
   );
-  for (const deposit of deposits) {
-    if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
-    const insert = observedMovementInsert(
-      {
-        ...deposit,
-        organizationId: claim.organizationId,
-        projectId: claim.projectId,
-        custodyWalletId: claim.custodyWalletId,
-        walletId: claim.walletId,
-      },
-      { unlessOwned: false }
-    );
-    await tx.execute(insert.sql, insert.values);
-  }
+  const recorded = deposits
+    .filter((deposit) => !owned.has(deposit.signature) && mints.has(deposit.token))
+    .map((deposit) => ({
+      ...deposit,
+      organizationId: claim.organizationId,
+      projectId: claim.projectId,
+      custodyWalletId: claim.custodyWalletId,
+      walletId: claim.walletId,
+    }));
+  if (recorded.length === 0) return;
+  // One statement for the page: a page holds at most `pageSize` signatures' movements.
+  const insert = observedMovementsInsert(recorded, { unlessOwned: false });
+  await tx.execute(insert.sql, insert.values);
 }

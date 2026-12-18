@@ -1,8 +1,9 @@
 import { utcTimestampSchema } from "@sdp/types/timestamps";
-import type { UnifiedTransactionsTokenTotal } from "@sdp/types/unified-transactions";
 import {
+  PAYMENT_DEPOSIT_KINDS,
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
+  type UnifiedTransactionsTokenTotal,
 } from "@sdp/types/unified-transactions";
 import {
   type SolanaCluster,
@@ -141,9 +142,9 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
   if (input.custodyWalletId !== undefined) {
     // A deposit may have been recorded through a twin wallet at the same address.
     clauses.push(`(custody_wallet_id = ?
-      OR (module = 'payments' AND kind IN ('deposit', 'request_deposit')
+      OR (module = 'payments' AND kind IN (${buildInClause(PAYMENT_DEPOSIT_KINDS.length)})
           AND custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})))`);
-    values.push(input.custodyWalletId, input.custodyWalletId);
+    values.push(input.custodyWalletId, ...PAYMENT_DEPOSIT_KINDS, input.custodyWalletId);
   }
   if (input.token !== undefined) {
     const aliases = tokenFilterAliases(input.token);

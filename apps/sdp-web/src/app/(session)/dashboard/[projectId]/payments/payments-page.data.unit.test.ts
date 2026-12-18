@@ -170,7 +170,7 @@ describe("fetchDashboardPaymentTransfers", () => {
     answerWallets(Response.json({ data: { wallets: twoWallets.data } }));
     const result = await pending;
 
-    expect(result).toEqual({ ok: true, data: [], walletsNotLoaded: 0 });
+    expect(result).toEqual({ ok: true, data: [] });
   });
 });
 

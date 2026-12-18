@@ -269,6 +269,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
           projectId: BUSY,
           address: "",
           scan: {},
+          status: "unread",
           leaseToken: "",
           failures: 0,
           syncedAt: null,

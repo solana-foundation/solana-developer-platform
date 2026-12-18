@@ -108,7 +108,6 @@ export interface RecordedMovement {
   inner_instruction_index: number | null;
 }
 
-/** A payment request's inbound movement, verified at one outer instruction of its transaction. */
 /**
  * A payment's movement, recorded as the deposit sync records it (`ObservedMovementRecord`): its
  * sender, block time and network fee as the chain shows them.

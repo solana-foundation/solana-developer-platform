@@ -20,7 +20,7 @@ import {
   isAssociatedTokenAccount,
 } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
-import { readTransferFees, type TransferFee } from "./transfer-fees";
+import { readTransferFees, type TransferFee } from "@/services/payments/transfer-fees";
 
 export const SIGNATURE_HISTORY_LOOKUP_CONCURRENCY = 5;
 
@@ -99,6 +99,11 @@ export interface ObservedTransferContext {
   organizationId: string;
   projectId: string;
   walletIdsByAddress: Map<string, string>;
+  /**
+   * Mints whose movements the caller never records (the deposit sync's unrecordable mints): their
+   * fee schedules are not read, and a movement in one is listed without an amount.
+   */
+  unrecordedMints?: ReadonlySet<string>;
 }
 
 type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
@@ -1102,7 +1107,7 @@ function feeAmbiguousMints(
       readInstructionInfoString(info, "mint") ??
       tokenAccounts.metadata.get(destination)?.mint ??
       tokenAccounts.metadata.get(source)?.mint;
-    if (mint) mints.add(mint);
+    if (mint && context.unrecordedMints?.has(mint) !== true) mints.add(mint);
   }
   return [...mints];
 }
@@ -1285,6 +1290,9 @@ export async function readInboundAmountAt(
       ? await findBlockTime(parsedTransaction)
       : unixTimestamp(parsedTransaction.blockTime);
   if (blockTime === null) return { kind: "unread" };
+  // A row's slot comes from the body: a body without one is not read yet, never slot 0.
+  if (parsedTransaction.slot === undefined) return { kind: "unread" };
+  const slot = parsedTransaction.slot;
   const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
   const ownerContext: ObservedTransferContext = {
     organizationId: "",
@@ -1296,7 +1304,7 @@ export async function readInboundAmountAt(
     parsedTransaction,
     {
       signature,
-      slot: parsedTransaction.slot ?? 0n,
+      slot,
       err: null,
       confirmationStatus: "finalized",
       blockTime,

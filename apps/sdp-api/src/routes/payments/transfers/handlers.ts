@@ -41,6 +41,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-account.repository";
+import { OBSERVED_DEPOSIT_STATUS } from "@/db/repositories/observed-movement-insert";
 import {
   type CreatePaymentTransferInput,
   generatePaymentTransferId,
@@ -1517,10 +1518,23 @@ async function askForDeposits(
   c: AppContext,
   organizationId: string,
   custodyWalletId: string | undefined,
-  list?: { direction: TransferDirection | undefined; types: ReadonlySet<TransferType> }
+  list?: {
+    direction: TransferDirection | undefined;
+    types: ReadonlySet<TransferType>;
+    statuses: readonly TransferStatus[] | undefined;
+    provider: string | undefined;
+  }
 ): Promise<void> {
-  // A list of sends, or of other types of transfer, has no deposits to ask for.
-  if (list !== undefined && (list.direction === "outbound" || !list.types.has("transfer"))) {
+  // A list no recorded deposit can match has none to ask for: sends, other types of transfer,
+  // a provider's transfers, or statuses other than the `finalized` a deposit is recorded at. A
+  // counterparty filter can match one: a deposit names the contact at the sender's address.
+  if (
+    list !== undefined &&
+    (list.direction === "outbound" ||
+      !list.types.has("transfer") ||
+      list.provider !== undefined ||
+      (list.statuses !== undefined && !list.statuses.includes(OBSERVED_DEPOSIT_STATUS)))
+  ) {
     return;
   }
   await requestDepositSync(createDepositSyncsRepository(c.env), {
@@ -1861,6 +1875,8 @@ export async function listTransfers(c: AppContext) {
     await askForDeposits(c, auth.organizationId, custodyWalletId, {
       direction,
       types: transferTypeSet,
+      statuses,
+      provider,
     });
     // DB-only path: exact rows are filtered by the canonical SDP Wallet ID.
     const queryStartedAt = performance.now();

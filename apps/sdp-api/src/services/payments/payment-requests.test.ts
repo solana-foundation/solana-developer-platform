@@ -404,17 +404,6 @@ describe("reconcilePaymentRequest", () => {
     });
   });
 
-  it("finalizes a matching transfer an earlier check recorded as confirmed", async () => {
-    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
-    const transfer = await recordInboundTransferFixture("xfr_confirmed_earlier", SIGNATURE);
-    mockSettlementSucceeds(null);
-
-    const settled = await reconcileOnSandbox(request);
-
-    expect(settled).toMatchObject({ status: "paid", fulfilled_by_transfer_id: transfer.id });
-    expect(await listInboundTransfers()).toMatchObject([{ id: transfer.id, status: "finalized" }]);
-  });
-
   it.for([
     {
       reason: "not confirmed",
@@ -2168,38 +2157,6 @@ describe("settlement atomicity", () => {
   });
 });
 
-describe("settlement convergence", () => {
-  installSettlementHooks();
-
-  // An earlier revision records settlements as transfers SDP made; one that lands while this
-  // settlement runs is adopted, never doubled.
-  it("converges on a settlement an earlier revision recorded while it ran", async () => {
-    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
-    let recorded: Awaited<ReturnType<typeof recordInboundTransferFixture>> | undefined;
-    const real = repositoryFactory.createTransactionalPaymentsRepository;
-    vi.spyOn(repositoryFactory, "createTransactionalPaymentsRepository").mockImplementation(
-      (db, scope) => {
-        const repository = real(db, scope);
-        const record = repository.recordObservedInbound.bind(repository);
-        vi.spyOn(repository, "recordObservedInbound").mockImplementation(async (input) => {
-          recorded = await recordInboundTransferFixture("xfr_concurrent_settlement", SIGNATURE);
-          return record(input);
-        });
-        return repository;
-      }
-    );
-    mockSettlementSucceeds(null);
-
-    const settled = await reconcileOnSandbox(request);
-
-    expect(settled).toMatchObject({
-      status: "paid",
-      fulfilled_by_transfer_id: required(recorded).id,
-    });
-    expect(await listInboundTransfers()).toHaveLength(1);
-  });
-});
-
 describe("settlement with recorded deposits", () => {
   installSettlementHooks();
 
@@ -2270,6 +2227,7 @@ describe("settlement with recorded deposits", () => {
       environment: "sandbox",
       address: TEST_CUSTODY_PUBLIC_KEY,
       scan: {},
+      status: "unread",
       leaseToken: "lease_cleanup",
       failures: 0,
       syncedAt: null,

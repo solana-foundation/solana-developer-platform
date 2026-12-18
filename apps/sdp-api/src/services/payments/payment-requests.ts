@@ -817,29 +817,8 @@ async function recordInboundTransfer(
     }
     return recorded;
   }
-  // A transfer SDP made holds the transaction: this payment's own row, as an earlier revision
-  // recorded settlements, is adopted; any other operation owns it, and the request never takes it.
-  const made = await paymentsRepo.listTransfersBySignatures({
-    signatures: [found.signature],
-    organizationId: row.organization_id,
-    projectId,
-  });
-  const existing = made.find(
-    (transfer) => transfer.recorded_movement === null && isThisPayment(transfer, row)
-  );
-  if (existing === undefined) {
-    throw internalError("An SDP operation owns the payment's transaction");
-  }
-  const finalized = await paymentsRepo.updateTransfer({
-    transferId: existing.id,
-    organizationId: row.organization_id,
-    projectId,
-    expectedStatus: "confirmed",
-    status: "finalized",
-    slot: Number(found.slot),
-    updatedAt: new Date().toISOString(),
-  });
-  return finalized ?? existing;
+  // An SDP operation owns the transaction, and the request never takes it.
+  throw internalError("An SDP operation owns the payment's transaction");
 }
 
 /**
@@ -862,26 +841,4 @@ function isRecordedPayment(transfer: PaymentTransferRow, row: PaymentRequestRow)
 /** Both are stored decimals: a recorded movement's amount and the request's, checked at creation. */
 function atLeast(left: string, right: string): boolean {
   return compareDecimalAmounts(left, right) >= 0;
-}
-
-/** Whether a transfer an earlier revision recorded for a settlement is this request's. */
-function isThisPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
-  return (
-    transfer.custody_wallet_id === row.custody_wallet_id &&
-    transfer.wallet_id === row.wallet_id &&
-    transfer.destination_address === row.destination_address &&
-    transfer.token === row.token &&
-    transfer.type === "transfer" &&
-    transfer.direction === "inbound" &&
-    transfer.amount !== null &&
-    sameAmount(transfer.amount, row.amount)
-  );
-}
-
-function sameAmount(left: string, right: string): boolean {
-  try {
-    return compareDecimalAmounts(left, right) === 0;
-  } catch {
-    return false;
-  }
 }

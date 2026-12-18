@@ -368,7 +368,7 @@ describe("deposit sync", () => {
     const row = await syncRow();
     // A partial sync: nothing recorded past the gap, no failure, reading, and due again within
     // seconds rather than after a backoff. Its deposits read as updating meanwhile.
-    expect(row).toMatchObject({ status: "reading", failures: 0, scan: {}, synced_at: null });
+    expect(row).toMatchObject({ status: "unread", failures: 0, scan: {}, synced_at: null });
     expect(row?.resumes_in_ms).toBeLessThanOrEqual(DEPOSIT_SYNC_LIMITS.resumeAfterMs);
 
     await afterResumeDelay();
@@ -809,7 +809,7 @@ describe("deposit sync coverage", () => {
       expect(Object.values(await readThrough())).toHaveLength(
         MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 1
       );
-      expect((await syncRow())?.status).toBe("reading");
+      expect((await syncRow())?.status).toBe("unread");
 
       await afterResumeDelay();
       await syncOnce();
@@ -827,7 +827,7 @@ describe("deposit sync coverage", () => {
     setHistory([b, a]);
     chain.movements.set(b, [deposit(b, "0", "2")]);
     await syncOnce();
-    expect((await syncRow())?.status).toBe("reading");
+    expect((await syncRow())?.status).toBe("unread");
 
     chain.movements.set(a, [deposit(a, "0", "1")]);
     chain.movements.set(c, [deposit(c, "0", "3")]);
@@ -1075,7 +1075,7 @@ describe("deposit sync coverage", () => {
     ]);
     chain.movements.set(b, [deposit(b, "0", "2")]);
     await syncOnce();
-    expect((await syncRow())?.status).toBe("reading");
+    expect((await syncRow())?.status).toBe("unread");
 
     chain.tokenAccounts = [];
     chain.movements.set(a, [deposit(a, "0", "1")]);
@@ -1396,6 +1396,46 @@ describe("deposit sync coverage", () => {
     expect(refused).toBeNull();
   });
 
+  // A chain change that finds the address held is noted, not dropped: the holder may have read
+  // before the change was finalized, so the next claim reads the address again.
+  it("reads an address again when the chain changed while another worker held it", async () => {
+    await syncOnce();
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const held = await system(() =>
+      repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000, dueBeforeMs: 0 })
+    );
+    if (held === null) throw new Error("wallet not claimed");
+    const woken = await system(() =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+    expect(woken).toBeNull();
+    await system(() => repo.release({ claim: held, outcome: { kind: "synced" } }));
+
+    const due = () =>
+      system(() =>
+        repo.claimDue({
+          environment: "sandbox",
+          wantedSinceMs: 60_000,
+          staleBeforeMs: 60_000,
+          leaseMs: 60_000,
+          limit: 10,
+        })
+      );
+    const [next] = await due();
+    expect(next).toMatchObject({ address: WALLET_ADDRESS, status: "reading" });
+    if (next === undefined) throw new Error("woken address not claimed");
+    await system(() => repo.release({ claim: next, outcome: { kind: "synced" } }));
+    // The claim took the wake: a sync that finishes leaves nothing due.
+    expect(await due()).toEqual([]);
+  });
+
   // Two connections to one key share the address's one sync row: whichever reads it continues the
   // same scan, and neither keeps a copy of its own to fall behind.
   it("keeps one sync row for twin wallets at one address", async () => {
@@ -1440,7 +1480,7 @@ describe("deposit sync coverage", () => {
     chain.missingOnce.add(sig(11));
     chain.movements.set(sig(11), [deposit(sig(11), "0", "4")]);
     await syncOnce();
-    expect((await syncRow())?.status).toBe("reading");
+    expect((await syncRow())?.status).toBe("unread");
     chain.tokenAccounts = [];
     chain.history.set(ata, [
       { signature: sig(12), err: null, slot: 1001n },

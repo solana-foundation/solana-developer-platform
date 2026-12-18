@@ -11,10 +11,13 @@ CREATE TABLE wallet_deposit_syncs (
     -- Per scanned address: the last signature read through, and an unfinished
     -- interval's newest signature and continuation.
     scan JSONB NOT NULL DEFAULT '{}'::jsonb,
-    -- unread: no full read yet; reading: an interval is part read; read: the
-    -- last sync read every interval through.
+    -- unread: no full read yet; reading: a later interval is part read; read:
+    -- the last sync read every interval through.
     status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'reading', 'read')),
     wanted_at TIMESTAMPTZ,
+    -- A chain change that found the address held or backing off: the next claim
+    -- reads it again, and clears this.
+    woken_at TIMESTAMPTZ,
     synced_at TIMESTAMPTZ,
     lease_token TEXT,
     lease_until TIMESTAMPTZ,
@@ -29,9 +32,9 @@ CREATE TABLE wallet_deposit_syncs (
         ON DELETE CASCADE
 );
 
+-- The claim filters by environment and takes the oldest sync first.
 CREATE INDEX wallet_deposit_syncs_due_idx
-    ON wallet_deposit_syncs (environment, synced_at NULLS FIRST)
-    WHERE wanted_at IS NOT NULL;
+    ON wallet_deposit_syncs (environment, synced_at NULLS FIRST);
 CREATE INDEX wallet_deposit_syncs_project_idx
     ON wallet_deposit_syncs (project_id);
 

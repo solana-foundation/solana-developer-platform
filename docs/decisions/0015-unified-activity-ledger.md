@@ -80,13 +80,14 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    chain I/O. The same statement names the wallets that are due on the
    `sdp_deposit_sync_wanted` channel, and the worker syncs them within
    seconds; a wallet synced in the last 60 s is skipped. The
-   `sync-wallet-deposits` cron drains the rest each minute, claiming due
-   wallets in batches for up to 45 s, and any wallet with history still to
-   read whoever started it. The chain watcher wakes a watched wallet's sync
+   `sync-wallet-deposits` cron drains the rest each minute for up to 45 s,
+   three workers each claiming one due wallet only when it starts it, and any
+   wallet with history still to read whoever started it. The chain watcher wakes a watched wallet's sync
    14 s and 30 s after it changes, whatever its last sync (a later change keeps
-   a wake already due, so a wallet that keeps changing is still read); the wake marks the
-   wallet `reading`, so a wake that fails or stops part way stays due for the
-   cron.
+   a wake already due, so a wallet that keeps changing is still read); the wake reopens a
+   `read` wallet as `reading`, so a wake that fails or stops part way stays due for the
+   cron. A wake that finds the wallet held or backing off is noted (`woken_at`),
+   and the next claim reads it again.
    Sync state is one row per address of a project
    (`wallet_deposit_syncs`, 0317): custody wallets at one address (two
    connections to one key) share its scan, lease and last full read, and the
@@ -108,7 +109,8 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    A transaction body the node does not have yet cuts the page at that
    signature: the sync records what came before, leaves the rest for the
    next sync, and does not back off. Every body read is charged against the
-   sync's budget of 300, found or not. During a wallet's first sync, the first
+   sync's budget of 300, found or not; a page the budget cannot cover is cut
+   the same way, and a spent budget lists no more pages. During a wallet's first sync, the first
    interval of each address reads at least its newest 200 signatures and back
    at least 24 hours, so the viewer's whole day is covered. A token account
    found after that (opened since, or in a mint that became recordable) is
@@ -169,12 +171,13 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
 
 - Cron `sync-wallet-deposits` (cluster scope, `observes`), its wake lane
   `sync-wallet-deposits:wanted`, and the chain-watcher wake.
-- State per wallet in `wallet_deposit_syncs`: `status` (`unread`, `reading`,
-  `read`; transitions in `WALLET_DEPOSIT_SYNC_TRANSITIONS`), `synced_at`,
-  `scan`, `failures`, `retry_at`, `last_error`, and the lease. A part-read
-  wallet resumes after 5 s; a failed one backs off up to 15 min, whichever
-  wake or claim reaches it. A changed address resets the scan at the claim;
-  a scan state that does not parse fails the claim.
+- State per address in `wallet_deposit_syncs`: `status` (`unread` until the
+  first full read finishes, `reading`, `read`; transitions in
+  `WALLET_DEPOSIT_SYNC_TRANSITIONS`), `synced_at`, `woken_at`, `scan`,
+  `failures`, `retry_at`, `last_error`, and the lease. The first read's cap
+  applies while the address is `unread`. A part-read address resumes after
+  5 s; a failed one backs off up to 15 min, whichever wake or claim reaches
+  it. A scan state that does not parse fails the claim.
 - Wake notifications name at most 50 wallets each.
 - Log events: `sdp_api_deposit_sync` (per finished sync: signatures,
   transactions, deposits, gaps, deposits released to operations),

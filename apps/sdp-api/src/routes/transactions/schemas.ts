@@ -183,10 +183,14 @@ export const unifiedTransactionsSummaryQuerySchema = z
     const fromMs = Date.parse(query.createdAtFrom);
     const toMs = query.createdAtTo === undefined ? Date.now() : Date.parse(query.createdAtTo);
     if (toMs < fromMs) {
+      // With no upper bound, the range ends now: a lower bound after it is the one at fault.
       context.addIssue({
         code: "custom",
-        message: "createdAtTo is before createdAtFrom",
-        path: ["createdAtTo"],
+        message:
+          query.createdAtTo === undefined
+            ? "createdAtFrom is in the future"
+            : "createdAtTo is before createdAtFrom",
+        path: [query.createdAtTo === undefined ? "createdAtFrom" : "createdAtTo"],
       });
     } else if (toMs - fromMs > SUMMARY_MAX_RANGE_MS) {
       context.addIssue({

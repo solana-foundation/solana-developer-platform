@@ -71,6 +71,17 @@ describe("GET /v1/transactions/summary", () => {
     }
   });
 
+  it("blames the lower bound when it is in the future and no upper bound is given", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    const response = await summary(`?createdAtFrom=${hoursAgo(-1)}`);
+
+    expect(response.status).toBe(400);
+    const body = JSON.stringify(await response.json());
+    expect(body).toContain("createdAtFrom is in the future");
+    expect(body).not.toContain("createdAtTo");
+  });
+
   it("refuses a blank token filter on the summary and the list", async () => {
     await grantKey(["transactions.read", "transfers.read"]);
 

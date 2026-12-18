@@ -115,6 +115,12 @@ type UnifiedTransactionContracts = typeof UNIFIED_TRANSACTION_MODULE_CONTRACTS;
 export const PAYMENT_TRANSACTION_KINDS = UNIFIED_TRANSACTION_MODULE_CONTRACTS.payments.kinds;
 export type PaymentTransactionKind = (typeof PAYMENT_TRANSACTION_KINDS)[number];
 
+/** The payment kinds a deposit is listed as: money that reached a project wallet (ADR 0015). */
+export const PAYMENT_DEPOSIT_KINDS = [
+  "deposit",
+  "request_deposit",
+] as const satisfies readonly PaymentTransactionKind[];
+
 export type UnifiedTransactionKind<Module extends UnifiedTransactionModule> =
   UnifiedTransactionContracts[Module]["kinds"][number];
 
@@ -156,17 +162,20 @@ export const DEPOSIT_SYNC_STATUSES = ["current", "updating"] as const;
 export type DepositSyncStatus = (typeof DEPOSIT_SYNC_STATUSES)[number];
 
 /**
- * Where a wallet's deposit sync stands (ADR 0015): `unread` before its first full read or after
- * its address changed, `reading` while an interval is part read, `read` once the last sync read
- * every interval through.
+ * Where an address's deposit sync stands (ADR 0015): `unread` until its first full read finishes
+ * (however many passes it takes), `reading` while a later interval is part read, `read` once the
+ * last sync read every interval through.
  */
 export const WALLET_DEPOSIT_SYNC_STATUSES = ["unread", "reading", "read"] as const;
 export type WalletDepositSyncStatus = (typeof WALLET_DEPOSIT_SYNC_STATUSES)[number];
 
-/** Each status and the statuses it is entered from. A changed address starts over at `unread`. */
+/**
+ * Each status and the statuses it is entered from. A row starts `unread` and stays so through a
+ * first read stopped part way; a chain change reopens a `read` address as `reading`.
+ */
 export const WALLET_DEPOSIT_SYNC_TRANSITIONS = {
-  unread: ["reading", "read"],
-  reading: ["unread", "reading", "read"],
+  unread: ["unread"],
+  reading: ["reading", "read"],
   read: ["unread", "reading", "read"],
 } as const satisfies Record<WalletDepositSyncStatus, readonly WalletDepositSyncStatus[]>;
 

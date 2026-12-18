@@ -115,6 +115,29 @@ describe("GET /v1/transactions: deposit freshness", () => {
     ).toEqual([]);
   });
 
+  it("marks nothing for a transfers list filtered to rows no recorded deposit can be", async () => {
+    // A recorded deposit is `finalized` and has no provider.
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    for (const query of ["?status=failed", "?status=pending,confirmed", "?provider=moonpay"]) {
+      const response = await app.request(
+        `/v1/payments/transfers${query}`,
+        { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+        env
+      );
+      expect(response.status, query).toBe(200);
+    }
+    expect(await wantedWallets()).toEqual([]);
+
+    const finalized = await app.request(
+      "/v1/payments/transfers?status=finalized",
+      { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+      env
+    );
+    expect(finalized.status).toBe(200);
+    expect(await wantedWallets()).toContain(TEST_CUSTODY_WALLET_ID);
+  });
+
   it("marks only the named wallet of the project, and none outside it", async () => {
     await grantKey(["transactions.read", "transfers.read"]);
 

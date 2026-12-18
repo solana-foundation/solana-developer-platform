@@ -7,6 +7,7 @@ import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { extension, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetTransferFeeScheduleCache } from "@/services/payments/transfer-fee";
+import { clearEpochScheduleCacheForTests } from "@/services/payments/transfer-fees";
 import {
   installClusterRpcResponder,
   installClusterRpcStub,
@@ -26,7 +27,6 @@ import {
   readInboundAmountAt,
   readObservedMovements,
 } from "./observed-transfers";
-import { clearEpochScheduleCacheForTests } from "./transfer-fees";
 
 const PAYER = syntheticAddress(1);
 const WALLET_ADDRESS = syntheticAddress(2);

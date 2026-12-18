@@ -307,19 +307,8 @@ function dedupeTransfers(transfers: PaymentTransferSummary[]): PaymentTransferSu
   return [...byKey.values()];
 }
 
-/**
- * Transfers across the organization's wallets, and how many wallets are missing from
- * them. A wallet that failed or missed its deadline is not loaded, which is not the
- * same as having no transfers, so a caller must say the list is partial.
- */
-export type DashboardPaymentTransfersResult = FetchResult<PaymentTransferSummary[]> & {
-  /**
-   * How many wallets are missing from the list, or null when even the wallet
-   * list failed, so how many exist is unknown. Zero is the only value that says
-   * the list is complete; a caller that shows a total reads it that way.
-   */
-  walletsNotLoaded: number | null;
-};
+/** Transfers across the organization's wallets. */
+export type DashboardPaymentTransfersResult = FetchResult<PaymentTransferSummary[]>;
 
 export async function fetchDashboardPaymentTransfers(
   request: SdpApiClient["request"],
@@ -354,10 +343,7 @@ export async function fetchDashboardPaymentTransfersForWallets(
     // Without the wallet list this is only the persisted history: the observed
     // transfers are read per wallet, so a failed wallet read leaves a list
     // whose completeness is unknown rather than a complete one.
-    return {
-      ...(await persisted),
-      walletsNotLoaded: walletsResult.ok ? 0 : null,
-    };
+    return persisted;
   }
 
   const observedAddresses = new Set<string>();
@@ -378,17 +364,14 @@ export async function fetchDashboardPaymentTransfersForWallets(
 
   const mergedTransfers: PaymentTransferSummary[] = persistedResult.data ?? [];
   let lastError: string | undefined;
-  let walletsNotLoaded = 0;
 
   for (const result of settledTransfers) {
     if (result.status !== "fulfilled") {
-      walletsNotLoaded += 1;
       lastError = result.reason instanceof Error ? result.reason.message : undefined;
       continue;
     }
 
     if (!result.value.ok) {
-      walletsNotLoaded += 1;
       lastError = result.value.error;
       continue;
     }
@@ -398,19 +381,17 @@ export async function fetchDashboardPaymentTransfersForWallets(
 
   if (mergedTransfers.length === 0) {
     if (persistedResult.ok || !lastError) {
-      return { ...persistedResult, walletsNotLoaded };
+      return persistedResult;
     }
 
     return {
       ok: false,
       error: lastError,
-      walletsNotLoaded,
     };
   }
 
   return {
     ok: true,
-    walletsNotLoaded,
     data: dedupeTransfers(mergedTransfers)
       .sort((left, right) => {
         const leftTimestamp = left.createdAt ? parseStoredTimestamp(left.createdAt) : 0;

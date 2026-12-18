@@ -2,7 +2,7 @@
  * Token-2022 transfer fees, as the mint charged them in a transaction's epoch. A `transferChecked`
  * on a fee mint names no fee, so a movement's spendable amount needs the mint's schedule when the
  * recipient's balance cannot tell it apart from another transfer into the same account. The
- * schedule and the fee arithmetic are payments' own (`services/payments/transfer-fee.ts`).
+ * schedule and the fee arithmetic are in `transfer-fee.ts`.
  */
 
 // biome-ignore lint/style/noRestrictedImports: the epoch schedule is read through the Helius-first pool
@@ -12,12 +12,8 @@ import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
-import {
-  calculateTransferFee,
-  loadTransferFeeSchedule,
-  transferFeeForEpoch,
-} from "@/services/payments/transfer-fee";
-import type { TransferFeeSchedule } from "@/services/payments/transfer-fee-schedule";
+import { calculateTransferFee, loadTransferFeeSchedule, transferFeeForEpoch } from "./transfer-fee";
+import type { TransferFeeSchedule } from "./transfer-fee-schedule";
 
 /**
  * The fee a transfer of `gross` base units paid, in base units; null when it cannot be known: the
@@ -40,23 +36,34 @@ const epochScheduleSchema = z.object({
 
 type EpochSchedule = z.infer<typeof epochScheduleSchema>;
 
-/** The cluster's epoch schedule never changes; a read that fails is never kept. */
+/**
+ * The cluster's epoch schedule never changes. Concurrent readers share one read in flight; a read
+ * that fails is dropped, so the next reader tries again.
+ */
 const EPOCH_SCHEDULE_TTL_MS = 60 * 60_000;
-const epochScheduleCache = new Map<string, { schedule: EpochSchedule; expiresAtMs: number }>();
+const epochScheduleCache = new Map<
+  string,
+  { schedule: Promise<EpochSchedule>; expiresAtMs: number }
+>();
 
 /** Drop the cached epoch schedules, so a test reads the one it answers. */
 export function clearEpochScheduleCacheForTests(): void {
   epochScheduleCache.clear();
 }
 
-async function readEpochSchedule(): Promise<EpochSchedule> {
+function readEpochSchedule(): Promise<EpochSchedule> {
   const key = currentClusterScope().cluster;
   const cached = epochScheduleCache.get(key);
   if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.schedule;
-  const schedule = epochScheduleSchema.parse(
-    await createClusterHistoryRpc().getEpochSchedule().send()
-  );
-  epochScheduleCache.set(key, { schedule, expiresAtMs: Date.now() + EPOCH_SCHEDULE_TTL_MS });
+  const schedule = createClusterHistoryRpc()
+    .getEpochSchedule()
+    .send()
+    .then((read) => epochScheduleSchema.parse(read));
+  const entry = { schedule, expiresAtMs: Date.now() + EPOCH_SCHEDULE_TTL_MS };
+  epochScheduleCache.set(key, entry);
+  schedule.catch(() => {
+    if (epochScheduleCache.get(key) === entry) epochScheduleCache.delete(key);
+  });
   return schedule;
 }
 
