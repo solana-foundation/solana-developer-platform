@@ -96,20 +96,17 @@ for (const key of Object.keys(process.env)) {
 }
 process.env.SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL = forkUrl.toString();
 
-async function cheat(method: string, params: readonly unknown[]): Promise<unknown> {
+async function cheat(method: string, params: readonly unknown[]): Promise<void> {
   const response = await fetch(forkUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  const reply = z
-    .union([
-      z.object({ result: z.unknown() }),
-      z.object({ error: z.object({ message: z.string() }) }),
-    ])
+  // Callers only need to know the cheatcode applied; its result is never read.
+  const { error } = z
+    .object({ error: z.object({ message: z.string() }).optional() })
     .parse(await response.json());
-  if ("error" in reply) throw new Error(`${method}: ${reply.error.message}`);
-  return reply.result;
+  if (error) throw new Error(`${method}: ${error.message}`);
 }
 
 const ata = async (owner: Address, mint: string) =>
