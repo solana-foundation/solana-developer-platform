@@ -52,12 +52,12 @@ describe("DashboardLoadingScreen", () => {
   });
 
   it("paints a different skeleton per route rather than one shape everywhere", () => {
-    const transactions = renderLoadingScreen("/dashboard/payments/transactions");
+    const transactions = renderLoadingScreen("/dashboard/activity");
     const policies = renderLoadingScreen("/dashboard/policies");
 
-    expect(transactions).toContain('data-loading-layout="payments-transactions"');
+    expect(transactions).toContain('data-loading-layout="activity"');
     expect(transactions).not.toContain('data-loading-layout="home"');
-    expect(policies).not.toContain('data-loading-layout="payments-transactions"');
+    expect(policies).not.toContain('data-loading-layout="activity"');
     expect(transactions).not.toBe(policies);
   });
 

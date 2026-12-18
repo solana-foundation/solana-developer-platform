@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createCommitOnBranch, githubGraphqlRequest } from "./github-commit-on-branch.mjs";
+import { releaseCatalogAdditions } from "./missing-translations.mjs";
 import { reconcileReleaseAutoMerge } from "./release-automerge.mjs";
 import { buildSectionMarkdown } from "./release-changelog.mjs";
 import { nextReleaseVersion, releaseCommitSemantics } from "./release-version.mjs";
@@ -310,6 +311,7 @@ async function createReleaseBranchCommit(version) {
       releaseFileAddition("package.json"),
       releaseFileAddition("CHANGELOG.md"),
       releaseFileAddition(".github/.release-please-manifest.json"),
+      ...releaseCatalogAdditions({ repoRoot, releaseBranch }),
     ],
     token,
   });

@@ -25,10 +25,11 @@ function estimate(overrides: Partial<PaymentRampEstimate>): PaymentRampEstimate 
 }
 
 describe("formatEstimateFigure", () => {
-  it("prints money with two places and keeps dust to six", () => {
+  it("prints a quote by the review rule: six significant digits, two places at least, cut", () => {
     expect(formatEstimateFigure("25", "en")).toBe("25.00");
     expect(formatEstimateFigure("1234.5", "en")).toBe("1,234.50");
     expect(formatEstimateFigure("0.004321", "en")).toBe("0.004321");
+    expect(formatEstimateFigure("9.9381234", "en")).toBe("9.93812");
     expect(formatEstimateFigure("not a number", "en")).toBe("not a number");
   });
 });

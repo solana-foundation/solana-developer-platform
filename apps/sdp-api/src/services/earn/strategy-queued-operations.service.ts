@@ -369,7 +369,11 @@ export async function planStrategyWithdrawal(
         ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
         : null;
       if (quote !== null && quote.blockingIssues.length > 0) return blocked(quote.blockingIssues);
+      // A floor only where the exit's program enforces one, and only at the
+      // caller's tolerance or the provider's default; a vault exit has none.
       const policy = earnWithdrawSlippageFloor(provider);
+      const toleranceBps =
+        policy === null ? null : (input.slippageBps ?? policy.defaultToleranceBps);
       return open({
         id: route.id,
         kind: "direct",
@@ -384,14 +388,14 @@ export async function planStrategyWithdrawal(
                 estimatedSeconds: null,
                 amount: { mint: tokenMint, value: quote.assetsOut },
                 minimum:
-                  policy === null
+                  toleranceBps === null
                     ? null
                     : {
                         mint: tokenMint,
                         value: strategyOutputFloor(
                           quote.assetsOut,
                           quote.assetDecimals,
-                          input.slippageBps ?? policy.defaultToleranceBps
+                          toleranceBps
                         ),
                       },
               }

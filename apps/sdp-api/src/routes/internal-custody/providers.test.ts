@@ -9,6 +9,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   insertTestCustodyConnection,
@@ -128,7 +129,15 @@ function connectionCounts(counts: Partial<Record<CustodyConnectionLifecycle, num
   };
 }
 
-describe("internal custody providers", () => {
+function fetchSetup(addresses: string | undefined, bearer: string) {
+  return app.request(
+    "/internal/dashboard/custody/setup",
+    { headers: { Authorization: `Bearer ${bearer}`, "X-Project-ID": PROJECT_ID } },
+    { ...env, SAFE_PROXY_EGRESS_ADDRESSES: addresses }
+  );
+}
+
+describe("internal custody setup and providers", () => {
   beforeEach(async () => {
     await seedTestDatabase(env);
     token = await seedCustodyAdmin(env, {
@@ -141,6 +150,48 @@ describe("internal custody providers", () => {
 
   afterEach(async () => {
     await clearKVStores(env);
+  });
+
+  it("returns only this deployment's outbound addresses, trimmed and in order", async () => {
+    const response = await fetchSetup(" 192.0.2.20, 192.0.2.10 ", token);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(await response.json()).toHaveProperty("data", {
+      egressAddresses: ["192.0.2.20", "192.0.2.10"],
+    });
+  });
+
+  it.each([undefined, " ", "192.0.2.10,", "::1", "192.0.2.300", "192.0.2.10, 192.0.2.10"])(
+    "reports the configuration error without returning a partial list for %s",
+    async (addresses) => {
+      const response = await fetchSetup(addresses, token);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        error: {
+          code: "INTERNAL_ERROR",
+          message: expect.stringContaining("SAFE_PROXY_EGRESS_ADDRESSES"),
+        },
+      });
+    }
+  );
+
+  it("refuses a viewer before reading the deployment setting", async () => {
+    await getDb(env).execute("UPDATE organization_members SET role = 'viewer' WHERE user_id = ?", [
+      USER_ID,
+    ]);
+    expect((await fetchSetup(undefined, token)).status).toBe(403);
+  });
+
+  it("refuses even a project API key with wallet read access", async () => {
+    const key = testApiKey("key_custody_setup");
+    await seedProjectApiKey(getDb(env), env, {
+      key,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      createdBy: USER_ID,
+      grants: ["wallets.read"],
+    });
+    expect((await fetchSetup("192.0.2.10", key.raw)).status).toBe(403);
   });
 
   it("reports only Fireblocks and Privy, whose Managed credentials Safe Proxy holds, as provided while the deployment holds none", async () => {

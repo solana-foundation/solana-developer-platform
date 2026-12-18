@@ -48,7 +48,7 @@ import {
   useEarnOperations,
   useLatestEarnMovementHistory,
 } from "@/lib/earn-operations";
-import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementRowHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
@@ -331,7 +331,7 @@ function MarketsZero({ custody, dvp }: { custody: boolean; dvp: boolean }) {
   );
 }
 
-/** One recent movement, opening its row on Activity. */
+/** One recent movement, opening its transaction's page once it has ended (`earnMovementRowHref`). */
 function RecentMovementRow({
   operation,
   positions,
@@ -358,7 +358,7 @@ function RecentMovementRow({
         {/* The row opens the movement: the link stretches over it, and names it whole. */}
         <Link
           className={DASHBOARD_TABLE_ROW_LINK.link}
-          href={href(earnMovementHref(operation.id))}
+          href={href(earnMovementRowHref(operation))}
           prefetch={false}
         >
           <time dateTime={operation.createdAt}>{time}</time>

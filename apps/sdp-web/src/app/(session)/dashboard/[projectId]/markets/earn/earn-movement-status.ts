@@ -366,12 +366,25 @@ export function movementSettlement(operation: Operation) {
   return operation.kind;
 }
 
-/** A delivered amount requires both a completed movement and evidence of the delivery. */
-export function deliveredAmount(operation: Pick<Operation, "status" | "result">) {
+/**
+ * A delivered amount requires both a completed movement and evidence of the delivery. A
+ * withdrawal that swapped its payout delivered the swap's output, not the exit's deposit
+ * token; while that output is unknown, so is the delivery.
+ */
+export function deliveredAmount(operation: Pick<Operation, "status" | "result" | "terms">) {
   const { result } = operation;
-  return operation.status === "completed" && result?.settlementOutcome === "delivered"
-    ? (result.settledAmount ?? undefined)
-    : undefined;
+  if (operation.status !== "completed" || result?.settlementOutcome !== "delivered")
+    return undefined;
+  if (swapsPayout(operation)) return result.settledPayout ?? undefined;
+  return result.settledAmount ?? undefined;
+}
+
+/**
+ * Whether the withdrawal's transaction swaps its payout. Its prepared terms carry the swap; a
+ * `payoutMint` naming the deposit token itself prepares a plain withdrawal with no swap.
+ */
+export function swapsPayout(operation: Pick<Operation, "terms">): boolean {
+  return operation.terms.payout !== undefined;
 }
 
 /** A release makes the intermediate token available. It never returns shares. */

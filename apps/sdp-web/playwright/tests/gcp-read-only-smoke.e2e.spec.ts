@@ -231,20 +231,25 @@ test.describe("GCP dev dashboard read-only smoke", () => {
     }
   });
 
-  test("home loads one combined activity request", async ({ page }) => {
+  test("home reads its volume and its activity from the ledger", async ({ page }) => {
     const capture = capturePageFailures(page);
-    const activityRequests: string[] = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/dashboard/home/activity") {
-        activityRequests.push(request.url());
-      }
-    });
-    const activityResponse = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/dashboard/home/activity"
+    // Today's volume is the ledger's summary from the viewer's midnight, not a read per wallet.
+    const volumeResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/dashboard/payments/transactions/summary"
     );
+    // Recent activity is the first rows of the ledger, read as the Transactions page reads it.
+    // Before the first wallet Home reads no activity, so this wait may never settle.
+    const ledgerResponse = page
+      .waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/dashboard/payments/transactions" &&
+          new URL(response.url()).searchParams.get("limit") === "10"
+      )
+      .catch(() => null);
 
     await gotoProjectPage(page, fixture.project.id, "/dashboard");
-    expect((await activityResponse).status()).toBe(200);
+    expect((await volumeResponse).status()).toBe(200);
     // Before its first wallet an organization sees the wallet prompt instead of the list.
     const activity = page.locator('[data-overview-section="activity"]');
     const firstWalletPrompt = page.getByRole("heading", { name: "Start with a wallet" });
@@ -252,8 +257,9 @@ test.describe("GCP dev dashboard read-only smoke", () => {
     if (await activity.isVisible()) {
       await expect(activity.getByText("Recent activity", { exact: true })).toBeVisible();
       const firstActivityRow = activity.locator("tbody tr").first();
+      expect((await ledgerResponse)?.status()).toBe(200);
       const emptyActivity = activity.getByText(
-        /No recent activity found yet\.|Create your first wallet to start tracking balances and activity\./
+        /No recent activity found yet\.|Create your first wallet to start tracking balances and activity\.|Updating activity/
       );
       await expect(firstActivityRow.or(emptyActivity).first()).toBeVisible();
       if (await firstActivityRow.isVisible()) {
@@ -261,7 +267,6 @@ test.describe("GCP dev dashboard read-only smoke", () => {
       }
     }
     await assertExactIdentityAndProject(page, fixture);
-    expect(activityRequests).toHaveLength(1);
     capture.assertClean();
   });
 

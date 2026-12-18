@@ -168,14 +168,14 @@ describe("resolveVaultSponsorship", () => {
   });
 
   it.each([
-    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: false },
-    { provider: "kamino", movement: "earn.withdraw", swapFundedDeposit: false },
-    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: false },
-    { provider: "jupiter_lend", movement: "earn.withdraw", swapFundedDeposit: false },
-    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
-    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: true },
+    { provider: "kamino", movement: "earn.deposit", swapLeg: false },
+    { provider: "kamino", movement: "earn.withdraw", swapLeg: false },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapLeg: false },
+    { provider: "jupiter_lend", movement: "earn.withdraw", swapLeg: false },
+    { provider: "kamino", movement: "earn.deposit", swapLeg: true },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapLeg: true },
   ] as const)(
-    "sponsors $provider $movement (swap $swapFundedDeposit) through the wallet's project",
+    "sponsors $provider $movement (swap $swapLeg) through the wallet's project",
     async (path) => {
       const { env, input } = scope({
         ...MAINNET_KORA,

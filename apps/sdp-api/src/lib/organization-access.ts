@@ -298,7 +298,7 @@ export function projectOrganizationSettings(settings: OrganizationSettings): Org
 /**
  * The settings a write carries forward: the response fields plus what an
  * operator set in Clerk that no response shows (`earnJurisdictionOverrides`,
- * `clerkSyncedAt`),
+ * `earnApiJurisdictionExempt`, `clerkSyncedAt`),
  * so a settings update never drops a grant the Clerk sync stored.
  *
  * @param settings - Settings as stored.
@@ -309,6 +309,7 @@ export function retainedOrganizationSettings(settings: OrganizationSettings): Or
   if (settings.earnJurisdictionOverrides) {
     retained.earnJurisdictionOverrides = settings.earnJurisdictionOverrides;
   }
+  if (settings.earnApiJurisdictionExempt === true) retained.earnApiJurisdictionExempt = true;
   if (settings.clerkSyncedAt !== undefined) retained.clerkSyncedAt = settings.clerkSyncedAt;
   return retained;
 }

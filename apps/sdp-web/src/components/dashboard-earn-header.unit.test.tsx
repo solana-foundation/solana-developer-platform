@@ -187,7 +187,7 @@ describe("dashboard route headers", () => {
     ["/dashboard/payments/counterparty/create", "Shared.dashboardShell.newDesign.newCounterparty"],
     ["/dashboard/payments/counterparty/cp_1", "Shared.dashboardShell.contact"],
     ["/dashboard/payments", "Shared.dashboardShell.payments"],
-    ["/dashboard/payments/transactions", "Shared.dashboardShell.transactions"],
+    ["/dashboard/activity", "Shared.dashboardShell.activity"],
     ["/dashboard/payments/requests", "Shared.dashboardShell.requests"],
     ["/dashboard/payments/requests/new", "DashboardPayments.requests.newRequest"],
     ["/dashboard/payments/recurring", "Shared.dashboardShell.newDesign.recurringPayments"],

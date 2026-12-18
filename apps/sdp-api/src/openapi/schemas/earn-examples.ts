@@ -7,6 +7,7 @@ import type {
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { VEDA_DEVNET_TEST_VAULT_ADDRESS } from "@sdp/types/veda-programs";
 import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { earnJurisdictionRulesFor } from "@/routes/earn/handlers/jurisdictions";
 
 /** Stable identities shared by the core contract examples. */
 export const EARN_EXAMPLE_IDS = {
@@ -124,6 +125,10 @@ export const EARN_DISCOVERY_EXAMPLE = {
   strategies: [
     {
       ...EARN_STRATEGY_EXAMPLE,
+      jurisdictionRules: earnJurisdictionRulesFor(
+        "kamino",
+        EARN_STRATEGY_EXAMPLE.providerReference
+      ),
       rate: {
         value: null,
         measure: "apy",

@@ -334,11 +334,25 @@ describe("fetchEarnVaultPositions", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/dashboard/markets/earn/positions?sourceType=wallet&limit=100"
+      "/api/dashboard/markets/earn/positions?sourceType=wallet&includePayoutSuggestions=true&limit=100"
     );
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      "/api/dashboard/markets/earn/positions?sourceType=wallet&limit=100&before=cursor_1"
+      "/api/dashboard/markets/earn/positions?sourceType=wallet&includePayoutSuggestions=true&limit=100&before=cursor_1"
     );
+  });
+
+  it("asks every holdings page for its payout suggestions and keeps them on each position", async () => {
+    const suggested = { ...vaultPosition("vault_suggested"), suggestedPayoutMint: "USDT_MINT" };
+    const plain = { ...vaultPosition("vault_plain"), suggestedPayoutMint: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ data: { positions: [suggested, plain], hasMore: false, nextCursor: null } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const positions = await fetchEarnVaultPositions();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includePayoutSuggestions=true");
+    expect(positions.map((position) => position.suggestedPayoutMint)).toEqual(["USDT_MINT", null]);
   });
 
   it("fails closed when hasMore carries no advancing cursor", async () => {

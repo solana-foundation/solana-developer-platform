@@ -15,12 +15,14 @@ SELECT
   unified.signature,
   unified.created_at,
   unified.module,
-  unified.status
+  unified.status,
+  unified.ledger_kind
 FROM (
 SELECT
   id,
   module_id,
   kind,
+  ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -47,16 +49,12 @@ FROM (
 SELECT
   pt.id,
   pt.id AS module_id,
-  CASE
-  WHEN pt.type = 'onramp' THEN 'onramp'
-  WHEN pt.type = 'offramp' THEN 'offramp'
-  WHEN pt.type = 'transfer_batch' THEN 'batch_pay'
-  WHEN pt.type = 'transfer_confidential' THEN 'confidential_pay'
-  WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca WHERE psca.transfer_id = pt.id) THEN 'recurring_pay'
-  WHEN EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id) THEN 'request_deposit'
-  WHEN pt.direction = 'inbound' THEN 'deposit'
-  ELSE 'pay'
-END AS kind,
+  CASE k.ledger_kind
+    WHEN 'external_send' THEN 'pay'
+    WHEN 'internal_transfer' THEN 'deposit'
+    ELSE k.ledger_kind
+  END AS kind,
+  k.ledger_kind,
   pt.status AS module_status,
   pt.organization_id,
   pt.project_id,
@@ -67,12 +65,32 @@ END AS kind,
   pt.signature,
   pt.created_at
 FROM payment_transfers pt
+CROSS JOIN LATERAL (SELECT CASE
+  WHEN pt.type = 'onramp' THEN 'onramp'
+  WHEN pt.type = 'offramp' THEN 'offramp'
+  WHEN pt.type = 'transfer_batch' THEN 'batch_pay'
+  WHEN pt.type = 'transfer_confidential' THEN 'confidential_pay'
+  WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca WHERE psca.transfer_id = pt.id) THEN 'recurring_pay'
+  WHEN EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id) THEN 'request_deposit'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'inbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.source_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.destination_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
+  WHEN pt.direction = 'inbound' THEN 'deposit'
+  ELSE 'pay'
+END AS ledger_kind) k
 ) payments
 UNION ALL
 SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -128,6 +146,7 @@ SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -192,6 +211,7 @@ SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,

@@ -501,7 +501,7 @@ describe("core wallet withdrawal preparation", () => {
     );
   });
 
-  it("derives the provider's output floor from a live quote", async () => {
+  it("sets no payout floor on a vault exit unless the caller asks", async () => {
     await seedAuth();
     const positionId = await seedWalletPosition({ provider: "jupiter_lend" });
 
@@ -510,14 +510,14 @@ describe("core wallet withdrawal preparation", () => {
     expect(res.status, await res.clone().text()).toBe(202);
     expect(spies.withdrawal).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ minAmountOut: "9.94005" })
+      expect.objectContaining({ minAmountOut: undefined })
     );
     expect(await res.json()).toMatchObject({
       data: {
         operation: {
           terms: {
             estimate: { mint: USDC_MINT, value: "9.95" },
-            minimum: { mint: USDC_MINT, value: "9.94005" },
+            minimum: null,
           },
         },
       },

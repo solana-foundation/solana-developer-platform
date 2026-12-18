@@ -1,5 +1,6 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnMovementDirection } from "@sdp/types/earn";
+import { z } from "zod";
 import type { DatabaseClient as AppDb } from "@/db/client";
 
 /**
@@ -8,7 +9,7 @@ import type { DatabaseClient as AppDb } from "@/db/client";
  *
  * NOT part of the movement ledger, and deliberately a separate repository: a
  * row here records that SDP built something signable, never that money moved.
- * The submit step is what turns one of these into an `earn_movements` row, and
+ * Submission or a verified owner receipt creates an `earn_movements` row, and
  * that consumption (the `movement_id` stamp) is written by the LEDGER
  * repository inside the movement's own transaction, so the "one build lands at
  * most once" rule lives with the single ledger writer rather than here.
@@ -61,6 +62,10 @@ export interface EarnWalletTransactionRow {
    * Copied onto the movement at submit so the exit refunds the right party.
    */
   share_ata_rent_funder: string | null;
+  /** Withdrawal payout swap: the stablecoin it pays in, or null for the deposit token. */
+  payout_swap_mint?: string | null;
+  /** Deposit-token amount the payout swap spends, fixed in the transaction. */
+  payout_swap_input?: string | null;
   /** Base64 wire bytes with empty signature slots, exactly as returned. */
   unsigned_transaction: string;
   /** NUMERIC in Postgres, read back as a string so uint64 round-trips exactly. */
@@ -97,6 +102,8 @@ interface CreateEarnWalletTransactionInput {
   createsShareAccount: boolean;
   feePayer?: string | null;
   shareAtaRentFunder?: string | null;
+  /** A withdrawal's same-transaction payout swap; both or neither. */
+  payoutSwap?: { mint: string; input: string } | null;
   unsignedTransaction: string;
   lastValidBlockHeight: string;
   createdBy?: string | null;
@@ -112,7 +119,29 @@ export interface EarnWalletTransactionsRepository {
   }): Promise<EarnWalletTransactionRow | null>;
 }
 
+/** A payout swap column: TEXT or NULL, absent on a row read before migration 0318. */
+const payoutSwapText = z
+  .string()
+  .nullish()
+  .transform((value) => value ?? null);
+
+/**
+ * The payout swap's columns on a wallet transaction or movement row. Any other value fails the
+ * read rather than passing for a withdrawal with no swap.
+ */
+export const payoutSwapColumnsSchema = z.object({
+  payout_swap_mint: payoutSwapText,
+  payout_swap_input: payoutSwapText,
+  payout_swap_settled: payoutSwapText,
+});
+
+const walletTransactionPayoutSchema = payoutSwapColumnsSchema.pick({
+  payout_swap_mint: true,
+  payout_swap_input: true,
+});
+
 function mapRow(row: Record<string, unknown>): EarnWalletTransactionRow {
+  const payout = walletTransactionPayoutSchema.parse(row);
   return {
     id: row.id as string,
     organization_id: row.organization_id as string,
@@ -137,6 +166,8 @@ function mapRow(row: Record<string, unknown>): EarnWalletTransactionRow {
     creates_share_account: row.creates_share_account === true,
     fee_payer: (row.fee_payer as string | null) ?? null,
     share_ata_rent_funder: (row.share_ata_rent_funder as string | null) ?? null,
+    payout_swap_mint: payout.payout_swap_mint,
+    payout_swap_input: payout.payout_swap_input,
     unsigned_transaction: row.unsigned_transaction as string,
     last_valid_block_height: String(row.last_valid_block_height),
     movement_id: row.movement_id as string | null,
@@ -161,8 +192,9 @@ export function createPostgresEarnWalletTransactionsRepository(
              position_id, denomination, amount_requested, min_shares_out,
              creates_share_account, fee_payer, share_ata_rent_funder,
              unsigned_transaction, last_valid_block_height,
-             created_by, initiated_by_key_id, strategy_id, custody_wallet_id, fee_mode, operation_only
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_by, initiated_by_key_id, strategy_id, custody_wallet_id, fee_mode, operation_only,
+             payout_swap_mint, payout_swap_input
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            RETURNING *`
         )
         .bind(
@@ -191,7 +223,9 @@ export function createPostgresEarnWalletTransactionsRepository(
           input.strategyId ?? null,
           input.custodyWalletId ?? null,
           input.feeMode ?? "wallet",
-          input.operationOnly ?? false
+          input.operationOnly ?? false,
+          input.payoutSwap?.mint ?? null,
+          input.payoutSwap?.input ?? null
         )
         .first<Record<string, unknown>>();
       if (!row) {

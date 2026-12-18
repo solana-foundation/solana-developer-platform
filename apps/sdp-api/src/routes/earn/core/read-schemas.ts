@@ -196,6 +196,11 @@ export const earnPositionsQuerySchema = z
 /** Only the Customers summary may opt in to balances without a tracked position. */
 export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
   .safeExtend({
+    includePayoutSuggestions: booleanFlag
+      .describe(
+        "Dashboard sessions only. true adds each position's suggestedPayoutMint, as a position detail read returns it."
+      )
+      .optional(),
     includeCustomerRoutes: booleanFlag
       .describe(
         "Dashboard sessions only. Limits tracked positions to routes where this project prepared a deposit for the owner. The summary also includes the full live balance on watched routes, including deposits made outside SDP."

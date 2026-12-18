@@ -7,17 +7,18 @@ import {
   applyTranslations,
   collectMissingTranslations,
   loadTranslationGuidance,
+  restoreReleaseCatalogs,
   translateMissingEntries,
+  translationCommitAdditions,
   validateCatalogs,
 } from "./missing-translations.mjs";
 
-const releaseBranch = process.env.RELEASE_BRANCH ?? "sdp/release-main";
+const releaseBranch = "sdp/release-main";
+const releaseRef = `refs/remotes/origin/${releaseBranch}`;
 const repo = process.env.GITHUB_REPOSITORY;
 const token = process.env.GITHUB_TOKEN;
-const messagesDir = path.resolve(
-  process.env.I18N_MESSAGES_DIR ?? path.join(process.cwd(), "apps/sdp-web/messages")
-);
-const sourceLocale = process.env.I18N_SOURCE_LOCALE ?? "en";
+const messagesDir = path.resolve("apps/sdp-web/messages");
+const sourceLocale = "en";
 const dryRun = process.argv.includes("--dry-run");
 const agentUrl = process.env.TRANSLATION_AGENT_URL;
 const agentModel = process.env.TRANSLATION_AGENT_MODEL;
@@ -248,14 +249,11 @@ async function updateReleasePrComment(markdown) {
 }
 
 async function createTranslationCommit(files) {
-  const additions = files.map((relativePath) => ({
-    path: relativePath,
-    contents: fs.readFileSync(path.resolve(relativePath)).toString("base64"),
-  }));
+  const additions = translationCommitAdditions(process.cwd(), files);
   const commit = await createCommitOnBranch({
     repository: repo,
     branch: releaseBranch,
-    expectedHeadOid: git(["rev-parse", "HEAD"]),
+    expectedHeadOid: git(["rev-parse", releaseRef]),
     headline: "chore(i18n): translate missing release strings",
     additions,
     token,
@@ -281,28 +279,17 @@ function driftErrors() {
   }
 }
 
-async function main() {
+async function generate() {
   const inventory = collectMissingTranslations({ messagesDir, sourceLocale, guidance });
   const impactedLocales = [...new Set(inventory.missing.map((entry) => entry.locale))].sort();
   const localeClass = classifyLocales(impactedLocales);
   if (inventory.missing.length === 0) {
     validateCatalogs({ messagesDir, sourceLocale, guidance });
-    const summary = summaryMarkdown({ missing: [], noOp: true });
-    console.log(summary);
-    writeStepSummary(summary);
-    await updateReleasePrComment(summary);
-    summaryReported = true;
-    return;
+    return { files: [], summary: summaryMarkdown({ missing: [], noOp: true }) };
   }
 
   if (dryRun) {
-    const summary = summaryMarkdown({
-      missing: inventory.missing,
-      ...localeClass,
-    });
-    console.log(summary);
-    writeStepSummary(summary);
-    return;
+    return { files: [], summary: summaryMarkdown({ missing: inventory.missing, ...localeClass }) };
   }
 
   const inheritedDrift = new Set(driftErrors());
@@ -337,12 +324,6 @@ async function main() {
       result.translations.map((entry) => path.join(messagesRelativeDir, entry.targetFile))
     ),
   ].sort();
-  if (files.length > 0) {
-    await createTranslationCommit(files);
-  } else {
-    console.log("No translations were generated; skipping commit");
-  }
-
   const summary = summaryMarkdown({
     missing: inventory.missing,
     translations: result.translations,
@@ -351,15 +332,45 @@ async function main() {
     residualDrift,
     ...localeClass,
   });
-  console.log(summary);
-  writeStepSummary(summary);
-  await updateReleasePrComment(summary);
+  const dropped = result.failures.reduce((total, failure) => total + failure.keys, 0);
+  return { files, summary, dropped, failedBatches: result.failures.length };
+}
+
+// Generation sees only Eve credentials. The publisher runs after the workflow
+// mints a fresh app token and independently checks every proposed file.
+async function main() {
+  if (dryRun) {
+    const { summary } = await generate();
+    console.log(summary);
+    writeStepSummary(summary);
+    return;
+  }
+
+  const [mode, reportPath] = process.argv.slice(2);
+  if (mode === "--generate") {
+    let report;
+    try {
+      restoreReleaseCatalogs(process.cwd(), releaseRef);
+      report = await generate();
+    } catch (error) {
+      // Let the authenticated step report generation failures on the release PR.
+      report = { error: error instanceof Error ? error.message : String(error) };
+    }
+    fs.writeFileSync(reportPath, JSON.stringify(report), { flag: "wx", mode: 0o600 });
+    return;
+  }
+  if (mode !== "--publish") throw new Error("Expected --generate or --publish with a report path");
+  const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  if ("error" in report) throw new Error(report.error);
+  if (report.files.length > 0) await createTranslationCommit(report.files);
+  console.log(report.summary);
+  writeStepSummary(report.summary);
+  await updateReleasePrComment(report.summary);
   summaryReported = true;
 
-  if (result.failures.length > 0) {
-    const dropped = result.failures.reduce((total, failure) => total + failure.keys, 0);
+  if (report.failedBatches > 0) {
     throw new Error(
-      `${result.failures.length} batch(es) failed; ${dropped} string(s) deferred to the next run. Committed translations are unaffected.`
+      `${report.failedBatches} batch(es) failed; ${report.dropped} string(s) deferred to the next run. Committed translations are unaffected.`
     );
   }
 }

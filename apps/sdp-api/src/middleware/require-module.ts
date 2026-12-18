@@ -58,7 +58,7 @@ export function isModuleInChannel(c: ReleaseChannelContext, module: SdpModule): 
 /**
  * Whether the deployment's release channel itself publishes `module`, never a private preview.
  * Public responses whose published schema lists only the channel's modules use this
- * (`GET /v1/integrations`, `GET /v1/transactions`; ADR 0005).
+ * (`GET /v1/integrations`; ADR 0005).
  */
 export function isModulePublishedInChannel(c: ReleaseChannelContext, module: SdpModule): boolean {
   return isModuleAvailable(c.env, module, rampProviderMaturity(c));

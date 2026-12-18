@@ -6,6 +6,7 @@ import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash, SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
@@ -15,7 +16,6 @@ import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositorie
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { getLogger } from "@/runtime/logger";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { recordVerifiedCustodyMovement } from "@/services/earn/vault-movement-reconciliation.service";
 import {
   type ClusterRpcRequest,
   clusterOfRpcClient,
@@ -68,7 +68,8 @@ const {
   reconcileEarnVaultMovementReadThrough,
   observeEarnVaultMovementStatus,
   repairUnvaluedWithdrawalPayouts,
-  repairUnvaluedKaminoDeposits,
+  repairUnvaluedDeposits,
+  recordVerifiedVaultMovement,
 } = await import("@/services/earn/vault-movement-reconciliation.service");
 
 /** One sweep, as the Worker runs it: inside the environment's cluster scope. */
@@ -439,6 +440,15 @@ function landedPayout(
   };
 }
 
+function landedDeposit(movement: { signature: string | null; source_address: string | null }) {
+  const receipt = landedPayout(movement, required(movement.source_address), "0");
+  // The fixture uses wrapped SOL for shares, which has nine decimals.
+  required(receipt.preTokenBalances[1]).decimals = 9;
+  required(receipt.postTokenBalances[1]).decimals = 9;
+  required(receipt.postTokenBalances[1]).amount = "901000000";
+  return receipt;
+}
+
 function liveSnapshot(position: { vault_address: string | null }, owner: string, shares: string) {
   return [
     {
@@ -460,6 +470,72 @@ async function positionRow(positionId: string) {
     .bind(positionId)
     .first<{ closed_at: string | null; updated_at: string }>();
 }
+
+describe("fixed-input deposit receipts", () => {
+  it.each(["async custody", "historical", "missed receipt"])(
+    "repairs %s shares exactly once",
+    async (source) => {
+      const ledger = createPostgresEarnMovementsRepository(getDb(env));
+      const { movement } = await seedMovement("100", "veda", ledger);
+      if (source === "async custody") {
+        // Custody has verified execution, but its context carries no token balances.
+        await inSandbox(() => recordVerifiedVaultMovement(env, ledger, movement));
+        expect(getTransaction).not.toHaveBeenCalled();
+      } else if (source === "historical") {
+        const settledAt = "2026-01-01T00:00:00.000Z";
+        await ledger.advanceVaultMovement({
+          movementId: movement.id,
+          organizationId: ORG,
+          toStatus: "finalized",
+          confirmedAt: settledAt,
+          settledAt,
+        });
+      } else {
+        getSignatureStatuses.mockResolvedValue([
+          { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+        ]);
+        // Settlement needs a receipt; this one omits token balances, so it proves no shares.
+        getTransaction.mockResolvedValue({ ...landedDeposit(movement), tokenBalancesKnown: false });
+        await readThrough(movement);
+      }
+      expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized", shares_out: null });
+      getTransaction.mockResolvedValue(landedDeposit(movement));
+      const repair = () =>
+        inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }));
+      expect(await repair()).toMatchObject({ claimed: 1, repaired: 1 });
+      expect(await ledgerRow(movement.id)).toMatchObject({
+        shares_out: "0.9",
+        amount_settled: "1",
+        token_amount_settled: "1",
+      });
+      expect(await repair()).toMatchObject({ claimed: 0 });
+      expect(
+        await ledger.recordDepositShares({
+          movementId: movement.id,
+          organizationId: ORG,
+          sharesOut: "2",
+        })
+      ).toBe(false);
+    }
+  );
+
+  it.each(["wisdomtree", "plume"])(
+    "never reads the source transaction for %s delivery",
+    async (provider) => {
+      const { movement } = await seedMovement("100", provider);
+      const settledAt = new Date().toISOString();
+      await createPostgresEarnMovementsRepository(getDb(env)).advanceVaultMovement({
+        movementId: movement.id,
+        organizationId: ORG,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      });
+      expect(await inSandbox(() => repairUnvaluedDeposits(env))).toMatchObject({ claimed: 0 });
+      expect(getTransaction).not.toHaveBeenCalled();
+    }
+  );
+});
 
 describe("Kamino deposit receipts", () => {
   it("settles the actual debit and minted shares, preserving the requested maximum", async () => {
@@ -502,16 +578,16 @@ describe("Kamino deposit receipts", () => {
       amount_settled: null,
       token_amount_settled: null,
     });
-    expect(await inSandbox(() => repairUnvaluedKaminoDeposits(env))).toEqual({
+    expect(await inSandbox(() => repairUnvaluedDeposits(env))).toEqual({
       claimed: 1,
       repaired: 0,
       unobserved: 1,
       errors: 0,
     });
-    expect(await inSandbox(() => repairUnvaluedKaminoDeposits(env))).toMatchObject({ claimed: 0 });
+    expect(await inSandbox(() => repairUnvaluedDeposits(env))).toMatchObject({ claimed: 0 });
     readKaminoDepositReceipt.mockResolvedValue({ amount: "0.999999", sharesOut: "0.9" });
     expect(
-      await inSandbox(() => repairUnvaluedKaminoDeposits(env, { now: Date.now() + 16 * 60_000 }))
+      await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }))
     ).toMatchObject({ claimed: 1, repaired: 1 });
     expect(await ledgerRow(seeded.movement.id)).toMatchObject({
       amount_requested: "1",
@@ -520,7 +596,7 @@ describe("Kamino deposit receipts", () => {
       shares_out: "0.9",
     });
     expect(
-      await inSandbox(() => repairUnvaluedKaminoDeposits(env, { now: Date.now() + 32 * 60_000 }))
+      await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 32 * 60_000 }))
     ).toMatchObject({ claimed: 0 });
   });
 });
@@ -684,6 +760,145 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     });
   });
 
+  describe("payout swap", () => {
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+
+    /** A withdrawal whose same-transaction swap spent `input` of the deposit token. */
+    async function seedPayoutWithdrawal(input: string) {
+      const seeded = await seedWalletWithdrawal();
+      await createPostgresEarnMovementsRepository(getDb(env)).attachPayoutSwap({
+        movementId: seeded.movement.id,
+        organizationId: ORG,
+        mint: USDT,
+        input,
+      });
+      return {
+        ...seeded,
+        movement: { ...seeded.movement, payout_swap_mint: USDT, payout_swap_input: input },
+      };
+    }
+
+    /** The exit paid `exitBaseUnits` of USDC, the swap spent `inputBaseUnits` of it for USDT. */
+    function landedSwap(
+      movement: { signature: string | null },
+      exitBaseUnits: bigint,
+      inputBaseUnits: bigint,
+      deliveredBaseUnits: string
+    ): FetchedTransaction {
+      const receipt = landedPayout(movement, OWNER_ADDRESS, String(exitBaseUnits - inputBaseUnits));
+      receipt.accountKeys = [...receipt.accountKeys, "USDT account"];
+      receipt.preBalances = [...(receipt.preBalances ?? []), 0n];
+      receipt.postBalances = [...(receipt.postBalances ?? []), 1n];
+      receipt.postTokenBalances = [
+        ...receipt.postTokenBalances,
+        {
+          accountIndex: 3,
+          mint: USDT,
+          owner: OWNER_ADDRESS,
+          amount: deliveredBaseUnits,
+          decimals: 6,
+        },
+      ];
+      return receipt;
+    }
+
+    it("adds the swap's input back to the exit and records what the swap delivered", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The exit paid 1.0045 USDC; the swap spent 1 of it and delivered 0.9998 USDT.
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "finalized",
+        token_amount_settled: "1.0045",
+        payout_swap_mint: USDT,
+        payout_swap_input: "1",
+        payout_swap_settled: "0.9998",
+      });
+    });
+
+    it("values an exit the swap spent whole, leaving no deposit-token change", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_000_000n, 1_000_000n, "999900")
+      );
+      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1",
+        payout_swap_settled: "0.9999",
+      });
+    });
+
+    it("repairs a swap payout on a later sweep with the same add-back", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockResolvedValue({
+        ...landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800"),
+        tokenBalancesKnown: false,
+      });
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
+    });
+
+    it("records neither amount until the swap's delivery is readable, so repair retries both", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The deposit-token change is readable, the USDT delivery is not.
+      const partial = landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800");
+      partial.postTokenBalances = partial.postTokenBalances.filter(({ mint }) => mint !== USDT);
+      getTransaction.mockResolvedValue(partial);
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
+    });
+  });
+
   it("counts a new destination account from zero at the mint's full precision", async () => {
     const seeded = await seedWalletWithdrawal();
     getSignatureStatuses.mockResolvedValue([
@@ -832,13 +1047,14 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it.each(["veda", "jupiter_lend", "ondo", "hastra"])(
-    "settles the signed exact input for %s from one corroborated receipt",
+    "settles the signed input and %s share delivery from one corroborated receipt",
     async (provider) => {
       const seeded = await seedMovement("100", provider);
       getSignatureStatuses.mockResolvedValue([
         { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
       ]);
 
+      getTransaction.mockResolvedValue(landedDeposit(seeded.movement));
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -846,8 +1062,13 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
         status: "finalized",
         amount_settled: "1",
         token_amount_settled: "1",
+        shares_out: "0.9",
       });
-      expect(getTransaction).toHaveBeenCalledTimes(1);
+      expect(getTransaction).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        seeded.movement.signature,
+        "finalized"
+      );
       expect(parseKaminoDepositReceipt).not.toHaveBeenCalled();
       expect(readKaminoDepositReceipt).not.toHaveBeenCalled();
       expect(readVaultPositions).not.toHaveBeenCalled();
@@ -866,7 +1087,7 @@ describe("verified custody movement handoff", () => {
       const movement = await db.transaction(async (tx) => {
         const ledger = createPostgresEarnMovementsRepository(asTransactionalClient(tx));
         const { movement } = await seedMovement("1", provider, ledger);
-        return recordVerifiedCustodyMovement(env, ledger, movement);
+        return recordVerifiedVaultMovement(env, ledger, movement);
       });
       expect(movement.status).toBe(status);
       expect(movement.confirmed_at).not.toBeNull();

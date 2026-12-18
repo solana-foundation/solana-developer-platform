@@ -26,6 +26,11 @@ export interface DashboardHeaderTabsConfig {
     id: string;
     label: string;
     count?: DashboardHeaderTabCount;
+    /**
+     * Left out on mobile viewports, where a link to it snaps back to the default tab: the API
+     * playground beside a content tab, which stays.
+     */
+    desktopOnly?: boolean;
   } & DashboardTabVisibility)[];
   /**
    * Hide the tab list on mobile viewports and snap back to the default tab.
@@ -50,12 +55,14 @@ export interface DashboardHeaderTabsConfig {
  * @param props - The route's header tab configuration.
  * @returns The header tab list, or null on mobile viewports when hidden there.
  */
-export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsConfig) {
+export function DashboardHeaderTabs({ tabs: allTabs, hideOnMobile }: DashboardHeaderTabsConfig) {
   const { replaceSearchParams } = useDashboardUrlState();
   const [isMobile, setIsMobile] = useState(false);
   const urlTab = useDashboardTab();
-  const defaultTabId = tabs[0].id;
-  const activeTab = selectActiveDashboardTab(tabs, urlTab).id;
+  const defaultTabId = allTabs[0].id;
+  const tabs = isMobile ? allTabs.filter((tab) => !tab.desktopOnly) : allTabs;
+  const activeTab = selectActiveDashboardTab(allTabs, urlTab).id;
+  const offScreen = isMobile && allTabs.some((tab) => tab.id === activeTab && tab.desktopOnly);
   const stripRef = useRef<HTMLDivElement>(null);
 
   // The strip scrolls when its tabs do not fit (a tablet beside the open sidebar), so the
@@ -79,10 +86,10 @@ export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsC
   }, []);
 
   useEffect(() => {
-    if (hideOnMobile && isMobile && activeTab !== defaultTabId) {
+    if ((hideOnMobile && isMobile && activeTab !== defaultTabId) || offScreen) {
       replaceSearchParams({ tab: null, page: null });
     }
-  }, [hideOnMobile, isMobile, activeTab, defaultTabId, replaceSearchParams]);
+  }, [hideOnMobile, isMobile, activeTab, defaultTabId, offScreen, replaceSearchParams]);
 
   if (hideOnMobile && isMobile) {
     return null;
@@ -92,7 +99,7 @@ export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsC
     <div ref={stripRef} className="contents">
       <Tabs
         bordered={false}
-        value={activeTab}
+        value={offScreen ? defaultTabId : activeTab}
         onValueChange={(value) => {
           replaceSearchParams({ tab: value === defaultTabId ? null : value, page: null });
         }}

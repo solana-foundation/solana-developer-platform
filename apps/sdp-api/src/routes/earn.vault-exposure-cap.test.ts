@@ -274,6 +274,7 @@ beforeEach(async () => {
     prepared: {
       plan,
       lookupTables: {},
+      version: 0,
       blockhash: blockhash("11111111111111111111111111111111"),
       lastValidBlockHeight: 100n,
     },

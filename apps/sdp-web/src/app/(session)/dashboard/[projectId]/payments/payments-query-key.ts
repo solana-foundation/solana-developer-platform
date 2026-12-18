@@ -22,6 +22,8 @@ export const paymentsQueryKeys = {
     ["payments-wallet-deposits", custodyWalletId] as const,
   createTransfer: () => "payments-create-transfer",
   transactions: ({ query }: { query: string }) => ["payments-transactions", query] as const,
+  /** Every ledger read, whatever its query: Transactions, Home and each wallet's activity. */
+  isTransactionsKey: (key: Arguments) => Array.isArray(key) && key[0] === "payments-transactions",
   onrampTransferStatus: ({ transferId }: { transferId: string }) =>
     ["onramp-transfer-status", transferId] as const,
   offrampTransferStatus: ({ transferId }: { transferId: string }) =>

@@ -30,6 +30,27 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
     earnStrategiesResponse.shape.data.extend({
       strategies: z.array(
         strategySchema.extend({
+          jurisdictionRules: z
+            .object({
+              basis: z.enum(["provider_terms", "provider_screens", "unreviewed"]).openapi({
+                description:
+                  "`provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.",
+              }),
+              prohibited: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.",
+                example: ["CU", "IR", "KP", "SY", "US"],
+              }),
+              qualifiedOnly: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.",
+                example: [],
+              }),
+            })
+            .openapi({
+              description:
+                "The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.",
+            }),
           rate: z.object({
             value: z.string().nullable().openapi({
               description:
@@ -94,7 +115,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.",
+      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
@@ -103,9 +124,15 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
     example: "0.37",
   }),
 });
+const suggestedPayoutMintSchema = z.string().nullable().optional().openapi({
+  description:
+    "The stablecoin this position's deposits were swapped from, a default for a withdrawal's `payoutMint`. null when SDP can't name one. Absent where payout swaps aren't offered.",
+});
+
 /** Detail reads attach the floor needed for a paired wallet balance refresh. */
 export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
   balanceReadContext: earnBalanceReadContextSchema.optional(),
+  suggestedPayoutMint: suggestedPayoutMintSchema,
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
@@ -145,22 +172,36 @@ const coreSummarySchema = summarySchema.extend({
 });
 
 /** Scope totals include the complete selected scope, not just the current position page. */
-export const earnPositionsResponseSchema = successResponseSchema(
-  withOpenApi(
-    z.object({
-      positions: z.array(earnCorePositionSchema),
-      hasMore: z.boolean(),
-      nextCursor: z.string().nullable(),
-      balanceReadContext: earnBalanceReadContextSchema.optional(),
-      summary: coreSummarySchema.optional(),
-      coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
-      discovery: z
-        .object({
-          strategyCount: z.number().int().nonnegative(),
-          unavailableStrategyCount: z.number().int().nonnegative(),
-        })
-        .optional(),
+function positionsPageSchema(position: typeof earnCorePositionSchema) {
+  return successResponseSchema(
+    withOpenApi(
+      z.object({
+        positions: z.array(position),
+        hasMore: z.boolean(),
+        nextCursor: z.string().nullable(),
+        balanceReadContext: earnBalanceReadContextSchema.optional(),
+        summary: coreSummarySchema.optional(),
+        coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
+        discovery: z
+          .object({
+            strategyCount: z.number().int().nonnegative(),
+            unavailableStrategyCount: z.number().int().nonnegative(),
+          })
+          .optional(),
+      }),
+      { example: EARN_POSITIONS_EXAMPLE }
+    )
+  );
+}
+
+export const earnPositionsResponseSchema = positionsPageSchema(earnCorePositionSchema);
+
+/** A dashboard list read can opt in to each position's payout suggestion. */
+export const earnDashboardPositionsResponseSchema = positionsPageSchema(
+  earnCorePositionSchema.extend({
+    suggestedPayoutMint: suggestedPayoutMintSchema.openapi({
+      description:
+        "With includePayoutSuggestions=true, as a position detail read returns it. Absent otherwise.",
     }),
-    { example: EARN_POSITIONS_EXAMPLE }
-  )
+  })
 );

@@ -27,6 +27,7 @@ import {
   type DiscoveredEarnPositionLocator,
   parseDiscoveredEarnPositionLocator,
 } from "./discovered-position";
+import { attachPayoutSuggestions } from "./payout-suggestion";
 import { discoveredEarnPositionRow } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
@@ -179,6 +180,7 @@ export async function readEarnPosition(
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
+  await attachPayoutSuggestions(c.env, [position], [{ row, discovered }]);
   if (balanceContext) {
     position.balanceReadContext = {
       afterMovementIds: balanceContext.afterMovementIds,

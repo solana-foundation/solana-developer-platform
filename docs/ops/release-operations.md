@@ -169,6 +169,12 @@ Auto-merge is enabled, but branch protection still requires review approval and 
 
 `translate-release-strings` runs after the release pull request exists, as a separate `continue-on-error` job.
 
+If the sync is partial, rerun just `translate-release-strings`. It reads the current release branch and retries the remaining gaps. The job copies standalone placeholders such as `<your API key>` and `{count}` verbatim and sends surrounding prose to Eve.
+
+When a push to `main` refreshes an unpublished release, preparation keeps each translated file whose English source still matches and whose localized file on `main` has not changed since the branches diverged. For changed files it starts from `main`. The sync validates all catalogs, including reused files.
+
+The job runs scripts from `main` and restores only regular localized JSON files from the release branch. The trusted inventory on `main` supplies the locale names and matching English file paths. Eve receives text and context. Its step has no release write token. After generation the workflow mints a fresh GitHub App token for committing to `sdp/release-main` and reporting on the PR. The publisher checks every destination against that inventory and rejects symlinks and invalid catalog shapes. GitHub grants repository contents access, so the publisher enforces the file restriction. The separate release preparation step also writes the three version and changelog files listed above.
+
 **This moves the catalog gate off `main`.** `validateCatalogs` has no caller outside this job, so a catalog defect used to fail Release Flow on the push to `main` and now cannot. The signal is the `Eve translation sync` comment on the release pull request, plus the job's own red status inside an otherwise green run. Read that comment before merging a release: the release pull request is the only place a translation problem can still stop anything.
 
 The job queues a key when it is missing from a locale **or** when the value already committed is one the validator would reject: a placeholder set that no longer matches English, forbidden terminology, unparseable ICU. Both sides share one predicate, so the validator can never reject something the collector will not retranslate. That symmetry is the fix for the 2026-08 stall, where an English string gained a placeholder, the collector skipped the key because it was present, and the validator rejected it on every run for sixteen days.

@@ -314,7 +314,7 @@ describe("Activity rows", () => {
     const landed = row("landed").textContent;
     expect(landed).toContain("Deposit");
     expect(landed).toContain("Treasury USDC");
-    expect(landed).toContain("−99.5 USDC");
+    expect(landed).toContain("−99.50 USDC");
     expect(landed).not.toContain("100 USDC");
     expect(landed).toContain("Deposited");
     expect(landed).toContain("Treasury");
@@ -328,7 +328,7 @@ describe("Activity rows", () => {
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
 
-  it("shows exact delivered amounts and leaves an unknown payout unresolved", () => {
+  it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
     const terms = {
       ...deposit("swap", "completed").terms,
       inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
@@ -358,10 +358,10 @@ describe("Activity rows", () => {
     renderActivity();
     const amount = (id: string) =>
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
-    expect(amount("paid")).toBe("+6.999 USDC");
+    expect(amount("paid")).toBe("+6.99 USDC");
     expect(amount("unknown")).toBe("—");
     expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
-    expect(amount("swap")).toBe("6.999999 USDC");
+    expect(amount("swap")).toBe("6.99 USDC");
     expect(amount("swap-missing")).toBe("—");
   });
 
@@ -408,7 +408,7 @@ describe("Activity rows", () => {
     expect(row("settling-early").textContent).toContain("Withdrawing");
     expect(row("settling-early").textContent).not.toContain("Withdrawn");
     expect(row("returned").textContent).toContain("Shares returned");
-    expect(row("returned").textContent).toContain("10 shares");
+    expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
     expect(row("lapsed").textContent).toContain("The transaction expired before signing");
@@ -476,6 +476,29 @@ describe("Activity rows", () => {
     expect(retired.queryByRole("link")).toBeNull();
     expect(retired.queryByRole("button")).toBeNull();
     expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("opens an ended movement SDP recorded at its transaction's page, as every activity list does", () => {
+    feed.operations = [
+      deposit("recorded-deposit", "completed", {
+        resourceRef: { kind: "earn.movement", id: "em_recorded" },
+        createdAt: at(2),
+      }),
+    ];
+    const { onReview } = renderActivity();
+
+    const link = within(row("recorded-deposit")).getByRole("link");
+    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/activity/em_recorded");
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("offers every module's activity from its toolbar", () => {
+    feed.operations = [deposit("treasury-deposit", "completed", { createdAt: at(2) })];
+    renderActivity();
+
+    expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity"
+    );
   });
 
   it("names a custody wallet by its label, else its address, and an owner wallet by its address", () => {
@@ -862,6 +885,30 @@ describe("View in Earn links", () => {
     renderActivity();
     expect(rowIds()).toHaveLength(2);
     expect(document.querySelectorAll('tr[aria-current="true"]')).toHaveLength(1);
+  });
+
+  it("opens a fulfilled queued withdrawal's recorded payout, or its strategy before then", () => {
+    const payout = (movementId?: string) =>
+      withdrawal("payout", "completed", {
+        resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+        result: settled(
+          "delivered",
+          { mint: USDC, value: "4.1" },
+          movementId ? { movementId } : {}
+        ),
+      });
+    feed.operations = [payout("earn_queue_fulfillment_request")];
+    const view = renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity/earn_queue_fulfillment_request"
+    );
+    view.unmount();
+
+    feed.operations = [payout()];
+    renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/treasury"
+    );
   });
 
   it("names nothing and keeps the link when no operation is behind its movement", () => {

@@ -42,7 +42,7 @@ test.describe("payments overview and transaction ledger", () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await gotoProjectPage(page, projectId, "/dashboard/payments/transactions");
+    await gotoProjectPage(page, projectId, "/dashboard/activity");
 
     const search = page.getByRole("searchbox", { name: /search transactions/i });
     await expect(search).toBeVisible();
@@ -69,7 +69,7 @@ test.describe("payments overview and transaction ledger", () => {
 
   test("keeps a collapsed sidebar section collapsed across a reload", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await gotoProjectPage(page, projectId, "/dashboard/payments/transactions");
+    await gotoProjectPage(page, projectId, "/dashboard/payments/counterparty");
 
     const paymentsToggle = page.getByRole("button", { name: /payments menu/i });
     await expect(paymentsToggle).toHaveAttribute("aria-expanded", "true");

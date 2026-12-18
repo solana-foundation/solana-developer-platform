@@ -912,6 +912,7 @@ function RecordActionSection({
       provider: strategy.provider,
       shareMint: strategy.shareMint,
       withdrawalSlippage: strategy.withdrawalSlippage,
+      cluster: strategy.hostCluster,
     },
     walletName,
   };

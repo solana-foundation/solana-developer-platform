@@ -4,6 +4,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { useEffect, useState } from "react";
 import { useSWRConfig } from "swr";
 import { z } from "zod";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
@@ -220,10 +221,10 @@ export function useLiveWalletBalances(
     const stop = watchWalletBalances(walletId, {
       balances(balances) {
         setCurrent({ server: serverBalances, promise: fulfilled({ balances, error: null }) });
-        void mutate((key) =>
-          Array.isArray(key) && key[0] === custodyQueryKeys.walletActivity({ walletId })[0]
-            ? key[1] === walletId
-            : key === custodyQueryKeys.walletCardBalances()
+        void mutate(
+          (key) =>
+            paymentsQueryKeys.isTransactionsKey(key) ||
+            key === custodyQueryKeys.walletCardBalances()
         );
       },
       live: (live) => setState(live ? "live" : "polling"),

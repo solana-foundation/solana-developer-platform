@@ -100,6 +100,15 @@ describe("RampCompleteScreen", () => {
     expect(markup).toContain("Onchain transaction");
     expect(markup).not.toContain("Onchain signature");
   });
+
+  it("states a buy's exchange rate at rate precision", () => {
+    const markup = renderReceipt(
+      sale({ type: "onramp", amount: "99.5", fiatAmount: "100", fiatPayout: undefined }),
+      "onramp"
+    );
+
+    expect(markup).toMatch(/= 1\.005025 USD/);
+  });
 });
 
 describe("a sale's reported payout", () => {

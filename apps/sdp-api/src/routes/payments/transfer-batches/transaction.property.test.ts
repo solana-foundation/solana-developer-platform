@@ -1,4 +1,5 @@
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { SOL_MINT, SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import {
@@ -316,6 +317,51 @@ describe("batch transfer builder (property)", () => {
             );
             expect(BigInt(created.size) * rent).toBeLessThanOrEqual(capLamports);
             expect(c.recipientIndexes.length).toBeLessThanOrEqual(MAX_RECIPIENTS_PER_TRANSACTION);
+          }
+        }
+      ),
+      propertyParameters({ numRuns: 50 })
+    );
+  });
+
+  it("keeps every v1 chunk within the 64-instruction trace, CPIs included", async () => {
+    const v1Signer = declareSignerTransactionVersion(createNoopSigner(SOURCE), 1);
+    await fc.assert(
+      fc.asyncProperty(
+        batchArb.filter(({ tokenContext }) => tokenContext.kind === "spl"),
+        fc.infiniteStream(fc.boolean()),
+        async ({ tokenContext, recipients }, missing) => {
+          const groups = await buildInstructionGroups({
+            tokenContext,
+            recipients,
+            sourceSigner: v1Signer,
+            feePayer: FEE_PAYER,
+          });
+          const rentByTokenAccount = new Map<Address, bigint>();
+          for (const group of groups) {
+            const tokenAccount = group.destinationTokenAccount;
+            if (tokenAccount !== undefined && missing.next().value) {
+              rentByTokenAccount.set(tokenAccount, 2_000_000n);
+            }
+          }
+          const chunks = chunkInstructionGroups({
+            groups,
+            sourceSigner: v1Signer,
+            feePayer: FEE_PAYER,
+            lifetime: LIFETIME,
+            sponsoredRent: { rentByTokenAccount, capLamports: 10n ** 18n },
+          });
+
+          expect(chunks.flatMap((c) => c.recipientIndexes)).toEqual(
+            recipients.map((recipient) => recipient.index)
+          );
+          for (const c of chunks) {
+            // A created token account adds six CPIs to its create-ATA instruction.
+            const created = c.recipientIndexes.filter((index) => {
+              const tokenAccount = groups[index].destinationTokenAccount;
+              return tokenAccount !== undefined && rentByTokenAccount.has(tokenAccount);
+            }).length;
+            expect(c.instructions.length + 6 * created).toBeLessThanOrEqual(64);
           }
         }
       ),

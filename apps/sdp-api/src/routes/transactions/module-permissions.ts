@@ -29,6 +29,8 @@ export const PAYMENT_TRANSACTION_KIND_ACTIONS = {
   pay: "transfers.read",
   confidential_pay: "transfers.read",
   deposit: "transfers.read",
+  external_send: "transfers.read",
+  internal_transfer: "transfers.read",
   batch_pay: "transfer_batches.read",
   recurring_pay: "recurring.read",
   request_deposit: "payment_requests.read",
