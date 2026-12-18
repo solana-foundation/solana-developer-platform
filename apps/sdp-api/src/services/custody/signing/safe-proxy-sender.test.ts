@@ -47,7 +47,7 @@ describe("custody provider requests through Safe Proxy", () => {
         body: { operation: "PROGRAM_CALL" },
         idempotencyKey: "sdp-proposal-6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
       },
-      "http://127.0.0.1:47901/fireblocks/mainnet-beta/v1/transactions",
+      "http://127.0.0.1:47901/fireblocks/mainnet/v1/transactions",
       "Idempotency-Key",
       "a10c76b5880dd29931e729afa7d2d271232e2908",
     ],

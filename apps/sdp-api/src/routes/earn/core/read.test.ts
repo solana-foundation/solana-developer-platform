@@ -476,9 +476,10 @@ describe("Earn core read contracts", () => {
     // The Strategies tab's mainnet preview: the mainnet shelf, never fundable from sandbox.
     const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
-    // A dashboard built before the rename names mainnet by its legacy id.
-    const legacy = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
-    expect(await ids(legacy)).toEqual([{ id: mainnet, fundable: false }]);
+    // The legacy id is no longer accepted.
+    expect((await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(
+      400
+    );
   });
 
   it("rounds a stored boundary TVL figure for listing exactly as admission does", async () => {
