@@ -408,6 +408,7 @@ export function DashboardShell({
     markets: marketsEnabled,
     payments: paymentsEnabled,
     ramps: rampsEnabled,
+    subscriptions: subscriptionsEnabled,
   } = flags;
   const t = useTranslations();
   const { isSignedIn, orgId } = useAuth();
@@ -485,6 +486,7 @@ export function DashboardShell({
     canWrite: dashboardAccess.capabilities.canWrite,
     walletFavorites: walletFavoriteItems,
     rampsEnabled,
+    subscriptionsEnabled,
   });
   const activeTitleOverride =
     pageTitleOverride !== null && pageTitleOverride.pathname === pathname

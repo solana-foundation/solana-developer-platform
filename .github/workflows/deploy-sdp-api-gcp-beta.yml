@@ -478,6 +478,12 @@ jobs:
           READY=$(curl -sS -m 15 "${BETA_ORIGIN}/health/ready")
           echo "$READY"
           echo "$READY" | jq -e '.status == "ready" and .checks.database == "ok" and .checks.redis == "ok"' >/dev/null
+          # Beta serves direct subscriptions (PRO-2493): its contract publishes them, and the route
+          # answers an unauthenticated call with 401 rather than refusing the module.
+          OPENAPI=$(curl -sS -m 15 "${BETA_ORIGIN}/openapi.json")
+          echo "$OPENAPI" | jq -e '.paths | has("/v1/payments/subscription-plans")' >/dev/null
+          PLANS_STATUS=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "${BETA_ORIGIN}/v1/payments/subscription-plans")
+          test "$PLANS_STATUS" = "401"
 
       - name: Install Doppler CLI
         id: doppler

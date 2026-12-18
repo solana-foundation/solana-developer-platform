@@ -45,6 +45,7 @@ function navOptions(overrides: Partial<Parameters<typeof getNavSections>[1]>) {
     marketsEnabled: false,
     paymentsEnabled: true,
     rampsEnabled: true,
+    subscriptionsEnabled: false,
     canWrite: true,
     ...overrides,
   };
@@ -123,6 +124,17 @@ describe("Payments dashboard navigation", () => {
       "Shared.dashboardShell.requests",
       "Shared.dashboardShell.newDesign.recurring",
     ]);
+  });
+
+  it("lists Subscriptions last only where the release channel runs it", () => {
+    const hrefs = (subscriptionsEnabled: boolean) =>
+      findPaymentsItem(navOptions({ subscriptionsEnabled }))?.children?.map((child) => child.href);
+
+    expect(hrefs(true)?.at(-1)).toBe("/dashboard/payments/subscriptions");
+    expect(hrefs(false)).not.toContain("/dashboard/payments/subscriptions");
+    expect(findPaymentsItem(navOptions({}))?.children?.map((child) => child.href)).not.toContain(
+      "/dashboard/payments/subscriptions"
+    );
   });
 
   it("lists Activity beside Overview, apart from any module", () => {

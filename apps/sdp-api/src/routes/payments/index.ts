@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { requireModuleForOrganization } from "@/lib/private-preview";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireModule } from "@/middleware/require-module";
@@ -18,6 +19,10 @@ payments.use("/ramps/*", requireModule("ramps"));
 payments.use("/subscription-plans/*", requireModule("subscriptions"));
 payments.use("/subscriptions/*", requireModule("subscriptions"));
 payments.use("*", unifiedAuthMiddleware());
+// Subscriptions is a private preview on stable deployments: nothing below runs for an
+// organization that is not allowlisted (lib/private-preview.ts).
+payments.use("/subscription-plans/*", requireModuleForOrganization("subscriptions"));
+payments.use("/subscriptions/*", requireModuleForOrganization("subscriptions"));
 payments.use("*", projectContextMiddleware());
 
 payments.route("/transfers", transfers);
