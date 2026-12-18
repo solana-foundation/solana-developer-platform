@@ -39,7 +39,7 @@ describe("earnJurisdictionCredentialOf", () => {
     expect(earnJurisdictionCredentialOf({ authType: "api_key" })).toBe("api_key");
     expect(earnJurisdictionCredentialOf({ authType: "clerk" })).toBe("dashboard");
     expect(earnJurisdictionCredentialOf({ kind: "api_key" })).toBe("api_key");
-    for (const kind of ["member", "mandate", "payment_request"]) {
+    for (const kind of ["member", "mandate", "payment_request"] as const) {
       expect(earnJurisdictionCredentialOf({ kind })).toBe("dashboard");
     }
   });

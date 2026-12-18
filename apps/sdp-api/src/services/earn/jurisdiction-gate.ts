@@ -8,7 +8,9 @@ import type { EarnProviderId } from "@sdp/types/provider-access";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
+import type { ApiKeyContext } from "@/lib/auth";
 import { forbidden } from "@/lib/errors";
+import type { MoneyPrincipal } from "@/lib/money-principal";
 import {
   decideEarnJurisdiction,
   type EarnJurisdictionVerdict,
@@ -81,10 +83,21 @@ export function earnJurisdictionVerdict(
 
 /** The credential kind of an authenticated request or a recorded money principal. */
 export function earnJurisdictionCredentialOf(
-  principal: { authType: "api_key" | "clerk" } | { kind: string }
+  principal: Pick<ApiKeyContext, "authType"> | Pick<MoneyPrincipal, "kind">
 ): EarnJurisdictionCredential {
-  const kind = "authType" in principal ? principal.authType : principal.kind;
-  return kind === "api_key" ? "api_key" : "dashboard";
+  if ("authType" in principal) return principal.authType === "api_key" ? "api_key" : "dashboard";
+  switch (principal.kind) {
+    case "api_key":
+      return "api_key";
+    case "member":
+    case "mandate":
+    case "payment_request":
+      return "dashboard";
+    default: {
+      const exhaustive: never = principal.kind;
+      throw new Error(`Unknown money principal kind: ${String(exhaustive)}`);
+    }
+  }
 }
 
 const REFUSAL_COPY = {

@@ -149,8 +149,14 @@ const KAMINO_PROD_VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 async function declareJurisdiction(
   countryCode: string,
   earnJurisdictionOverrides?: readonly string[],
-  grants: { earnApiJurisdictionExempt?: true } = {}
+  grants?: { earnApiJurisdictionExempt: true }
 ): Promise<void> {
+  const settings: {
+    earnJurisdictionOverrides?: readonly string[];
+    earnApiJurisdictionExempt?: true;
+  } = {};
+  if (earnJurisdictionOverrides) settings.earnJurisdictionOverrides = earnJurisdictionOverrides;
+  if (grants) settings.earnApiJurisdictionExempt = grants.earnApiJurisdictionExempt;
   await getDb(env)
     .prepare(
       `UPDATE organizations
@@ -159,15 +165,7 @@ async function declareJurisdiction(
            settings = (COALESCE(settings, '{}')::jsonb || ?::jsonb)::text
        WHERE id = ?`
     )
-    .bind(
-      countryCode,
-      TEST_USER.id,
-      JSON.stringify({
-        ...(earnJurisdictionOverrides ? { earnJurisdictionOverrides } : {}),
-        ...grants,
-      }),
-      TEST_ORG.id
-    )
+    .bind(countryCode, TEST_USER.id, JSON.stringify(settings), TEST_ORG.id)
     .run();
 }
 
