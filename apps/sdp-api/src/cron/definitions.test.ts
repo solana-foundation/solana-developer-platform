@@ -15,7 +15,7 @@ describe("CRON_DEFINITIONS", () => {
       (definition) => definition.name
     );
 
-    expect(starts).toEqual(["collect-recurring-payments"]);
+    expect(starts).toEqual(["collect-recurring-payments", "collect-subscriptions"]);
   });
 
   it("keeps every Money Exit enabled on the stable release channel", () => {

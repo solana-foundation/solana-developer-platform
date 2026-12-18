@@ -351,6 +351,7 @@ test("recorded principals are a separate capability restricted to the recovery w
     "apps/sdp-api/src/middleware/auth.ts",
     "apps/sdp-api/src/middleware/clerk-auth.ts",
     "apps/sdp-api/src/services/jobs/collect-recurring-payments.ts",
+    "apps/sdp-api/src/services/jobs/collect-direct-subscriptions.ts",
     "apps/sdp-api/src/routes/pay/context.ts",
     "apps/sdp-api/src/services/operations-principal.ts",
   ]);

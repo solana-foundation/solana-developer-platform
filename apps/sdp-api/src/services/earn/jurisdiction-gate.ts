@@ -91,6 +91,7 @@ export function earnJurisdictionCredentialOf(
       return "api_key";
     case "member":
     case "mandate":
+    case "subscription_mandate":
     case "payment_request":
       return "dashboard";
     default: {

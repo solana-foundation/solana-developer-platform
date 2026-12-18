@@ -186,6 +186,7 @@ describe("mapCollectionAttemptRow", () => {
       attempted_at: "2026-10-20T04:38:00+05:30",
       status: "pending",
       signature: null,
+      last_valid_block_height: null,
       error: null,
       metadata: {
         source: "retry",

@@ -59,14 +59,15 @@ export const ACTIVATION_CLAIM_TTL_MS =
  *
  * @returns The plan, `active`.
  * @throws AppError `CONFLICT` when the plan is archived, another activation holds it, or its
- *   saved send has not settled yet; `BAD_REQUEST` when it has no destination.
+ *   saved send has not settled yet; `BAD_REQUEST` when it has no destination, no puller, or a
+ *   puller that is its owner wallet.
  */
 export async function activateSubscriptionPlan(input: {
   env: Env;
   repo: PaymentSubscriptionsRepository;
   plan: PaymentSubscriptionPlanRow;
   ownerWallet: CustodyWallet;
-  /** The plan's collector wallet, resolved from the caller's active wallets; null when none. */
+  /** The plan's puller wallet; null when the plan names none, which activation refuses. */
   pullerWallet: CustodyWallet | null;
 }): Promise<PaymentSubscriptionPlanRow> {
   const { env, repo, ownerWallet } = input;
@@ -141,6 +142,7 @@ export async function activateSubscriptionPlan(input: {
     expectedUpdatedAt,
     planPda: terms.planPda,
     programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: terms.pullerWallet.id,
     activatedAt: new Date().toISOString(),
   });
   if (activated === null) {
@@ -171,19 +173,29 @@ async function activationTerms(
   if (plan.destination_address === null) {
     throw badRequest("Set the plan's destination before activating it");
   }
+  // The owner can change the plan's pullers, so its custody approval stays with people; the puller
+  // only pulls, so its custody can sign on a standing rule. One wallet cannot be both.
+  if (pullerWallet === null || plan.puller_address === null) {
+    throw badRequest("Set a puller wallet before activating the plan");
+  }
+  if (plan.puller_address === plan.owner_address || pullerWallet.id === ownerWallet.id) {
+    throw badRequest("The plan's puller wallet must be a different wallet from its owner");
+  }
   const { owner, planId, planPda } = await derivePlanAddresses(plan);
   if (ownerWallet.publicKey !== owner) {
     throw conflict("The plan's owner wallet no longer matches its owner address");
   }
-  if (plan.puller_wallet_id !== null && pullerWallet?.publicKey !== plan.puller_address) {
-    throw conflict("The plan's collector wallet no longer matches its collector address");
+  const puller = assertValidAddress(plan.puller_address, "pullerAddress");
+  if (pullerWallet.publicKey !== puller) {
+    throw conflict("The plan's collector wallet no longer matches its address");
   }
   return {
     owner,
     planId,
     planPda,
+    pullerWallet,
     destination: assertValidAddress(plan.destination_address, "destinationAddress"),
-    puller: assertValidAddress(plan.puller_address ?? plan.owner_address, "pullerAddress"),
+    puller,
     runtime: await resolvePlanRuntime(plan),
   };
 }
@@ -203,8 +215,9 @@ export type StaleActivationOutcome =
  * `draft`. For an `activation_sent` plan the chain decides: a plan account with the row's terms
  * makes it `active`; an account absent once the send provably never landed (or landed and failed)
  * clears the send back to `draft`; a send that may still land is left for a later run. An account
- * that cannot be adopted (other terms) is never adopted: past the timeout the plan goes back to
- * `draft` with an error logged, so a person can retry or archive it.
+ * that cannot be adopted (other terms, or no collector saved to adopt it with) is never adopted:
+ * past the timeout the plan goes back to `draft` with an error logged, so a person can retry or
+ * archive it.
  *
  * @returns What it did; `changed` when the row moved on before the write.
  */
@@ -269,6 +282,12 @@ async function recoverSentActivation(
   if (plan.destination_address === null) {
     throw internalError(`Subscription plan ${plan.id} is activating without a destination`);
   }
+  // Saved by the claim. A claim made before it was saved has none, and the reconciler cannot
+  // resolve a collector: the plan goes back to a person, whose activate retry resolves one and
+  // adopts the account from `draft`.
+  if (plan.puller_custody_wallet_id === null) {
+    return returnUnsettledActivation(repo, plan, "no_collector");
+  }
   const runtime = await resolvePlanRuntime(plan);
   try {
     assertOnChainPlanMatches(onChain.data, {
@@ -289,6 +308,7 @@ async function recoverSentActivation(
     expectedUpdatedAt: plan.updated_at,
     planPda,
     programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: plan.puller_custody_wallet_id,
     activatedAt: new Date().toISOString(),
   });
   return activated === null ? "changed" : "activated";
@@ -302,7 +322,7 @@ async function recoverSentActivation(
 async function returnUnsettledActivation(
   repo: PaymentSubscriptionsRepository,
   plan: PaymentSubscriptionPlanRow,
-  reason: "terms_mismatch"
+  reason: "terms_mismatch" | "no_collector"
 ): Promise<StaleActivationOutcome> {
   logEvent("error", {
     event: "sdp_api_subscription_plan_activation_unsettled",
@@ -396,6 +416,7 @@ async function sendCreatePlan(input: {
     expectedUpdatedAt: input.expectedUpdatedAt,
     claimedAt: claimToken,
     staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
+    pullerCustodyWalletId: terms.pullerWallet.id,
   });
   if (claimed === null) {
     throw conflict(ACTIVATION_CLAIMED);

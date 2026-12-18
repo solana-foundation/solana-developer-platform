@@ -91,12 +91,12 @@ import {
   paymentRequestListResponseSchema,
   paymentRequestSchema,
   paymentSubscriptionCollectionAttemptListResponseSchema,
+  paymentSubscriptionCollectionResponseSchema,
   paymentSubscriptionListResponseSchema,
   paymentSubscriptionPlanListResponseSchema,
   paymentSubscriptionPlanResponseSchema,
   paymentSubscriptionPreparedTransactionResponseSchema,
   paymentSubscriptionResponseSchema,
-  preparePaymentSubscriptionCollectionResponseSchema,
   transferBatchEstimateResponseSchema,
   transferBatchResponseSchema,
   transferBatchSchema,
@@ -303,8 +303,8 @@ export const paymentSubscriptionPreparedTransactionResponse = successResponseSch
 export const paymentSubscriptionListResponse = successResponseSchema(
   paymentSubscriptionListResponseSchema
 );
-export const preparePaymentSubscriptionCollectionResponse = successResponseSchema(
-  preparePaymentSubscriptionCollectionResponseSchema
+export const paymentSubscriptionCollectionResponse = successResponseSchema(
+  paymentSubscriptionCollectionResponseSchema
 );
 export const paymentSubscriptionCollectionAttemptListResponse = successResponseSchema(
   paymentSubscriptionCollectionAttemptListResponseSchema
