@@ -1248,8 +1248,8 @@
           "offramp": "Offramp"
         },
         "earn": {
-          "deposit": "Deposit",
-          "withdraw": "Withdraw"
+          "deposit": "Earn deposit",
+          "withdraw": "Earn withdrawal"
         },
         "dvp": {
           "fund": "Fund leg",

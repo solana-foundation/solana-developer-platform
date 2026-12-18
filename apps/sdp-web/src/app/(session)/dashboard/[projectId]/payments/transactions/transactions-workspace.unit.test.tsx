@@ -140,7 +140,7 @@ describe("TransactionsWorkspace", () => {
       "?module=earn&kind=deposit"
     );
 
-    expect(screen.getByText("Earn · Deposit")).toBeDefined();
+    expect(screen.getByText("Earn deposit")).toBeDefined();
     act(() => fireEvent.click(screen.getByLabelText("Clear Type filter")));
     expect(window.location.search).toBe("");
     await expectListReads(["/api/dashboard/payments/transactions?limit=25"]);

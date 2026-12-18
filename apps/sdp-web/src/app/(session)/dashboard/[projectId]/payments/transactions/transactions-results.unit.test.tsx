@@ -72,6 +72,15 @@ const DVP_LEG: UnifiedTransaction = {
   createdAt: "2026-09-14T10:00:00.000Z",
 };
 
+const EARN_LEGS: UnifiedTransaction[] = (["deposit", "withdraw"] as const).map((kind) => ({
+  ...DVP_LEG,
+  id: `earn_op:${kind}`,
+  module: "earn",
+  kind,
+  moduleId: `earn_op_${kind}`,
+  moduleStatus: "confirmed",
+}));
+
 function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
   return render(
     <FreshSWRCache>
@@ -148,6 +157,13 @@ describe("TransactionsResults", () => {
       contact: "—",
       wallet: "—",
     });
+  });
+
+  it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
+    renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
+
+    expect(rowOf("Earn deposit")).toBeDefined();
+    expect(rowOf("Earn withdrawal")).toBeDefined();
   });
 
   it("opens a transaction's page from its row, by click or Enter", () => {

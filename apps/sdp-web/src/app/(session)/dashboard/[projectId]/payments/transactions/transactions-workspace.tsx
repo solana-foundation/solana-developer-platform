@@ -187,17 +187,19 @@ export function TransactionsWorkspace({
   ];
   const moduleLabel = (module: UnifiedTransactionModule) =>
     t(`DashboardPayments.transactions.modules.${module}` as MessageKey);
+  // A kind already named for its module ("Earn deposit") is not prefixed with it again.
+  const typeLabel = (module: UnifiedTransactionModule, kind: string) => {
+    const kindLabel = t(`DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey);
+    return kindLabel.startsWith(moduleLabel(module))
+      ? kindLabel
+      : `${moduleLabel(module)} · ${kindLabel}`;
+  };
   const typeOptions = modules.flatMap((module) => [
     { value: `${module}:`, label: moduleLabel(module) },
     ...(module === "payments"
       ? paymentKinds
       : UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds
-    ).map((kind) => ({
-      value: `${module}:${kind}`,
-      label: `${moduleLabel(module)} · ${t(
-        `DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey
-      )}`,
-    })),
+    ).map((kind) => ({ value: `${module}:${kind}`, label: typeLabel(module, kind) })),
   ]);
   const labelOf = (options: readonly { value: string; label: string }[], value?: string) =>
     value === undefined
