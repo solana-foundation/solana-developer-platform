@@ -1,5 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { parseTokenAmount } from "@sdp/solana/amount";
+import { assertNever } from "@sdp/types/payments";
 import {
   type Address,
   decodeTransactionFromRpcResponse,
@@ -30,6 +32,24 @@ import {
   TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR,
   TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR,
 } from "@solana-program/token-2022";
+import {
+  type InboundAmountRead,
+  readInboundAmountAt,
+  readInboundAmountIn,
+} from "@/routes/payments/transfers/observed-transfers";
+import { transactionEvidenceFromRaw } from "./raw-transaction-evidence";
+
+function readTransaction(signature: Signature) {
+  return createClusterRpc()
+    .getTransaction(signature, {
+      commitment: "finalized",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+      encoding: "base64",
+    })
+    .send();
+}
+
+export type TransactionResponse = Awaited<ReturnType<typeof readTransaction>>;
 
 export interface PaymentRequestTransferFields {
   recipient: Address;
@@ -47,21 +67,25 @@ export interface PaymentRequestTransferFields {
  *
  * @param signature - The transaction that carries the payment request's reference.
  * @param fields - The request's recipient, exact base-unit amount, mint facts and reference.
- * @returns The finalized transaction response the transfer was validated against.
+ * @returns The finalized transaction response the transfer was validated against, with the index
+ *   of the outer instruction that pays (the last one, so another movement in the same
+ *   transaction is never taken for the payment) and the base units it left the recipient: the
+ *   transfer's amount less any fee it names, and for a token no more than the recipient's
+ *   balance rose. That can exceed the request's amount.
  * @throws ValidateTransferError when the transaction fails, or its last instruction is not the
  *   expected transfer, or the recipient received less than the amount.
  */
 export async function validatePaymentRequestTransfer(
   signature: Signature,
   fields: PaymentRequestTransferFields
-) {
-  const response = await createClusterRpc()
-    .getTransaction(signature, {
-      commitment: "finalized",
-      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-      encoding: "base64",
-    })
-    .send();
+): Promise<
+  NonNullable<TransactionResponse> & {
+    instructionIndex: number;
+    paidAmount: bigint | null;
+    movement: PaymentMovement;
+  }
+> {
+  const response = await readTransaction(signature);
   if (response === null) {
     throw new ValidateTransferError("Transaction not found");
   }
@@ -76,11 +100,15 @@ export async function validatePaymentRequestTransfer(
   let candidate:
     | ReturnType<typeof getInstructionsFromCompiledTransactionMessage>[number]
     | undefined;
+  let instructionIndex: number;
   try {
     ({ compiledMessage, loadedAddresses } = decodeTransactionFromRpcResponse(response));
-    candidate = getInstructionsFromCompiledTransactionMessage(compiledMessage, loadedAddresses).at(
-      -1
+    const instructions = getInstructionsFromCompiledTransactionMessage(
+      compiledMessage,
+      loadedAddresses
     );
+    candidate = instructions.at(-1);
+    instructionIndex = instructions.length - 1;
   } catch (error) {
     if (!isSolanaError(error)) throw error;
     throw new ValidateTransferError("Transaction decode failed");
@@ -89,10 +117,11 @@ export async function validatePaymentRequestTransfer(
     throw new ValidateTransferError("Missing transfer instruction");
   }
   const instruction = { ...candidate, accounts: candidate.accounts, data: candidate.data };
-  const { recipientAccount, requiredAccounts } =
+  const matched =
     fields.splToken === undefined
       ? matchSolTransfer(instruction, fields.recipient)
       : await matchTokenTransfer(instruction, { ...fields, splToken: fields.splToken });
+  const { recipientAccount, requiredAccounts } = matched;
   if (
     instruction.accounts.length !== requiredAccounts + 1 ||
     instruction.accounts[requiredAccounts].address !== fields.reference
@@ -104,8 +133,73 @@ export async function validatePaymentRequestTransfer(
     loadedAddresses
   ).findIndex((account) => account.address === recipientAccount);
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
+  // The recipient's balance proves the payment arrived; the ledger records what the referenced
+  // instruction itself moved, which another transfer in the transaction does not change.
   validateReceivedAmount(response.meta, accountIndex, fields);
-  return response;
+  const { paidAmount, movement } = await readPaymentMovement(
+    response,
+    signature,
+    instructionIndex,
+    fields,
+    matched
+  );
+  // The referenced instruction is the payment: a gain made up by another transfer into the
+  // recipient does not pay for it.
+  // An amount a withheld fee leaves unknown is not refused: the recipient's balance proved the
+  // payment, and it is recorded without an amount rather than an estimate.
+  if (paidAmount !== null && paidAmount < fields.amount) {
+    throw new ValidateTransferError("Amount not transferred");
+  }
+  return Object.assign({}, response, { instructionIndex, paidAmount, movement });
+}
+
+/** The rest of the row the deposit sync records for the payment's movement. */
+export type PaymentMovement = Extract<InboundAmountRead, { kind: "moved" }>["movement"];
+
+/**
+ * The payment's movement as the deposit sync reads it, and what it left the recipient. For a
+ * Token-2022 `transferChecked` the mint can withhold a fee the instruction does not name, so the
+ * amount is the sync's attribution: null when that fee cannot be known but the transaction proves
+ * the transfer left at least the request's amount. A payment it does not prove is never settled
+ * on another credit to the same account.
+ *
+ * @throws ValidateTransferError "Amount not proven" when an unknown fee leaves the amount
+ * unproven, and "Movement not readable" when the parsed body or its block time is not served yet,
+ * or it shows no movement in; the check retries both.
+ */
+async function readPaymentMovement(
+  response: NonNullable<TransactionResponse>,
+  signature: Signature,
+  instructionIndex: number,
+  fields: PaymentRequestTransferFields,
+  matched: { feeUnstated: boolean; paidAmount: bigint }
+): Promise<{ paidAmount: bigint | null; movement: PaymentMovement }> {
+  // The finalized raw body already read, through the deposit sync's own builder; the parsed body
+  // is read only when the raw one holds an instruction the normalizer does not decode.
+  const evidence = transactionEvidenceFromRaw(response);
+  const read =
+    evidence === null
+      ? await readInboundAmountAt(signature, instructionIndex, fields.recipient)
+      : await readInboundAmountIn(evidence, signature, instructionIndex, fields.recipient);
+  switch (read.kind) {
+    case "unread":
+    case "none":
+      throw new ValidateTransferError("Movement not readable");
+    case "moved": {
+      if (!matched.feeUnstated) return { paidAmount: matched.paidAmount, movement: read.movement };
+      if (read.amount !== null) {
+        return {
+          paidAmount: parseTokenAmount(read.amount, fields.decimals),
+          movement: read.movement,
+        };
+      }
+      const atLeast = read.atLeast === null ? 0n : parseTokenAmount(read.atLeast, fields.decimals);
+      if (atLeast < fields.amount) throw new ValidateTransferError("Amount not proven");
+      return { paidAmount: null, movement: read.movement };
+    }
+    default:
+      return assertNever(read);
+  }
 }
 
 /**
@@ -150,6 +244,10 @@ type CandidateInstruction = Parameters<typeof parseTransferCheckedInstruction>[0
 interface MatchedTransfer {
   recipientAccount: Address;
   requiredAccounts: number;
+  /** Base units the instruction leaves the recipient: its amount less any fee it names. */
+  paidAmount: bigint;
+  /** A Token-2022 `transferChecked`: a fee the mint withholds is not in the instruction. */
+  feeUnstated: boolean;
 }
 
 function matchSolTransfer(instruction: CandidateInstruction, recipient: Address): MatchedTransfer {
@@ -166,7 +264,12 @@ function matchSolTransfer(instruction: CandidateInstruction, recipient: Address)
   );
   if (parsed.accounts.destination.address !== recipient)
     throw new ValidateTransferError("Wrong recipient");
-  return { recipientAccount: recipient, requiredAccounts: Object.keys(parsed.accounts).length };
+  return {
+    recipientAccount: recipient,
+    requiredAccounts: Object.keys(parsed.accounts).length,
+    paidAmount: parsed.data.amount,
+    feeUnstated: false,
+  };
 }
 
 async function matchTokenTransfer(
@@ -191,7 +294,13 @@ async function matchTokenTransfer(
       parsed.data.decimals !== fields.decimals
     )
       throw new ValidateTransferError("Wrong token transfer");
-    return { recipientAccount, requiredAccounts: Object.keys(parsed.accounts).length };
+    const statedFee = "fee" in parsed.data ? parsed.data.fee : null;
+    return {
+      recipientAccount,
+      requiredAccounts: Object.keys(parsed.accounts).length,
+      paidAmount: parsed.data.amount - (statedFee ?? 0n),
+      feeUnstated: statedFee === null && fields.tokenProgram === TOKEN_2022_PROGRAM_ADDRESS,
+    };
   };
   // A transfer-fee mint's payment: the fee comes out of the transfer, and the balance check still
   // requires the recipient to receive the full amount.
@@ -223,7 +332,12 @@ async function matchTokenTransfer(
       );
       if (parsed.accounts.destination.address !== recipientAccount)
         throw new ValidateTransferError("Wrong token recipient");
-      return { recipientAccount, requiredAccounts: Object.keys(parsed.accounts).length };
+      return {
+        recipientAccount,
+        requiredAccounts: Object.keys(parsed.accounts).length,
+        paidAmount: parsed.data.amount,
+        feeUnstated: false,
+      };
     }
     default:
       throw new ValidateTransferError("Invalid token transfer instruction");

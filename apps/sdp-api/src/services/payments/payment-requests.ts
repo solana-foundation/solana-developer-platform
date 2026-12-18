@@ -1,8 +1,9 @@
+import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { SdpRpcError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getSignatureStatuses, getSignaturesForAddress, type SignatureInfo } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { AmountError, parseTokenAmount } from "@sdp/solana/amount";
+import { AmountError, formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import {
   type ClosedUnpaidPaymentRequestStatus,
   isClosedUnpaidPaymentRequestStatus,
@@ -27,11 +28,7 @@ import {
   type SettlementBlockedReason,
   type SignatureScanPosition,
 } from "@/db/repositories/payment-requests.repository";
-import {
-  generatePaymentTransferId,
-  type PaymentsRepository,
-  type PaymentTransferRow,
-} from "@/db/repositories/payments.repository";
+import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import {
   createPaymentRequestsRepository,
   createTransactionalPaymentRequestsRepository,
@@ -58,6 +55,11 @@ const RETRYABLE_TRANSFER_CHECK_ERRORS: ReadonlySet<string> = new Set([
   "Transaction not found",
   "Transaction meta missing",
   "Transaction decode failed",
+  // The parsed body the amount is read from can lag the raw one the transfer was checked on.
+  "Movement not readable",
+  // A fee the mint no longer records leaves the payment unproven, not short: the candidate stays
+  // unresolved for reconciliation rather than being skipped.
+  "Amount not proven",
 ]);
 const UNREADABLE_SIGNATURE_GIVE_UP_MS = 60 * 60 * 1000;
 
@@ -101,6 +103,20 @@ const foundPaymentSchema = z.object({
   signature: z.custom<Signature>(),
   slot: z.bigint(),
   blockTime: z.bigint().nullable(),
+  /** The verified outer instruction: the one that carries the reference. */
+  instructionIndex: z.number().int().nonnegative(),
+  /**
+   * What that instruction paid, as a decimal: the request's amount or more. Null when a fee the
+   * mint withheld cannot be known; the recipient's balance proved the payment.
+   */
+  paidAmount: z.string().nullable(),
+  /** The rest of the row the deposit sync records for that instruction. */
+  movement: z.object({
+    sourceAddress: z.string(),
+    slot: z.number().nullable(),
+    fee: z.number().nullable(),
+    occurredAt: z.string(),
+  }),
 });
 type FoundPayment = z.infer<typeof foundPaymentSchema>;
 
@@ -505,7 +521,18 @@ async function judgeCandidate(
     found: {
       signature: candidate.signature,
       slot: candidate.slot,
-      blockTime: validated.blockTime ?? candidate.blockTime,
+      // The movement's time is the block time the parser read, through getBlockTime when the
+      // transaction and signature lists carried none; the late check and audit use it too.
+      blockTime:
+        validated.blockTime ??
+        candidate.blockTime ??
+        BigInt(Math.floor(parseStoredTimestamp(validated.movement.occurredAt) / 1000)),
+      instructionIndex: validated.instructionIndex,
+      paidAmount:
+        validated.paidAmount === null
+          ? null
+          : formatDecimalAmount(validated.paidAmount, expected.decimals),
+      movement: validated.movement,
     },
   };
 }
@@ -764,63 +791,54 @@ async function recordInboundTransfer(
   custodyWalletId: string,
   found: FoundPayment
 ): Promise<PaymentTransferRow> {
-  const [existing] = await paymentsRepo.listTransfersBySignatures({
-    signatures: [found.signature],
-    organizationId: row.organization_id,
-    projectId,
-  });
-  if (existing) {
-    if (
-      existing.custody_wallet_id !== row.custody_wallet_id ||
-      existing.wallet_id !== row.wallet_id ||
-      existing.destination_address !== row.destination_address ||
-      existing.token !== row.token ||
-      existing.amount !== row.amount ||
-      existing.type !== "transfer" ||
-      existing.direction !== "inbound"
-    ) {
-      throw new AppError("CONFLICT", "Recorded transfer does not match payment request");
-    }
-    const finalized = await paymentsRepo.updateTransfer({
-      transferId: existing.id,
-      organizationId: row.organization_id,
-      projectId,
-      expectedStatus: "confirmed",
-      status: "finalized",
-      slot: Number(found.slot),
-      updatedAt: new Date().toISOString(),
-    });
-    return finalized ?? existing;
-  }
-  const transfer = await paymentsRepo.createTransfer({
-    id: generatePaymentTransferId(),
+  // The payer's transaction can move other funds too, even the same amount from another sender
+  // (ADR 0015). The payment is the verified instruction alone: settle on the movement recorded
+  // there, adopting a deposit the sync recorded first, and leave every other movement of the
+  // transaction to the deposit sync.
+  const recorded = await paymentsRepo.recordObservedInbound({
     organizationId: row.organization_id,
     projectId,
     custodyWalletId,
     walletId: row.wallet_id,
-    counterpartyId: null,
-    sourceAddress: null,
+    signature: found.signature,
+    instructionIndex: found.instructionIndex,
+    innerInstructionIndex: null,
+    sourceAddress: found.movement.sourceAddress,
     destinationAddress: row.destination_address,
     token: row.token,
-    amount: row.amount,
-    memo: null,
-    type: "transfer",
-    direction: "inbound",
-    status: "finalized",
-    provider: null,
-    providerReference: null,
-    deliveryMode: null,
-    fiatCurrency: null,
-    fiatAmount: null,
-    providerData: {},
-    serializedTx: null,
-    signature: found.signature,
-    slot: Number(found.slot),
-    initiatedByKeyId: null,
-    custodyProposal: null,
+    amount: found.paidAmount,
+    slot: found.movement.slot ?? Number(found.slot),
+    fee: found.movement.fee,
+    occurredAt: found.movement.occurredAt,
   });
-  if (!transfer) {
-    throw internalError("Failed to record inbound transfer for payment request settlement");
+  if (recorded !== null) {
+    if (!isRecordedPayment(recorded, row)) {
+      throw internalError("The movement recorded at the payment's instruction is not this payment");
+    }
+    return recorded;
   }
-  return transfer;
+  // An SDP operation owns the transaction, and the request never takes it.
+  throw internalError("An SDP operation owns the payment's transaction");
+}
+
+/**
+ * Whether the movement recorded at the verified instruction is this request's: the address,
+ * mint and direction it paid, and at least its amount, as validation requires. A movement may
+ * have come through a twin wallet at the same address.
+ */
+function isRecordedPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
+  return (
+    transfer.recorded_movement !== null &&
+    transfer.destination_address === row.destination_address &&
+    transfer.token === row.token &&
+    transfer.type === "transfer" &&
+    transfer.direction === "inbound" &&
+    // No amount: a withheld fee SDP cannot know, recorded unresolved rather than estimated.
+    (transfer.amount === null || atLeast(transfer.amount, row.amount))
+  );
+}
+
+/** Both are stored decimals: a recorded movement's amount and the request's, checked at creation. */
+function atLeast(left: string, right: string): boolean {
+  return compareDecimalAmounts(left, right) >= 0;
 }
