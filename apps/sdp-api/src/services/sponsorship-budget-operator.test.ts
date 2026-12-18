@@ -64,7 +64,7 @@ describe("sponsorship budget operator validation", () => {
     expect(parseSponsorshipNetwork("devnet")).toBe("devnet");
     expect(parseSponsorshipNetwork("mainnet")).toBe("mainnet");
     expect(() => parseSponsorshipNetwork(undefined)).toThrow("--network is required");
-    expect(() => parseSponsorshipNetwork("mainnet")).toThrow("--network is required");
+    expect(() => parseSponsorshipNetwork("mainnet-beta")).toThrow("--network is required");
   });
 
   it("rejects global scope IDs and keeps omitted tenant IDs as defaults", () => {
