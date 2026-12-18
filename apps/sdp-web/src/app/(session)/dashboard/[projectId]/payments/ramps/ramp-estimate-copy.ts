@@ -5,12 +5,10 @@ import type {
   PaymentRampEstimateFees,
   RampProviderEstimateResult,
 } from "@sdp/types/payments";
-import {
-  formatDecimalAmount,
-  formatReviewDecimalAmount,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatExactAmount } from "@/lib/token-amount-format";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
@@ -115,14 +113,14 @@ export function youPayCopy(
 ): { value: string; aside: string | undefined } {
   const total = estimate?.totalFiatAmount;
   if (estimate === null || total === undefined) {
-    return { value: `${formatDecimalAmount(amount, locale)} ${fiat}`, aside: undefined };
+    return { value: formatExactAmount(amount, locale, fiat), aside: undefined };
   }
-  const value = `${formatDecimalAmount(total, locale)} ${fiat}`;
+  const value = formatExactAmount(total, locale, fiat);
   if (compareDecimalAmounts(total, amount) > 0) {
     return {
       value,
       aside: t("DashboardPayments.ramps.youPayPlusFees", {
-        amount: `${formatDecimalAmount(amount, locale)} ${fiat}`,
+        amount: formatExactAmount(amount, locale, fiat),
       }),
     };
   }

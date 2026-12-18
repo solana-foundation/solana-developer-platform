@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatListTokenAmount, formatReviewTokenAmount } from "./token-amount-format";
+import {
+  formatExactAmount,
+  formatListTokenAmount,
+  formatReviewTokenAmount,
+} from "./token-amount-format";
 
 describe("formatListTokenAmount", () => {
   it("cuts to two places with grouping, never rounding up", () => {
@@ -58,5 +62,14 @@ describe("formatReviewTokenAmount", () => {
     ).toBe(true);
     expect(formatReviewTokenAmount("-1.5", "de-DE")).toBe("-1,50");
     expect(formatReviewTokenAmount("n/a", "en-US", "USDC")).toBe("n/a USDC");
+  });
+});
+
+describe("formatExactAmount", () => {
+  it("keeps every digit of fiat and fees, with at least two places", () => {
+    expect(formatExactAmount("12.349", "en-US", "KWD")).toBe("12.349 KWD");
+    expect(formatExactAmount("1200", "en-US", "USD")).toBe("1,200.00 USD");
+    expect(formatExactAmount("0.000005", "en-US", "SOL")).toBe("0.000005 SOL");
+    expect(formatExactAmount("-2.5", "de-DE")).toBe("-2,50");
   });
 });

@@ -8,7 +8,11 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatListTokenAmount, formatReviewTokenAmount } from "@/lib/token-amount-format";
+import {
+  formatExactAmount,
+  formatListTokenAmount,
+  formatReviewTokenAmount,
+} from "@/lib/token-amount-format";
 
 /** Whether a transfer brought value into the wallet: a buy, or anything inbound. */
 export function isInboundTransfer(transfer: PaymentTransferSummary): boolean {
@@ -117,12 +121,7 @@ export function formatReviewDecimalAmount(value: string, locale?: string): strin
 export function formatExactDecimalAmount(value: string, locale?: string): string {
   const decimal = spellDecimal(value);
   if (!DECIMAL_AMOUNT.test(decimal)) return formatNumericFallback(decimal, value, locale);
-  const fractionDigits = decimal.split(".")[1]?.length ?? 0;
-  // SAFETY: DECIMAL_AMOUNT matched, so `decimal` is a decimal literal Intl formats exactly.
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: Math.min(Math.max(2, fractionDigits), 100),
-  }).format(decimal as `${number}`);
+  return formatExactAmount(decimal, locale);
 }
 
 /** ".000001" and "5." as typed, spelled "0.000001" and "5" so they take the exact path. */
@@ -159,7 +158,7 @@ export function rampFiatSide(
 /** What a sale paid out, for display (see `rampFiatSide`). */
 export function saleFiatLabel(transfer: PaymentTransferSummary, locale?: string): string | null {
   const sold = rampFiatSide(transfer);
-  return sold ? `${formatDecimalAmount(sold.amount, locale)} ${sold.currency.toUpperCase()}` : null;
+  return sold ? formatExactAmount(sold.amount, locale, sold.currency.toUpperCase()) : null;
 }
 
 /**

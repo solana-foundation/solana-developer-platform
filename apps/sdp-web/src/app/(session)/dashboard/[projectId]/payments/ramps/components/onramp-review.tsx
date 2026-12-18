@@ -6,7 +6,6 @@ import type { PaymentRampEstimate } from "@sdp/types/payments";
 import { Callout } from "@sdp/ui/callout";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { formatRampQuoteTimeRemaining } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type { OnrampWizard } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-onramp-wizard";
 import { useRampEstimate } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-ramp-estimate";
 import {
@@ -16,6 +15,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-estimate-copy";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { getRampProviderLabel } from "@/lib/ramps";
+import { formatExactAmount } from "@/lib/token-amount-format";
 
 function ReviewRow({ label, value, aside }: { label: string; value: ReactNode; aside?: string }) {
   return (
@@ -100,9 +100,7 @@ function EstimateRows({
       <ReviewRow
         label={t("DashboardPayments.ramps.providerFee")}
         value={
-          estimate
-            ? `${formatReviewDecimalAmount(estimate.fees.total, locale)} ${estimate.fees.currency}`
-            : "—"
+          estimate ? formatExactAmount(estimate.fees.total, locale, estimate.fees.currency) : "—"
         }
         aside={feeShare ? t("DashboardPayments.ramps.feeShare", { share: feeShare }) : undefined}
       />

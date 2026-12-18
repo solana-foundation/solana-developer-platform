@@ -12,7 +12,7 @@ import { isAddress } from "@solana/kit";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatListTokenAmount } from "@/lib/token-amount-format";
+import { formatExactAmount, formatListTokenAmount } from "@/lib/token-amount-format";
 import type { PaymentsIssuedTokenSymbol } from "./payments-page.data";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -409,7 +409,11 @@ export function resolveTransferFlow(transfer: TransferRecord): {
       : null;
   // What the recipient got is the provider's reported payout once it pays, not the quote.
   const payoutLabel = transfer.fiatPayout
-    ? formatDisplayAmount(transfer.fiatPayout.amount, transfer.fiatPayout.currency.toUpperCase())
+    ? formatExactAmount(
+        transfer.fiatPayout.amount,
+        undefined,
+        transfer.fiatPayout.currency.toUpperCase()
+      )
     : null;
   return isInbound
     ? { send: fiatLabel, receive: cryptoLabel }
