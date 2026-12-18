@@ -58,6 +58,9 @@ export function activityKind(
     case "request_deposit":
     case "onramp":
       return "deposit";
+    case "external_send":
+    case "internal_transfer":
+      return "transfer";
     default:
       break;
   }

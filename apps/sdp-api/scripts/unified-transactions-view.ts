@@ -7,6 +7,7 @@ import {
   type UnifiedTransactionStatus,
 } from "@sdp/types/unified-transactions";
 import { UNIFIED_TRANSACTION_SOURCES } from "@/db/unified-transactions/sources";
+import type { UnifiedTransactionSource } from "@/db/unified-transactions/sources/types";
 
 const TARGET = path.resolve(
   process.cwd(),
@@ -36,12 +37,17 @@ function sourceSql(module: UnifiedTransactionModule): string {
   });
 }
 
+function hasLedgerKind(source: UnifiedTransactionSource): boolean {
+  return source.ledgerKind === true;
+}
+
 export function renderUnifiedTransactionsView(): string {
   const branches = UNIFIED_TRANSACTION_MODULES.map(
     (module) => `SELECT
   id,
   module_id,
   kind,
+  ${hasLedgerKind(UNIFIED_TRANSACTION_SOURCES[module]) ? "ledger_kind" : "kind AS ledger_kind"},
   module_status,
   organization_id,
   project_id,
@@ -74,7 +80,8 @@ SELECT
   unified.signature,
   unified.created_at,
   unified.module,
-  unified.status
+  unified.status,
+  unified.ledger_kind
 FROM (
 ${branches.join("\nUNION ALL\n")}
 ) unified

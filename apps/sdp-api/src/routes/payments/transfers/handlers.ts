@@ -1522,19 +1522,18 @@ async function askForDeposits(
   organizationId: string,
   custodyWalletId: string | undefined,
   list?: {
-    direction: TransferDirection | undefined;
     types: ReadonlySet<TransferType>;
     statuses: readonly TransferStatus[] | undefined;
     provider: string | undefined;
   }
 ): Promise<void> {
-  // A list no recorded deposit can match has none to ask for: sends, other types of transfer,
-  // a provider's transfers, or statuses other than the `finalized` a deposit is recorded at. A
-  // counterparty filter can match one: a deposit names the contact at the sender's address.
+  // A list no recorded movement can match has none to ask for: other types of transfer, a
+  // provider's transfers, or statuses other than the `finalized` a movement is recorded at. A
+  // counterparty filter can match one: a movement names the contact at the other side's address.
+  // Sends signed outside SDP are recorded too, so either direction asks.
   if (
     list !== undefined &&
-    (list.direction === "outbound" ||
-      !list.types.has("transfer") ||
+    (!list.types.has("transfer") ||
       list.provider !== undefined ||
       (list.statuses !== undefined && !list.statuses.includes(OBSERVED_DEPOSIT_STATUS)))
   ) {
@@ -1809,11 +1808,16 @@ export async function listTransfers(c: AppContext) {
         };
       }
     );
-    // A movement into this address may be recorded through a twin wallet at the same address.
+    // A movement into or out of this address may be recorded through a twin wallet at the same
+    // address. A move from this wallet into another of the project's is that wallet's row, not
+    // listed here, so its live leg stays.
     const scopedPersistedSignatureRows = persistedSignatureRows.filter(
       (row) =>
         row.custody_wallet_id === observedCustodyWalletId ||
-        (row.recorded_movement !== null && row.destination_address === sourceAddress)
+        (row.recorded_movement !== null &&
+          (row.direction === "inbound"
+            ? row.destination_address === sourceAddress
+            : row.source_address === sourceAddress))
     );
 
     // A transfer SDP made owns its whole transaction. A recorded movement (a deposit, or a
@@ -1843,11 +1847,7 @@ export async function listTransfers(c: AppContext) {
     const observedRows = observedMovements
       .filter(
         ({ row, position }) =>
-          !(
-            row.direction === "inbound" &&
-            row.signature !== null &&
-            recordedMovements.has(`${row.signature} ${position}`)
-          )
+          !(row.signature !== null && recordedMovements.has(`${row.signature} ${position}`))
       )
       .map(({ row }) => row);
 
@@ -1876,7 +1876,6 @@ export async function listTransfers(c: AppContext) {
     transferRows = merged.slice(offset, offset + pageSize);
   } else {
     await askForDeposits(c, auth.organizationId, custodyWalletId, {
-      direction,
       types: transferTypeSet,
       statuses,
       provider,

@@ -6,12 +6,6 @@ export function walletTransactionsHref(custodyWalletId: string): string {
   return activityHref({ custodyWalletId });
 }
 
-/** The transfer or transaction id the row carries, without the feed's source prefix. */
-export function activityDisplayId(id: string): string {
-  const bare = id.replace(/^(payment|issuance)-/, "");
-  return bare.length > 14 ? `${bare.slice(0, 8)}…${bare.slice(-4)}` : bare;
-}
-
 /** What the wallet's page shows about the wallet itself, resolved on the server. */
 export interface WalletPageView {
   providerPolicy?: ProviderPolicyCheck;

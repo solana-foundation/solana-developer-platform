@@ -37,6 +37,8 @@ export const UNIFIED_TRANSACTION_MODULE_CONTRACTS = {
       "recurring_pay",
       "deposit",
       "request_deposit",
+      "external_send",
+      "internal_transfer",
       "onramp",
       "offramp",
     ],
@@ -119,6 +121,26 @@ export type PaymentTransactionKind = (typeof PAYMENT_TRANSACTION_KINDS)[number];
 export const PAYMENT_DEPOSIT_KINDS = [
   "deposit",
   "request_deposit",
+] as const satisfies readonly PaymentTransactionKind[];
+
+/**
+ * The payment kinds the deposit sync records from chain history, signed outside SDP: deposits,
+ * sends to addresses outside the project, and moves between the project's own wallets (ADR 0015).
+ * A request deposit is settled by the request's own scan.
+ */
+export const PAYMENT_SYNCED_KINDS = [
+  "deposit",
+  "external_send",
+  "internal_transfer",
+] as const satisfies readonly PaymentTransactionKind[];
+
+/**
+ * The payment kinds a summary leaves out unless its `kind` filter names one: a send signed
+ * outside SDP is not SDP activity, and a move between the project's own wallets is not volume.
+ */
+export const PAYMENT_UNCOUNTED_KINDS = [
+  "external_send",
+  "internal_transfer",
 ] as const satisfies readonly PaymentTransactionKind[];
 
 export type UnifiedTransactionKind<Module extends UnifiedTransactionModule> =

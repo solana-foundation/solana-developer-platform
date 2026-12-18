@@ -107,6 +107,133 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     }
   });
 
+  describe("movements signed outside SDP", () => {
+    async function seedObserved(input: {
+      id: string;
+      custodyWalletId: string;
+      direction: "inbound" | "outbound";
+      source: string;
+      destination: string;
+    }): Promise<void> {
+      await getDb(env).execute(
+        `INSERT INTO payment_transfers
+           (id, organization_id, project_id, wallet_id, custody_wallet_id, source_address,
+            destination_address, token, amount, type, direction, status, signature,
+            observed_at, instruction_index, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, '1', 'transfer', ?, 'finalized', ?, now(), 0, ?, ?)`,
+        [
+          input.id,
+          TEST_ORG.id,
+          PROJECT,
+          WALLET,
+          input.custodyWalletId,
+          input.source,
+          input.destination,
+          wellKnownMint("USDC", "devnet"),
+          input.direction,
+          `sig_${input.id}`,
+          CREATED_AT,
+          CREATED_AT,
+        ]
+      );
+    }
+
+    function list(custodyWalletId?: string) {
+      return createPostgresUnifiedTransactionsRepository(getDb(env)).list({
+        organizationId: TEST_ORG.id,
+        projectId: PROJECT,
+        modules: ["payments"],
+        excludedRampProviders: [],
+        paymentKinds: PAYMENT_TRANSACTION_KINDS,
+        custodyWalletId,
+        limit: 25,
+      });
+    }
+
+    it("lists a send out as external_send and a move between wallets as internal_transfer", async () => {
+      await seedObserved({
+        id: "xfr_observed_out",
+        custodyWalletId: CUSTODY_WALLET,
+        direction: "outbound",
+        source: "UnifiedWallet111",
+        destination: "Elsewhere111",
+      });
+      await seedObserved({
+        id: "xfr_observed_internal",
+        custodyWalletId: CUSTODY_WALLET,
+        direction: "inbound",
+        source: "UnifiedWallet222",
+        destination: "UnifiedWallet111",
+      });
+      await seedObserved({
+        id: "xfr_observed_in",
+        custodyWalletId: CUSTODY_WALLET,
+        direction: "inbound",
+        source: "Elsewhere111",
+        destination: "UnifiedWallet111",
+      });
+
+      const kinds = Object.fromEntries((await list()).rows.map((row) => [row.id, row.kind]));
+      expect(kinds).toEqual({
+        xfr_observed_out: "external_send",
+        xfr_observed_internal: "internal_transfer",
+        xfr_observed_in: "deposit",
+      });
+      // The view's `kind` keeps what the previous API revision parses, so it still lists these
+      // rows while it serves, or after a rollback to it.
+      const previous = await getDb(env).queryMany<{ module_id: string; kind: string }>(
+        "SELECT module_id, kind FROM unified_transactions WHERE module_id LIKE 'xfr_observed_%' ORDER BY module_id"
+      );
+      expect(previous).toEqual([
+        { module_id: "xfr_observed_in", kind: "deposit" },
+        { module_id: "xfr_observed_internal", kind: "deposit" },
+        { module_id: "xfr_observed_out", kind: "pay" },
+      ]);
+    });
+
+    // The move is recorded once, by the receiving wallet; the sending wallet lists it by address,
+    // as it lists a payment SDP sent into it from another wallet.
+    it("lists a row on each wallet it names by address", async () => {
+      await seedObserved({
+        id: "xfr_observed_internal",
+        custodyWalletId: CUSTODY_WALLET,
+        direction: "inbound",
+        source: "UnifiedWallet222",
+        destination: "UnifiedWallet111",
+      });
+      await getDb(env).execute(
+        `INSERT INTO payment_transfers
+           (id, organization_id, project_id, wallet_id, custody_wallet_id, source_address,
+            destination_address, token, amount, type, direction, status, created_at, updated_at)
+         VALUES ('xfr_sdp_into', ?, ?, 'wallet-other', ?, 'UnifiedWallet222', 'UnifiedWallet111',
+           ?, '1', 'transfer', 'outbound', 'confirmed', ?, ?)`,
+        [
+          TEST_ORG.id,
+          PROJECT,
+          OTHER_CUSTODY_WALLET,
+          wellKnownMint("USDC", "devnet"),
+          CREATED_AT,
+          CREATED_AT,
+        ]
+      );
+      await seedTransfer({
+        id: "xfr_unrelated",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: OTHER_CUSTODY_WALLET,
+        counterpartyId: null,
+      });
+
+      const ids = async (wallet: string) => (await list(wallet)).rows.map((row) => row.id).sort();
+      expect(await ids(OTHER_CUSTODY_WALLET)).toEqual([
+        "xfr_observed_internal",
+        "xfr_sdp_into",
+        "xfr_unrelated",
+      ]);
+      expect(await ids(CUSTODY_WALLET)).toEqual(["xfr_observed_internal", "xfr_sdp_into"]);
+    });
+  });
+
   it("filters by module, kind, and status class", async () => {
     await seedTransfer({
       id: "xfr_unified_match",

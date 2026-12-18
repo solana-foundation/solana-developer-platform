@@ -47,6 +47,8 @@ const PAYMENT_KIND_ENABLED = {
   recurring_pay: () => true,
   deposit: () => true,
   request_deposit: () => true,
+  external_send: () => true,
+  internal_transfer: () => true,
   onramp: (flags) => flags.ramps,
   offramp: (flags) => flags.ramps,
 } as const satisfies Record<
