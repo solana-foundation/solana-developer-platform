@@ -95,6 +95,7 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import * as paymentRequestTransfer from "./payment-request-transfer";
 import * as paymentRequests from "./payment-requests";
 import { reconcilePaymentRequest } from "./payment-requests";
+import * as rawTransactionEvidence from "./raw-transaction-evidence";
 
 const SIGNATURE = signature(getBase58Decoder().decode(new Uint8Array(64).fill(5)));
 const LATER_SIGNATURE = signature(getBase58Decoder().decode(new Uint8Array(64).fill(6)));
@@ -1451,6 +1452,32 @@ describe("exact transfer validation", () => {
         block_time: "2023-11-14T22:13:20.000Z",
       },
     ]);
+  });
+
+  // A raw body the normalizer cannot read falls back to the parsed body, which must be the same
+  // successful transaction at the raw body's slot.
+  it("reads the parsed fallback at the raw body's slot", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    mockExactCandidate();
+    const response = await exactTransferResponse({
+      token: SOL_MINT,
+      rawAmount: 1_500_000_000n,
+      reference: address(request.reference),
+      lookupTable: null,
+    });
+    rpc.answer("getTransaction", asRpcJson(response));
+    vi.spyOn(rawTransactionEvidence, "transactionEvidenceFromRaw").mockReturnValue(null);
+    movementReads().mockResolvedValue({ kind: "unread" });
+
+    expect((await onSandbox(() => checkAwaitingPaymentRequest(env, request))).status).toBe(
+      "awaiting_payment"
+    );
+    expect(vi.mocked(observedTransfers.readInboundAmountAt)).toHaveBeenCalledWith(
+      SIGNATURE,
+      expect.any(Number),
+      expect.any(String),
+      { slot: BigInt(response.slot) }
+    );
   });
 
   it("settles an inbound v1 payment without broadcasting v1", async () => {
