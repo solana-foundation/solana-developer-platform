@@ -11,7 +11,6 @@ function makeEnv(overrides: Partial<Env>): Env {
     DATABASE_URL: "postgres://unit",
     REDIS_URL: "redis://unit",
     SIGNING_PROVIDER: "coinbase_cdp",
-    CUSTODY_KMS_KEY_NAME: "projects/p/locations/l/keyRings/r/cryptoKeys/k",
     SDP_RELEASE_CHANNEL: "stable",
     API_KEY_PEPPER: "unit-pepper",
     SDP_SAFE_PROXY_PORT: "8790",
