@@ -31,6 +31,7 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import {
   createDepositSyncsRepository,
   DEPOSIT_SYNC_LIMITS,
+  dropSettledClosedAccounts,
   nextAddressScan,
   requestDepositSync,
   roundRead,
@@ -1976,6 +1977,23 @@ describe("deposit sync scan position", () => {
       done: false,
       state: { stage: "reading", until: null, before: sig(9), first: true, floor: null },
     });
+  });
+
+  it("keeps a settled closed account until its sends are backfilled", () => {
+    const closed = (sends: boolean) => ({
+      stage: "current" as const,
+      until: sig(1),
+      checkedAt: new Date(NOW).toISOString(),
+      account: "closed" as const,
+      closedAt: new Date(NOW - DEPOSIT_SYNC_LIMITS.closedSettleMs).toISOString(),
+      sends,
+    });
+    const finished = new Set(["unsent", "sent"]);
+    expect(
+      Object.keys(
+        dropSettledClosedAccounts({ unsent: closed(false), sent: closed(true) }, finished)
+      )
+    ).toEqual(["unsent"]);
   });
 
   it("keeps a first read going until it reaches back a day", () => {

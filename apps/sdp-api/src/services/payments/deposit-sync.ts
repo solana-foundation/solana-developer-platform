@@ -388,7 +388,9 @@ export function trackClosedAccounts(
 /**
  * The scan without closed accounts read through at least `closedSettleMs` after they closed, by a
  * read that `finished` this sync: an interval finished on a resumed read is saved as `current`
- * before what arrived since is read, and that read can still stop at a missing body.
+ * before what arrived since is read, and that read can still stop at a missing body. One read
+ * through without sends (a previous revision's interval this sync finished) stays until its send
+ * backfill finishes: delegated sends appear only in the token account's own history.
  */
 export function dropSettledClosedAccounts(
   scan: WalletScan,
@@ -396,7 +398,12 @@ export function dropSettledClosedAccounts(
 ): WalletScan {
   const settled = Object.entries(scan).filter(([account, state]) => {
     if (!finished.has(account)) return false;
-    if (state.stage !== "current" || state.account !== "closed" || state.closedAt === null) {
+    if (
+      state.stage !== "current" ||
+      !state.sends ||
+      state.account !== "closed" ||
+      state.closedAt === null
+    ) {
       return false;
     }
     const closedAtMs = parseStoredTimestamp(state.closedAt);
