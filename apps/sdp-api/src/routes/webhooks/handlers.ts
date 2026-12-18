@@ -78,6 +78,11 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
           previousPreviewModules: synced.previewModulesChange.from,
         }
       : null;
+    // Likewise the Earn API jurisdiction exemption: every grant and revocation is on record.
+    const earnApiExemptionChange =
+      synced.earnApiJurisdictionExemptChangedTo === null
+        ? null
+        : { earnApiJurisdictionExempt: synced.earnApiJurisdictionExemptChangedTo };
     const event = entitlementAuditEvent(entitlementChangeOf(synced));
     return {
       entry: event
@@ -86,7 +91,7 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
             resourceType: "organization",
             resourceId: synced.organizationId,
             organizationId: synced.organizationId,
-            metadata: { ...event, ...previewChange, source: "clerk" },
+            metadata: { ...event, ...previewChange, ...earnApiExemptionChange, source: "clerk" },
           }
         : null,
       result: undefined,
@@ -98,18 +103,22 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
 type EntitlementChange =
   | { kind: "production"; enabled: boolean }
   | { kind: "preview" }
+  | { kind: "earn_api_exemption"; enabled: boolean }
   | { kind: "none" };
 
 function entitlementChangeOf(
   synced: Pick<
     NonNullable<Awaited<ReturnType<typeof syncClerkOrganization>>>,
-    "productionEntitlementChangedTo" | "previewModulesChange"
+    "productionEntitlementChangedTo" | "previewModulesChange" | "earnApiJurisdictionExemptChangedTo"
   >
 ): EntitlementChange {
   if (synced.productionEntitlementChangedTo !== null) {
     return { kind: "production", enabled: synced.productionEntitlementChangedTo };
   }
   if (synced.previewModulesChange !== null) return { kind: "preview" };
+  if (synced.earnApiJurisdictionExemptChangedTo !== null) {
+    return { kind: "earn_api_exemption", enabled: synced.earnApiJurisdictionExemptChangedTo };
+  }
   return { kind: "none" };
 }
 
@@ -121,6 +130,8 @@ function entitlementAuditEvent(
       return { event: "production_entitlement_changed", enabled: change.enabled };
     case "preview":
       return { event: "preview_modules_changed" };
+    case "earn_api_exemption":
+      return { event: "earn_api_jurisdiction_exemption_changed", enabled: change.enabled };
     case "none":
       return null;
     default: {

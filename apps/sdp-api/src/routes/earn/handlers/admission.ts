@@ -14,7 +14,11 @@ import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
 import { earnShelfAdmission } from "@/routes/earn/strategy-catalogue";
-import { assertEarnJurisdictionAdmits } from "@/services/earn/jurisdiction-gate";
+import {
+  assertEarnJurisdictionAdmits,
+  type EarnJurisdictionCredential,
+  earnJurisdictionCredentialOf,
+} from "@/services/earn/jurisdiction-gate";
 import {
   assertProjectProviderAdmitted,
   assertProviderAvailable,
@@ -76,11 +80,16 @@ export function assertStrategyDepositable(
   }
 }
 
-/** Re-admit a recorded strategy before starting asynchronous custody approval. */
+/**
+ * Re-admit a recorded strategy before starting asynchronous custody approval.
+ * `credential` is who acts on it now: the submitting caller, or the worker's
+ * recorded attempt principal.
+ */
 export async function assertRecordedStrategyDepositAdmitted(
   env: Env,
   scope: { organizationId: string; projectId: string },
-  strategy: EarnStrategyRow
+  strategy: EarnStrategyRow,
+  credential: EarnJurisdictionCredential
 ): Promise<void> {
   const { environment } = currentClusterScope();
   assertStrategyOnShelf(strategy);
@@ -93,10 +102,12 @@ export async function assertRecordedStrategyDepositAdmitted(
     provider: strategy.provider,
   });
   assertStrategyDepositable(strategy, environment);
-  await assertEarnJurisdictionAdmits(getDb(env), scope, {
-    ...strategy,
-    provider: strategy.provider,
-  });
+  await assertEarnJurisdictionAdmits(
+    getDb(env),
+    scope,
+    { ...strategy, provider: strategy.provider },
+    credential
+  );
 }
 
 /**
@@ -162,7 +173,8 @@ export async function assertVaultDepositAdmissible(
   await assertEarnJurisdictionAdmits(
     getDb(c.env),
     { organizationId: auth.organizationId, projectId: requireProjectId(c) },
-    { ...strategy, provider }
+    { ...strategy, provider },
+    earnJurisdictionCredentialOf(auth)
   );
 
   return provider;

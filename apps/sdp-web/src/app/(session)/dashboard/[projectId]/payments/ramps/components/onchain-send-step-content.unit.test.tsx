@@ -143,7 +143,7 @@ describe("OnchainSendStepContent", () => {
     expect(screen.getByRole("spinbutton", { name: "Amount" })).toHaveProperty("value", "2");
     expect(screen.getByRole("button", { name: "Token" })).toHaveProperty("disabled", false);
     expect(screen.getByRole("textbox", { name: "Memo" })).toHaveProperty("value", "Invoice 7");
-    expect(screen.queryByText("25.5 USDC available")).not.toBeNull();
+    expect(screen.queryByText("25.50 USDC available")).not.toBeNull();
   });
 
   it("hides balance and disables assets until a wallet is selected", () => {
@@ -277,7 +277,7 @@ describe("OnchainSendStepContent", () => {
     expect(screen.getByText(/Payment submitted to Fireblocks/)).toBeTruthy();
     expect(screen.getByText(/Your source vault pays the network fee in SOL/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "View transaction" }).getAttribute("href")).toContain(
-      "/payments/transactions/xfr_fireblocks"
+      "/activity/xfr_fireblocks"
     );
     expect(screen.queryByText("Your transfer was sent successfully.")).toBeNull();
   });

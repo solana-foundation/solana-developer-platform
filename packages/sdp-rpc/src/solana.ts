@@ -495,6 +495,8 @@ export async function getMinimumBalanceForRentExemption(
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface SignatureInfo {
+  /** RPC memo summary. Use only to shortlist receipts for verification. */
+  memo?: string | null;
   signature: Signature;
   slot: bigint;
   blockTime: bigint | null;
@@ -520,6 +522,7 @@ export async function getSignaturesForAddress(
     before?: Signature;
     until?: Signature;
     commitment?: "confirmed" | "finalized";
+    minContextSlot?: Slot;
   }
 ): Promise<SignatureInfo[]> {
   const response = await withTransientRpcRetry(() =>
@@ -529,12 +532,14 @@ export async function getSignaturesForAddress(
         ...(options?.before ? { before: options.before } : {}),
         ...(options?.until ? { until: options.until } : {}),
         commitment: options?.commitment ?? "confirmed",
+        minContextSlot: options?.minContextSlot,
       })
       .send()
   );
 
   return response.map((item) => ({
     signature: item.signature,
+    memo: item.memo ?? null,
     slot: item.slot,
     blockTime: item.blockTime ?? null,
     err: item.err ?? null,
@@ -1019,12 +1024,18 @@ export async function getTransaction(
   return receipt?.parsed ?? null;
 }
 
+/** Parsed balance evidence and the original instruction groups from one RPC read. */
+export interface TransactionReceipt {
+  parsed: FetchedTransaction;
+  response: JsonParsedTransaction;
+}
+
 /** Preserve the RPC instruction groups when a provider needs its receipt too. */
 export async function getTransactionWithReceipt(
   rpc: SolanaRpc,
   signature: Signature,
   commitment: "confirmed" | "finalized"
-) {
+): Promise<TransactionReceipt | null> {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );

@@ -62,6 +62,7 @@ describe("Earn core contract examples", () => {
         strategies: [
           {
             ...EARN_STRATEGY_EXAMPLE,
+            jurisdictionRules: { basis: "unreviewed", prohibited: ["CU"], qualifiedOnly: [] },
             rate: {
               value: "0.045113",
               measure: "apy",

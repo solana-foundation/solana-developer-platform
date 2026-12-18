@@ -34,7 +34,7 @@ describe("CRON_DEFINITIONS", () => {
     expect(disabledExits).toEqual([]);
   });
 
-  it("runs the chain-reading Earn jobs once per Environment", () => {
+  it("runs the chain-reading Earn and deposit jobs once per Environment", () => {
     const scopeByName = new Map(
       CRON_DEFINITIONS.map((definition) => [definition.name, definition.scope])
     );
@@ -44,8 +44,10 @@ describe("CRON_DEFINITIONS", () => {
         "reconcile-earn-vault-movements",
         "refresh-earn-metrics",
         "refresh-earn-customer-routes",
+        "sync-wallet-deposits",
+        "observe-earn-owner-transactions",
       ].map((name) => scopeByName.get(name))
-    ).toEqual(["cluster", "cluster", "cluster"]);
+    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster"]);
     expect(scopeByName.get("refresh-earn-compositions")).toBe("global");
   });
 

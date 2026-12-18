@@ -115,7 +115,7 @@ describe("dashboardRequest", () => {
     const fetchMock = noContentFetchMock();
     vi.stubGlobal("fetch", fetchMock);
 
-    await dashboardRequest("/api/dashboard/home/activity", {
+    await dashboardRequest("/api/dashboard/payments/transactions/summary", {
       headers: { "x-project-id": "prj_test_production" },
     });
 

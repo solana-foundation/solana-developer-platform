@@ -39,6 +39,10 @@ const transfer = (assetId: string) => ({
   body: JSON.stringify({ ...TRANSFER, assetId }),
   headers: { "idempotency-key": TRANSFER.externalTxId },
 });
+const byok = (request: ReturnType<typeof transfer>, ref: string) => ({
+  ...request,
+  headers: { ...request.headers, [SAFE_PROXY_CREDENTIAL_REF_HEADER]: ref },
+});
 
 function holdFirstRead(t: TestContext, held: string, later: string) {
   const events = new EventEmitter();
@@ -56,11 +60,19 @@ function holdFirstRead(t: TestContext, held: string, later: string) {
 }
 
 it("accepts each cluster's native asset without a catalogue read", async (t) => {
-  const app = createForwardApp(t);
+  const { store } = await localFileStore(t);
+  await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(CUSTOMER_FIREBLOCKS), NO_DEADLINE);
+  const app = createForwardApp(t, { credentialStore: store });
   assert.equal((await app.send(DEVNET, transfer("SOL_TEST"))).status, 200);
-  assert.equal((await app.send(MAINNET, transfer("SOL"))).status, 200);
-  assert.equal((await app.send(DEVNET, transfer("SOL"))).status, 403);
-  assert.equal((await app.send(MAINNET, transfer("SOL_TEST"))).status, 403);
+  assert.equal((await app.send(MAINNET, byok(transfer("SOL"), VERSION_1))).status, 200);
+  for (const [path, request] of [
+    [DEVNET, transfer("SOL")],
+    [MAINNET, byok(transfer("SOL_TEST"), VERSION_1)],
+  ] as const) {
+    const response = await app.send(path, request);
+    assert.equal(response.status, 403, path);
+    assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_body_not_allowed" });
+  }
   assert.deepEqual(
     app.calls.map((c) => c.method),
     ["POST", "POST"]
@@ -131,13 +143,9 @@ it("keeps managed, customer versions and clusters separate and signs the lookup 
         : Response.json({ id: "submitted" }),
   });
   const payment = transfer(USDC.id);
-  const byok = (ref: string) => ({
-    ...payment,
-    headers: { ...payment.headers, [SAFE_PROXY_CREDENTIAL_REF_HEADER]: ref },
-  });
-  assert.equal((await app.send(DEVNET, byok(VERSION_1))).status, 200);
-  assert.equal((await app.send(DEVNET, byok(VERSION_2))).status, 403);
-  assert.equal((await app.send(MAINNET, byok(VERSION_1))).status, 403);
+  assert.equal((await app.send(DEVNET, byok(payment, VERSION_1))).status, 200);
+  assert.equal((await app.send(DEVNET, byok(payment, VERSION_2))).status, 403);
+  assert.equal((await app.send(MAINNET, byok(payment, VERSION_1))).status, 403);
   assert.equal((await app.send(DEVNET, payment)).status, 403);
   assert.deepEqual(
     app.calls.map((c) => c.method),

@@ -5,6 +5,7 @@ import {
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANGES_CHANNEL } from "@/db/change-notifications";
@@ -166,6 +167,46 @@ describe("durable operations repository", () => {
       );
     }
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
+  });
+
+  it("keeps a payout swap's intent and terms beside the strict JSON older revisions read", async () => {
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const prepared = input({
+      source: { ownerAddress: "owner" },
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position_1",
+        amount: { kind: "all" },
+        payoutMint: USDT,
+        payoutSlippageBps: 5,
+      },
+      requestKey: "withdraw-payout",
+    });
+    prepared.prepared.terms.payout = {
+      swapInput: { mint: USDC, value: "9.94" },
+      quotedOutput: { mint: USDT, value: "9.938" },
+      minimumOutput: { mint: USDT, value: "9.936" },
+    };
+
+    const { record } = await repository().createOrReplay(prepared);
+    expect(record.operation.intent).toMatchObject({ payoutMint: USDT, payoutSlippageBps: 5 });
+    expect(record.operation.terms.payout?.quotedOutput.value).toBe("9.938");
+    // The strict columns hold nothing a previous revision's schema would refuse.
+    await expect(
+      getDb(env).queryOne(
+        `SELECT (intent ->> 'payoutMint') IS NOT NULL AS intent_names_payout,
+                (terms -> 'payout') IS NOT NULL AS terms_name_payout,
+                payout_intent FROM operations WHERE id = ?`,
+        [record.operation.id]
+      )
+    ).resolves.toEqual({
+      intent_names_payout: false,
+      terms_name_payout: false,
+      payout_intent: { payoutMint: USDT, payoutSlippageBps: 5 },
+    });
+    const read = await repository().get(scope, record.operation.id);
+    expect(read?.operation.intent).toEqual(record.operation.intent);
   });
 
   it("writes canonical UTC expiries and replays historical quote and signing expiries", async () => {

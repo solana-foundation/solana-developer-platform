@@ -322,8 +322,8 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY500 USDC",
-      "Gauntlet USDCKamino · 5.0% APY250 USDC",
+      "Steakhouse USDCKamino · 6.2% APY500.00 USDC",
+      "Gauntlet USDCKamino · 5.0% APY250.00 USDC",
     ]);
     expect(hero.textContent).toContain("$500.00available");
     expect(hero.textContent).toContain("+$12.34net earnings");
@@ -445,10 +445,10 @@ describe("MarketsOverview", () => {
     // for a proven wallet transfer. The completed deposit has no settlement data.
     expect(rows.map(cells)).toEqual([
       ["Deposited", "Steakhouse USDCDeposited", "—"],
-      ["Deposit failed", "Gauntlet USDCDeposit failed", "150 USDC"],
-      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.999999 USDC"],
+      ["Deposit failed", "Gauntlet USDCDeposit failed", "150.00 USDC"],
+      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.99 USDC"],
       ["Withdrawing", "Kamino gauntletWithdrawing", "All holdings"],
-      ["Depositing", "Steakhouse USDCDepositing", "50 USDC"],
+      ["Depositing", "Steakhouse USDCDepositing", "50.00 USDC"],
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`

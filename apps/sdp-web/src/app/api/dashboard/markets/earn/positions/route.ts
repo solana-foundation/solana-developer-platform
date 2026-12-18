@@ -13,5 +13,6 @@ export function GET(request: Request) {
     "includeOwnerAddresses",
     "includePositions",
     "includeCustomerRoutes",
+    "includePayoutSuggestions",
   ]);
 }

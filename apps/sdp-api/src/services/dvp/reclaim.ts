@@ -1,4 +1,7 @@
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildMeasuredTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Pulling a funded leg back out of an open trade, to the party that funded it.
@@ -157,10 +160,11 @@ export async function reclaimDvpTradeLeg(
   );
 
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = buildTransactionMessage({
+  const message = await buildMeasuredTransactionMessage(rpc, {
     feePayer: sponsor,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions,
+    version: transactionVersionForSigners([signer]),
   });
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const walletSignatureBytes = partiallySigned.signatures[party];

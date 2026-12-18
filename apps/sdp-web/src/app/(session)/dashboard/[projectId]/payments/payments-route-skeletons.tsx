@@ -33,14 +33,14 @@ interface ListSkeletonColumn {
 }
 
 type ListSkeletonVariant =
-  | "payments-transactions"
+  | "activity"
   | "counterparty-directory"
   | "payment-requests"
   | "recurring-payments";
 
 /** The Payments lists' columns, in order, so a loading list lines up with the settled one. */
 const LIST_SKELETON_COLUMNS: Record<ListSkeletonVariant, readonly ListSkeletonColumn[]> = {
-  "payments-transactions": [
+  activity: [
     { id: "status", cellSkeletonClassName: "h-4 w-20" },
     { id: "type", cellSkeletonClassName: "h-4 w-24" },
     { id: "amount", headerClassName: "text-right", cellSkeletonClassName: "ml-auto h-4 w-24" },
@@ -432,7 +432,7 @@ export function CounterpartyDetailSkeleton() {
 function RecordPageSkeleton({
   layout,
 }: {
-  layout: "payment-transaction-detail" | "payment-request-detail";
+  layout: "activity-transaction" | "payment-request-detail";
 }) {
   return (
     <DashboardWorkspaceOverviewPanel data-loading-layout={layout} aria-busy="true">
@@ -463,7 +463,7 @@ function RecordPageSkeleton({
 }
 
 export function PaymentTransactionDetailSkeleton() {
-  return <RecordPageSkeleton layout="payment-transaction-detail" />;
+  return <RecordPageSkeleton layout="activity-transaction" />;
 }
 
 export function PaymentRequestDetailSkeleton() {
@@ -512,14 +512,14 @@ export function RecurringPaymentDetailSkeleton() {
 export function TransactionsResultsSkeleton() {
   return (
     <section data-loading-transaction-results aria-busy="true">
-      <ListTableSkeleton variant="payments-transactions" />
+      <ListTableSkeleton variant="activity" />
     </section>
   );
 }
 
 export function PaymentsTransactionsPageSkeleton() {
   return (
-    <ListPageSkeleton layout="payments-transactions">
+    <ListPageSkeleton layout="activity">
       <TransactionsResultsSkeleton />
     </ListPageSkeleton>
   );

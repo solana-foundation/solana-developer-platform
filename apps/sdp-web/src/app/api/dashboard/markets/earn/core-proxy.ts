@@ -39,10 +39,12 @@ export async function proxyEarnCore(
     seen.add(key);
   }
   const operations = path === "/v1/operations" || path.startsWith("/v1/operations/");
-  const features =
-    operations && request.method === "GET"
-      ? operationFeatures(request.headers.get(OPERATION_FEATURES_HEADER))
-      : [];
+  const returnsOperation =
+    operations || path === "/v1/earn/deposit" || path === "/v1/earn/withdraw";
+  // Every operation answer negotiates the same optional fields, preparations included.
+  const features = returnsOperation
+    ? operationFeatures(request.headers.get(OPERATION_FEATURES_HEADER))
+    : [];
   const response = await proxyToSdpApi({
     request,
     traceSource: "route.dashboard.earn.core",
@@ -51,8 +53,6 @@ export async function proxyEarnCore(
       : undefined,
     path: `${path}${query.size > 0 ? `?${query}` : ""}`,
   });
-  const returnsOperation =
-    operations || path === "/v1/earn/deposit" || path === "/v1/earn/withdraw";
   if (!returnsOperation || !response.ok || response.body === null) return response;
   const body = browserResponse.parse(await response.json());
   return dashboardJson(body, { status: response.status, headers: response.headers });

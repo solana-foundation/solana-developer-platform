@@ -15,6 +15,7 @@ import type {
   EarnCoreStrategy,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
+  EarnStrategyJurisdictionRules,
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -30,6 +31,10 @@ import { badRequest, internalError, notFound } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
+import {
+  earnJurisdictionRulesFor,
+  SANCTIONED_JURISDICTIONS,
+} from "@/routes/earn/handlers/jurisdictions";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import {
   decodeVaultPositionCursor,
@@ -57,6 +62,7 @@ import {
   resolveEarnExecutionClient,
 } from "@/services/earn/execution-registry";
 import {
+  earnJurisdictionCredentialOf,
   earnJurisdictionVerdict,
   loadEarnJurisdictionFacts,
 } from "@/services/earn/jurisdiction-gate";
@@ -65,6 +71,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
+import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
@@ -72,8 +79,8 @@ import {
   projectEarnCorePosition,
 } from "./position-hydration";
 import {
-  combineSettledPrincipals,
-  type EarnSettledPrincipal,
+  type EarnPositionPrincipal,
+  holdingPrincipal,
   readSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
@@ -94,6 +101,20 @@ function depositUnavailableReason(
   if (!capability.deposit) return "adapter_unavailable";
   if (!regionAvailable) return "region_unavailable";
   return undefined;
+}
+
+/**
+ * The rules the deposit gate applies to a row, published to every caller
+ * whatever its own verdict: an exempt organization's API key screens its
+ * customers against them itself.
+ */
+function jurisdictionRulesOf(row: {
+  provider: string;
+  provider_reference: string;
+}): EarnStrategyJurisdictionRules {
+  return isEarnProviderId(row.provider)
+    ? earnJurisdictionRulesFor(row.provider, row.provider_reference)
+    : { basis: "unreviewed", prohibited: [...SANCTIONED_JURISDICTIONS].sort(), qualifiedOnly: [] };
 }
 
 /** The one source a positions read discovers holdings for, when it names one. */
@@ -124,13 +145,17 @@ export async function readEarnDiscovery(
     environment === "production"
       ? await loadEarnJurisdictionFacts(getDb(c.env), getAuth(c).organizationId)
       : null;
+  // An API key of a vetted business sees what its deposits admit; a dashboard session stays gated.
+  const credential = earnJurisdictionCredentialOf(getAuth(c));
   const regionAvailable = (row: (typeof rows)[number]) =>
     jurisdiction === null ||
     !isEarnProviderId(row.provider) ||
-    earnJurisdictionVerdict(jurisdiction, environment, {
-      provider: row.provider,
-      providerReference: row.provider_reference,
-    }).available;
+    earnJurisdictionVerdict(
+      jurisdiction,
+      environment,
+      { provider: row.provider, providerReference: row.provider_reference },
+      credential
+    ).available;
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -158,6 +183,7 @@ export async function readEarnDiscovery(
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
+        jurisdictionRules: jurisdictionRulesOf(row),
         rate: {
           value: row.current_apy,
           measure: "apy",
@@ -212,7 +238,7 @@ function positionSummary(
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
   discoveredIds: ReadonlySet<string>,
   observedIds: ReadonlySet<string>,
-  principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
+  principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>,
   unavailable: readonly EarnPositionHolding[]
 ): EarnCorePositionSummary | undefined {
@@ -221,7 +247,7 @@ function positionSummary(
   // Its live value counts once, against every claim's ledger together.
   const unique = new Map<
     string,
-    { holding: EarnPositionHolding; claims: (EarnSettledPrincipal | null)[] }
+    { holding: EarnPositionHolding; claims: (EarnPositionPrincipal | null)[] }
   >();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
@@ -252,7 +278,9 @@ function positionSummary(
   const scopePrincipals = new Map(
     entries.map((entry) => [
       entry.holding.id,
-      unknownCostBasisPositionCount > 0 ? null : combineSettledPrincipals(entry.claims),
+      unknownCostBasisPositionCount > 0
+        ? null
+        : holdingPrincipal(entry.claims, live.get(entry.holding.id)?.shares),
     ])
   );
   const summary = summarizeEarnPositions(
@@ -344,6 +372,22 @@ export async function readEarnPositions(
   };
   void read.then(clear, clear);
   return read;
+}
+
+/** A dashboard list read's payout suggestions, only where it passed `includePayoutSuggestions`. */
+async function attachRequestedPayoutSuggestions(
+  c: AppContext,
+  query: z.output<typeof earnDashboardPositionsQuerySchema>,
+  positions: EarnCorePosition[],
+  rows: readonly SuggestionRow[],
+  discoveredIds: ReadonlySet<string>
+): Promise<void> {
+  if (query.includePayoutSuggestions !== true) return;
+  await attachPayoutSuggestions(
+    c.env,
+    positions,
+    rows.map((row) => ({ row, discovered: discoveredIds.has(row.id) }))
+  );
 }
 
 async function loadEarnPositions(
@@ -504,6 +548,7 @@ async function loadEarnPositions(
       principal: settledPrincipalOf(principals, row.id),
     });
   });
+  await attachRequestedPayoutSuggestions(c, query, positions, visible, discoveredIds);
   const last = visible.at(-1);
   return {
     positions,

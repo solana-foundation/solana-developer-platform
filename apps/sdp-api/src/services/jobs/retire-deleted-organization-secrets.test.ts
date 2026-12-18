@@ -577,12 +577,16 @@ describe("retireOrganizationSecrets", () => {
     await markDeleted();
     const held = await holdRetirementPastItsCheck();
 
-    const creating = pendingSigningProposal();
+    // Its refusal is awaited from the start: the insert can be refused while the test still
+    // waits on the retirement, and an unhandled rejection fails the run.
+    const refused = expect(pendingSigningProposal()).rejects.toThrow(
+      "Fireblocks proposal wallet is unavailable"
+    );
     await untilLockBlocked("INSERT INTO custody_proposals");
     held.release();
 
     expect(await held.retirement).toMatchObject({ outcome: "retired" });
-    await expect(creating).rejects.toThrow("Fireblocks proposal wallet is unavailable");
+    await refused;
   });
 
   it("refuses a sign-only request from a revision without the repository guard", async () => {
@@ -595,6 +599,8 @@ describe("retireOrganizationSecrets", () => {
 
     // The previous revision's insert names the Connection without locking or
     // checking it.
+    // Awaited from the start, like the request above: its refusal can land before the test
+    // reaches the assertion.
     const creating = db().execute(
       `INSERT INTO custody_proposals
        SELECT (jsonb_populate_record(NULL::custody_proposals, to_jsonb(p)
@@ -602,11 +608,12 @@ describe("retireOrganizationSecrets", () => {
        FROM custody_proposals p WHERE p.id = ?`,
       [finished]
     );
+    const refused = expect(creating).rejects.toThrow("deactivated custody connection");
     await untilLockBlocked("INSERT INTO custody_proposals");
     held.release();
 
     expect(await held.retirement).toMatchObject({ outcome: "retired" });
-    await expect(creating).rejects.toThrow("deactivated custody connection");
+    await refused;
   });
 
   it("waits on an unfinished Earn operation bound to a provider proposal", async () => {

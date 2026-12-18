@@ -157,6 +157,20 @@ export function ranTokenAccountShort(logs: readonly string[]): boolean {
 /** `Program <address> invoke [1]` — a TOP-LEVEL instruction entering. */
 const TOP_LEVEL_INVOKE_LOG = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[1\]$/;
 
+/**
+ * The top-level program whose instruction ran a token account short: the nearest
+ * `invoke [1]` frame before the shortfall line. Undefined without a shortfall or a frame.
+ */
+export function tokenShortfallProgram(logs: readonly string[]): string | undefined {
+  const at = logs.findIndex((line) => line.includes(INSUFFICIENT_TOKENS_LOG));
+  if (at < 0) return undefined;
+  for (let index = at; index >= 0; index -= 1) {
+    const match = TOP_LEVEL_INVOKE_LOG.exec(logs[index] ?? "");
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
 interface RentShortfall {
   lamports: bigint;
   /**

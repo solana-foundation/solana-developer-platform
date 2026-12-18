@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { tokenActivityHref } from "./holdings-links";
 
 describe("tokenActivityHref", () => {
-  it("deep links into the existing transactions filter rather than a new surface", () => {
-    // The transactions page already filters by asset; Aaron's per-token history
+  it("deep links into Activity's token filter rather than a new surface", () => {
+    // Activity already filters by asset; Aaron's per-token history
     // ask was a discoverability gap, not a missing feature.
     const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-    expect(tokenActivityHref(mint)).toBe(`/dashboard/payments/transactions?token=${mint}`);
+    expect(tokenActivityHref(mint)).toBe(`/dashboard/activity?token=${mint}`);
   });
 
   it("filters on the mint, because the column stores mints and not symbols", () => {
@@ -18,7 +18,7 @@ describe("tokenActivityHref", () => {
   });
 
   it("encodes symbols that are not URL safe", () => {
-    expect(tokenActivityHref("A B&C")).toBe("/dashboard/payments/transactions?token=A%20B%26C");
+    expect(tokenActivityHref("A B&C")).toBe("/dashboard/activity?token=A+B%26C");
   });
 
   it("stays within the filter's 64 character bound", () => {
@@ -28,6 +28,6 @@ describe("tokenActivityHref", () => {
   });
 
   it("falls back to the unfiltered table when there is no symbol to filter on", () => {
-    expect(tokenActivityHref("")).toBe("/dashboard/payments/transactions");
+    expect(tokenActivityHref("")).toBe("/dashboard/activity");
   });
 });

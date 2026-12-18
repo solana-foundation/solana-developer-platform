@@ -8,10 +8,15 @@ import { normalizeDecimalString } from "./idempotency";
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
+  payoutTerms: "payout-terms",
+  payoutMovement: "payout-movement",
 } as const satisfies Record<string, Lowercase<string>>;
 
+/** An optional response field family a tab can advertise it reads. */
+export type OperationFeature = (typeof OPERATION_FEATURES)[keyof typeof OPERATION_FEATURES];
+
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */
-export function operationFeatures(header: string | null | undefined) {
+export function operationFeatures(header: string | null | undefined): OperationFeature[] {
   const requested = new Set(header?.split(",").map((token) => token.trim()));
   return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
 }
@@ -206,6 +211,10 @@ const operationSlippage = z
     "Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing."
   );
 
+const operationWithdrawSlippage = operationSlippage.describe(
+  "Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value."
+);
+
 /** Immutable caller-authorized economic input; arbitrary JSON is never executable intent. */
 export const operationIntentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -233,13 +242,21 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema.describe(
       "Withdraw all, a number of shares, a value in the deposit token or a held intermediate token."
     ),
-    slippageBps: operationSlippage,
+    slippageBps: operationWithdrawSlippage,
     feePayer: operationFeePayer,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier
       .optional()
       .describe("The exit the withdrawal request named, when it named one."),
+    payoutMint: identifier
+      .optional()
+      .describe(
+        "Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction."
+      ),
+    payoutSlippageBps: operationSlippage.describe(
+      "Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%)."
+    ),
   }),
 ]);
 
@@ -265,6 +282,17 @@ export const operationSwapTermsSchema = z.strictObject({
   ),
   depositAmount: operationAmountSchema.describe(
     "Amount encoded in the deposit instruction, backed by the swap's minimum output."
+  ),
+});
+
+/** Reviewed amounts for the swap that pays an Earn withdrawal out in another stablecoin. */
+export const operationPayoutTermsSchema = z.strictObject({
+  swapInput: operationAmountSchema.describe(
+    "Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token."
+  ),
+  quotedOutput: operationAmountSchema.describe("Quoted swap output in the payout token."),
+  minimumOutput: operationAmountSchema.describe(
+    "The least the swap can pay in the payout token. The transaction fails rather than pay less."
   ),
 });
 
@@ -314,6 +342,9 @@ export const operationTermsSchema = z.strictObject({
     ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
+  payout: operationPayoutTermsSchema
+    .optional()
+    .describe("For a withdrawal paid out in another stablecoin, the payout swap's amounts."),
   fees: z
     .array(operationAmountSchema.extend({ kind: z.enum(OPERATION_NETWORK_FEE_KIND).optional() }))
     .max(32)
@@ -509,9 +540,20 @@ export const operationSchema = z.strictObject({
       signature: z.string().nullable(),
       source: operationSourceSchema,
       settledAmount: operationAmountSchema.nullable(),
+      settledPayout: operationAmountSchema
+        .nullable()
+        .optional()
+        .describe(
+          "For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it."
+        ),
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
         .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
+      movementId: identifier
+        .optional()
+        .describe(
+          "For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout."
+        ),
       settlementOutcome: z
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()
@@ -577,3 +619,70 @@ export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
 export type RefreshOperation = z.infer<typeof refreshOperationSchema>;
 export type OperationResponse = z.infer<typeof operationResponseSchema>;
+
+/** Whether an operation names a payout swap: a withdrawal paid out in another stablecoin. */
+export function operationPayoutMint(operation: Pick<Operation, "intent">): string | undefined {
+  return operation.intent.kind === "earn.withdraw" ? operation.intent.payoutMint : undefined;
+}
+
+/**
+ * Every field the payout swap adds to an operation, by where it sits. Whatever drops them for an
+ * older reader (the response projection, a stored body's replay) drops these, so a new field
+ * goes here once.
+ */
+export const OPERATION_PAYOUT_KEYS = {
+  intent: ["payoutMint", "payoutSlippageBps"],
+  terms: ["payout"],
+  result: ["settledPayout"],
+} as const;
+
+/** The field a queued withdrawal's recorded payout adds to its operation (`payout-movement`). */
+export const OPERATION_PAYOUT_MOVEMENT_KEYS = {
+  intent: [],
+  terms: [],
+  result: ["movementId"],
+} as const;
+
+interface OperationKeySet {
+  intent: readonly string[];
+  terms: readonly string[];
+  result: readonly string[];
+}
+
+type OperationFields = { intent: object; terms: object; result: object | null };
+
+function withoutKeys<T extends OperationFields>(operation: T, keys: OperationKeySet): T {
+  const omit = <V extends object>(value: V, omitted: readonly string[]): V =>
+    // SAFETY: each key in OPERATION_PAYOUT_KEYS and OPERATION_PAYOUT_MOVEMENT_KEYS is optional
+    // wherever it is declared (the operation schemas' intent, terms and result) and undeclared
+    // on a stored body's loose read, so a value without them still satisfies V; every other own
+    // key is kept.
+    Object.fromEntries(Object.entries(value).filter(([key]) => !omitted.includes(key))) as V;
+  return {
+    ...operation,
+    intent: omit(operation.intent, keys.intent),
+    terms: omit(operation.terms, keys.terms),
+    result: operation.result === null ? null : omit(operation.result, keys.result),
+  };
+}
+
+/** An operation without {@link OPERATION_PAYOUT_KEYS}; other fields pass through. */
+export function withoutPayoutKeys<T extends OperationFields>(operation: T): T {
+  return withoutKeys(operation, OPERATION_PAYOUT_KEYS);
+}
+
+/**
+ * An operation with only the optional fields its reader advertised: strict readers in older
+ * tabs reject keys they don't know. Other fields pass through.
+ */
+export function withAdvertisedKeys<T extends OperationFields>(
+  operation: T,
+  features: readonly OperationFeature[]
+): T {
+  const payout = features.includes(OPERATION_FEATURES.payoutTerms)
+    ? operation
+    : withoutKeys(operation, OPERATION_PAYOUT_KEYS);
+  return features.includes(OPERATION_FEATURES.payoutMovement)
+    ? payout
+    : withoutKeys(payout, OPERATION_PAYOUT_MOVEMENT_KEYS);
+}

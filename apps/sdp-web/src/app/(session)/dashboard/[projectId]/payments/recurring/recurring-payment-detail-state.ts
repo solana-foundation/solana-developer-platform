@@ -4,6 +4,7 @@ import {
   type PaymentsDashboardWallet,
 } from "@sdp/types/payments";
 import { IdempotencyOutcomeUnknownError } from "@/lib/idempotency";
+import { formatListTokenAmount, formatReviewTokenAmount } from "@/lib/token-amount-format";
 import { RecurringPaymentChangedError } from "./recurring-payments.data";
 
 /**
@@ -75,4 +76,26 @@ export function refreshIfOutcomeUnknown(cause: unknown, refresh: () => void): vo
   ) {
     refresh();
   }
+}
+
+/**
+ * A schedule's amount: by the review rule while the page offers an action that moves money
+ * (Activate, Collect now or Retry now, Resume), since that is where someone approves it, and by
+ * the display rule otherwise.
+ *
+ * @param amount - The schedule's decimal amount.
+ * @param locale - The viewer's locale.
+ * @param tokenLabel - The token's ticker.
+ * @param approvable - Whether the page offers an action that moves money.
+ * @returns The amount as it reads.
+ */
+export function formatScheduleAmount(
+  amount: string,
+  locale: string,
+  tokenLabel: string,
+  approvable: boolean
+): string {
+  return approvable
+    ? formatReviewTokenAmount(amount, locale, tokenLabel)
+    : formatListTokenAmount(amount, locale, tokenLabel);
 }

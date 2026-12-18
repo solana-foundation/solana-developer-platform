@@ -21,6 +21,7 @@ import {
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
+import { earnJurisdictionRulesFor } from "@/routes/earn/handlers/jurisdictions";
 import {
   projectEarnOperation,
   projectEarnOperations,
@@ -398,6 +399,12 @@ describe("Earn core read contracts", () => {
     );
     expect(reasons.get("off-shelf-kamino-vault")).toBe("catalogue_only");
     expect(reasons.get("shelf-kamino-vault")).not.toBe("catalogue_only");
+    // Every row publishes the gate's rules, sandbox included.
+    for (const strategy of catalogue.strategies) {
+      expect(strategy.jurisdictionRules).toEqual(
+        earnJurisdictionRulesFor("kamino", strategy.providerReference)
+      );
+    }
   });
 
   it("retains provider defaults across metrics refresh despite unused stored participation", async () => {
@@ -1661,11 +1668,11 @@ describe("Earn position detail", () => {
 describe("Earn position earnings", () => {
   const SETTLED_AT = "2026-11-24T00:00:00.000Z";
   const ledger = () => createPostgresEarnMovementsRepository(getDb(env));
-  const scope = () => ({
+  const scope = (provider = "veda") => ({
     organizationId: tenant.org.id,
     projectId: tenant.project.id,
     environment: "sandbox" as const,
-    provider: "veda",
+    provider,
   });
   const signed = () => ({
     signature: `sig_${crypto.randomUUID()}`,
@@ -1706,9 +1713,10 @@ describe("Earn position earnings", () => {
     reference: string;
     amount: string;
     walletId: string | null;
+    provider?: string;
   }) {
     const holding = {
-      ...scope(),
+      ...scope(input.provider),
       vaultAddress: input.reference,
       shareMint: SHARE,
       tokenMint: TOKEN,
@@ -1764,7 +1772,7 @@ describe("Earn position earnings", () => {
   }
 
   /** Finalize a movement; an exit without `payout` has no observed payout. */
-  async function finalize(movementId: string, payout: string | undefined) {
+  async function finalize(movementId: string, payout: string | undefined, sharesOut?: string) {
     await ledger().advanceVaultMovement({
       movementId,
       organizationId: tenant.org.id,
@@ -1772,6 +1780,7 @@ describe("Earn position earnings", () => {
       confirmedAt: SETTLED_AT,
       settledAt: SETTLED_AT,
       tokenAmountSettled: payout,
+      sharesOut,
     });
   }
 
@@ -1787,6 +1796,7 @@ describe("Earn position earnings", () => {
   async function seedSettledHistory(input: {
     reference: string;
     deposit: string;
+    sharesOut?: string;
     walletId: string | null;
     exits?: readonly { shares: string; payout: string | undefined }[];
   }): Promise<string> {
@@ -1795,7 +1805,7 @@ describe("Earn position earnings", () => {
       amount: input.deposit,
       walletId: input.walletId,
     });
-    await finalize(deposit.movementId, undefined);
+    await finalize(deposit.movementId, undefined, input.sharesOut ?? "2");
     for (const exit of input.exits ?? []) {
       const movementId = await signExit({
         reference: input.reference,
@@ -1846,6 +1856,7 @@ describe("Earn position earnings", () => {
     const walletId = await seedWallet();
     const custody = await seedSettledHistory({
       reference: "custody-history",
+      sharesOut: "2.5",
       deposit: "4",
       walletId,
       exits: [{ shares: "0.5", payout: "1.5" }],
@@ -1893,6 +1904,40 @@ describe("Earn position earnings", () => {
     );
   });
 
+  it.each(["wisdomtree", "plume"])(
+    "checks %s units only after the provider delivers",
+    async (provider) => {
+      const { positionId, movementId } = await signDeposit({
+        provider,
+        reference: "provider-order",
+        amount: "9",
+        walletId: await seedWallet(),
+      });
+      await ledger().advanceVaultMovement({
+        movementId,
+        organizationId: tenant.org.id,
+        toStatus: "confirmed",
+        confirmedAt: SETTLED_AT,
+      });
+      const read = async () => (await readPositions("?includeSummary=true")).byId(positionId);
+      expect(await read()).toMatchObject({ costBasis: null, earned: null });
+      await finalize(movementId, undefined, "2");
+      await backdateLedger(positionId);
+      expect(await read()).toMatchObject({ costBasis: "9", earned: "1" });
+      const snapshot = readVaultPositions.getMockImplementation();
+      if (!snapshot) throw new Error("Missing live position fixture");
+      readVaultPositions.mockImplementationOnce(async (...args: Parameters<typeof snapshot>) =>
+        (await snapshot(...args)).map((row: EarnVaultPositionSnapshot) => ({
+          ...row,
+          shares: "1",
+          withdrawableShares: "1",
+          tokenValue: "5",
+        }))
+      );
+      expect(await read()).toMatchObject({ costBasis: null, earned: null });
+    }
+  );
+
   it("keeps a custody holding's history when its project stamps are null", async () => {
     const walletId = await seedWallet();
     const id = await seedSettledHistory({
@@ -1911,6 +1956,7 @@ describe("Earn position earnings", () => {
   it("states a negative cost basis once payouts exceed deposits", async () => {
     const id = await seedSettledHistory({
       reference: "paid-out",
+      sharesOut: "3",
       deposit: "4",
       walletId: null,
       exits: [{ shares: "1", payout: "5" }],
@@ -2033,19 +2079,21 @@ describe("Earn position earnings", () => {
     const walletId = await seedWallet();
     const custody = await seedSettledHistory({
       reference: "same-holding",
+      sharesOut: "1.5",
       deposit: "3",
       walletId,
     });
     const address = await seedSettledHistory({
       reference: "same-holding",
+      sharesOut: "0.5",
       deposit: "2",
       walletId: null,
     });
     const page = await readPositions("");
     const summarized = await readPositions("?includeSummary=true");
     for (const read of [page, summarized]) {
-      expect(read.byId(custody)).toMatchObject({ costBasis: "3", earned: "7" });
-      expect(read.byId(address)).toMatchObject({ costBasis: "2", earned: "8" });
+      expect(read.byId(custody)).toMatchObject({ costBasis: null, earned: null });
+      expect(read.byId(address)).toMatchObject({ costBasis: null, earned: null });
     }
     expect(summarized.summary).toMatchObject({
       positionCount: 1,
@@ -2074,6 +2122,7 @@ describe("Earn position earnings", () => {
   it("withholds earned when an exit pays out during the live read", async () => {
     const id = await seedSettledHistory({
       reference: "racing-exit",
+      sharesOut: "3",
       deposit: "4",
       walletId: null,
     });

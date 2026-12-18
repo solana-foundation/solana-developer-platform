@@ -1263,10 +1263,10 @@ describe("EarnHoldingsWorkspace", () => {
       .find((row) => row?.querySelector("[data-earn-vault-par-intermediate]"));
     if (!residualRow) throw new Error("Expected the residual position row");
     expect(residualRow.querySelector("[data-earn-vault-par-intermediate]")?.textContent).toBe(
-      "Includes 2,000 wYLDS"
+      "Includes 2,000.00 wYLDS"
     );
     expect(residualRow.querySelector("[data-earn-vault-balance-value]")?.textContent).toBe(
-      "2,000 USDC"
+      "2,000.00 USDC"
     );
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
     // Its vault is off the shelf: listed under No longer offered, out of In strategies.
@@ -1970,7 +1970,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
-    expect(within(row).getByText("400 USDC")).toBeTruthy();
+    expect(within(row).getByText("400.00 USDC")).toBeTruthy();
     expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.

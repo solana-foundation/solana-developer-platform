@@ -366,7 +366,7 @@ function DashboardShellPageContexts({
 function clipsDashboardHorizontalOverflow(pathname: string): boolean {
   return (
     pathname === "/dashboard/payments" ||
-    pathname === "/dashboard/payments/transactions" ||
+    pathname === "/dashboard/activity" ||
     (pathname.startsWith("/dashboard/payments/") &&
       !pathname.startsWith("/dashboard/payments/counterparty"))
   );

@@ -1,6 +1,7 @@
 import type { SdpPreviewableModule } from "@sdp/types/release-channels";
 import type { LucideIcon } from "lucide-react";
 import {
+  ActivityIcon,
   ArrowLeftRightIcon,
   BlocksIcon,
   CoinsIcon,
@@ -133,10 +134,6 @@ export function getPaymentsActions(
 ): SubNavItem[] {
   const actions: SubNavItem[] = [
     {
-      label: t("Shared.dashboardShell.transactions"),
-      href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions,
-    },
-    {
       label: t("Shared.dashboardShell.contacts"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty,
     },
@@ -226,6 +223,11 @@ export function getNavSections(
           label: t("Shared.dashboardShell.newDesign.home"),
           href: DASHBOARD_SIDE_NAV_HREFS.home,
           icon: LayoutDashboardIcon,
+        },
+        {
+          label: t("Shared.dashboardShell.activity"),
+          href: DASHBOARD_SIDE_NAV_HREFS.activity,
+          icon: ActivityIcon,
         },
         ...(options.custodyEnabled
           ? [

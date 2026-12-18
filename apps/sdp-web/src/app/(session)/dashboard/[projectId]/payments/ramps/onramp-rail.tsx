@@ -4,6 +4,7 @@ import { Button } from "@sdp/ui/button";
 import Link from "next/link";
 import { WizardSummaryList } from "@/app/(session)/dashboard/[projectId]/payments/wizard-summary-list";
 import { useTranslations } from "@/i18n/provider";
+import { transactionHref } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import type { ContactControls } from "./components/contact-combobox";
@@ -168,11 +169,7 @@ export function OnrampRail({
       footerActions={
         wizard.quoteTransferId !== null && wizard.onTransactionStage ? (
           <Button asChild type="button" variant="default">
-            <Link
-              href={projectHref(
-                `/dashboard/payments/transactions?module=payments&search=${encodeURIComponent(wizard.quoteTransferId)}`
-              )}
-            >
+            <Link href={projectHref(transactionHref(wizard.quoteTransferId))}>
               {t("DashboardPayments.depositAddress.openInTransactions")}
             </Link>
           </Button>

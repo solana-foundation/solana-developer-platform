@@ -23,6 +23,7 @@ import {
   isEarnEnabled,
   isEarnHastraDexExitConfigured,
   isEarnHastraDexExitEnabled,
+  isEarnPayoutSwapConfigured,
   isEarnVaultSponsorshipEnabled,
 } from "./feature-flags";
 
@@ -149,7 +150,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: undefined })).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapFundedDeposit: true })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapLeg: true })).toBe(false);
   });
 
   it.each([
@@ -175,10 +176,8 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, movement: "earn.withdraw" })).toBe(
         lend
       );
-      expect(isEarnVaultSponsorshipEnabled(flags, { ...mainnet, swapFundedDeposit: true })).toBe(
-        kaminoSwap
-      );
-      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapFundedDeposit: true })).toBe(
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...mainnet, swapLeg: true })).toBe(kaminoSwap);
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapLeg: true })).toBe(
         lend && lendSwap
       );
     }
@@ -191,16 +190,17 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
       EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
     };
-    const swap = { ...mainnet, provider: "jupiter_lend", swapFundedDeposit: true } as const;
+    const swap = { ...mainnet, provider: "jupiter_lend", swapLeg: true } as const;
     expect(
       isEarnVaultSponsorshipEnabled({ ...flags, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" }, swap)
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled({ ...flags, KORA_MAINNET_URL: "" }, swap)).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, cluster: "devnet" })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, provider: "veda" })).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.withdraw" })).toBe(
-      false
-    );
+    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.withdraw" })).toBe(true);
+    expect(
+      isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.queued_withdraw_request" })
+    ).toBe(false);
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {
@@ -210,7 +210,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       provider: "veda",
     } as const;
     expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapFundedDeposit: true })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapLeg: true })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled({ ...env, KORA_DEVNET_URL: undefined }, devnet)).toBe(
       false
     );
@@ -298,5 +298,19 @@ describe("release channels", () => {
     expect(isModuleInReleaseChannel("stable", "ramps", stripeInBeta)).toBe(false);
     expect(isRampProviderInReleaseChannel("beta", "stripe", stripeInBeta)).toBe(true);
     expect(isRampProviderInReleaseChannel("beta", "moonpay", stripeInBeta)).toBe(false);
+  });
+});
+
+describe("isEarnPayoutSwapConfigured", () => {
+  it("needs both the rollout switch and the Jupiter key", () => {
+    expect(isEarnPayoutSwapConfigured({})).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true" })).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ JUPITER_SWAP_API_KEY: "key" })).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: " " })
+    ).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: "key" })
+    ).toBe(true);
   });
 });

@@ -276,3 +276,16 @@ describe("strategy participation metadata", () => {
     ).toBe(true);
   });
 });
+
+describe("mapToEarnStrategy withdrawal slippage defaults", () => {
+  it.each([
+    ["veda", { quoteRequired: true, defaultToleranceBps: null }],
+    ["jupiter_lend", { quoteRequired: true, defaultToleranceBps: null }],
+    ["ondo", { quoteRequired: true, defaultToleranceBps: 50 }],
+    ["kamino", null],
+  ])("%s publishes %o", (provider, expected) => {
+    expect(
+      mapToEarnStrategy({ ...hastraRow, provider }, "production", {}).withdrawalSlippage
+    ).toEqual(expected);
+  });
+});

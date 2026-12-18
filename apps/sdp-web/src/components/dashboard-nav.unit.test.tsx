@@ -118,7 +118,6 @@ describe("Payments dashboard navigation", () => {
     expect(item?.href).toBe("/dashboard/payments");
     expect(item?.subnavKey).toBe("payments");
     expect(item?.children?.map((child) => child.label)).toEqual([
-      "Shared.dashboardShell.transactions",
       "Shared.dashboardShell.contacts",
       "Shared.dashboardShell.pay",
       "Shared.dashboardShell.deposit",
@@ -136,6 +135,14 @@ describe("Payments dashboard navigation", () => {
     expect(findPaymentsItem(navOptions({}))?.children?.map((child) => child.href)).not.toContain(
       "/dashboard/payments/subscriptions"
     );
+  });
+
+  it("lists Activity beside Overview, apart from any module", () => {
+    expect(getNavSections(t, navOptions({}))[0]?.items.map((item) => item.href)).toEqual([
+      "/dashboard",
+      "/dashboard/activity",
+      "/dashboard/wallets",
+    ]);
   });
 
   it("drops the entry and every payments destination when the flag is off", () => {
@@ -258,7 +265,7 @@ describe("pinned wallets", () => {
 
 describe("current row", () => {
   const payments = required(findManageItem(navOptions({}), "Shared.dashboardShell.payments"));
-  const transactions = required(payments.children?.[0]);
+  const contacts = required(payments.children?.[0]);
   const kms = { label: "KMS", href: "/dashboard/wallets/para-1" };
   const wallets = required(
     getNavSections(t, navOptions({ walletFavorites: [kms] }))[0]?.items.find(
@@ -267,15 +274,13 @@ describe("current row", () => {
   );
 
   it("marks the open page's row, not its section", () => {
-    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, true)).toBe(
-      transactions
-    );
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", payments, true)).toBe(contacts);
     expect(findCurrentNavRow("/dashboard/wallets/para-1", wallets, true)).toBe(kms);
   });
 
   // Folded, or with the rail at its icon width.
   it("marks the section while its rows are hidden", () => {
-    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, false)).toBe(payments);
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", payments, false)).toBe(payments);
   });
 
   it("marks the section on its own page", () => {
@@ -289,9 +294,9 @@ describe("current row", () => {
   it("never marks a locked row", () => {
     const locked = {
       ...payments,
-      children: [{ ...transactions, disabled: true }],
+      children: [{ ...contacts, disabled: true }],
     };
-    expect(findCurrentNavRow("/dashboard/payments/transactions", locked, true)).toBe(locked);
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", locked, true)).toBe(locked);
   });
 
   it("marks nothing for a screen elsewhere", () => {

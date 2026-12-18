@@ -1,5 +1,7 @@
+import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import type { MessageKey } from "@/i18n/messages";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import { transactionHref } from "@/lib/payments-routes";
 
 /**
  * Earn's view tabs in display order. The first is the default and carries no `?tab=`, and a
@@ -87,4 +89,21 @@ export function earnStrategyHref(
  */
 export function earnMovementHref(id: string): string {
   return earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: id });
+}
+
+/**
+ * Where an Earn movement's row opens outside Earn's Activity: its transaction's page, as every
+ * activity row does, once it has ended and SDP has recorded it; before then its row on Earn's
+ * Activity, where work in flight is reviewed.
+ *
+ * @param operation - The movement's operation.
+ * @returns The row's href.
+ */
+export function earnMovementRowHref(
+  operation: Pick<Operation, "id" | "status" | "resourceRef">
+): string {
+  return isTerminalOperationStatus(operation.status) &&
+    operation.resourceRef?.kind === "earn.movement"
+    ? transactionHref(operation.resourceRef.id)
+    : earnMovementHref(operation.id);
 }

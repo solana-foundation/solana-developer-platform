@@ -1,4 +1,7 @@
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildMeasuredTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Settling and cancelling a DvP trade.
@@ -206,10 +209,11 @@ export async function closeDvpTrade(
   ];
 
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = buildTransactionMessage({
+  const message = await buildMeasuredTransactionMessage(rpc, {
     feePayer: sponsor,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions,
+    version: transactionVersionForSigners([signer]),
   });
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const authoritySignatureBytes = partiallySigned.signatures[signer.address];

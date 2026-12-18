@@ -135,6 +135,23 @@ export function isEarnHastraDexExitConfigured(
   );
 }
 
+/**
+ * Whether this deployment prepares withdrawals paid out in another stablecoin. Off by default.
+ * A payout swap settles correctly only on revisions that add its input back (0318), and
+ * production moves API traffic before the workers, so this stays off until every API and
+ * worker revision that can settle a withdrawal is one that knows payout swaps. The Jupiter
+ * key is the runtime prerequisite, as for the Hastra exit.
+ */
+export function isEarnPayoutSwapConfigured(
+  env: Pick<Env, "EARN_PAYOUT_SWAP_ENABLED" | "JUPITER_SWAP_API_KEY">
+): boolean {
+  return (
+    isTruthyFlag(env.EARN_PAYOUT_SWAP_ENABLED) &&
+    typeof env.JUPITER_SWAP_API_KEY === "string" &&
+    env.JUPITER_SWAP_API_KEY.trim().length > 0
+  );
+}
+
 type EarnSwapSponsorshipFlag =
   | "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED"
   | "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED";
@@ -172,8 +189,9 @@ const MAINNET_EARN_SPONSORSHIP: readonly {
 ];
 
 /**
- * Select sponsorship in the movement's cluster. A swap-funded deposit has
- * its own eligibility because its transaction includes an additional route.
+ * Select sponsorship in the movement's cluster. A transaction with a swap leg
+ * (a swap-funded deposit, or a withdrawal paid out in another stablecoin) has
+ * its own eligibility because it includes an additional route.
  * The signing boundary applies project authorization and spend limits.
  */
 export function isEarnVaultSponsorshipEnabled(
@@ -182,21 +200,23 @@ export function isEarnVaultSponsorshipEnabled(
     cluster: SolanaCluster;
     provider: EarnProviderId | undefined;
     movement: MovementOf<"earn">;
-    swapFundedDeposit?: boolean;
+    swapLeg?: boolean;
   }
 ): boolean {
   if (scope.provider === undefined) return false;
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
-  if (scope.swapFundedDeposit && scope.movement !== "earn.deposit") return false;
-  if (scope.cluster === "devnet") return !scope.swapFundedDeposit;
+  // A swap leg funds a deposit or pays out a direct withdrawal; both use the provider's swap flag.
+  if (scope.swapLeg && scope.movement !== "earn.deposit" && scope.movement !== "earn.withdraw")
+    return false;
+  if (scope.cluster === "devnet") return !scope.swapLeg;
 
   return MAINNET_EARN_SPONSORSHIP.some(
     ({ provider, movements, requires, swapRequires }) =>
       provider === scope.provider &&
       movements.includes(scope.movement) &&
       (!requires || isTruthyFlag(env[requires])) &&
-      (!scope.swapFundedDeposit || (swapRequires !== undefined && isTruthyFlag(env[swapRequires])))
+      (!scope.swapLeg || (swapRequires !== undefined && isTruthyFlag(env[swapRequires])))
   );
 }
 
