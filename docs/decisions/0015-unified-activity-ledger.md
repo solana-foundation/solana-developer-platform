@@ -68,9 +68,15 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    wallet's last finished sync. A payment request owns one instruction, not
    its transaction: it settles on the movement at the verified instruction (the
    last one, which carries its reference), recorded as the sync would record
-   it (sender, contact, block time and network fee, read through the same
-   parser), adopting the deposit the sync recorded there first. Until the
-   parsed body and its block time can be read, the candidate stays unresolved. It never takes another movement in the same transaction, even an
+   it (sender, contact, block time and network fee, attributed by the same
+   builder), adopting the deposit the sync recorded there first. Settlement
+   reads the transaction once, at `base64`: only the raw body keeps every
+   account of the paying instruction, so only it proves the reference. The
+   raw body is normalized to the fields the builder reads from a jsonParsed
+   body (`raw-transaction-evidence.ts`, with parity tests); a transaction with
+   a token instruction the normalizer does not decode is attributed from the
+   jsonParsed body instead. Until the body and its block time can be read, the
+   candidate stays unresolved. It never takes another movement in the same transaction, even an
    equal transfer from another sender, and those stay deposits. A transaction
    an SDP operation already recorded is that operation's, and the request
    never settles on it.

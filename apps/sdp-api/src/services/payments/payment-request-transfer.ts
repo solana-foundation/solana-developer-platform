@@ -35,7 +35,9 @@ import {
 import {
   type InboundAmountRead,
   readInboundAmountAt,
+  readInboundAmountIn,
 } from "@/routes/payments/transfers/observed-transfers";
+import { transactionEvidenceFromRaw } from "./raw-transaction-evidence";
 
 function readTransaction(signature: Signature) {
   return createClusterRpc()
@@ -47,7 +49,7 @@ function readTransaction(signature: Signature) {
     .send();
 }
 
-type TransactionResponse = Awaited<ReturnType<typeof readTransaction>>;
+export type TransactionResponse = Awaited<ReturnType<typeof readTransaction>>;
 
 export interface PaymentRequestTransferFields {
   recipient: Address;
@@ -135,6 +137,7 @@ export async function validatePaymentRequestTransfer(
   // instruction itself moved, which another transfer in the transaction does not change.
   validateReceivedAmount(response.meta, accountIndex, fields);
   const { paidAmount, movement } = await readPaymentMovement(
+    response,
     signature,
     instructionIndex,
     fields,
@@ -165,12 +168,19 @@ export type PaymentMovement = Extract<InboundAmountRead, { kind: "moved" }>["mov
  * or it shows no movement in; the check retries both.
  */
 async function readPaymentMovement(
+  response: NonNullable<TransactionResponse>,
   signature: Signature,
   instructionIndex: number,
   fields: PaymentRequestTransferFields,
   matched: { feeUnstated: boolean; paidAmount: bigint }
 ): Promise<{ paidAmount: bigint | null; movement: PaymentMovement }> {
-  const read = await readInboundAmountAt(signature, instructionIndex, fields.recipient);
+  // The finalized raw body already read, through the deposit sync's own builder; the parsed body
+  // is read only when the raw one holds an instruction the normalizer does not decode.
+  const evidence = transactionEvidenceFromRaw(response);
+  const read =
+    evidence === null
+      ? await readInboundAmountAt(signature, instructionIndex, fields.recipient)
+      : await readInboundAmountIn(evidence, signature, instructionIndex, fields.recipient);
   switch (read.kind) {
     case "unread":
     case "none":

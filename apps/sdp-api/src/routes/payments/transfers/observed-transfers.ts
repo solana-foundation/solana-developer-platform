@@ -368,6 +368,13 @@ export async function resolveWalletTokenAccountAddresses(
 type ParsedTransaction = NonNullable<ParsedTransactionResponse["result"]>;
 
 /**
+ * A transaction as the movement builder reads it: the RPC's jsonParsed body, or a finalized raw
+ * body normalized to the same fields (`services/payments/raw-transaction-evidence.ts`).
+ */
+export type TransactionEvidence = ParsedTransaction;
+export type TransactionEvidenceInstruction = ParsedInstructionRecord;
+
+/**
  * Cap on cached parsed transactions. Only finalized transaction bodies are
  * cached — a finalized transaction's instructions, balances, and placement are
  * immutable, so entries never need revalidation; the bound exists only to keep
@@ -1194,14 +1201,29 @@ export async function readObservedMovements(
     (parsedTransaction.blockTime == null
       ? await readBlockTime(parsedTransaction)
       : unixTimestamp(parsedTransaction.blockTime));
-  const fees = await readTransactionTransferFees(parsedTransaction, tokenAccounts, context);
-  return buildObservedTransferRows(
+  return observedMovementsIn(
     parsedTransaction,
     { ...signatureInfo, blockTime },
     context,
-    tokenAccounts,
-    fees
+    tokenAccounts
   );
+}
+
+/**
+ * Every movement a transaction body made to or from the context's wallets, as the deposit sync
+ * records them: the jsonParsed body or a raw one normalized to it (`TransactionEvidence`).
+ *
+ * @throws When a mint's fee schedule read fails.
+ */
+export async function observedMovementsIn(
+  evidence: TransactionEvidence,
+  signatureInfo: SignatureHistoryEntry,
+  context: ObservedTransferContext,
+  tokenAccounts?: TransactionTokenAccounts
+): Promise<ObservedMovement[]> {
+  const accounts = tokenAccounts ?? (await readTransactionTokenAccounts(evidence));
+  const fees = await readTransactionTransferFees(evidence, accounts, context);
+  return buildObservedTransferRows(evidence, signatureInfo, context, accounts, fees);
 }
 
 /** What `readInboundAmountAt` found at an instruction. */
@@ -1285,6 +1307,21 @@ export async function readInboundAmountAt(
 ): Promise<InboundAmountRead> {
   const parsedTransaction = await fetchParsedTransaction(signature, true);
   if (!parsedTransaction) return { kind: "unread" };
+  return readInboundAmountIn(parsedTransaction, signature, instructionIndex, owner);
+}
+
+/**
+ * As `readInboundAmountAt`, from a body the caller already holds: settlement's finalized raw
+ * read, normalized, attributes the payment through this same builder.
+ *
+ * @throws When a block time or a mint's fee schedule read fails.
+ */
+export async function readInboundAmountIn(
+  parsedTransaction: TransactionEvidence,
+  signature: Signature,
+  instructionIndex: number,
+  owner: string
+): Promise<InboundAmountRead> {
   const blockTime =
     parsedTransaction.blockTime == null
       ? await findBlockTime(parsedTransaction)

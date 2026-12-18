@@ -514,15 +514,11 @@ async function scanAddress(
       claim,
       unread.map((entry) => String(entry.signature))
     );
-    let toRead = unread.filter((entry) => !owned.has(String(entry.signature)));
-    // A page the budget cannot cover is cut before the first body it leaves unread, unless
-    // nothing was tried yet: every sync moves.
-    let over = -1;
-    const firstOver = run.attempted > 0 ? toRead[run.budget] : undefined;
-    if (firstOver !== undefined) {
-      over = page.indexOf(firstOver);
-      toRead = toRead.slice(0, run.budget);
-    }
+    const { toRead, over } = withinBudget(
+      page,
+      unread.filter((entry) => !owned.has(String(entry.signature))),
+      run
+    );
     const bodies = await readBodies(toRead, context);
     // Every read dispatched is charged, whether the node had the body or not.
     run.budget -= toRead.length;
@@ -532,8 +528,7 @@ async function scanAddress(
     // the page is taken up to it, and the next sync resumes there without backing off.
     const gap = page.findIndex((entry) => bodies.get(String(entry.signature)) === null);
     if (gap !== -1) run.gaps++;
-    const cut = [gap, over].filter((index) => index !== -1);
-    const cutAt = cut.length === 0 ? -1 : Math.min(...cut);
+    const cutAt = firstCut(gap, over);
     const taken = cutAt === -1 ? page : page.slice(0, cutAt);
     const deposits = taken.flatMap((entry) =>
       (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toDeposit(movement, claim))
@@ -555,6 +550,27 @@ async function scanAddress(
     if (cutAt !== -1) return "unfinished";
   }
   return "unfinished";
+}
+
+/**
+ * The bodies of `toRead` the budget covers, and the index in `page` of the first it leaves
+ * unread (-1 for none): the page is cut there. Nothing is cut before the sync's first read, so
+ * every sync moves.
+ */
+function withinBudget(
+  page: readonly SignatureEntry[],
+  toRead: SignatureEntry[],
+  run: ScanRun
+): { toRead: SignatureEntry[]; over: number } {
+  const firstOver = run.attempted > 0 ? toRead[run.budget] : undefined;
+  if (firstOver === undefined) return { toRead, over: -1 };
+  return { toRead: toRead.slice(0, run.budget), over: page.indexOf(firstOver) };
+}
+
+/** The earlier of two page cuts, each an index or -1 for none. */
+function firstCut(left: number, right: number): number {
+  if (left === -1) return right;
+  return right === -1 ? left : Math.min(left, right);
 }
 
 /**

@@ -296,6 +296,34 @@ async function recordInboundTransferFixture(id: string, recordedSignature: Signa
   );
 }
 
+/**
+ * Both movement reads settlement can take answer the same: the finalized raw body normalized
+ * (`readInboundAmountIn`), or the parsed body when the normalizer cannot (`readInboundAmountAt`).
+ */
+function movementReads() {
+  const spies = [
+    vi.spyOn(observedTransfers, "readInboundAmountAt"),
+    vi.spyOn(observedTransfers, "readInboundAmountIn"),
+  ];
+  const chain = {
+    mockResolvedValueOnce(read: observedTransfers.InboundAmountRead) {
+      for (const spy of spies) spy.mockResolvedValueOnce(read);
+      return chain;
+    },
+    mockResolvedValue(read: observedTransfers.InboundAmountRead) {
+      for (const spy of spies) spy.mockResolvedValue(read);
+      return chain;
+    },
+  };
+  return chain;
+}
+
+/** The movement reads, unmocked: the builder attributes the payment from the bodies served. */
+function restoreMovementReads() {
+  vi.mocked(observedTransfers.readInboundAmountAt).mockRestore();
+  vi.mocked(observedTransfers.readInboundAmountIn).mockRestore();
+}
+
 function installSettlementHooks() {
   const rpc = installClusterRpcResponder();
 
@@ -312,7 +340,7 @@ function installSettlementHooks() {
     validateTransferSpy = vi.spyOn(paymentRequestTransfer, "validatePaymentRequestTransfer");
     // Validation reads the movement the deposit sync would record; a test that prices a fee
     // the instruction does not name answers it itself.
-    vi.spyOn(observedTransfers, "readInboundAmountAt").mockResolvedValue({
+    movementReads().mockResolvedValue({
       kind: "moved",
       amount: null,
       atLeast: null,
@@ -1297,14 +1325,12 @@ describe("exact transfer validation", () => {
         })
       )
     );
-    vi.spyOn(observedTransfers, "readInboundAmountAt")
-      .mockResolvedValueOnce({ kind: "unread" })
-      .mockResolvedValue({
-        kind: "moved",
-        amount: null,
-        atLeast: null,
-        movement: PAYMENT_MOVEMENT,
-      });
+    movementReads().mockResolvedValueOnce({ kind: "unread" }).mockResolvedValue({
+      kind: "moved",
+      amount: null,
+      atLeast: null,
+      movement: PAYMENT_MOVEMENT,
+    });
 
     const first = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
     expect(first.status).toBe("awaiting_payment");
@@ -1395,9 +1421,13 @@ describe("exact transfer validation", () => {
     expect(await listInboundTransfers()).toHaveLength(0);
   });
 
+  // Settlement validates and attributes the payment from one finalized raw read: the movement
+  // comes from the same body through the deposit sync's builder, never a second parsed read.
   it("reads each candidate's transaction once", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     mockExactCandidate();
+    restoreMovementReads();
+    rpc.answer("getBlockTime", 1_700_000_000);
     rpc.answer(
       "getTransaction",
       asRpcJson(
@@ -1412,6 +1442,14 @@ describe("exact transfer validation", () => {
 
     expect((await onSandbox(() => checkAwaitingPaymentRequest(env, request))).status).toBe("paid");
     expect(rpc.requests.filter((request) => request.method === "getTransaction")).toHaveLength(1);
+    expect(await listInboundTransfers()).toMatchObject([
+      {
+        amount: "1.5",
+        source_address: String(syntheticAddress(332)),
+        fee: 5_000,
+        block_time: "2023-11-14T22:13:20.000Z",
+      },
+    ]);
   });
 
   it("settles an inbound v1 payment without broadcasting v1", async () => {
@@ -1644,7 +1682,7 @@ describe("exact transfer validation", () => {
     mockSignatures(signatureInfo(sig, { blockTime: null, err: null }));
     mockStatus(FINALIZED);
     validateTransferSpy.mockImplementation(validateExactTransfer);
-    vi.mocked(observedTransfers.readInboundAmountAt).mockRestore();
+    restoreMovementReads();
     // Model both RPC encodings for one transaction. The reference is on the second credit only.
     const response = await transferWithFeeResponse({
       mint,
@@ -1655,7 +1693,8 @@ describe("exact transfer validation", () => {
       feeUnstated: true,
       feeWithdrawal: true,
     });
-    const raw = asRpcJson(response);
+    // One transaction: both encodings carry the block's time.
+    const raw = { ...asRpcJson(response), blockTime: 1700000000 };
     const owner = address(TEST_CUSTODY_PUBLIC_KEY);
     const [dest] = await findAssociatedTokenPda({
       owner,
@@ -1743,7 +1782,7 @@ describe("exact transfer validation", () => {
     const mint = address(WELL_KNOWN_TOKENS.USDG.mints.devnet.address);
     const request = await createRequestFor({ token: mint, amount: "10", expiresAt: null });
     mockExactCandidate();
-    vi.mocked(observedTransfers.readInboundAmountAt).mockRestore();
+    restoreMovementReads();
     // Model both RPC encodings for one transaction. The reference is on the second credit only.
     const response = await transferWithFeeResponse({
       mint,
@@ -1754,7 +1793,8 @@ describe("exact transfer validation", () => {
       feeUnstated: true,
       second: true,
     });
-    const raw = asRpcJson(response);
+    // One transaction: both encodings carry the block's time.
+    const raw = { ...asRpcJson(response), blockTime: 1700000000 };
     const owner = address(TEST_CUSTODY_PUBLIC_KEY);
     const [dest] = await findAssociatedTokenPda({
       owner,
@@ -1877,7 +1917,7 @@ describe("exact transfer validation", () => {
           })
         )
       );
-      vi.spyOn(observedTransfers, "readInboundAmountAt").mockResolvedValue({
+      movementReads().mockResolvedValue({
         kind: "moved",
         amount: attributed,
         atLeast,
@@ -1914,7 +1954,7 @@ describe("exact transfer validation", () => {
         })
       )
     );
-    vi.spyOn(observedTransfers, "readInboundAmountAt")
+    movementReads()
       .mockResolvedValueOnce({
         kind: "moved",
         amount: null,
