@@ -1,3 +1,4 @@
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
 import {
   PAYMENT_DEPOSIT_KINDS,
@@ -234,7 +235,8 @@ export function createPostgresUnifiedTransactionsRepository(
 
     async summarize(input) {
       const { clauses, values } = filterClauses(input);
-      const aliases = legacyTokenNames(input.cluster);
+      // The request's cluster: a well-known token stored by name counts under its mint here.
+      const aliases = legacyTokenNames(currentClusterScope().cluster);
       // CASE, not a FILTER clause, so an amount that is not a decimal is never cast. A row that
       // stored a well-known token by its key or symbol (`SOL`) counts under the mint, so one
       // asset is one total.

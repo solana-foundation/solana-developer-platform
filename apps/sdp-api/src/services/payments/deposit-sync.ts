@@ -70,6 +70,11 @@ export const DEPOSIT_SYNC_LIMITS = {
   pagesPerAddress: 3,
   /** Transactions one sync reads per wallet. */
   bodiesPerSync: 300,
+  /**
+   * The share of `bodiesPerSync` the owner's own history may take when the wallet has token
+   * accounts to read, so a busy owner never starves them of their turn.
+   */
+  ownerBodiesShare: 0.5,
   /** Signatures a wallet's first sync reads per address at least: the history the live read showed. */
   firstSyncSignatures: 200,
   /**
@@ -288,7 +293,16 @@ async function scanWallet(
   };
   let complete = true;
   const finished = new Set<string>();
-  for (const account of addresses) {
+  // The owner reads first, from its share of the budget; what it leaves goes to the token
+  // accounts, with the share held back for them.
+  const reserved =
+    addresses.length > 1
+      ? Math.floor(DEPOSIT_SYNC_LIMITS.bodiesPerSync * (1 - DEPOSIT_SYNC_LIMITS.ownerBodiesShare))
+      : 0;
+  run.budget -= reserved;
+  for (const [index, account] of addresses.entries()) {
+    // The owner is first; the share held back opens once it is done.
+    if (index === 1) run.budget += reserved;
     const capped = account === String(owner) || firstSync;
     const result = await scanAddress(repo, claim, rpc, context, run, account, capped);
     if (result === "lost") return { kind: "lost" };

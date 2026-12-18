@@ -1,4 +1,3 @@
-import { currentClusterScope } from "@sdp/rpc/scope";
 import { type Action, isActionInReleaseChannel } from "@sdp/types/actions";
 import { RAMP_PROVIDERS } from "@sdp/types/provider-access";
 import {
@@ -141,7 +140,6 @@ export async function summarizeUnifiedTransactions(
     ...query,
     ...scope,
     createdAtTo,
-    cluster: currentClusterScope().cluster,
   });
   return success(c, {
     totals: summary.totals,

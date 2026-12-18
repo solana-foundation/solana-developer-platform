@@ -10,7 +10,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
-import { DEPOSIT_INSERT_BATCH } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
+import {
+  DEPOSIT_INSERT_BATCH,
+  type WalletScan,
+  walletScanSchema,
+} from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import {
   DEPOSIT_SYNC_WANTED_CHANNEL,
   depositSyncWantedSchema,
@@ -781,10 +785,54 @@ describe("deposit sync coverage", () => {
     }
   });
 
-  async function savedScan(): Promise<Record<string, { first: boolean; upper: string | null }>> {
+  // The owner and its token accounts share one sync's budget: a wallet whose own history keeps
+  // filling it still reads its token accounts every pass.
+  it("reads a token account's deposit while the owner's history fills every pass", async () => {
+    // The owner's transactions are empty, so every one of its bodies is read and charged.
+    chain.unlisted = "empty";
+    try {
+      const ata = account(51);
+      chain.tokenAccounts = [ata];
+      const busy = (pass: number) =>
+        Array.from({ length: DEPOSIT_SYNC_LIMITS.bodiesPerSync }, (_, n) =>
+          sig(5_000 + pass * 1_000 + n)
+        );
+      setHistory(busy(0));
+      chain.history.set(ata, [{ signature: sig(52), err: null, slot: 2000n }]);
+      chain.movements.set(sig(52), [deposit(sig(52), "0", "9")]);
+
+      await syncOnce();
+      expect((await recordedDeposits()).map((d) => d.amount)).toEqual(["9"]);
+
+      // Each later pass brings a full budget of new owner history, and a new token-account
+      // deposit that the same pass records.
+      const received = ["9"];
+      for (const pass of [1, 2, 3]) {
+        const latest = sig(60 + pass);
+        chain.history.set(ata, [
+          { signature: latest, err: null, slot: BigInt(2000 + pass) },
+          ...(chain.history.get(ata) ?? []),
+        ]);
+        chain.movements.set(latest, [deposit(latest, "0", String(pass))]);
+        received.push(String(pass));
+        // The owner keeps all its history; each pass adds a budget's worth on top.
+        setHistory(Array.from({ length: pass + 1 }, (_, n) => busy(pass - n)).flat());
+        await afterResumeDelay();
+        await syncOnce();
+        expect((await recordedDeposits()).map((d) => d.amount).sort()).toEqual(
+          [...received].sort()
+        );
+      }
+    } finally {
+      chain.unlisted = "no-body";
+    }
+  });
+
+  /** The saved scan, parsed as a claim parses it; a missing sync row fails the test. */
+  async function savedScan(): Promise<WalletScan> {
     const row = await syncRow();
-    // SAFETY: the scan column holds a WalletScan, which the claim parses strictly.
-    return (row?.scan ?? {}) as Record<string, { first: boolean; upper: string | null }>;
+    if (row === null) throw new Error("no deposit sync row for the wallet");
+    return walletScanSchema.parse(row.scan);
   }
 
   /** The saved scan's addresses read through, by address. */
