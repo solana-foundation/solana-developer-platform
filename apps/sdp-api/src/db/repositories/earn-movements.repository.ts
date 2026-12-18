@@ -35,6 +35,7 @@ import {
 } from "./earn-observation-claims";
 import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
+import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
 /**
  * The unified Earn movement ledger (PRO-1705, migrations 0062-0065).
@@ -865,12 +866,8 @@ function _vaultSettlementFilter(
   };
 }
 
-/** A nullable text column, read without a cast: a row from before its migration lacks it. */
-function optionalText(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
 function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
+  const payout = payoutSwapColumnsSchema.parse(row);
   // Old revisions populated these columns from the requested maximum. Keep
   // rolling deployments compatible without exposing that projection as fact.
   const unobservedKaminoDeposit =
@@ -902,9 +899,9 @@ function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
     min_shares_out: row.min_shares_out as string | null,
     shares_out: unobservedKaminoDeposit ? null : (row.shares_out as string | null),
     payout_token: row.payout_token as string | null,
-    payout_swap_mint: optionalText(row.payout_swap_mint),
-    payout_swap_input: optionalText(row.payout_swap_input),
-    payout_swap_settled: optionalText(row.payout_swap_settled),
+    payout_swap_mint: payout.payout_swap_mint,
+    payout_swap_input: payout.payout_swap_input,
+    payout_swap_settled: payout.payout_swap_settled,
     custody_wallet_id: row.custody_wallet_id as string | null,
     owner_address: row.owner_address as string | null,
     strategy_reference: (row.strategy_reference ?? row.vault_address) as string | null,

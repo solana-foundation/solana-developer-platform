@@ -1,5 +1,6 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnMovementDirection } from "@sdp/types/earn";
+import { z } from "zod";
 import type { DatabaseClient as AppDb } from "@/db/client";
 
 /**
@@ -118,7 +119,29 @@ export interface EarnWalletTransactionsRepository {
   }): Promise<EarnWalletTransactionRow | null>;
 }
 
+/** A payout swap column: TEXT or NULL, absent on a row read before migration 0318. */
+const payoutSwapText = z
+  .string()
+  .nullish()
+  .transform((value) => value ?? null);
+
+/**
+ * The payout swap's columns on a wallet transaction or movement row. Any other value fails the
+ * read rather than passing for a withdrawal with no swap.
+ */
+export const payoutSwapColumnsSchema = z.object({
+  payout_swap_mint: payoutSwapText,
+  payout_swap_input: payoutSwapText,
+  payout_swap_settled: payoutSwapText,
+});
+
+const walletTransactionPayoutSchema = payoutSwapColumnsSchema.pick({
+  payout_swap_mint: true,
+  payout_swap_input: true,
+});
+
 function mapRow(row: Record<string, unknown>): EarnWalletTransactionRow {
+  const payout = walletTransactionPayoutSchema.parse(row);
   return {
     id: row.id as string,
     organization_id: row.organization_id as string,
@@ -143,8 +166,8 @@ function mapRow(row: Record<string, unknown>): EarnWalletTransactionRow {
     creates_share_account: row.creates_share_account === true,
     fee_payer: (row.fee_payer as string | null) ?? null,
     share_ata_rent_funder: (row.share_ata_rent_funder as string | null) ?? null,
-    payout_swap_mint: typeof row.payout_swap_mint === "string" ? row.payout_swap_mint : null,
-    payout_swap_input: typeof row.payout_swap_input === "string" ? row.payout_swap_input : null,
+    payout_swap_mint: payout.payout_swap_mint,
+    payout_swap_input: payout.payout_swap_input,
     unsigned_transaction: row.unsigned_transaction as string,
     last_valid_block_height: String(row.last_valid_block_height),
     movement_id: row.movement_id as string | null,
