@@ -90,6 +90,34 @@ function TransactionSearch({
   );
 }
 
+/**
+ * The page `filters` name, seeded with the server's read while they are the ones it was read
+ * for. The first page reads again while SDP is still recording deposits, so one that lands shows
+ * up and the notice clears when the update ends; a later page keeps its place.
+ */
+function useTransactionsPage(
+  filters: TransactionFilters,
+  initialFilters: TransactionFilters,
+  initialResult: TransactionsPageResult
+) {
+  const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
+  const apiQuery = transactionsApiQuery(filters);
+  const firstPage = filters.cursor === undefined;
+  const page = useDepositSyncSWR<TransactionsPageResult>(
+    paymentsQueryKeys.transactions({ query: apiQuery }),
+    () => fetchTransactionsPageFromDashboard(apiQuery),
+    0,
+    {
+      fallbackData: apiQuery === initialQuery ? initialResult : undefined,
+      revalidateOnMount: false,
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+    },
+    firstPage
+  );
+  return { data: page.data, error: page.error, isValidating: page.isValidating, firstPage };
+}
+
 export function TransactionsWorkspace({
   initialFilters,
   initialResult,
@@ -112,7 +140,6 @@ export function TransactionsWorkspace({
   const t = useTranslations();
   const cluster = useSolanaCluster();
   const [filters, setFilters] = useState(initialFilters);
-  const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
 
   const navigate = useCallback((next: TransactionFilters) => {
     setFilters(next);
@@ -124,22 +151,10 @@ export function TransactionsWorkspace({
     [filters, navigate]
   );
 
-  const apiQuery = transactionsApiQuery(filters);
-  const seed = apiQuery === initialQuery ? initialResult : undefined;
-  // The first page reads again while SDP is still recording deposits, so one that lands shows
-  // up and the notice clears when the update ends; a later page keeps its place.
-  const firstPage = filters.cursor === undefined;
-  const { data, error, isValidating } = useDepositSyncSWR<TransactionsPageResult>(
-    paymentsQueryKeys.transactions({ query: apiQuery }),
-    () => fetchTransactionsPageFromDashboard(apiQuery),
-    0,
-    {
-      fallbackData: seed,
-      revalidateOnMount: false,
-      keepPreviousData: true,
-      revalidateOnFocus: false,
-    },
-    firstPage
+  const { data, error, isValidating, firstPage } = useTransactionsPage(
+    filters,
+    initialFilters,
+    initialResult
   );
 
   const commitSearch = (value: string) => {
