@@ -54,6 +54,11 @@ SELECT
   WHEN pt.type = 'transfer_confidential' THEN 'confidential_pay'
   WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca WHERE psca.transfer_id = pt.id) THEN 'recurring_pay'
   WHEN EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id) THEN 'request_deposit'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'inbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.source_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
   WHEN pt.direction = 'inbound' THEN 'deposit'
   ELSE 'pay'
 END AS kind,

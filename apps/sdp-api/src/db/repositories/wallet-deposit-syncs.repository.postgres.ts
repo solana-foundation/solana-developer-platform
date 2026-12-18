@@ -95,8 +95,7 @@ export interface ClaimedWalletSync {
   syncedAt: Date | null;
 }
 
-/** One deposit to record: an inbound movement into a custody wallet, by instruction. */
-/** A deposit the sync found, recorded under its claim's project and wallet. */
+/** A movement the sync found, in or out, recorded under its claim's project and wallet. */
 export type ObservedDepositInput = Omit<
   ObservedMovementRecord,
   "organizationId" | "projectId" | "custodyWalletId" | "walletId"
@@ -275,7 +274,7 @@ export interface WalletDepositSyncsRepository {
    */
   recordableMints(claim: ClaimedWalletSync, mints: readonly string[]): Promise<Set<string>>;
   /**
-   * Record a page of deposits and the scan position after it in one transaction, only while the
+   * Record a page of movements and the scan position after it in one transaction, only while the
    * lease is still this worker's. Movements whose transaction an SDP operation in the project
    * already owns are left out. Returns false when the lease was lost.
    */
@@ -290,7 +289,7 @@ export interface WalletDepositSyncsRepository {
    */
   release(params: { claim: ClaimedWalletSync; outcome: SyncReleaseOutcome }): Promise<void>;
   /**
-   * Delete the address's recorded deposits whose transaction an SDP operation recorded since,
+   * Delete the address's recorded movements whose transaction an SDP operation recorded since,
    * so the operation is the one row for it. Covers every deposit recorded since a week before
    * the address's last finished sync, however long ago that was. Returns how many were deleted.
    */
@@ -398,7 +397,7 @@ async function recordableMints(
   return recordable;
 }
 
-/** Movements one deposit insert writes: 15,000 parameters, well under the 65,535 limit. */
+/** Movements one insert writes: 16,000 parameters, well under the 65,535 limit. */
 export const DEPOSIT_INSERT_BATCH = 1_000;
 
 /** Longest a failing wallet waits before its next try. */
@@ -704,8 +703,8 @@ export function createPostgresWalletDepositSyncsRepository(
       return db.execute(
         `DELETE FROM payment_transfers pt
           WHERE pt.organization_id = ? AND pt.project_id = ?
-            -- Recorded through this wallet or a twin at its address.
-            AND (pt.custody_wallet_id = ? OR pt.destination_address = ?)
+            -- Recorded through this wallet or a twin at its address, in or out.
+            AND (pt.custody_wallet_id = ? OR pt.destination_address = ? OR pt.source_address = ?)
             AND pt.observed_at IS NOT NULL
             AND pt.observed_at > COALESCE(
                   (SELECT s.synced_at FROM wallet_deposit_syncs s
@@ -725,6 +724,7 @@ export function createPostgresWalletDepositSyncsRepository(
           claim.organizationId,
           claim.projectId,
           claim.custodyWalletId,
+          claim.address,
           claim.address,
           ...rowKey(claim),
           claim.organizationId,
@@ -763,7 +763,7 @@ async function insertDeposits(
       walletId: claim.walletId,
     }));
   // A statement per batch, all in the page's transaction: a page's transactions can hold any
-  // number of movements, and one statement binds at most 65,535 parameters (15 a movement).
+  // number of movements, and one statement binds at most 65,535 parameters (16 a movement).
   for (let start = 0; start < recorded.length; start += DEPOSIT_INSERT_BATCH) {
     const insert = observedMovementsInsert(recorded.slice(start, start + DEPOSIT_INSERT_BATCH), {
       unlessOwned: false,

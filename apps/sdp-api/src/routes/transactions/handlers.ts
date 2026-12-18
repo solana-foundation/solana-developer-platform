@@ -1,7 +1,9 @@
 import { type Action, isActionInReleaseChannel } from "@sdp/types/actions";
 import { RAMP_PROVIDERS } from "@sdp/types/provider-access";
 import {
+  PAYMENT_SYNCED_KINDS,
   PAYMENT_TRANSACTION_KINDS,
+  PAYMENT_UNCOUNTED_KINDS,
   type PaymentTransactionKind,
   UNIFIED_TRANSACTION_SDP_MODULES,
   type UnifiedTransactionModule,
@@ -85,7 +87,7 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
     modules.includes("payments") &&
     paymentKinds.includes("deposit") &&
     (query.module === undefined || query.module === "payments") &&
-    (query.kind === undefined || query.kind === "deposit") &&
+    (query.kind === undefined || isSyncedKind(query.kind)) &&
     (query.status === undefined || query.status === "succeeded")
       ? await requestDepositSync(createDepositSyncsRepository(c.env), {
           organizationId: auth.organizationId,
@@ -134,12 +136,25 @@ export async function summarizeUnifiedTransactions(
     return success(c, { totals: [], transactionCount: 0, withoutAmountCount: 0 });
   }
   const { depositSync, ...scope } = access;
+  // A send signed outside SDP and a move between the project's own wallets are listed, never
+  // counted as volume, unless the `kind` filter asks for one (ADR 0015).
+  const paymentKinds =
+    query.kind === undefined
+      ? scope.paymentKinds.filter((kind) => !isUncountedKind(kind))
+      : scope.paymentKinds;
+  const modules =
+    paymentKinds.length > 0 ? scope.modules : scope.modules.filter((m) => m !== "payments");
+  if (modules.length === 0) {
+    return success(c, { totals: [], transactionCount: 0, withoutAmountCount: 0, depositSync });
+  }
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
   // The upper bound defaults to now, as documented, so a future-dated row never counts.
   const createdAtTo = query.createdAtTo ?? new Date().toISOString();
   const summary = await repository.summarize({
     ...query,
     ...scope,
+    modules,
+    paymentKinds,
     createdAtTo,
   });
   return success(c, {
@@ -155,6 +170,14 @@ function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boole
 }
 
 const paymentTransactionKindSchema = z.enum(PAYMENT_TRANSACTION_KINDS);
+
+function isSyncedKind(kind: string): boolean {
+  return (PAYMENT_SYNCED_KINDS as readonly string[]).includes(kind);
+}
+
+function isUncountedKind(kind: PaymentTransactionKind): boolean {
+  return (PAYMENT_UNCOUNTED_KINDS as readonly string[]).includes(kind);
+}
 
 /** A Payments kind filter the caller cannot read is refused, naming the read it lacks. */
 function assertPaymentKindPermitted(

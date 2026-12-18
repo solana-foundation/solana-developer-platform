@@ -1,7 +1,6 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
 import {
-  PAYMENT_DEPOSIT_KINDS,
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
   type UnifiedTransactionsTokenTotal,
@@ -28,7 +27,6 @@ import {
   type TimestampCursorOrder,
 } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
-import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
 import type {
   UnifiedTransactionsFilterInput,
   UnifiedTransactionsRepository,
@@ -141,11 +139,17 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
     }
   }
   if (input.custodyWalletId !== undefined) {
-    // A deposit may have been recorded through a twin wallet at the same address.
+    // A Payments row names the wallet by address too: a movement recorded through a twin
+    // wallet at the same address, a move from another of the project's wallets (recorded by the
+    // receiving one), or a payment SDP sent into this wallet from another.
     clauses.push(`(custody_wallet_id = ?
-      OR (module = 'payments' AND kind IN (${buildInClause(PAYMENT_DEPOSIT_KINDS.length)})
-          AND custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})))`);
-    values.push(input.custodyWalletId, ...PAYMENT_DEPOSIT_KINDS, input.custodyWalletId);
+      OR (module = 'payments' AND EXISTS (
+            SELECT 1 FROM payment_transfers pt
+              JOIN custody_wallets me ON me.id = ?
+               AND me.organization_id = pt.organization_id AND me.project_id = pt.project_id
+             WHERE pt.id = unified_transactions.module_id
+               AND me.public_key IN (pt.source_address, pt.destination_address))))`);
+    values.push(input.custodyWalletId, input.custodyWalletId);
   }
   if (input.token !== undefined) {
     const aliases = tokenFilterAliases(input.token);

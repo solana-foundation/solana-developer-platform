@@ -35,8 +35,8 @@ import {
   requestDepositSync,
   roundRead,
   syncClaimedWallet,
-  toDeposit,
   tokenAccountsToScan,
+  toMovement,
 } from "./deposit-sync";
 
 const chain = createFakeChain("no-body");
@@ -84,6 +84,50 @@ function deposit(
       direction: "inbound",
     }),
   };
+}
+
+/** A movement out of the wallet to `to`. */
+function send(signature: string, position: string, to: string, amount = "5"): ObservedMovement {
+  return {
+    position,
+    row: observedRow({
+      walletId,
+      signature,
+      sourceAddress: WALLET_ADDRESS,
+      destinationAddress: to,
+      token: USDC,
+      amount,
+      direction: "outbound",
+    }),
+  };
+}
+
+const OTHER_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+
+/** Another active wallet of the project. */
+async function seedOtherWallet(): Promise<{ id: string; walletId: string }> {
+  const { wallet } = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+    seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "local",
+      publicKey: OTHER_ADDRESS,
+    })
+  );
+  return { id: wallet.id, walletId: wallet.walletId };
+}
+
+/** The wallet's recorded movements, in or out, with the kind the ledger lists them as. */
+async function recordedMovements(wallet: string = custodyWalletId) {
+  return runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+    getDb(env).queryMany(
+      `SELECT pt.direction, u.kind, pt.amount, pt.source_address FROM payment_transfers pt
+         JOIN unified_transactions u ON u.module = 'payments' AND u.module_id = pt.id
+        WHERE pt.custody_wallet_id = ? AND pt.observed_at IS NOT NULL
+        ORDER BY pt.instruction_index, pt.inner_instruction_index`,
+      [wallet]
+    )
+  );
 }
 
 function setHistory(signatures: string[]): void {
@@ -191,16 +235,63 @@ describe("deposit sync", () => {
   installClusterRpcStub();
   it("records each inbound movement once, two identical transfers included", async () => {
     const tx = sig(1);
-    setHistory([tx, sig(2)]);
+    setHistory([tx]);
     chain.movements.set(tx, [deposit(tx, "0"), deposit(tx, "1"), deposit(tx, "2.0", "1")]);
-    chain.movements.set(sig(2), [
-      { ...deposit(sig(2), "0"), row: { ...deposit(sig(2), "0").row, direction: "outbound" } },
-    ]);
 
     await syncOnce();
     await syncOnce();
 
     expect((await recordedDeposits()).map((row) => row.amount)).toEqual(["5", "5", "1"]);
+  });
+
+  it("records a send to an address outside the project as an external send", async () => {
+    const tx = sig(2);
+    setHistory([tx]);
+    chain.movements.set(tx, [send(tx, "0", SENDER, "3")]);
+
+    await syncOnce();
+    await syncOnce();
+
+    expect(await recordedMovements()).toEqual([
+      { direction: "outbound", kind: "external_send", amount: "3", source_address: WALLET_ADDRESS },
+    ]);
+  });
+
+  it("records a move between two of the project's wallets once, by the receiving wallet", async () => {
+    const other = await seedOtherWallet();
+    const tx = sig(3);
+    setHistory([tx]);
+    // The wallet's own read sees the move out, and a move to itself (a self-transfer).
+    chain.movements.set(tx, [send(tx, "0", OTHER_ADDRESS, "2"), send(tx, "1", WALLET_ADDRESS)]);
+    await syncOnce();
+    expect(await recordedMovements()).toEqual([]);
+
+    chain.history.set(OTHER_ADDRESS, [{ signature: tx, err: null, slot: 1000n }]);
+    chain.movements.set(tx, [
+      {
+        position: "0",
+        row: observedRow({
+          walletId: other.walletId,
+          signature: tx,
+          sourceAddress: WALLET_ADDRESS,
+          destinationAddress: OTHER_ADDRESS,
+          token: USDC,
+          amount: "2",
+          direction: "inbound",
+        }),
+      },
+    ]);
+    await syncOnce(other.id);
+    await syncOnce();
+
+    expect(await recordedMovements(other.id)).toEqual([
+      {
+        direction: "inbound",
+        kind: "internal_transfer",
+        amount: "2",
+        source_address: WALLET_ADDRESS,
+      },
+    ]);
   });
 
   it("reads only signatures newer than the last finished one", async () => {
@@ -1464,6 +1555,7 @@ describe("deposit sync coverage", () => {
     const count = DEPOSIT_INSERT_BATCH * 2 + 5;
     const deposits = Array.from({ length: count }, (_, index) => ({
       id: `xfr_batch_${index}`,
+      direction: "inbound" as const,
       signature: sig(61),
       instructionIndex: index,
       innerInstructionIndex: null,
@@ -1839,33 +1931,37 @@ describe("deposit sync scan position", () => {
   });
 });
 
-describe("toDeposit", () => {
+describe("toMovement", () => {
   it("keeps the outer and inner instruction of a movement into the wallet", () => {
     walletId = "wal_1";
-    expect(toDeposit(deposit(sig(1), "3.2"), { walletId })).toEqual([
+    expect(toMovement(deposit(sig(1), "3.2"), { walletId })).toEqual([
       expect.objectContaining({ instructionIndex: 3, innerInstructionIndex: 2, amount: "5" }),
     ]);
-    expect(toDeposit(deposit(sig(1), "4"), { walletId })[0]?.innerInstructionIndex).toBeNull();
+    expect(toMovement(deposit(sig(1), "4"), { walletId })[0]?.innerInstructionIndex).toBeNull();
   });
 
   // A Token-2022 fee SDP cannot know leaves the amount unknown: recorded without one, not dropped.
   it("keeps a movement whose amount is unknown, without an amount", () => {
     walletId = "wal_1";
     const base = deposit(sig(1), "0");
-    expect(toDeposit({ ...base, row: { ...base.row, amount: null } }, { walletId })).toEqual([
+    expect(toMovement({ ...base, row: { ...base.row, amount: null } }, { walletId })).toEqual([
       expect.objectContaining({ amount: null }),
     ]);
   });
 
-  it("leaves out sends, failed transfers and other wallets", () => {
+  it("keeps a send with its direction", () => {
+    walletId = "wal_1";
+    expect(toMovement(send(sig(1), "0", SENDER), { walletId })).toEqual([
+      expect.objectContaining({ direction: "outbound", destinationAddress: SENDER }),
+    ]);
+  });
+
+  it("leaves out failed transfers and other wallets", () => {
     walletId = "wal_1";
     const base = deposit(sig(1), "0");
-    expect(
-      toDeposit({ ...base, row: { ...base.row, direction: "outbound" } }, { walletId })
-    ).toEqual([]);
-    expect(toDeposit({ ...base, row: { ...base.row, status: "failed" } }, { walletId })).toEqual(
+    expect(toMovement({ ...base, row: { ...base.row, status: "failed" } }, { walletId })).toEqual(
       []
     );
-    expect(toDeposit(base, { walletId: "wal_other" })).toEqual([]);
+    expect(toMovement(base, { walletId: "wal_other" })).toEqual([]);
   });
 });

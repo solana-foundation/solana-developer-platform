@@ -5,7 +5,14 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { env } from "@/test/helpers/env";
-import { installPaymentsRouteTestHooks, TEST_API_KEY } from "@/test/helpers/payments-routes";
+import {
+  installPaymentsRouteTestHooks,
+  TEST_API_KEY,
+  TEST_CUSTODY_WALLET_ID,
+  TEST_ORG,
+  TEST_PROJECT,
+  TEST_WALLET_ID,
+} from "@/test/helpers/payments-routes";
 
 // The summary totals the rows the list returns (ADR 0015): Home's volume reads it, not chain.
 
@@ -55,6 +62,28 @@ describe("GET /v1/transactions/summary", () => {
     const data = bodySchema.parse(await response.json()).data;
     expect(data.transactionCount).toBe(data.totals.reduce((n, t) => n + t.transactionCount, 0));
     expect(data.depositSync?.status).toBe("updating");
+  });
+
+  // ADR 0015: a send signed outside SDP is listed, not counted as volume, unless asked for.
+  it("leaves external sends out of the totals unless the kind filter names them", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+    await getDb(env).execute(
+      `INSERT INTO payment_transfers
+         (id, organization_id, project_id, wallet_id, custody_wallet_id, source_address,
+          destination_address, token, amount, type, direction, status, signature, observed_at,
+          instruction_index, created_at, updated_at)
+       VALUES ('xfr_summary_external', ?, ?, ?, ?, 'SummaryWallet111', 'Elsewhere111',
+         'So11111111111111111111111111111111111111112', '2', 'transfer', 'outbound', 'finalized',
+         'sig_summary_external', now(), 0, sdp_iso_now(), sdp_iso_now())`,
+      [TEST_ORG.id, TEST_PROJECT.id, TEST_WALLET_ID, TEST_CUSTODY_WALLET_ID]
+    );
+    const count = async (query: string) =>
+      bodySchema.parse(await (await summary(`?createdAtFrom=${hoursAgo(1)}${query}`)).json()).data
+        .transactionCount;
+
+    expect(await count("")).toBe(0);
+    expect(await count("&module=payments")).toBe(0);
+    expect(await count("&module=payments&kind=external_send")).toBe(1);
   });
 
   it("requires a lower bound and refuses a range over 31 days", async () => {

@@ -1353,7 +1353,7 @@ export function createPostgresPaymentsRepository(
       // the transaction, and the caller decides what that row is. A deposit the sync recorded
       // before the operation took the signature is not handed out either.
       const insert = observedMovementInsert(
-        { ...input, id: generatePaymentTransferId() },
+        { ...input, id: generatePaymentTransferId(), direction: "inbound" },
         { unlessOwned: true }
       );
       await db

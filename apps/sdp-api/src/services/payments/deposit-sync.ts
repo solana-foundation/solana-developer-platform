@@ -4,10 +4,12 @@
  * A wallet is synced when a reader wants it (`GET /v1/transactions` marks the project's wallets)
  * and its last sync is older than `staleAfterMs`, or when the chain watcher sees it change. Each
  * sync reads the wallet's and its token accounts' finalized signatures since the last one it
- * finished, reads each new successful transaction once, and records every inbound movement into
- * the wallet as a `payment_transfers` row with `observed_at`. A transaction an SDP operation owns
- * is left to that operation, its body unread, and a recorded deposit an operation claims later is
- * deleted. Observations only: nothing here signs, sends, settles a request or notifies.
+ * finished, reads each new successful transaction once, and records every movement into the wallet,
+ * and every movement out of it to an address outside the project, as a `payment_transfers` row
+ * with `observed_at` and its direction. A move between two of the project's wallets is recorded
+ * once, inbound, by the receiving wallet's sync. A transaction an SDP operation owns is left to
+ * that operation, its body unread, and a recorded movement an operation claims later is deleted.
+ * Observations only: nothing here signs, sends, settles a request or notifies.
  */
 
 // biome-ignore lint/style/noRestrictedImports: the deposit sync reads wallet signature history through the Helius-first pool
@@ -544,7 +546,7 @@ async function scanAddress(
     const cutAt = firstCut(gap, over);
     const taken = cutAt === -1 ? page : page.slice(0, cutAt);
     const deposits = taken.flatMap((entry) =>
-      (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toDeposit(movement, claim))
+      (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toMovement(movement, claim))
     );
     for (const entry of taken) run.read.add(String(entry.signature));
 
@@ -654,21 +656,23 @@ async function readBodies(
   return new Map(read);
 }
 
-/** One movement as a deposit to record, or none when it is not money arriving in this wallet. */
-export function toDeposit(
+/**
+ * One movement of this wallet to record, in or out, or none when it is not money moving through
+ * it. A move into another wallet of the project is filtered when it is written.
+ */
+export function toMovement(
   movement: ObservedMovement,
   claim: Pick<ClaimedWalletSync, "walletId">
 ): ObservedDepositInput[] {
   const { row, position } = movement;
-  if (row.direction !== "inbound" || row.status === "failed" || row.wallet_id !== claim.walletId) {
-    return [];
-  }
+  if (row.status === "failed" || row.wallet_id !== claim.walletId) return [];
   const [outer, inner] = position.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isInteger(outer) || row.signature === null || row.source_address === null) return [];
   if (row.destination_address === null) return [];
   return [
     {
       id: generatePaymentTransferId(),
+      direction: row.direction,
       signature: row.signature,
       instructionIndex: outer,
       innerInstructionIndex: inner === undefined || !Number.isInteger(inner) ? null : inner,
