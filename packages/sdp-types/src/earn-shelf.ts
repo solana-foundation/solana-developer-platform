@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { EarnStrategyRiskMetadata } from "./earn";
-import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
 import { HASTRA_DEPLOYMENTS } from "./hastra-programs";
+import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
 import { VEDA_DEPLOYMENTS, VEDA_MAINNET_VAULTS } from "./veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
 
