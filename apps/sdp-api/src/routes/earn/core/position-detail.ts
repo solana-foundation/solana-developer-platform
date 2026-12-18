@@ -1,9 +1,5 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import {
-  earnSwapSourceTokens,
-  isEarnVaultHoldingEmpty,
-  suggestedEarnPayoutMint,
-} from "@sdp/types/earn";
+import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { isAddress } from "@solana/kit";
@@ -15,10 +11,8 @@ import {
   type EarnMovementsRepository,
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
-import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound, providerUnavailable } from "@/lib/errors";
-import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
@@ -26,18 +20,14 @@ import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
-import {
-  offersInstantDirectWithdrawal,
-  resolveVaultQueuedWithdrawClient,
-} from "@/services/earn/execution-registry";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
-import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
   type DiscoveredEarnPositionLocator,
   parseDiscoveredEarnPositionLocator,
 } from "./discovered-position";
+import { attachPayoutSuggestions } from "./payout-suggestion";
 import { discoveredEarnPositionRow } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
@@ -78,47 +68,6 @@ async function readPersistedClosure(
     positionId: row.id,
   });
   return { ...holding, closedAt: normalizeNullableStoredTimestamp(current?.closed_at ?? null) };
-}
-
-/** Deposits read to suggest a payout token; a longer history suggests none. */
-const DEPOSIT_FUNDING_READ_LIMIT = 50;
-
-/**
- * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
- * discovered holding has no recorded deposits, and a history longer than the read suggests
- * nothing, since an older deposit could disagree, and so does a strategy that can also queue an
- * exit, whose instant route may be closed. Undefined, so the field is left out, where
- * this deployment doesn't offer payout swaps or the strategy has no instant direct exit.
- */
-async function suggestPayoutMint(
-  c: AppContext,
-  row: Pick<
-    EarnReadablePositionRow,
-    "id" | "organization_id" | "environment" | "provider" | "token_mint"
-  >,
-  discovered: boolean
-): Promise<string | null | undefined> {
-  // A payout swap follows an instant direct exit in its transaction; a strategy whose exits
-  // settle later offers none, and neither does a cluster with no swap stablecoins (devnet).
-  if (
-    !isEarnPayoutSwapConfigured(c.env) ||
-    earnSwapSourceTokens(currentClusterScope().cluster).length === 0 ||
-    !offersInstantDirectWithdrawal(c.env, row.provider, createVaultDeadline())
-  )
-    return undefined;
-  // Where the instant exit can close and a queued one prepare instead, a default payout would
-  // turn that withdrawal into a `delayed_route` 400; the caller can still name one.
-  if (resolveVaultQueuedWithdrawClient(c.env, row.provider, createVaultDeadline()) !== null)
-    return null;
-  if (discovered || row.token_mint === null) return null;
-  const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
-    organizationId: row.organization_id,
-    environment: row.environment,
-    positionId: row.id,
-    limit: DEPOSIT_FUNDING_READ_LIMIT + 1,
-  });
-  if (fundingMints.length > DEPOSIT_FUNDING_READ_LIMIT) return null;
-  return suggestedEarnPayoutMint(fundingMints, row.token_mint, currentClusterScope().cluster);
 }
 
 /** Read one authorized holding without scanning its owner's other positions. */
@@ -231,7 +180,7 @@ export async function readEarnPosition(
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
-  position.suggestedPayoutMint = await suggestPayoutMint(c, row, discovered);
+  await attachPayoutSuggestions(c, [position], [{ row, discovered }]);
   if (balanceContext) {
     position.balanceReadContext = {
       afterMovementIds: balanceContext.afterMovementIds,

@@ -3704,15 +3704,22 @@ describe("Earn core operation HTTP flow", () => {
         movementId,
       });
       if (movement === null) throw new Error("The deposit recorded no movement");
-      const read = () =>
-        createOperationsRepository(getDb(env)).readDepositFundingMints({
+      const untouched = generateEarnPositionId();
+      const read = (limitPerPosition = 50) =>
+        createOperationsRepository(getDb(env)).readDepositFundingMintsByPosition({
           organizationId: tenant.org.id,
           environment: "sandbox",
-          positionId: movement.position_id,
-          limit: 50,
+          positionIds: [movement.position_id, untouched],
+          limitPerPosition,
         });
-      // Only finalized deposits count: one still under way says nothing yet.
-      expect(await read()).toEqual([]);
+      // Only finalized deposits count: one still under way says nothing yet, and a position
+      // with no deposits still answers, empty.
+      expect(await read()).toEqual(
+        new Map([
+          [movement.position_id, []],
+          [untouched, []],
+        ])
+      );
       await movements.advanceVaultMovement({
         movementId,
         organizationId: tenant.org.id,
@@ -3720,7 +3727,26 @@ describe("Earn core operation HTTP flow", () => {
         confirmedAt: new Date().toISOString(),
         settledAt: new Date().toISOString(),
       });
-      expect(await read()).toEqual([TOKEN]);
+      expect((await read()).get(movement.position_id)).toEqual([TOKEN]);
+      // An older deposit no operation records: newest first, and each position stops at its
+      // own limit, so one long history never crowds out another position on the page.
+      await getDb(env).execute(
+        `INSERT INTO earn_movements
+         SELECT (jsonb_populate_record(NULL::earn_movements, to_jsonb(m) || jsonb_build_object(
+           'id', ?::text, 'request_id', ?::text, 'signature', ?::text, 'idempotency_key', ?::text,
+           'created_at', '2020-01-01T00:00:00.000Z'))).*
+           FROM earn_movements m WHERE m.id = ?`,
+        [
+          `${movementId}-older`,
+          `${movementId}-older`,
+          `${movementId}-older`,
+          `${movementId}-older`,
+          movementId,
+        ]
+      );
+      expect((await read()).get(movement.position_id)).toEqual([TOKEN, null]);
+      expect((await read(1)).get(movement.position_id)).toEqual([TOKEN]);
+      expect((await read(1)).get(untouched)).toEqual([]);
     });
   });
 

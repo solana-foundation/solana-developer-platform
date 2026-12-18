@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { EarnCorePosition } from "@sdp/types/earn-core";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
@@ -1472,7 +1471,7 @@ describe("payout stablecoin", () => {
   const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
   const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
   const menu = () => screen.queryByRole("button", { name: "More options" });
-  /** Receive as, once the position detail says payout swaps are offered, naming its choice. */
+  /** Receive as, where the position read says payout swaps are offered, naming its choice. */
   async function receiveAs(token: string) {
     const field = await screen.findByRole("combobox", { name: "Receive as" });
     await waitFor(() => expect(field.textContent).toBe(token));
@@ -1486,18 +1485,16 @@ describe("payout stablecoin", () => {
     await user.click(toggle);
   }
 
-  /** The position detail read, carrying the payout SDP suggests. */
-  function detail(id: string, suggestedPayoutMint: string | null): EarnCorePosition {
-    const { custodyWalletId, createdAt, ...held } = position({ id });
-    return {
-      ...held,
-      source: { walletId: custodyWalletId },
-      createdAt,
-      costBasisKnown: true,
-      costBasis: "25",
-      earned: "0",
-      suggestedPayoutMint,
-    };
+  /** A position as the holdings read returns it, carrying the payout SDP suggests. */
+  function suggesting(
+    suggestedPayoutMint: string | null,
+    changes: Partial<EarnVaultPosition> = {}
+  ): EarnVaultPosition {
+    return position({ ...changes, suggestedPayoutMint });
+  }
+  /** Reserve, as the holdings read returns it, carrying the payout SDP suggests. */
+  function reserveSuggesting(id: string, suggestedPayoutMint: string | null) {
+    return { ...reservePosition(), id, suggestedPayoutMint };
   }
 
   it("keeps the unit plain where no swap can pay out", () => {
@@ -1507,26 +1504,23 @@ describe("payout stablecoin", () => {
     expect(menu()).toBeNull();
   });
 
-  it("keeps the unit plain where the deployment doesn't offer payout swaps", async () => {
-    const { suggestedPayoutMint: _absent, ...withoutPayouts } = detail("position-off", null);
-    const read = vi.spyOn(earnDashboardClient, "position").mockResolvedValue(withoutPayouts);
+  it("keeps the unit plain where the deployment doesn't offer payout swaps", () => {
+    // The positions read leaves suggestedPayoutMint out where payout swaps aren't offered.
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-off" }) });
-    await waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(menu()).toBeNull();
   });
 
   it("offers the stablecoins apart from the amount, defaulting to the one deposits were swapped from", async () => {
     const user = userEvent.setup();
-    const read = vi
-      .spyOn(earnDashboardClient, "position")
-      .mockResolvedValue(detail("position-suggested", USDT));
+    const read = vi.spyOn(earnDashboardClient, "position");
     mocks.withdraw.mockResolvedValue(withdrawal());
-    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-suggested" }) });
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(USDT) });
     // A suggested payout other than the position's token opens More options on its own, so the
     // swap is never chosen out of sight.
     await receiveAs("USDT");
     expect(menu()?.getAttribute("aria-expanded")).toBe("true");
-    expect(read).toHaveBeenCalledExactlyOnceWith("position-suggested");
+    // The suggestion comes with the position: the form reads no position detail of its own.
+    expect(read).not.toHaveBeenCalled();
     // The amount stays in the position's token.
     expect(screen.getByLabelText("Amount").closest("div")?.parentElement?.textContent).toContain(
       "USDC"
@@ -1540,32 +1534,26 @@ describe("payout stablecoin", () => {
     });
   });
 
-  it("reads the suggestion again when the form reopens, since a later deposit can change it", async () => {
+  it("follows the suggestion a refreshed positions read brings, since a later deposit can change it", async () => {
     const user = userEvent.setup();
-    const read = vi
-      .spyOn(earnDashboardClient, "position")
-      .mockResolvedValue(detail("position-reopened", USDT));
-    const props = { strategy: mainnet, initialPosition: position({ id: "position-reopened" }) };
-    const first = renderWithdraw(props);
+    const props = {
+      strategy: mainnet,
+      initialPosition: suggesting(USDT, { id: "position-refreshed" }),
+    };
+    const view = renderWithdraw(props);
     await receiveAs("USDT");
-    first.unmount();
 
     // A USDC-funded deposit landed since: deposits no longer share one funding token.
-    read.mockResolvedValue(detail("position-reopened", null));
-    renderWithdraw(props);
+    const refreshed = suggesting(null, { id: "position-refreshed" });
+    view.rerender(withdraw({ ...props, initialPosition: refreshed, positions: [refreshed] }));
     await openMoreOptions(user);
     await receiveAs("USDC");
-    expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it("never carries one position's suggestion to another's withdrawal under the dashboard's SWR", async () => {
+  it("pays a position without a suggestion in its own token after From switches", async () => {
     const user = userEvent.setup();
-    const treasury = position({ id: "position-treasury" });
+    const treasury = suggesting(USDT, { id: "position-treasury" });
     const reserve = { ...reservePosition(), id: "position-switched" };
-    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) => {
-      if (id === treasury.id) return detail(id, USDT);
-      throw new Error("position read failed");
-    });
     mocks.withdraw.mockResolvedValue(withdrawal());
     render(
       <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
@@ -1574,7 +1562,7 @@ describe("payout stablecoin", () => {
     );
     await receiveAs("USDT");
     await choose(user, "From the position of", "Reserve");
-    // Reserve's read failed, so its withdrawal pays in its own token with no menu.
+    // Reserve's read carries no suggestion field, so its withdrawal pays in its own token.
     await waitFor(() => expect(menu()).toBeNull());
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
@@ -1583,11 +1571,8 @@ describe("payout stablecoin", () => {
 
   it("reopens More options when another position's payout would swap, after it was closed", async () => {
     const user = userEvent.setup();
-    const treasury = position({ id: "position-closed-plain" });
-    const reserve = { ...reservePosition(), id: "position-closed-swap" };
-    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) =>
-      detail(id, id === reserve.id ? USDT : null)
-    );
+    const treasury = suggesting(null, { id: "position-closed-plain" });
+    const reserve = reserveSuggesting("position-closed-swap", USDT);
     renderWithdraw({
       strategy: mainnet,
       initialPosition: treasury,
@@ -1606,11 +1591,8 @@ describe("payout stablecoin", () => {
 
   it("drops a payout chosen for one position when From switches to another", async () => {
     const user = userEvent.setup();
-    const treasury = position({ id: "position-chose-usdg" });
-    const reserve = { ...reservePosition(), id: "position-suggests-usdt" };
-    vi.spyOn(earnDashboardClient, "position").mockImplementation(async (id) =>
-      detail(id, id === reserve.id ? USDT : null)
-    );
+    const treasury = suggesting(null, { id: "position-chose-usdg" });
+    const reserve = reserveSuggesting("position-suggests-usdt", USDT);
     renderWithdraw({
       strategy: mainnet,
       initialPosition: treasury,
@@ -1628,9 +1610,8 @@ describe("payout stablecoin", () => {
 
   it("pays in the position's token until another is chosen", async () => {
     const user = userEvent.setup();
-    vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));
     mocks.withdraw.mockResolvedValue(withdrawal());
-    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-plain" }) });
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(null) });
     // Paying in the position's token keeps Receive as folded under More options.
     await openMoreOptions(user);
     await user.click(await receiveAs("USDC"));
@@ -1648,7 +1629,6 @@ describe("payout stablecoin", () => {
 
   it("shows the payout swap, what it is quoted to pay and the least it pays", async () => {
     const user = userEvent.setup();
-    vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-review", USDT));
     const prepared = withdrawal();
     prepared.terms.payout = {
       swapInput: { mint: USDC, value: "9.94" },
@@ -1656,7 +1636,7 @@ describe("payout stablecoin", () => {
       minimumOutput: { mint: USDT, value: "9.936" },
     };
     mocks.withdraw.mockResolvedValue(prepared);
-    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-review" }) });
+    renderWithdraw({ strategy: mainnet, initialPosition: suggesting(USDT) });
     await receiveAs("USDT");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());

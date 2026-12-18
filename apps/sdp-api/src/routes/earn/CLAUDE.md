@@ -200,9 +200,13 @@ with no `token_amount_settled`) also retries an unread swap delivery.
 Withdrawals carry no balance check of their own: a run or bad debt must never
 stop a holder from exiting, so Lighthouse appears only with a payout swap.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
-preparation and the position read's `suggestedPayoutMint` (left out on a cluster
-with no swap stablecoins, as on devnet, and null for a strategy that can also
-queue an exit, whose instant route may close): an older revision
+preparation and `suggestedPayoutMint` (left out on a cluster with no swap
+stablecoins, as on devnet, and null for a strategy that can also queue an exit,
+whose instant route may close). `suggestPayoutMints` (`core/payout-suggestion.ts`)
+answers it for a detail read and for a dashboard list read that passes
+`includePayoutSuggestions=true`, reading every page row's last 51 finalized
+deposits in one query (`readDepositFundingMintsByPosition`), so the withdraw form
+needs no live detail read; API keys can't pass the flag. An older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so
 turn it on only once every API and worker revision is swap-aware.
 

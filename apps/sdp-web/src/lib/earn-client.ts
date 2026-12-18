@@ -68,6 +68,8 @@ export interface EarnPositionsQuery {
   includePositions?: boolean;
   /** Dashboard only. Include balances for wallets and strategies this project prepared deposits for. */
   includeCustomerRoutes?: boolean;
+  /** Dashboard only. Add each position's `suggestedPayoutMint`, as a detail read returns it. */
+  includePayoutSuggestions?: boolean;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */

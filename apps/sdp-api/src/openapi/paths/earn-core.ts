@@ -3,6 +3,7 @@ import { EARN_PAYOUT_SWAP_CAUSES } from "@sdp/types/earn";
 import { errorResponseSchema, successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   earnCorePositionDetailSchema,
+  earnDashboardPositionsResponseSchema,
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
@@ -75,7 +76,9 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       200: {
         description:
           "One page of holdings. Track shares in a pending withdrawal through its operation.",
-        content: jsonContent(earnPositionsResponseSchema),
+        content: jsonContent(
+          publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
+        ),
       },
       ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
     },

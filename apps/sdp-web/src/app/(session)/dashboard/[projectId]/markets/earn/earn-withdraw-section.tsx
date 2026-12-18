@@ -24,11 +24,9 @@ import {
   useRef,
   useState,
 } from "react";
-import useSWR from "swr";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { earnAmountError, earnAmountSchema } from "./earn-amount";
@@ -41,7 +39,6 @@ import {
   tokenSymbol,
 } from "./earn-format";
 import { EarnOperationPending } from "./earn-operation-review";
-import { earnQueryKeys } from "./earn-query-key";
 import { reviewDescription } from "./earn-review-rules";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -601,10 +598,10 @@ function useEarnPayoutChoice({
   chosen: string | undefined;
 }) {
   const candidates = offered ? earnPayoutMints(cluster, position.tokenMint) : [];
-  const read = useEarnPayoutSuggestion(candidates.length > 1 ? position.id : undefined);
-  // The menu waits for the API to say this deployment offers payout swaps.
-  const payoutMints = read?.offered === true ? candidates : [];
-  const suggested = read?.suggested;
+  // The positions read carries the suggestion, and leaves it out where this deployment
+  // doesn't offer payout swaps: then there is no menu and the withdrawal pays in the token.
+  const payoutMints = position.suggestedPayoutMint !== undefined ? candidates : [];
+  const suggested = position.suggestedPayoutMint ?? undefined;
   const intent = section.operation?.intent;
   const held =
     section.inputsHeld && intent?.kind === "earn.withdraw"
@@ -620,42 +617,6 @@ function useEarnPayoutChoice({
       suggested,
     }),
   };
-}
-
-/**
- * Whether the deployment offers payout swaps, and the stablecoin SDP suggests (the one every
- * recorded deposit was swapped from), read from the position's detail each time the withdrawal
- * form opens, since a later deposit can change it. The detail
- * leaves `suggestedPayoutMint` out where payout swaps aren't offered. Undefined until it reads,
- * when it fails, or with no position to ask about; the withdrawal then pays in the position's
- * token, with no menu.
- */
-function useEarnPayoutSuggestion(
-  positionId: string | undefined
-): { offered: boolean; suggested: string | undefined } | undefined {
-  const { data } = useSWR(
-    positionId === undefined ? null : earnQueryKeys.payoutSuggestion(positionId),
-    async () => {
-      if (positionId === undefined) return null;
-      const { suggestedPayoutMint } = await earnDashboardClient.position(positionId);
-      return {
-        offered: suggestedPayoutMint !== undefined,
-        suggested: suggestedPayoutMint ?? undefined,
-      };
-    },
-    // One reader, read on mount only: no dedupe window, so reopening the form within seconds
-    // of closing it still reads the current suggestion. Never the last position's answer while
-    // another's reads (the dashboard keeps previous data): one wallet's suggestion would pick
-    // the payout for another's withdrawal.
-    {
-      keepPreviousData: false,
-      revalidateOnFocus: false,
-      revalidateOnMount: true,
-      dedupingInterval: 0,
-      shouldRetryOnError: false,
-    }
-  );
-  return data ?? undefined;
 }
 
 /**

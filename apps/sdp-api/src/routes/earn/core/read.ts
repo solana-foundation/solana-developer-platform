@@ -65,6 +65,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
+import { attachPayoutSuggestions } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
@@ -506,6 +507,12 @@ async function loadEarnPositions(
       principal: settledPrincipalOf(principals, row.id),
     });
   });
+  await attachPayoutSuggestions(
+    c,
+    positions,
+    visible.map((row) => ({ row, discovered: discoveredIds.has(row.id) })),
+    query.includePayoutSuggestions === true
+  );
   const last = visible.at(-1);
   return {
     positions,

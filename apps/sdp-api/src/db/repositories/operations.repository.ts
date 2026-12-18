@@ -686,39 +686,51 @@ export function createOperationsRepository(db: DatabaseClient) {
     get: (scope: OperationScope, id: string) => read(db, scope, id, false),
 
     /**
-     * The token each finalized deposit into a position was funded with, newest first: the
-     * operation's `amount.mint`, or null for a deposit no operation records (older routes,
-     * split swaps, discovered holdings). Movement, attempt and operation join by key, so
-     * RLS never walks the project's history.
+     * The token each finalized deposit into each position was funded with, newest first, at
+     * most `limitPerPosition` per position, in one query: the operation's `amount.mint`, or
+     * null for a deposit no operation records (older routes, split swaps, discovered
+     * holdings). Every position named appears in the map, with no deposits as []. Each
+     * position reads only its own newest deposits, and movement, attempt and operation join
+     * by key, so RLS never walks the project's history.
      */
-    async readDepositFundingMints(input: {
+    async readDepositFundingMintsByPosition(input: {
       organizationId: string;
       environment: SdpEnvironment;
-      positionId: string;
-      limit: number;
-    }): Promise<(string | null)[]> {
-      const rows = await db.queryMany<{ mint: string | null }>(
-        `SELECT operation.intent -> 'amount' ->> 'mint' AS mint
-           FROM earn_movements movement
-           LEFT JOIN operation_attempts attempt
-             ON attempt.id = movement.request_id
-            AND attempt.organization_id = movement.organization_id
-            AND attempt.project_id = movement.project_id
-            AND attempt.environment = movement.environment
-           LEFT JOIN operations operation
-             ON operation.id = attempt.operation_id
-            AND operation.organization_id = attempt.organization_id
-            AND operation.project_id = attempt.project_id
-            AND operation.environment = attempt.environment
-            AND operation.kind = 'earn.deposit'
-          WHERE movement.organization_id = ? AND movement.environment = ?
-            AND movement.position_id = ? AND movement.direction = 'deposit'
-            AND movement.status = 'finalized'
-          ORDER BY sdp_try_parse_timestamp(movement.created_at) DESC, movement.id DESC
-          LIMIT ?`,
-        [input.organizationId, input.environment, input.positionId, input.limit]
+      positionIds: readonly string[];
+      limitPerPosition: number;
+    }): Promise<Map<string, (string | null)[]>> {
+      const byPosition = new Map(input.positionIds.map((id) => [id, [] as (string | null)[]]));
+      if (byPosition.size === 0) return byPosition;
+      const rows = await db.queryMany<{ position_id: string; mint: string | null }>(
+        `SELECT position.id AS position_id, deposit.mint
+           FROM unnest(?::text[]) AS position(id)
+           CROSS JOIN LATERAL (
+             SELECT operation.intent -> 'amount' ->> 'mint' AS mint,
+                    sdp_try_parse_timestamp(movement.created_at) AS created_at,
+                    movement.id
+               FROM earn_movements movement
+               LEFT JOIN operation_attempts attempt
+                 ON attempt.id = movement.request_id
+                AND attempt.organization_id = movement.organization_id
+                AND attempt.project_id = movement.project_id
+                AND attempt.environment = movement.environment
+               LEFT JOIN operations operation
+                 ON operation.id = attempt.operation_id
+                AND operation.organization_id = attempt.organization_id
+                AND operation.project_id = attempt.project_id
+                AND operation.environment = attempt.environment
+                AND operation.kind = 'earn.deposit'
+              WHERE movement.organization_id = ? AND movement.environment = ?
+                AND movement.position_id = position.id AND movement.direction = 'deposit'
+                AND movement.status = 'finalized'
+              ORDER BY sdp_try_parse_timestamp(movement.created_at) DESC, movement.id DESC
+              LIMIT ?
+           ) deposit
+          ORDER BY position.id, deposit.created_at DESC, deposit.id DESC`,
+        [[...byPosition.keys()], input.organizationId, input.environment, input.limitPerPosition]
       );
-      return rows.map((row) => row.mint);
+      for (const row of rows) byPosition.get(row.position_id)?.push(row.mint);
+      return byPosition;
     },
 
     /** Read usage on the same connection as admission when a transaction is provided. */

@@ -286,7 +286,10 @@ export async function fetchEarnVaultPositions(
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
-    (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
+    // Each custody position carries its payout suggestion, so the withdraw form reads none of
+    // its own; a targeted refresh reads position detail, which always carries it.
+    (query) =>
+      `/api/dashboard/markets/earn/positions?sourceType=wallet&includePayoutSuggestions=true&${query}`,
     "Vault positions",
     afterMovementIds,
     observeMinimumSlot,

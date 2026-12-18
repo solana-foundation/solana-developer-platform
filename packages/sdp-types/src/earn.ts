@@ -296,6 +296,12 @@ export interface EarnVaultPosition {
    * payer in `terms.fees` when available.
    */
   feeSponsored: boolean;
+  /**
+   * The position read's `suggestedPayoutMint` (see `EarnCorePosition`), where the read asked
+   * for it: the stablecoin to default a withdrawal's payout to, null when SDP names none, and
+   * absent where payout swaps aren't offered.
+   */
+  suggestedPayoutMint?: string | null;
   /** Absent when the provider read failed; never coerce an unavailable value to zero. */
   shares?: string;
   /** Unstaked shares immediately redeemable through SDP; absent when unreadable. */
