@@ -3,8 +3,10 @@ import type { PaymentTransferDirection } from "./payments.repository";
 
 /**
  * A payment row's kind. Recorded movements (observed, signed outside SDP; ADR 0015) are
- * `internal_transfer` when they arrived from another wallet of the project, whatever its status
- * now, `external_send` when they left for an address outside it, and `deposit` otherwise.
+ * `internal_transfer` when they moved between two wallets of the project, whatever their status
+ * now (recorded inbound by the receiving wallet, or outbound by the sender when the receiver's
+ * sync would not record it), `external_send` when they left for an address outside it, and
+ * `deposit` otherwise.
  */
 export const PAYMENT_TRANSACTION_KIND_SQL = `CASE
   WHEN pt.type = 'onramp' THEN 'onramp'
@@ -17,6 +19,10 @@ export const PAYMENT_TRANSACTION_KIND_SQL = `CASE
     SELECT 1 FROM custody_wallets cw
      WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
        AND cw.public_key = pt.source_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.destination_address) THEN 'internal_transfer'
   WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
   WHEN pt.direction = 'inbound' THEN 'deposit'
   ELSE 'pay'

@@ -58,9 +58,14 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    project. A move between two of the project's wallets is one movement, so
    it is one row: kind `internal_transfer`, recorded inbound by the receiving
    wallet's sync. The sending wallet's sync writes nothing for a movement into
-   an active wallet of the project (itself included), so the row has one shape
-   whichever wallet is read first, and the identity in point 4 needs no
-   direction. A wallet filter matches a Payments row by the wallet's address
+   an active wallet of the project that the receiver's sync records (its
+   address, or its associated token account), and wakes that wallet's sync
+   after the page commits, so the row has one shape whichever wallet is read
+   first, an idle receiver still records it, and the identity in point 4 needs
+   no direction. A move into one of the receiver's other token accounts, which
+   its sync does not record, is recorded outbound by the sender and reads as
+   `internal_transfer` too. A move to the wallet's own address is not
+   recorded. A wallet filter matches a Payments row by the wallet's address
    on either side, so the sending wallet lists the move, and a payment SDP sent
    into a wallet from another lists on both. The contact is matched at the
    other side's address: the sender's for a deposit, the recipient's for a
@@ -225,12 +230,15 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    transfer `deposit`), and the current kind is the added `ledger_kind`
    column: the view is replaced while that revision still serves, and stays
    after a rollback to it. The revision before read past sends without
-   recording them, so 0320 adds `wallet_deposit_syncs.sends_recorded_at`: this
-   revision's first claim of an address where it is null restarts the scan as
-   a first read (the last 24 hours, and at least the newest 200 transactions
-   per address) and stamps it, once. Only this revision's claims restart a
-   scan, so the previous one, still serving, cannot read past the sends again.
-   The restart costs one first read per address already synced.
+   recording them, so every scan state this revision writes carries `sends`,
+   which the previous revision drops when it rewrites a state. An address read
+   through without it is read again as a first interval from its newest
+   signature (the last 24 hours, and at least the newest 200 transactions),
+   whose cap applies only past the old checkpoint (`floor`): the unread history
+   above it is read whole and the checkpoint itself again, and no checkpoint
+   moves back. An address the previous revision reads during the rollout, or
+   after a rollback, is backfilled again. The backfill costs one first read per
+   address already synced.
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1
 is not rolled back: the dropped constraint guarded nothing any code relies on.

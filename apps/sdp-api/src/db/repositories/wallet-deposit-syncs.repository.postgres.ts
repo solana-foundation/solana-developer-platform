@@ -39,6 +39,12 @@ export const foundAddressScanSchema = z.object({
   first: z.boolean(),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 export type FoundAddressScan = z.infer<typeof foundAddressScanSchema>;
 
@@ -51,8 +57,20 @@ export const readingAddressScanSchema = z.object({
   first: z.boolean(),
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
+  /**
+   * A signature the interval reads past before the first sync's cap can end it: the checkpoint
+   * of a scan backfilled for sends (`withSendsBackfill`), so the unread history above it is read
+   * whole and the checkpoint itself again. Null once passed, and for any other interval.
+   */
+  floor: z.string().nullable().default(null),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
 
@@ -63,6 +81,12 @@ export const currentAddressScanSchema = z.object({
   checkedAt: z.string(),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 
 export const addressScanSchema = z.discriminatedUnion("stage", [
@@ -154,23 +178,6 @@ function statusIn(column: string, statuses: readonly string[]): { sql: string; v
 const REOPENED_FROM = WALLET_DEPOSIT_SYNC_TRANSITIONS.reading.filter(
   (status) => !WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES.some((unfinished) => unfinished === status)
 );
-
-/**
- * The first claim of an address since sends are recorded (`sends_recorded_at`, 0320) restarts its
- * scan as a first read: the revision before read past sends without recording them. The claim
- * stamps the column, so the restart happens once, and only this revision's claims make it.
- */
-function sendsRescan(status: { sql: string; values: readonly unknown[] }): {
-  sql: string;
-  values: unknown[];
-} {
-  return {
-    sql: `scan = CASE WHEN s.sends_recorded_at IS NULL THEN '{}'::jsonb ELSE s.scan END,
-                  status = CASE WHEN s.sends_recorded_at IS NULL THEN ? ELSE ${status.sql} END,
-                  sends_recorded_at = COALESCE(s.sends_recorded_at, now())`,
-    values: ["unread", ...status.values],
-  };
-}
 
 function reopenedStatus(column: string, flagSql: string): { sql: string; values: string[] } {
   const from = statusIn(column, REOPENED_FROM);
@@ -414,7 +421,7 @@ async function recordableMints(
   return recordable;
 }
 
-/** Movements one insert writes: 16,000 parameters, well under the 65,535 limit. */
+/** Movements one insert writes: 17,000 parameters, well under the 65,535 limit. */
 export const DEPOSIT_INSERT_BATCH = 1_000;
 
 /** Longest a failing wallet waits before its next try. */
@@ -456,9 +463,9 @@ export function createPostgresWalletDepositSyncsRepository(
          ),
          wanted AS (
            INSERT INTO wallet_deposit_syncs
-             (organization_id, project_id, environment, address, wanted_at, sends_recorded_at)
+             (organization_id, project_id, environment, address, wanted_at)
            -- In address order, so two reads lock the rows they share in the same order.
-           SELECT organization_id, project_id, environment, public_key, now(), now() FROM wallets
+           SELECT organization_id, project_id, environment, public_key, now() FROM wallets
             ORDER BY public_key
            ON CONFLICT (organization_id, project_id, address) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
@@ -526,7 +533,7 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async claimDue(params) {
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
-      const reopened = sendsRescan(reopenedStatus("s.status", "s.woken_at IS NOT NULL"));
+      const reopened = reopenedStatus("s.status", "s.woken_at IS NOT NULL");
       const rows = await db.queryMany(
         `WITH due AS (
            SELECT s.organization_id, s.project_id, s.address FROM wallet_deposit_syncs s
@@ -551,7 +558,7 @@ export function createPostgresWalletDepositSyncsRepository(
            UPDATE wallet_deposit_syncs s
               SET lease_token = gen_random_uuid()::text,
                   lease_until = now() + make_interval(secs => ?::double precision / 1000),
-                  ${reopened.sql}, woken_at = NULL,
+                  status = ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
              FROM due
             WHERE s.organization_id = due.organization_id AND s.project_id = due.project_id
@@ -578,8 +585,7 @@ export function createPostgresWalletDepositSyncsRepository(
       // A chain change reopens an address read through (`reopenedStatus`), so a wake that fails
       // or stops part way stays due without a reader. So does one queued while another worker held
       // the address (`woken_at`), whichever claim takes it, as `claimDue` does.
-      const status = reopenedStatus("s.status", "(?::boolean OR s.woken_at IS NOT NULL)");
-      const reopened = sendsRescan({ sql: status.sql, values: [chainChange, ...status.values] });
+      const reopened = reopenedStatus("s.status", "(?::boolean OR s.woken_at IS NOT NULL)");
       const row = await db.queryOne(
         `WITH address AS (
            SELECT me.organization_id, me.project_id, p.environment, me.public_key
@@ -594,14 +600,13 @@ export function createPostgresWalletDepositSyncsRepository(
          ),
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
-             (organization_id, project_id, environment, address, lease_token, lease_until,
-              sends_recorded_at)
+             (organization_id, project_id, environment, address, lease_token, lease_until)
            SELECT organization_id, project_id, environment, public_key, gen_random_uuid()::text,
-                  now() + make_interval(secs => ?::double precision / 1000), now()
+                  now() + make_interval(secs => ?::double precision / 1000)
              FROM address
            ON CONFLICT (organization_id, project_id, address) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  ${reopened.sql}, woken_at = NULL,
+                  status = ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
               -- An address backing off after a failure waits out its retry, whatever woke it.
@@ -617,6 +622,7 @@ export function createPostgresWalletDepositSyncsRepository(
           params.custodyWalletId,
           params.environment,
           params.leaseMs,
+          chainChange,
           ...reopened.values,
           params.dueBeforeMs,
           params.dueBeforeMs,
@@ -650,23 +656,28 @@ export function createPostgresWalletDepositSyncsRepository(
     },
 
     async commitPage({ claim, deposits, scan }) {
-      return db.transaction(async (tx) => {
+      const receivers = await db.transaction(async (tx) => {
         const held = await tx.queryOne(
           `SELECT 1 AS held FROM wallet_deposit_syncs
             WHERE ${ROW_KEY} AND lease_token = ? AND lease_until > now()
             FOR UPDATE`,
           [...rowKey(claim), claim.leaseToken]
         );
-        if (held === null) return false;
-        await insertDeposits(tx, claim, deposits);
+        if (held === null) return null;
+        const skipped = await insertDeposits(tx, claim, deposits);
         await tx.execute(
           `UPDATE wallet_deposit_syncs
               SET scan = ?::jsonb, updated_at = now()
             WHERE ${ROW_KEY} AND lease_token = ?`,
           [JSON.stringify(scan), ...rowKey(claim), claim.leaseToken]
         );
-        return true;
+        return skipped;
       });
+      if (receivers === null) return false;
+      // After the page commits, never inside it: two wallets sending to each other would
+      // otherwise lock each other's rows in opposite orders.
+      await wakeReceivingWallets(db, claim, receivers);
+      return true;
     },
 
     async release({ claim, outcome }) {
@@ -755,12 +766,57 @@ export function createPostgresWalletDepositSyncsRepository(
   };
 }
 
+/** The other addresses a page's outbound movements went to that their own syncs record. */
+function receivingAddresses(
+  claim: ClaimedWalletSync,
+  movements: readonly ObservedDepositInput[]
+): string[] {
+  return [
+    ...new Set(
+      movements
+        .filter(
+          (movement) => movement.direction === "outbound" && movement.receiverRecords === true
+        )
+        .map((movement) => movement.destinationAddress)
+        .filter((destination) => destination !== claim.address)
+    ),
+  ];
+}
+
+/**
+ * A move into another of the project's wallets is recorded by that wallet's sync
+ * (`receiverRecords`), so its sync is woken: an idle wallet nobody reads is claimed on the next
+ * tick (`woken_at`), and the move is never left to a sync that does not come. Addresses that
+ * are not an active wallet of the project are ignored.
+ */
+async function wakeReceivingWallets(
+  db: DatabaseExecutor,
+  claim: ClaimedWalletSync,
+  receivers: readonly string[]
+): Promise<void> {
+  if (receivers.length === 0) return;
+  await db.execute(
+    `INSERT INTO wallet_deposit_syncs AS s
+       (organization_id, project_id, environment, address, wanted_at, woken_at)
+     SELECT DISTINCT cw.organization_id, cw.project_id, ?, cw.public_key, now(), now()
+       FROM custody_wallets cw
+      WHERE cw.organization_id = ? AND cw.project_id = ? AND cw.status = 'active'
+        AND cw.public_key IN (${buildInClause(receivers.length)})
+      -- In address order, so two wakes lock the rows they share in the same order.
+      ORDER BY cw.public_key
+     ON CONFLICT (organization_id, project_id, address) DO UPDATE
+        SET wanted_at = now(), woken_at = now(), updated_at = now()`,
+    [claim.environment, claim.organizationId, claim.projectId, ...receivers]
+  );
+}
+
+/** Records a page's movements; returns the receiving addresses to wake (`wakeReceivingWallets`). */
 async function insertDeposits(
   tx: DatabaseExecutor,
   claim: ClaimedWalletSync,
   deposits: readonly ObservedDepositInput[]
-): Promise<void> {
-  if (deposits.length === 0) return;
+): Promise<string[]> {
+  if (deposits.length === 0) return [];
   // Checked again at write time: an operation may have recorded its signature since the page's
   // read filtered owned signatures out.
   const owned = await ownedSignatures(tx, claim, [
@@ -771,21 +827,23 @@ async function insertDeposits(
     claim,
     deposits.map((deposit) => deposit.token)
   );
-  const recorded = deposits
-    .filter((deposit) => !owned.has(deposit.signature) && mints.has(deposit.token))
-    .map((deposit) => ({
-      ...deposit,
-      organizationId: claim.organizationId,
-      projectId: claim.projectId,
-      custodyWalletId: claim.custodyWalletId,
-      walletId: claim.walletId,
-    }));
+  const kept = deposits.filter(
+    (deposit) => !owned.has(deposit.signature) && mints.has(deposit.token)
+  );
+  const recorded = kept.map((deposit) => ({
+    ...deposit,
+    organizationId: claim.organizationId,
+    projectId: claim.projectId,
+    custodyWalletId: claim.custodyWalletId,
+    walletId: claim.walletId,
+  }));
   // A statement per batch, all in the page's transaction: a page's transactions can hold any
-  // number of movements, and one statement binds at most 65,535 parameters (16 a movement).
+  // number of movements, and one statement binds at most 65,535 parameters (17 a movement).
   for (let start = 0; start < recorded.length; start += DEPOSIT_INSERT_BATCH) {
     const insert = observedMovementsInsert(recorded.slice(start, start + DEPOSIT_INSERT_BATCH), {
       unlessOwned: false,
     });
     await tx.execute(insert.sql, insert.values);
   }
+  return receivingAddresses(claim, kept);
 }

@@ -96,7 +96,9 @@ function page(
   nextCursor: string | null = null,
   depositSync: { status: "updating" | "current"; syncedAt: string | null } | undefined = undefined
 ) {
-  return { transactions, nextCursor, ...(depositSync ? { depositSync } : {}) };
+  const body = { transactions, nextCursor };
+  // JSON has no undefined, so a page without freshness leaves the field out.
+  return depositSync === undefined ? body : { ...body, depositSync };
 }
 
 /** The ledger reads sent, leaving out the page's balance stream. */
@@ -357,13 +359,30 @@ describe("Overview", () => {
     );
   });
 
-  it("keeps the recent rows when a refresh fails", async () => {
+  // A balance names its token from the token's own metadata, which can say "USDC".
+  it("marks a token that is neither well known nor issued, whatever it calls itself", async () => {
+    const spoof = syntheticWalletAddress(9);
+    serveLedger(page([OUTGOING_ROW, { ...INCOMING_ROW, token: spoof }]));
+    await renderView(wallet, "overview", null, {
+      balances: [{ ...USDC_BALANCE, mint: spoof }],
+    });
+
+    const row = await activityRow("Deposit");
+    expect(row.textContent).toContain("1,250.00 USDC");
+    expect(within(row).getByText("Unknown mint")).toBeTruthy();
+    expect(within(await activityRow("Pay")).queryByText("Unknown mint")).toBeNull();
+  });
+
+  it("keeps the recent rows when a refresh fails, and says it failed", async () => {
     const fetchMock = stubLedger(() => dashboardErrorResponse(503, "upstream unavailable"));
     await renderView(wallet, "overview", page([OUTGOING_ROW, INCOMING_ROW]));
 
     await waitFor(() => expect(ledgerRequests(fetchMock)).not.toHaveLength(0));
     expect((await activityRow("Pay")).textContent).toContain("500.00 USDC");
     expect((await activityRow("Deposit")).textContent).toContain("1,250.00 USDC");
+    expect(
+      await screen.findByText("Couldn’t refresh activity. Showing the last rows loaded.")
+    ).toBeTruthy();
   });
 
   it("says a restricted wallet cannot sign, and offers no faucet", async () => {

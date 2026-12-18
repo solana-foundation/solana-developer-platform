@@ -241,9 +241,8 @@ async function scanWallet(
   const unrecordable = new Set(
     held.filter(({ mint }) => !recordable.has(mint)).map(({ tokenAccount }) => String(tokenAccount))
   );
-  const tracked = withoutAccounts(
-    trackClosedAccounts(claim.scan, String(owner), open, nowMs),
-    unrecordable
+  const tracked = withSendsBackfill(
+    withoutAccounts(trackClosedAccounts(claim.scan, String(owner), open, nowMs), unrecordable)
   );
   const tokenAccounts = [
     ...new Set([
@@ -265,7 +264,7 @@ async function scanWallet(
     ...Object.fromEntries(
       found.map((account) => [
         account,
-        { stage: "found", first: firstSync, account: "open", closedAt: null } as const,
+        { stage: "found", first: firstSync, account: "open", closedAt: null, sends: true } as const,
       ])
     ),
   };
@@ -403,6 +402,43 @@ export function dropSettledClosedAccounts(
   return Object.fromEntries(Object.entries(scan).filter(([account]) => !dropped.has(account)));
 }
 
+/**
+ * The scan with each address read through by a revision that did not record sends read again as
+ * a first interval from its newest signature: back `firstSyncCoversMs` and at least
+ * `firstSyncSignatures`, the history the live wallet read showed (ADR 0015). The first sync's cap
+ * applies only past the old checkpoint (`floor`), so what arrived since it is read whole, as it
+ * would have been, and the checkpoint is read again. An interval part read by such a revision
+ * finishes first, then is backfilled.
+ */
+export function withSendsBackfill(scan: WalletScan): WalletScan {
+  let changed = false;
+  const next: WalletScan = {};
+  for (const [account, state] of Object.entries(scan)) {
+    if (state.stage !== "current" || state.sends) {
+      next[account] = state;
+      continue;
+    }
+    changed = true;
+    next[account] =
+      state.until === null
+        ? { ...state, sends: true }
+        : {
+            stage: "reading",
+            until: null,
+            upper: null,
+            before: null,
+            first: true,
+            read: 0,
+            checkedAt: state.checkedAt,
+            floor: state.until,
+            account: state.account,
+            closedAt: state.closedAt,
+            sends: true,
+          };
+  }
+  return changed ? next : scan;
+}
+
 /** The scan without `accounts`. */
 function withoutAccounts(scan: WalletScan, accounts: ReadonlySet<string>): WalletScan {
   if (!Object.keys(scan).some((account) => accounts.has(account))) return scan;
@@ -418,8 +454,10 @@ const FIRST_INTERVAL: ReadingAddressScan = {
   first: true,
   read: 0,
   checkedAt: null,
+  floor: null,
   account: "open",
   closedAt: null,
+  sends: true,
 };
 
 /**
@@ -443,8 +481,10 @@ function intervalToRead(state: AddressScan | undefined, capped = true): ReadingA
     until: state.until,
     first: false,
     checkedAt: state.checkedAt,
+    floor: null,
     account: state.account,
     closedAt: state.closedAt,
+    sends: state.sends,
   };
 }
 
@@ -605,6 +645,11 @@ export function nextAddressScan(
   if (cut && last === undefined) return null;
   const upper = state.upper ?? (page[0] === undefined ? state.until : String(page[0].signature));
   const read = state.read + taken;
+  const floor =
+    state.floor !== null &&
+    page.slice(0, taken).some((entry) => String(entry.signature) === state.floor)
+      ? null
+      : state.floor;
   const reachedBack =
     last?.blockTime != null &&
     Number(last.blockTime) * 1_000 <= nowMs - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs;
@@ -612,7 +657,10 @@ export function nextAddressScan(
     last === undefined ||
     (!cut &&
       (page.length < DEPOSIT_SYNC_LIMITS.pageSize ||
-        (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures && reachedBack)));
+        (state.first &&
+          floor === null &&
+          read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures &&
+          reachedBack)));
   return done
     ? {
         state: {
@@ -621,6 +669,7 @@ export function nextAddressScan(
           checkedAt: new Date(nowMs).toISOString(),
           account: state.account,
           closedAt: state.closedAt,
+          sends: state.sends,
         },
         done,
       }
@@ -633,8 +682,10 @@ export function nextAddressScan(
           first: state.first,
           read,
           checkedAt: state.checkedAt,
+          floor,
           account: state.account,
           closedAt: state.closedAt,
+          sends: state.sends,
         },
         done,
       };
@@ -666,6 +717,9 @@ export function toMovement(
 ): ObservedDepositInput[] {
   const { row, position } = movement;
   if (row.status === "failed" || row.wallet_id !== claim.walletId) return [];
+  // A move to the wallet's own address (between its own accounts) is not money leaving it.
+  if (row.direction === "outbound" && row.destination_address === row.source_address) return [];
+  const receiverRecords = row.direction === "outbound" && movement.toWalletAddress === true;
   const [outer, inner] = position.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isInteger(outer) || row.signature === null || row.source_address === null) return [];
   if (row.destination_address === null) return [];
@@ -673,6 +727,7 @@ export function toMovement(
     {
       id: generatePaymentTransferId(),
       direction: row.direction,
+      receiverRecords,
       signature: row.signature,
       instructionIndex: outer,
       innerInstructionIndex: inner === undefined || !Number.isInteger(inner) ? null : inner,

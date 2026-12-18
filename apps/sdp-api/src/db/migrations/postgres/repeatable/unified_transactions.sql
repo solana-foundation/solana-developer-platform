@@ -76,6 +76,10 @@ CROSS JOIN LATERAL (SELECT CASE
     SELECT 1 FROM custody_wallets cw
      WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
        AND cw.public_key = pt.source_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.destination_address) THEN 'internal_transfer'
   WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
   WHEN pt.direction = 'inbound' THEN 'deposit'
   ELSE 'pay'

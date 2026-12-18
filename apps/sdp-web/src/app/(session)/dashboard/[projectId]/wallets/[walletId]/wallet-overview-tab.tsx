@@ -509,12 +509,17 @@ function RecentActivityRows({
   const t = useTranslations();
   const { balances } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
-  const tokenNames = useWalletTokenNames(custodyWalletId, balances, issued);
+  const { tokensByMint, receiptTokenMints } = useWalletTokenNames(
+    custodyWalletId,
+    balances,
+    issued
+  );
   const response = useLedgerActivity(walletLedgerQuery(custodyWalletId, RECENT_ACTIVITY));
   return (
     <LedgerActivityRows
       response={response}
-      issuedTokensByMint={tokenNames}
+      issuedTokensByMint={tokensByMint}
+      receiptTokenMints={receiptTokenMints}
       counterpartyNames={NO_COUNTERPARTY_NAMES}
       emptyMessage={t("DashboardCustody.walletNoActivityBody")}
     />

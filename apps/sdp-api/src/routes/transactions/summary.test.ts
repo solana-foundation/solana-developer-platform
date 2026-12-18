@@ -1,5 +1,6 @@
 import type { Action } from "@sdp/types/actions";
 import { DEPOSIT_SYNC_STATUSES } from "@sdp/types/unified-transactions";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -72,10 +73,10 @@ describe("GET /v1/transactions/summary", () => {
          (id, organization_id, project_id, wallet_id, custody_wallet_id, source_address,
           destination_address, token, amount, type, direction, status, signature, observed_at,
           instruction_index, created_at, updated_at)
-       VALUES ('xfr_summary_external', ?, ?, ?, ?, 'SummaryWallet111', 'Elsewhere111',
-         'So11111111111111111111111111111111111111112', '2', 'transfer', 'outbound', 'finalized',
-         'sig_summary_external', now(), 0, sdp_iso_now(), sdp_iso_now())`,
-      [TEST_ORG.id, TEST_PROJECT.id, TEST_WALLET_ID, TEST_CUSTODY_WALLET_ID]
+       VALUES ('xfr_summary_external', ?, ?, ?, ?, 'SummaryWallet111', 'Elsewhere111', ?, '2',
+         'transfer', 'outbound', 'finalized', 'sig_summary_external', now(), 0, sdp_iso_now(),
+         sdp_iso_now())`,
+      [TEST_ORG.id, TEST_PROJECT.id, TEST_WALLET_ID, TEST_CUSTODY_WALLET_ID, SOL_MINT]
     );
     const count = async (query: string) =>
       bodySchema.parse(await (await summary(`?createdAtFrom=${hoursAgo(1)}${query}`)).json()).data

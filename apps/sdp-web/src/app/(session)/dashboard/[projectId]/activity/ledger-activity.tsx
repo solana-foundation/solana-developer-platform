@@ -35,16 +35,20 @@ export function useLedgerActivity(
 /**
  * Ledger rows as every activity list draws them: the Transactions table, each row opening the
  * transaction's page. While SDP is still recording deposits it says so, and never claims there
- * is nothing; a failed first read says that instead.
+ * is nothing; a failed first read says that instead, and a failed refresh keeps the rows with a
+ * note that they may be out of date.
  */
 export function LedgerActivityRows({
   response: { data, error },
   issuedTokensByMint,
+  receiptTokenMints,
   counterpartyNames,
   emptyMessage,
 }: {
   response: Pick<SWRResponse<TransactionsPageResult, Error>, "data" | "error">;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  /** Earn receipt tokens the surface already knows (a wallet's own holdings): never marked unknown. */
+  receiptTokenMints?: ReadonlySet<string>;
   counterpartyNames: ReadonlyMap<string, string>;
   emptyMessage: string;
 }) {
@@ -59,10 +63,17 @@ export function LedgerActivityRows({
             {t("DashboardPayments.transactions.updatingActivity")}
           </p>
         ) : null}
+        {/* A failed refresh keeps the rows it has, and says they may be out of date. */}
+        {error === undefined ? null : (
+          <p className="mt-2 text-meta text-error" role="status">
+            {t("DashboardPayments.transactions.refreshFailed")}
+          </p>
+        )}
         <div className="mt-3">
           <TransactionsTable
             transactions={rows}
             issuedTokensByMint={issuedTokensByMint}
+            receiptTokenMints={receiptTokenMints}
             counterpartyNames={counterpartyNames}
           />
         </div>

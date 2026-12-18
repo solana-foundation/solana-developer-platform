@@ -115,6 +115,12 @@ type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>
 export interface ObservedMovement {
   row: TransferRow;
   position: string;
+  /**
+   * The destination is an address itself, or its owner's associated token account: where a sync
+   * of a wallet at that address records the movement as its deposit. A send into any other token
+   * account a wallet owns is not that wallet's deposit (`resolveWalletIdForTokenAccount`).
+   */
+  toWalletAddress?: boolean;
 }
 
 /**
@@ -620,6 +626,8 @@ function buildObservedTransferRows(
 
       observedRows.push({
         position,
+        // A System transfer counts to the address it names.
+        toWalletAddress: true,
         row: {
           id: observedTransferRowId({
             walletId,
@@ -860,6 +868,8 @@ function buildObservedTransferRows(
 
     observedRows.push({
       position,
+      toWalletAddress:
+        destinationOwner !== null && associatedTokenAccounts.has(destinationTokenAccount),
       row: {
         id: observedTransferRowId({
           walletId,

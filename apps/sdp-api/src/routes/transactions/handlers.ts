@@ -172,11 +172,11 @@ function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boole
 const paymentTransactionKindSchema = z.enum(PAYMENT_TRANSACTION_KINDS);
 
 function isSyncedKind(kind: string): boolean {
-  return (PAYMENT_SYNCED_KINDS as readonly string[]).includes(kind);
+  return PAYMENT_SYNCED_KINDS.some((synced) => synced === kind);
 }
 
 function isUncountedKind(kind: PaymentTransactionKind): boolean {
-  return (PAYMENT_UNCOUNTED_KINDS as readonly string[]).includes(kind);
+  return PAYMENT_UNCOUNTED_KINDS.some((uncounted) => uncounted === kind);
 }
 
 /** A Payments kind filter the caller cannot read is refused, naming the read it lacks. */

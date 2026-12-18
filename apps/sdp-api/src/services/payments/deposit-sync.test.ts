@@ -86,10 +86,17 @@ function deposit(
   };
 }
 
-/** A movement out of the wallet to `to`. */
-function send(signature: string, position: string, to: string, amount = "5"): ObservedMovement {
+/** A movement out of the wallet to `to`: its address, or its associated token account unless `toWalletAddress` is false. */
+function send(
+  signature: string,
+  position: string,
+  to: string,
+  amount = "5",
+  toWalletAddress = true
+): ObservedMovement {
   return {
     position,
+    toWalletAddress,
     row: observedRow({
       walletId,
       signature,
@@ -257,21 +264,27 @@ describe("deposit sync", () => {
     ]);
   });
 
-  // The revision before 0320 read past sends without recording them: this revision's first claim
-  // of an address it scanned restarts the scan, once, so those sends are recorded.
-  it("records the sends an earlier revision read past, restarting the scan once", async () => {
+  // A revision before sends were recorded read past them, and wrote scan states without `sends`:
+  // this revision reads below each such checkpoint again, keeps the checkpoint, and reads what
+  // arrived since as usual.
+  it("backfills the sends an earlier revision read past, below its checkpoint, once", async () => {
     const tx = sig(5);
     setHistory([tx]);
     chain.movements.set(tx, [deposit(tx, "0", "4")]);
     await syncOnce();
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET sends_recorded_at = NULL WHERE address = ?",
+        `UPDATE wallet_deposit_syncs
+            SET scan = (SELECT jsonb_object_agg(e.key, e.value - 'sends') FROM jsonb_each(scan) e)
+          WHERE address = ?`,
         [WALLET_ADDRESS]
       )
     );
-    // What the earlier revision dropped: a send in a transaction already read through.
+    // What the earlier revision dropped, and what arrived since its checkpoint.
     chain.movements.set(tx, [deposit(tx, "0", "4"), send(tx, "1", SENDER, "1")]);
+    const newer = sig(6);
+    setHistory([newer, tx]);
+    chain.movements.set(newer, [deposit(newer, "0", "6")]);
 
     await syncOnce();
     const reads = chain.bodyReads;
@@ -279,10 +292,30 @@ describe("deposit sync", () => {
 
     expect(await recordedMovements()).toEqual([
       { direction: "inbound", kind: "deposit", amount: "4", source_address: SENDER },
+      { direction: "inbound", kind: "deposit", amount: "6", source_address: SENDER },
       { direction: "outbound", kind: "external_send", amount: "1", source_address: WALLET_ADDRESS },
     ]);
     // Once: the next sync reads nothing it already read.
     expect(chain.bodyReads).toBe(reads);
+  });
+
+  it("records a send into another wallet's other token account itself, as an internal transfer", async () => {
+    await seedOtherWallet();
+    const tx = sig(7);
+    setHistory([tx]);
+    // Not the receiving wallet's associated token account: its own sync would not record it.
+    chain.movements.set(tx, [send(tx, "0", OTHER_ADDRESS, "2", false)]);
+
+    await syncOnce();
+
+    expect(await recordedMovements()).toEqual([
+      {
+        direction: "outbound",
+        kind: "internal_transfer",
+        amount: "2",
+        source_address: WALLET_ADDRESS,
+      },
+    ]);
   });
 
   it("records a move between two of the project's wallets once, by the receiving wallet", async () => {
@@ -293,6 +326,14 @@ describe("deposit sync", () => {
     chain.movements.set(tx, [send(tx, "0", OTHER_ADDRESS, "2"), send(tx, "1", WALLET_ADDRESS)]);
     await syncOnce();
     expect(await recordedMovements()).toEqual([]);
+    // The receiving wallet's sync is woken, so the move is recorded even if nobody reads it.
+    const woken = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryOne<{ woken: boolean }>(
+        "SELECT woken_at IS NOT NULL AS woken FROM wallet_deposit_syncs WHERE address = ?",
+        [OTHER_ADDRESS]
+      )
+    );
+    expect(woken?.woken).toBe(true);
 
     chain.history.set(OTHER_ADDRESS, [{ signature: tx, err: null, slot: 1000n }]);
     chain.movements.set(tx, [
@@ -1870,9 +1911,20 @@ describe("deposit sync scan position", () => {
     first: true,
     read: 100,
     checkedAt: null,
+    floor: null,
     account: "open" as const,
     closedAt: null,
+    sends: true,
   };
+
+  // A backfill reads what arrived since its old checkpoint whole: the cap ends it only past it.
+  it("keeps a backfill going until it reads past its floor", () => {
+    const old = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs - 1);
+    const floored = { ...first, read: DEPOSIT_SYNC_LIMITS.firstSyncSignatures, floor: sig(999) };
+    expect(nextAddressScan(floored, old, old.length, false, NOW)?.done).toBe(false);
+    const passing = [...old.slice(0, -1), { signature: sig(999), blockTime: old[0]?.blockTime }];
+    expect(nextAddressScan(floored, passing, passing.length, false, NOW)?.done).toBe(true);
+  });
 
   it("keeps a first read going until it reaches back a day", () => {
     const recent = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - 60 * 60_000);
@@ -1891,6 +1943,7 @@ describe("deposit sync scan position", () => {
       checkedAt,
       account: "open" as const,
       closedAt: null,
+      sends: true,
     });
     const scan = {
       [account(1)]: done("2026-12-16T10:00:00.000Z"),
@@ -1903,8 +1956,10 @@ describe("deposit sync scan position", () => {
         first: false,
         read: 0,
         checkedAt: "2026-12-16T08:00:00.000Z",
+        floor: null,
         account: "open" as const,
         closedAt: null,
+        sends: true,
       },
     };
     expect(tokenAccountsToScan(scan, [account(1), account(2), account(3), account(4)])).toEqual([
@@ -1923,6 +1978,7 @@ describe("deposit sync scan position", () => {
       checkedAt,
       account: "open" as const,
       closedAt: null,
+      sends: true,
     });
     // Passes minutes apart: the first account read 3 minutes before the last.
     const rotated = {
@@ -1944,6 +2000,7 @@ describe("deposit sync scan position", () => {
       checkedAt,
       account: "open" as const,
       closedAt: null,
+      sends: true,
     });
     const scan = {
       // 09:30 UTC, later than 09:00Z although its text sorts first.

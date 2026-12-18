@@ -36,7 +36,11 @@ export function WalletActivityTab({
   const projectHref = useProjectHref();
   const { balances } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
-  const tokenNames = useWalletTokenNames(custodyWalletId, balances, issued);
+  const { tokensByMint, receiptTokenMints } = useWalletTokenNames(
+    custodyWalletId,
+    balances,
+    issued
+  );
   const response = useLedgerActivity(walletLedgerQuery(custodyWalletId, WALLET_ACTIVITY_ROWS));
   const rows = response.data?.transactions.length ?? 0;
   return (
@@ -55,7 +59,8 @@ export function WalletActivityTab({
       </div>
       <LedgerActivityRows
         response={response}
-        issuedTokensByMint={tokenNames}
+        issuedTokensByMint={tokensByMint}
+        receiptTokenMints={receiptTokenMints}
         counterpartyNames={NO_COUNTERPARTY_NAMES}
         emptyMessage={t("DashboardCustody.walletNoActivityTabBody")}
       />

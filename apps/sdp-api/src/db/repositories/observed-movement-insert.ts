@@ -11,6 +11,11 @@ export interface ObservedMovementRecord {
    * outbound movement into an active wallet of the project is not written.
    */
   direction: "inbound" | "outbound";
+  /**
+   * For an outbound movement: the receiving wallet's own sync records it (`toWalletAddress`), so
+   * nothing is written for it here when the destination is an active wallet of the project.
+   */
+  receiverRecords?: boolean;
   organizationId: string;
   projectId: string;
   custodyWalletId: string;
@@ -45,8 +50,8 @@ export function observedMovementInsert(
 
 /** One movement's values, in `MOVEMENT_COLUMNS` order; integers cast, since VALUES infers text. */
 const MOVEMENT_ROW =
-  "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::integer, ?, ?::integer, ?::integer, ?::integer)";
-const MOVEMENT_COLUMNS = `id, direction, organization_id, project_id, custody_wallet_id, wallet_id,
+  "(?, ?, ?::boolean, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::integer, ?, ?::integer, ?::integer, ?::integer)";
+const MOVEMENT_COLUMNS = `id, direction, receiver_records, organization_id, project_id, custody_wallet_id, wallet_id,
        source_address, destination_address, token, amount, signature, slot, occurred_at, fee,
        instruction_index, inner_instruction_index`;
 
@@ -57,8 +62,10 @@ const MOVEMENT_COLUMNS = `id, direction, organization_id, project_id, custody_wa
  * contact is the one counterparty in the project with the other side's address (the sender's for
  * an inbound movement, the recipient's for an outbound one); none when the address is unknown or
  * two counterparties share it. An outbound movement into an active wallet of the project (or the
- * wallet itself) is not written: the receiving wallet's sync records it, inbound, so the move is
- * one row whichever wallet is read first. With `unlessOwned`, nothing is written for a movement
+ * wallet itself) that the receiving wallet's sync records (`receiverRecords`) is not written: that
+ * sync records it, inbound, so the move is one row whichever wallet is read first. One it would
+ * not record (into a token account of the wallet that is not its associated one) is written
+ * here, outbound, and reads as an internal transfer too. With `unlessOwned`, nothing is written for a movement
  * while a transfer SDP made holds its signature.
  */
 export function observedMovementsInsert(
@@ -91,7 +98,7 @@ export function observedMovementsInsert(
        '${OBSERVED_DEPOSIT_STATUS}', '{}'::jsonb, '{}'::jsonb, v.signature, v.slot, v.occurred_at, v.fee,
        now(), v.instruction_index, v.inner_instruction_index, v.occurred_at, sdp_iso_now()
        FROM (VALUES ${movements.map(() => MOVEMENT_ROW).join(", ")}) AS v(${MOVEMENT_COLUMNS})
-      WHERE (v.direction = 'inbound' OR NOT EXISTS (
+      WHERE (v.direction = 'inbound' OR NOT v.receiver_records OR NOT EXISTS (
               SELECT 1 FROM custody_wallets cw
                WHERE cw.organization_id = v.organization_id AND cw.project_id = v.project_id
                  AND cw.status = 'active' AND cw.public_key = v.destination_address))
@@ -102,6 +109,7 @@ export function observedMovementsInsert(
   const values = movements.flatMap((movement) => [
     movement.id,
     movement.direction,
+    movement.receiverRecords === true,
     movement.organizationId,
     movement.projectId,
     movement.custodyWalletId,

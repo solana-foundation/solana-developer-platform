@@ -16,7 +16,8 @@ import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
 import { paymentsQueryKeys } from "./payments/payments-query-key";
 
 const ISSUED_MINT = "Iss1edMintAddress1111111111111111111111111";
-const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
+// A sandbox project runs on devnet, where USDC is this mint.
+const USDC_MINT = wellKnownMint("USDC", "devnet") ?? "";
 const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 /** The cache entry Recent activity reads, as the Transactions page would for the same query. */
 const RECENT_TRANSACTIONS_KEY = unstable_serialize(
