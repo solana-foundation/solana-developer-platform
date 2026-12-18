@@ -2304,6 +2304,23 @@ describe("settlement with recorded deposits", () => {
     expect(await listInboundTransfers()).toMatchObject([{ amount: "2" }]);
   });
 
+  // An operation that took the signature after the sync recorded the deposit owns the
+  // transaction: the request adopts the deposit no more than it would record one.
+  it("does not adopt a recorded deposit once an SDP operation holds its signature", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_recorded_before_operation", "1.5", 1);
+    await recordInboundTransferFixture("xfr_operation_after_sync", SIGNATURE);
+    mockSettlementSucceeds(null);
+
+    await expect(reconcileOnSandbox(request)).rejects.toThrow(
+      "An SDP operation owns the payment's transaction"
+    );
+    expect(await readStored(request.id)).toMatchObject({
+      status: "awaiting_payment",
+      fulfilled_by_transfer_id: null,
+    });
+  });
+
   it("adopts the recorded deposit that is exactly the payment", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     await recordDeposit("xfr_recorded_payment", "1.50", 1);

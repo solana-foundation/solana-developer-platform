@@ -1349,8 +1349,9 @@ export function createPostgresPaymentsRepository(
       assertScope(input);
       // Same identity as a recorded deposit (0306), one per instruction in the project, so
       // whichever writer comes second adds nothing, whichever twin wallet it came through.
-      // Nothing is recorded while a transfer SDP made holds the signature: it owns the
-      // transaction, and the caller decides what that row is.
+      // Nothing is recorded, or adopted, while a transfer SDP made holds the signature: it owns
+      // the transaction, and the caller decides what that row is. A deposit the sync recorded
+      // before the operation took the signature is not handed out either.
       const insert = observedMovementInsert(
         { ...input, id: generatePaymentTransferId() },
         { unlessOwned: true }
@@ -1365,7 +1366,12 @@ export function createPostgresPaymentsRepository(
              FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
             WHERE pt.organization_id = ? AND pt.project_id = ?
               AND pt.signature = ? AND pt.instruction_index = ?
-              AND pt.inner_instruction_index IS NOT DISTINCT FROM ? AND pt.observed_at IS NOT NULL`
+              AND pt.inner_instruction_index IS NOT DISTINCT FROM ? AND pt.observed_at IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM payment_transfers made
+                 WHERE made.organization_id = pt.organization_id
+                   AND made.project_id = pt.project_id
+                   AND made.signature = pt.signature AND made.observed_at IS NULL)`
         )
         .bind(
           input.organizationId,

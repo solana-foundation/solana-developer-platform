@@ -546,6 +546,67 @@ describe("raw transaction evidence", () => {
     expect(fromRaw).toEqual(await observedMovementsIn(parsed, history, context));
   });
 
+  // Setting up an account that already exists moves no balance, so the recipient's gain still
+  // proves what a Token-2022 credit left it when the mint's fee schedule is gone.
+  it("proves a fee-mint credit from the balance past a no-op account setup", async () => {
+    vi.mocked(transferFees.readTransferFees).mockImplementation(async () => new Map());
+    const ata = await ownerTokens(TOKEN_2022_PROGRAM_ADDRESS);
+    const compiled = compile(SENDER.address, [
+      getCreateAssociatedTokenIdempotentInstruction({
+        payer: SENDER,
+        ata,
+        owner: OWNER,
+        mint: MINT,
+        tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+      }),
+      withReference(
+        getToken2022TransferCheckedInstruction({
+          source: SENDER_TOKENS,
+          mint: MINT,
+          destination: ata,
+          authority: SENDER,
+          amount: 1_000_000n,
+          decimals: 6,
+        })
+      ),
+    ]);
+    const balances = {
+      pre: [tokenBalance(compiled.keys, ata, OWNER, 1_000_000n, TOKEN_2022_PROGRAM_ADDRESS)],
+      post: [tokenBalance(compiled.keys, ata, OWNER, 1_990_000n, TOKEN_2022_PROGRAM_ADDRESS)],
+    };
+    const parsed = parsedBody(
+      compiled,
+      [
+        {
+          program: "spl-associated-token-account",
+          programId: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+          parsed: {
+            type: "createIdempotent",
+            info: {
+              source: SENDER.address,
+              account: ata,
+              wallet: OWNER,
+              mint: MINT,
+              systemProgram: SYSTEM_PROGRAM_ADDRESS,
+              tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+            },
+          },
+        },
+        {
+          program: "spl-token",
+          programId: TOKEN_2022_PROGRAM_ADDRESS,
+          parsed: { type: "transferChecked", info: transferCheckedInfo(ata, 1_000_000n) },
+        },
+      ],
+      balances
+    );
+
+    expect(await readInboundAmountIn(parsed, SIGNATURE, 1, String(OWNER))).toMatchObject({
+      kind: "moved",
+      amount: "0.99",
+    });
+  });
+
   it("names the sender's fee only when the sender paid it", async () => {
     const own = transactionEvidenceFromRaw(solPayment(SENDER.address).raw);
     const sponsored = transactionEvidenceFromRaw(solPayment(SPONSOR.address).raw);
