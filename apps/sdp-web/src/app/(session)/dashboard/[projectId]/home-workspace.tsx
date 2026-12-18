@@ -27,8 +27,12 @@ import {
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
 import { useEarnReceiptTokens, useProjectValuedBalances } from "@/lib/earn-receipt-tokens";
+import { PAYMENTS_ACTIVITY_HREF } from "@/lib/payments-routes";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { isUpdatingDeposits } from "./activity/deposit-sync-watch";
+import { LedgerActivityRows, useLedgerActivity } from "./activity/ledger-activity";
+import type { TransactionCounterpartyOption } from "./activity/transactions-workspace";
 import { countHeldTokens } from "./home-balance-breakdown";
 import { resolveHomeHeroState } from "./home-first-run";
 import {
@@ -53,9 +57,6 @@ import {
   selectTopAggregateBalanceRows,
 } from "./payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
-import { isUpdatingDeposits } from "./payments/transactions/deposit-sync-watch";
-import { LedgerActivityRows, useLedgerActivity } from "./payments/transactions/ledger-activity";
-import type { TransactionCounterpartyOption } from "./payments/transactions/transactions-workspace";
 import { UnpricedHoldingsHint } from "./payments/unpriced-holdings-hint";
 import { tokenActivityHref } from "./tokens/holdings-links";
 
@@ -426,7 +427,7 @@ function BalanceSummary({
             ))}
           </span>
           <CensusLink
-            href={href(DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions)}
+            href={href(PAYMENTS_ACTIVITY_HREF)}
             figure={volumeCensus.figure}
             label={volumeCensus.label}
           />
@@ -503,8 +504,8 @@ function RecentActivity({
         </h2>
         {showSeeAll ? (
           <Button asChild variant="outline" size="sm">
-            <Link href={href(DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions)}>
-              {t("Shared.homeWorkspace.seeAllActivity")}
+            <Link href={href(DASHBOARD_SIDE_NAV_HREFS.activity)}>
+              {t("Shared.dashboardShell.viewAllActivity")}
             </Link>
           </Button>
         ) : null}

@@ -3,7 +3,7 @@ import {
   DEFAULT_TRANSACTION_PAGE_SIZE,
   type TransactionFilters,
   toTransactionsApiQuery,
-} from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-query";
+} from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
 

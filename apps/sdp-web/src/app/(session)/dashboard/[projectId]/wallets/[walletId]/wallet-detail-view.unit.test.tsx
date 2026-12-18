@@ -438,7 +438,7 @@ describe("Activity", () => {
     const ledgerLinks = screen.getAllByRole("link", { name: "Open in Transactions" });
     expect(ledgerLinks.map((link) => link.getAttribute("href"))).toEqual(
       ledgerLinks.map(
-        () => `/dashboard/${SANDBOX_PROJECT.id}/payments/transactions?custodyWalletId=cwlt_one`
+        () => `/dashboard/${SANDBOX_PROJECT.id}/activity?custodyWalletId=cwlt_one`
       )
     );
   });

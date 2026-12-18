@@ -8,20 +8,25 @@ import {
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { Button } from "@sdp/ui/button";
 import { FilterMenu, FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
+import { DashboardHeaderAction } from "@/components/dashboard-header";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
+import { ACTIVITY_HREF, TRANSACTIONS_EXPORT_HREF } from "@/lib/payments-routes";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { isUpdatingDeposits, useDepositSyncSWR } from "./deposit-sync-watch";
 import { TransactionContext } from "./transaction-filters-context";
@@ -33,6 +38,7 @@ import {
 import {
   DEFAULT_TRANSACTION_PAGE_SIZE,
   parseTransactionModule,
+  serializeTransactionFilters,
   TRANSACTION_PAGE_SIZES,
   type TransactionFilters,
   toTransactionUrlUpdates,
@@ -54,8 +60,14 @@ export interface TransactionCounterpartyOption {
 const DATE_BOUNDS = ["from", "to"] as const;
 
 /** "module:kind" for one kind, "module:" for every kind in a module. */
-function typeOptionValue(filters: Pick<TransactionFilters, "module" | "kind">) {
-  return filters.module === undefined ? undefined : `${filters.module}:${filters.kind ?? ""}`;
+function typeOptionValue(
+  filters: Pick<TransactionFilters, "module" | "kind">,
+  lockedModule: UnifiedTransactionModule | undefined
+) {
+  if (filters.module === undefined) return undefined;
+  // Within one module, the module alone is no choice: only its kinds narrow it.
+  if (lockedModule !== undefined && filters.kind === undefined) return undefined;
+  return `${filters.module}:${filters.kind ?? ""}`;
 }
 
 function TransactionSearch({
@@ -127,6 +139,7 @@ export function TransactionsWorkspace({
   counterparties,
   modules,
   paymentKinds,
+  lockedModule,
 }: {
   initialFilters: TransactionFilters;
   initialResult: TransactionsPageResult;
@@ -137,15 +150,22 @@ export function TransactionsWorkspace({
   modules: readonly UnifiedTransactionModule[];
   /** The Payments kinds this deployment can record (`enabledPaymentTransactionKinds`). */
   paymentKinds: readonly PaymentTransactionKind[];
+  /** One module's activity (Payments' Activity tab): every read and filter keeps to it. */
+  lockedModule?: UnifiedTransactionModule;
 }) {
   const t = useTranslations();
   const cluster = useSolanaCluster();
+  const projectHref = useProjectHref();
   const [filters, setFilters] = useState(initialFilters);
 
-  const navigate = useCallback((next: TransactionFilters) => {
-    setFilters(next);
-    replaceDashboardSearchParams(toTransactionUrlUpdates(next));
-  }, []);
+  const navigate = useCallback(
+    (requested: TransactionFilters) => {
+      const next = lockedModule === undefined ? requested : { ...requested, module: lockedModule };
+      setFilters(next);
+      replaceDashboardSearchParams(toTransactionUrlUpdates(next));
+    },
+    [lockedModule]
+  );
   const update = useCallback(
     (changes: Partial<TransactionFilters>) =>
       navigate({ ...filters, ...changes, cursor: undefined, cursors: [] }),
@@ -199,11 +219,17 @@ export function TransactionsWorkspace({
       : `${moduleLabel(module)} · ${kindLabel}`;
   };
   const typeOptions = modules.flatMap((module) => [
-    { value: `${module}:`, label: moduleLabel(module) },
+    ...(lockedModule === undefined ? [{ value: `${module}:`, label: moduleLabel(module) }] : []),
     ...(module === "payments"
       ? paymentKinds
       : UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds
-    ).map((kind) => ({ value: `${module}:${kind}`, label: typeLabel(module, kind) })),
+    ).map((kind) => ({
+      value: `${module}:${kind}`,
+      label:
+        lockedModule === undefined
+          ? typeLabel(module, kind)
+          : t(`DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey),
+    })),
   ]);
   const labelOf = (options: readonly { value: string; label: string }[], value?: string) =>
     value === undefined
@@ -239,10 +265,10 @@ export function TransactionsWorkspace({
     {
       id: "type",
       label: t("DashboardPayments.transactions.filterType"),
-      value: labelOf(typeOptions, typeOptionValue(filters)),
+      value: labelOf(typeOptions, typeOptionValue(filters, lockedModule)),
       content: (
         <FilterMenuOptions
-          value={typeOptionValue(filters)}
+          value={typeOptionValue(filters, lockedModule)}
           anyLabel={anyLabel}
           options={typeOptions}
           onChange={(value) => {
@@ -372,6 +398,26 @@ export function TransactionsWorkspace({
             onChange={(pageSize) => update({ pageSize })}
           />
           <TransactionSearch key={searchValue} initialValue={searchValue} onCommit={commitSearch} />
+          {lockedModule === undefined ? null : (
+            <>
+              <DashboardHeaderAction
+                action={{
+                  label: t("DashboardPayments.transactions.downloadCsv"),
+                  href: TRANSACTIONS_EXPORT_HREF,
+                  icon: "download",
+                  variant: "outline",
+                  withCurrentQuery: true,
+                  download: true,
+                }}
+                search={serializeTransactionFilters(filters).toString()}
+              />
+              <Button asChild variant="outline" size="sm" className="shrink-0">
+                <Link href={projectHref(ACTIVITY_HREF)}>
+                  {t("Shared.dashboardShell.viewAllActivity")}
+                </Link>
+              </Button>
+            </>
+          )}
         </ListToolbar>
         {activeChips.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">

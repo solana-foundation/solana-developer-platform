@@ -28,7 +28,7 @@ import { TransactionsWorkspace } from "./transactions-workspace";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-solana-cluster", () => ({ useSolanaCluster: () => "devnet" }));
 
-const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/payments/transactions";
+const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 
 const ISSUED_TOKENS: Record<string, PaymentsIssuedTokenSymbol> = {
   [ISSUED_TOKEN_MINT]: ISSUED_TOKEN,

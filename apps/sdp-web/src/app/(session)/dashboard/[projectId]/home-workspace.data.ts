@@ -8,9 +8,9 @@ import {
 import useSWR, { unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
+import { useDepositSyncSWR } from "./activity/deposit-sync-watch";
 import { homeQueryKeys } from "./home-query-key";
 import { resolveTotalBalance } from "./payments/payments-overview.utils";
-import { useDepositSyncSWR } from "./payments/transactions/deposit-sync-watch";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
   custodyWalletTokenBalanceSchema,

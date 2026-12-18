@@ -11,13 +11,13 @@ import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import type { TransactionsPageResult } from "./activity/transactions-page.data";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
 import { paymentsQueryKeys } from "./payments/payments-query-key";
-import type { TransactionsPageResult } from "./payments/transactions/transactions-page.data";
 
 const ISSUED_MINT = "Iss1edMintAddress1111111111111111111111111";
 const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
-const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/payments/transactions";
+const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 /** The cache entry Recent activity reads, as the Transactions page would for the same query. */
 const RECENT_TRANSACTIONS_KEY = unstable_serialize(
   paymentsQueryKeys.transactions({ query: "limit=10" })
@@ -452,7 +452,7 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview();
     expect(screen.queryByText("Send a payment")).toBeNull();
     expect(section("actions")).toBeNull();
-    expect(screen.getByRole("link", { name: "See all activity" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View all activity" })).toBeTruthy();
   });
 
   it("lists the ledger's newest rows with status, kind, amount and contact", () => {
@@ -496,10 +496,10 @@ describe("Overview (HomeWorkspace)", () => {
     );
   });
 
-  it("links See all activity to the Transactions page", () => {
+  it("links View all activity to the Activity page", () => {
     renderOverview();
     const seeAll = within(requireSection("activity")).getByRole("link", {
-      name: "See all activity",
+      name: "View all activity",
     });
     expect(seeAll.getAttribute("href")).toBe(TRANSACTIONS_PATH);
   });
@@ -569,6 +569,6 @@ describe("Overview (HomeWorkspace)", () => {
     expect(
       screen.getByText("Create your first wallet to start tracking balances and activity.")
     ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "See all activity" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "View all activity" })).toBeNull();
   });
 });

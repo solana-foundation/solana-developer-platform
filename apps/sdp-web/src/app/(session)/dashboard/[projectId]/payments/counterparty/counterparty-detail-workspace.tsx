@@ -32,6 +32,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { formatDate, formatDateTime } from "@/lib/date-format";
+import { paymentsActivityHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { AddExternalAccountDialog } from "./add-external-account-dialog";
 import { SETTLED_PAYOUT_STATUSES } from "./counterparty-detail.data";
@@ -599,11 +600,7 @@ export function CounterpartyDetailWorkspace({
           aside={
             recentTransfers.length === 0 ? undefined : (
               <Button asChild variant="outline" size="sm">
-                <Link
-                  href={href(
-                    `/dashboard/payments/transactions?counterpartyId=${encodeURIComponent(counterparty.id)}`
-                  )}
-                >
+                <Link href={href(paymentsActivityHref({ counterpartyId: counterparty.id }))}>
                   {t("DashboardPayments.counterparty.detail.seeAllInTransactions")}
                 </Link>
               </Button>

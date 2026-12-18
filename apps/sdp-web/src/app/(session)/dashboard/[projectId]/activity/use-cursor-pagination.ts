@@ -1,6 +1,6 @@
 "use client";
 
-import type { TransactionFilters } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-query";
+import type { TransactionFilters } from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
 
 export function useCursorPagination(
   filters: TransactionFilters,

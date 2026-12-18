@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { TransactionFilters } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-query";
+import type { TransactionFilters } from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
 
 export interface TransactionContextValue {
   filters: TransactionFilters;

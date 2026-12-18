@@ -16,6 +16,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { useTranslations } from "@/i18n/provider";
 import { explorerTxUrl } from "@/lib/explorer";
+import { transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { sendResultKind } from "./onchain-send-result-kind";
@@ -67,9 +68,7 @@ export function OnchainSendResult({
       {summary}
       {transferResult.fireblocks ? (
         <Button asChild variant="secondary">
-          <Link
-            href={href(`/dashboard/payments/transactions/${encodeURIComponent(transferResult.id)}`)}
-          >
+          <Link href={href(transactionHref(transferResult.id))}>
             {t("DashboardPayments.onchainSend.viewTransaction")}
           </Link>
         </Button>

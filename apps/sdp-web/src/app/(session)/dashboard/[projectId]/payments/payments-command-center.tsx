@@ -23,6 +23,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { getRequestLocale, getRequestTimeZone, getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { projectHref } from "@/lib/dashboard-project-path";
+import { transactionHref } from "@/lib/payments-routes";
 import { filterEnabledRampProviderAccess } from "@/lib/provider-availability";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { requestMemberRole, requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
@@ -423,10 +424,7 @@ function transferRow(
   const kind = t(ACTIVITY_KIND_MESSAGE_KEYS[activityKind(transfer)]);
   const detail = [kind, wallet, transfer.amount ? fiat : null].filter(Boolean).join(" · ");
   return {
-    href: projectHref(
-      projectId,
-      `/dashboard/payments/transactions?search=${encodeURIComponent(transfer.id)}`
-    ),
+    href: projectHref(projectId, transactionHref(transfer.id)),
     name: counterparty.length > 24 ? shortenAddress(counterparty) : counterparty,
     detail,
     status: {

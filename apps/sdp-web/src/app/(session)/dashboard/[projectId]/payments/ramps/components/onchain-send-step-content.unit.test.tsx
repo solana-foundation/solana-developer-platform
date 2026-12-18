@@ -276,7 +276,7 @@ describe("OnchainSendStepContent", () => {
     expect(screen.getByText(/Payment submitted to Fireblocks/)).toBeTruthy();
     expect(screen.getByText(/Your source vault pays the network fee in SOL/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "View transaction" }).getAttribute("href")).toContain(
-      "/payments/transactions/xfr_fireblocks"
+      "/activity/xfr_fireblocks"
     );
     expect(screen.queryByText("Your transfer was sent successfully.")).toBeNull();
   });

@@ -30,9 +30,10 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
 
 1. **The ledger is the one activity read.** Home's Recent activity is the
    first rows of `GET /v1/transactions`, read by the same caller with the same
-   permissions, so Home, Transactions and API clients see the same ids, kinds
-   and order. Every row opens `/payments/transactions/[id]`, which keeps the
-   Explorer link and links to its module's own record.
+   permissions, so Home, Activity and API clients see the same ids, kinds
+   and order. Every activity list (Home, Activity, Payments' and Earn's Activity
+   tabs) opens a row at `/activity/[id]`, which keeps the Explorer link and links
+   to its module's own record.
 2. **Deposits are recorded, not synthesized.** A finalized, successful inbound
    SOL or token transfer into a custody wallet (its address, or its own
    associated token account) is written to `payment_transfers` as an inbound

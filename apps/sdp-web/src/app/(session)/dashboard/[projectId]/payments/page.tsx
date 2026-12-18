@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { TransactionsWorkspaceData } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
 import { resolvePlaygroundApiBaseUrl } from "@/app/(session)/dashboard/[projectId]/playground-api-data";
 import { ApiPlaygroundShellSkeleton } from "@/components/api-playground-shell-skeleton";
 import {
@@ -13,8 +14,10 @@ import { getTranslations } from "@/i18n/server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
+import { PaymentsActivityRefresh } from "./payments-activity-refresh";
 import { PaymentsCommandCenter } from "./payments-command-center";
 import { fetchPaymentsWallets, fetchPaymentTransfers } from "./payments-page.data";
+import { PaymentsTransactionsPageSkeleton } from "./payments-route-skeletons";
 import { PaymentsPlaygroundWorkspace } from "./payments-workspace";
 
 type ApiClientPromise = ReturnType<typeof createSdpApiClient>;
@@ -74,12 +77,17 @@ async function PaymentsPlaygroundData({
   );
 }
 
-export default async function PaymentsPage() {
+export default async function PaymentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { orgId } = await auth();
   if (!orgId) {
     redirect("/dashboard");
   }
 
+  const params = await searchParams;
   const trace = createTimedTrace("dashboard.payments.page");
   const apiClientPromise = trace.step("create_sdp_api_client", () =>
     createSdpApiClient(trace.childContext("dashboard.payments.api"))
@@ -92,6 +100,19 @@ export default async function PaymentsPage() {
           id: "overview",
           className: dashboardWorkspaceOverviewPanelClassName,
           content: <PaymentsCommandCenter apiClientPromise={apiClientPromise} />,
+        },
+        {
+          id: "activity",
+          className: dashboardWorkspaceOverviewPanelClassName,
+          // Read only on the tab: a switch from another tab reads the page again for it.
+          content:
+            params.tab === "activity" ? (
+              <Suspense fallback={<PaymentsTransactionsPageSkeleton />}>
+                <TransactionsWorkspaceData params={params} lockedModule="payments" />
+              </Suspense>
+            ) : (
+              <PaymentsActivityRefresh />
+            ),
         },
         {
           id: "playground",
