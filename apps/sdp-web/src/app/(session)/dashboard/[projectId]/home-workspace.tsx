@@ -22,7 +22,6 @@ import { UsdTotal } from "@/components/usd-count-up";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { readApiErrorMessage } from "@/lib/api-error";
 import {
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
@@ -54,13 +53,8 @@ import {
   selectTopAggregateBalanceRows,
 } from "./payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
-import { paymentsQueryKeys } from "./payments/payments-query-key";
-import { isUpdatingDeposits, useDepositSyncSWR } from "./payments/transactions/deposit-sync-watch";
-import {
-  fetchTransactionsPageFromDashboard,
-  type TransactionsPageResult,
-} from "./payments/transactions/transactions-page.data";
-import { TransactionsTable } from "./payments/transactions/transactions-results";
+import { isUpdatingDeposits } from "./payments/transactions/deposit-sync-watch";
+import { LedgerActivityRows, useLedgerActivity } from "./payments/transactions/ledger-activity";
 import type { TransactionCounterpartyOption } from "./payments/transactions/transactions-workspace";
 import { UnpricedHoldingsHint } from "./payments/unpriced-holdings-hint";
 import { tokenActivityHref } from "./tokens/holdings-links";
@@ -476,13 +470,10 @@ function OverviewActions({ tiles }: { tiles: readonly OverviewTile[] }) {
 
 /** The newest rows of the ledger: Home lists what Transactions lists first, read the same way. */
 const RECENT_TRANSACTIONS_QUERY = "limit=10";
-/** Once a minute while nothing is updating, as Home read activity before. */
-const RECENT_TRANSACTIONS_REFRESH_MS = 60_000;
 
 /**
- * Recent activity: the first rows of `/v1/transactions`, drawn as Transactions draws them, under
- * the same cache entry its list would use for the same query. While SDP is still recording a
- * wallet's deposits the list says so and reads again, and never claims there is nothing.
+ * Recent activity: the first rows of `/v1/transactions`, drawn as every activity list draws
+ * them. While SDP is still recording a wallet's deposits the list says so and reads again.
  */
 function RecentActivity({
   enabled,
@@ -499,9 +490,7 @@ function RecentActivity({
 }) {
   const t = useTranslations();
   const href = useProjectHref();
-  const { data, error } = useRecentTransactions(enabled);
-  const updating = isUpdatingDeposits(data);
-  const rows = data?.transactions ?? [];
+  const response = useRecentTransactions(enabled);
   return (
     <section
       aria-labelledby="overview-activity-title"
@@ -520,42 +509,22 @@ function RecentActivity({
           </Button>
         ) : null}
       </div>
-      {updating && rows.length > 0 ? (
-        <p className="mt-2 text-meta text-tertiary" role="status">
-          {t("DashboardPayments.transactions.updatingActivity")}
-        </p>
-      ) : null}
-      {rows.length > 0 ? (
-        <div className="mt-3">
-          <TransactionsTable
-            transactions={rows}
-            issuedTokensByMint={issuedTokensByMint}
-            counterpartyNames={counterpartyNames}
-          />
-        </div>
-      ) : (
-        <RecentActivityNotice
-          data={data}
-          error={error}
-          updating={updating}
-          emptyMessage={emptyMessage}
-        />
-      )}
+      <LedgerActivityRows
+        response={response}
+        issuedTokensByMint={issuedTokensByMint}
+        counterpartyNames={counterpartyNames}
+        emptyMessage={emptyMessage}
+      />
     </section>
   );
 }
 
 /**
- * The first rows of the ledger, read every minute, and every few seconds while SDP is still
- * recording a wallet's deposits. This read alone watches the update for Home, and re-reads
- * today's volume when it ends, so the deposits it recorded count there too.
+ * Recent activity's read. It alone watches a deposit update for Home, and re-reads today's
+ * volume when one ends, so the deposits it recorded count there too.
  */
 function useRecentTransactions(enabled: boolean) {
-  const response = useDepositSyncSWR<TransactionsPageResult>(
-    enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
-    () => fetchTransactionsPageFromDashboard(RECENT_TRANSACTIONS_QUERY),
-    RECENT_TRANSACTIONS_REFRESH_MS
-  );
+  const response = useLedgerActivity(enabled ? RECENT_TRANSACTIONS_QUERY : null);
   const { mutate } = useSWRConfig();
   const updating = isUpdatingDeposits(response.data);
   const wasUpdating = useRef(updating);
@@ -564,40 +533,6 @@ function useRecentTransactions(enabled: boolean) {
     wasUpdating.current = updating;
   }, [updating, mutate]);
   return response;
-}
-
-/** What Recent activity says when it has no rows to show: failed, loading, updating or empty. */
-function RecentActivityNotice({
-  data,
-  error,
-  updating,
-  emptyMessage,
-}: {
-  data: TransactionsPageResult | undefined;
-  error: Error | undefined;
-  updating: boolean;
-  emptyMessage: string;
-}) {
-  const t = useTranslations();
-  if (error !== undefined && data === undefined) {
-    return (
-      <p className="mt-4 text-body text-error">
-        {readApiErrorMessage(error) || t("Shared.homeWorkspace.activityUnavailable")}
-      </p>
-    );
-  }
-  if (updating) {
-    return (
-      <p className="mt-4 text-body text-tertiary" role="status">
-        {t("DashboardPayments.transactions.updatingActivity")}
-      </p>
-    );
-  }
-  return (
-    <p className="mt-4 text-body text-tertiary">
-      {data === undefined ? t("Shared.homeWorkspace.loadingRecentActivity") : emptyMessage}
-    </p>
-  );
 }
 
 /**
