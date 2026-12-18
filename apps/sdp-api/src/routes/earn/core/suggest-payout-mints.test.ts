@@ -139,16 +139,10 @@ describe("suggestPayoutMints", () => {
     expect(readFunding).not.toHaveBeenCalled();
   });
 
-  it("sets the field only where SDP answers, and reads nothing for a list read that didn't ask", async () => {
+  it("sets the field only where SDP answers", async () => {
     readFunding.mockResolvedValue(new Map([["swapped", [USDT]]]));
     const positions = [corePosition("swapped"), corePosition("queues"), corePosition("delayed")];
     const holdings = [holding("swapped"), holding("queues", "veda"), holding("delayed", "ondo")];
-    await onCluster("production", () =>
-      attachPayoutSuggestions(offered, positions, holdings, false)
-    );
-    expect(readFunding).not.toHaveBeenCalled();
-    expect(positions.every((position) => !("suggestedPayoutMint" in position))).toBe(true);
-
     await onCluster("production", () => attachPayoutSuggestions(offered, positions, holdings));
     expect(positions.map((position) => position.suggestedPayoutMint)).toEqual([
       USDT,

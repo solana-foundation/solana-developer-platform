@@ -2172,7 +2172,7 @@ If SDP can't swap the payout, preparation returns `400` with `details.reason`
 | `no_route` | No supported swap route pays this withdrawal in that token. |
 | `too_large` | The withdrawal and its swap don't fit in one transaction. |
 | `delayed_route` | The route pays out later, so it can't swap. |
-| `unsupported` | This deployment, cluster or token doesn't offer payout swaps. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
 | `short_payout` | The vault would pay less than the swap needs. |
 
 If the withdrawal pays less than quoted when it lands, the transaction fails

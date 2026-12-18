@@ -16,7 +16,7 @@ import type { Env } from "@/types/env";
 /** Deposits read per position to suggest a payout token; a longer history suggests none. */
 const DEPOSIT_FUNDING_READ_LIMIT = 50;
 
-type SuggestionRow = Pick<
+export type SuggestionRow = Pick<
   EarnReadablePositionRow,
   "id" | "organization_id" | "environment" | "provider" | "token_mint"
 >;
@@ -97,16 +97,13 @@ export async function suggestPayoutMints(
 
 /**
  * Sets `suggestedPayoutMint` on each projected position from {@link suggestPayoutMints}; one it
- * leaves out keeps the field absent. `requested` false reads and sets nothing, for a list read
- * that didn't ask.
+ * leaves out keeps the field absent.
  */
 export async function attachPayoutSuggestions(
   env: Env,
   positions: readonly EarnCorePosition[],
-  holdings: readonly { row: SuggestionRow; discovered: boolean }[],
-  requested = true
+  holdings: readonly { row: SuggestionRow; discovered: boolean }[]
 ): Promise<void> {
-  if (!requested) return;
   const suggestions = await suggestPayoutMints(env, holdings);
   for (const position of positions) {
     const suggestion = suggestions.get(position.id);

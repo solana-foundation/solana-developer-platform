@@ -6,7 +6,6 @@ import {
   operationFeatures,
   type operationsPageSchema,
   splitOperationQuote,
-  withoutOperationPayout,
   withoutPayoutKeys,
 } from "@sdp/types/operations";
 import type { Context } from "hono";
@@ -16,7 +15,10 @@ import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import type { Env } from "@/types/env";
 
-/** Whether a dashboard request advertises the payout swap's fields. */
+/**
+ * Whether a dashboard request advertises the payout swap's fields. Strict readers reject unknown
+ * keys, so a tab that doesn't advertise `payout-terms` gets the operation as before.
+ */
 function wantsPayout(c: Context<{ Bindings: Env }>): boolean {
   return operationFeatures(c.req.header(OPERATION_FEATURES_HEADER)).includes(
     OPERATION_FEATURES.payoutTerms
@@ -24,7 +26,7 @@ function wantsPayout(c: Context<{ Bindings: Env }>): boolean {
 }
 
 function dashboardOperation(operation: Operation, payout: boolean): Operation {
-  const shown = payout ? operation : withoutOperationPayout(operation);
+  const shown = payout ? operation : withoutPayoutKeys(operation);
   return { ...shown, terms: splitOperationQuote(shown.terms).terms };
 }
 

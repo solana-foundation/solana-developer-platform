@@ -617,14 +617,6 @@ export function operationPayoutMint(operation: Pick<Operation, "intent">): strin
 }
 
 /**
- * Drop the payout swap's fields for a reader that predates them. Strict readers reject
- * unknown keys, so a tab that doesn't advertise `payout-terms` gets the operation as before.
- */
-export function withoutOperationPayout(operation: Operation): Operation {
-  return withoutPayoutKeys(operation);
-}
-
-/**
  * Every field the payout swap adds to an operation, by where it sits. Whatever drops them for an
  * older reader (the response projection, a stored body's replay) drops these, so a new field
  * goes here once.

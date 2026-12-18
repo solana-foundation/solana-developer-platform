@@ -65,7 +65,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
-import { attachPayoutSuggestions } from "./payout-suggestion";
+import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
@@ -349,6 +349,22 @@ export async function readEarnPositions(
   return read;
 }
 
+/** A dashboard list read's payout suggestions, only where it passed `includePayoutSuggestions`. */
+async function attachRequestedPayoutSuggestions(
+  c: AppContext,
+  query: z.output<typeof earnDashboardPositionsQuerySchema>,
+  positions: EarnCorePosition[],
+  rows: readonly SuggestionRow[],
+  discoveredIds: ReadonlySet<string>
+): Promise<void> {
+  if (query.includePayoutSuggestions !== true) return;
+  await attachPayoutSuggestions(
+    c.env,
+    positions,
+    rows.map((row) => ({ row, discovered: discoveredIds.has(row.id) }))
+  );
+}
+
 async function loadEarnPositions(
   c: AppContext,
   query: z.output<typeof earnDashboardPositionsQuerySchema>,
@@ -507,12 +523,7 @@ async function loadEarnPositions(
       principal: settledPrincipalOf(principals, row.id),
     });
   });
-  await attachPayoutSuggestions(
-    c.env,
-    positions,
-    visible.map((row) => ({ row, discovered: discoveredIds.has(row.id) })),
-    query.includePayoutSuggestions === true
-  );
+  await attachRequestedPayoutSuggestions(c, query, positions, visible, discoveredIds);
   const last = visible.at(-1);
   return {
     positions,

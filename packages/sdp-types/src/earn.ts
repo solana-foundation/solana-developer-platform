@@ -297,9 +297,11 @@ export interface EarnVaultPosition {
    */
   feeSponsored: boolean;
   /**
-   * The position read's `suggestedPayoutMint` (see `EarnCorePosition`), where the read asked
-   * for it: the stablecoin to default a withdrawal's payout to, null when SDP names none, and
-   * absent where payout swaps aren't offered.
+   * Detail reads, and dashboard list reads that pass `includePayoutSuggestions=true`
+   * (both from `suggestPayoutMints`). The stablecoin to suggest as a withdrawal's `payoutMint`:
+   * the one every recorded deposit into this holding was swapped from. Null when deposits used
+   * the deposit token, mixed tokens, or a funding token SDP has no record of. Absent where the
+   * deployment doesn't offer payout swaps.
    */
   suggestedPayoutMint?: string | null;
   /** Absent when the provider read failed; never coerce an unavailable value to zero. */
