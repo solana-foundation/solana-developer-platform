@@ -57,6 +57,7 @@ import {
   resolveEarnExecutionClient,
 } from "@/services/earn/execution-registry";
 import {
+  earnJurisdictionCredentialOf,
   earnJurisdictionVerdict,
   loadEarnJurisdictionFacts,
 } from "@/services/earn/jurisdiction-gate";
@@ -125,13 +126,17 @@ export async function readEarnDiscovery(
     environment === "production"
       ? await loadEarnJurisdictionFacts(getDb(c.env), getAuth(c).organizationId)
       : null;
+  // An API key of a vetted business sees what its deposits admit; a dashboard session stays gated.
+  const credential = earnJurisdictionCredentialOf(getAuth(c));
   const regionAvailable = (row: (typeof rows)[number]) =>
     jurisdiction === null ||
     !isEarnProviderId(row.provider) ||
-    earnJurisdictionVerdict(jurisdiction, environment, {
-      provider: row.provider,
-      providerReference: row.provider_reference,
-    }).available;
+    earnJurisdictionVerdict(
+      jurisdiction,
+      environment,
+      { provider: row.provider, providerReference: row.provider_reference },
+      credential
+    ).available;
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {

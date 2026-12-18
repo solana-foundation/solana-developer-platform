@@ -210,6 +210,25 @@ describe("decideEarnJurisdiction", () => {
     });
   });
 
+  it("a vetted business's API key is admitted wherever the business declared, sanctions aside", () => {
+    for (const route of [ONDO, JUPITER, { provider: "plume", providerReference: "x" } as const]) {
+      expect(
+        decideEarnJurisdiction({ ...route, countryCode: "US", overrides: [], apiExempt: true })
+      ).toEqual({ available: true, override: false, apiExemption: true });
+    }
+    for (const countryCode of SANCTIONED_JURISDICTIONS) {
+      expect(
+        decideEarnJurisdiction({ ...ONDO, countryCode, overrides: ["ondo"], apiExempt: true })
+      ).toEqual({ available: false, reason: "jurisdiction_sanctioned" });
+    }
+    expect(
+      decideEarnJurisdiction({ ...ONDO, countryCode: null, overrides: [], apiExempt: true })
+    ).toEqual({ available: false, reason: "jurisdiction_undeclared" });
+    expect(
+      decideEarnJurisdiction({ ...ONDO, countryCode: "US", overrides: [], apiExempt: false })
+    ).toMatchObject({ available: false, reason: "jurisdiction_prohibited" });
+  });
+
   it("an unreviewed provider refuses until reviewed or overridden", () => {
     const route = { provider: "plume", providerReference: "x" } as const;
     expect(decideEarnJurisdiction({ ...route, countryCode: "AE", overrides: [] })).toMatchObject({

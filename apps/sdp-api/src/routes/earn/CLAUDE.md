@@ -87,16 +87,20 @@ Rules live in `handlers/jurisdictions.ts` (one per provider, exhaustive; `null`
 means unreviewed and refuses; `PROVIDER_RUNS_ELIGIBILITY` means the provider's
 own KYC/KYB decides, as WisdomTree's does, and SDP refuses only sanctioned
 countries). `services/earn/jurisdiction-gate.ts` reads the
-country and overrides fresh at both admissions (`assertVaultDepositAdmissible`
-and the worker's `assertRecordedStrategyDepositAdmitted`); discovery reports
-the same verdict as `region_unavailable`. Exits never read it (ADR 0002).
+country, overrides and API exemption fresh at every admission
+(`assertVaultDepositAdmissible`, submit, and the worker's
+`assertRecordedStrategyDepositAdmitted`), each with the credential acting on
+the deposit: the request's caller, or the worker's recorded attempt principal.
+Discovery reports the same verdict for its caller as `region_unavailable`.
+Exits never read it (ADR 0002).
 Rules record only what published terms say; a region bar blocks its whole
 country; qualified-investor-only countries are admitted (organizations count as
 qualified for now); ambiguous names follow the US government's treatment.
 
 Precedence, in `decideEarnJurisdiction` order: a sanctioned country
 (`SANCTIONED_JURISDICTIONS`) refuses; a `PROVIDER_RUNS_ELIGIBILITY` provider
-admits; an undeclared country refuses; an organization override naming the
+admits; an undeclared country refuses; an API key of an organization holding
+`earnApiJurisdictionExempt` admits; an organization override naming the
 provider or route admits; an unreviewed (`null`) provider refuses; the
 provider's and route's `prohibited` lists refuse; otherwise admit. The
 participation descriptor's `geographicallyRestricted` only describes terms
@@ -107,6 +111,13 @@ is not tied to a country: each entry is a provider id (every route it fronts)
 or `provider:providerReference` (one route), and it admits that route whatever
 the organization declared, except a sanctioned or undeclared jurisdiction.
 Removing the entry in Clerk retires it.
+
+A vetted business gets `"earnApiJurisdictionExempt": true` under `sdp`
+instead: SDP's jurisdiction check stops at the business, so its API keys
+deposit whatever it declared, while its dashboard sessions stay gated (route
+overrides still open routes there). Sanctioned and undeclared jurisdictions
+still refuse. Only a literal `true` grants it; the sync audits each change as
+`earn_api_jurisdiction_exemption_changed`.
 Every grant and revocation is recorded in the internal Earn route override
 register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
 gate and route overrides"), which also holds the operator procedure. Organization

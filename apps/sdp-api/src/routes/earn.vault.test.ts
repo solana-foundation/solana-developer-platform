@@ -148,7 +148,8 @@ const KAMINO_PROD_VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 
 async function declareJurisdiction(
   countryCode: string,
-  earnJurisdictionOverrides?: readonly string[]
+  earnJurisdictionOverrides?: readonly string[],
+  grants: { earnApiJurisdictionExempt?: true } = {}
 ): Promise<void> {
   await getDb(env)
     .prepare(
@@ -161,7 +162,10 @@ async function declareJurisdiction(
     .bind(
       countryCode,
       TEST_USER.id,
-      JSON.stringify(earnJurisdictionOverrides ? { earnJurisdictionOverrides } : {}),
+      JSON.stringify({
+        ...(earnJurisdictionOverrides ? { earnJurisdictionOverrides } : {}),
+        ...grants,
+      }),
       TEST_ORG.id
     )
     .run();
@@ -510,9 +514,22 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       overrides: ["jupiter_lend"],
       status: 403,
     },
-  ])("jurisdiction gate: $name", async ({ overrides, status }) => {
+    {
+      name: "a vetted business's API key is admitted",
+      overrides: undefined,
+      grants: { earnApiJurisdictionExempt: true as const },
+      status: 202,
+    },
+    {
+      name: "a vetted business's API key is still refused in a sanctioned jurisdiction",
+      countryCode: "IR",
+      overrides: undefined,
+      grants: { earnApiJurisdictionExempt: true as const },
+      status: 403,
+    },
+  ])("jurisdiction gate: $name", async ({ overrides, status, countryCode, grants }) => {
     await seedAuth();
-    await declareJurisdiction("US", overrides);
+    await declareJurisdiction(countryCode ?? "US", overrides, grants);
     await seedProductionConnectionWallet({
       connectionId: "cconn_production",
       credentialId: "pcred_production",

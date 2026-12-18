@@ -293,7 +293,7 @@ export type EarnJurisdictionRefusal =
   | "terms_unreviewed";
 
 export type EarnJurisdictionVerdict =
-  | { available: true; override: boolean }
+  | { available: true; override: boolean; apiExemption?: true }
   | { available: false; reason: EarnJurisdictionRefusal };
 
 /**
@@ -302,15 +302,22 @@ export type EarnJurisdictionVerdict =
  *
  * Order: a sanctioned jurisdiction refuses whatever the overrides say; a
  * provider that runs its own eligibility is admitted (it decides); an
- * undeclared jurisdiction refuses; then an organization override that names
- * the provider or the route admits it; then the provider's rule and the
- * route's rule apply.
+ * undeclared jurisdiction refuses; then an API key of a vetted business
+ * (`apiExempt`) is admitted; then an organization override that names the
+ * provider or the route admits it; then the provider's rule and the route's
+ * rule apply.
+ *
+ * `apiExempt` is true only when the organization holds
+ * `earnApiJurisdictionExempt` AND the credential acting on the deposit is an
+ * API key: SDP's check stops at the business, and a dashboard session stays
+ * gated.
  */
 export function decideEarnJurisdiction(input: {
   provider: EarnProviderId;
   providerReference: string;
   countryCode: string | null;
   overrides: readonly EarnJurisdictionOverride[];
+  apiExempt?: boolean;
 }): EarnJurisdictionVerdict {
   const { provider, providerReference } = input;
   // A stored value that is not an ISO 3166-1 code reads as undeclared (fails closed).
@@ -322,6 +329,7 @@ export function decideEarnJurisdiction(input: {
   const providerRule: EarnProviderJurisdictionPolicy = EARN_PROVIDER_JURISDICTION_RULES[provider];
   if (providerRule === PROVIDER_RUNS_ELIGIBILITY) return { available: true, override: false };
   if (countryCode === null) return { available: false, reason: "jurisdiction_undeclared" };
+  if (input.apiExempt === true) return { available: true, override: false, apiExemption: true };
 
   const routeKey: `${EarnProviderId}:${string}` = `${provider}:${providerReference}`;
   const overridden = input.overrides.some((entry) => entry === provider || entry === routeKey);

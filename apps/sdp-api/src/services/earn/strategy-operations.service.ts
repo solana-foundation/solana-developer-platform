@@ -45,6 +45,7 @@ import {
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
@@ -403,14 +404,21 @@ export async function projectEarnOperations(
   });
 }
 
-async function admitDeposit(env: Env, scope: OperationScope, operation: Operation) {
+/** Re-admits a deposit for the principal recorded on the attempt being executed. */
+async function admitDeposit(env: Env, scope: OperationScope, claim: OperationClaim) {
+  const { operation } = claim;
   if (operation.intent.kind !== "earn.deposit") return;
   const strategy = await createPostgresEarnRepository(getDb(env)).getStrategyById(
     operation.intent.strategyId
   );
   if (strategy === null || strategy.environment !== scope.environment)
     throw notFound("Earn strategy");
-  await assertRecordedStrategyDepositAdmitted(env, scope, strategy);
+  await assertRecordedStrategyDepositAdmitted(
+    env,
+    scope,
+    strategy,
+    earnJurisdictionCredentialOf(claim.attempt.principal)
+  );
 }
 
 /** Persisted custody signatures still require the recorded actor's live authority. */
@@ -527,7 +535,7 @@ async function admitOperationEffect(
     }
     if (check === "permissionOnly") return null;
     stage = "deposit";
-    await admitDeposit(env, scope, claim.operation);
+    await admitDeposit(env, scope, claim);
     if (check === "beforeBroadcast" && built.movement === "earn.deposit") {
       // Check the stored recipient before an SDP broadcast or the initial request
       // for provider execution. Pending approvals only need the permission check.
@@ -833,7 +841,7 @@ async function advanceActiveEarnOperation(
         // the custody ledger decides the execution.
         throw conflict("This operation's execution belongs to its custody provider");
       if (stopping) throw conflict("Operation cancellation was requested");
-      await admitDeposit(env, scope, claim.operation);
+      await admitDeposit(env, scope, claim);
       if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
         return {
           operation: await update({
@@ -928,7 +936,7 @@ async function advanceActiveEarnOperation(
     // A provider signature does not restore withdrawn spend authority.
     if (observeOnly) signedTransaction = observation.signedTransaction;
     else {
-      await admitDeposit(env, scope, claim.operation);
+      await admitDeposit(env, scope, claim);
       const ownerSignedTransaction = observation.signedTransaction;
       const sponsorship = await operationSigningResult(() =>
         sponsorPreparedStrategyTransaction(
@@ -1018,7 +1026,7 @@ async function advanceActiveEarnOperation(
           // custody ledger decides the execution.
           throw conflict("This operation's execution belongs to its custody provider");
         if (stopping) throw conflict("Operation cancellation was requested");
-        await admitDeposit(env, scope, claim.operation);
+        await admitDeposit(env, scope, claim);
         if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
           return update({
             status: "failed",
