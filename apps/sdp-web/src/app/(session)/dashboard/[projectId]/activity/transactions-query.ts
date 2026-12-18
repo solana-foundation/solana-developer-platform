@@ -74,7 +74,8 @@ export function parseTransactionFilters(
     const ownKind = UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds.some(
       (candidate) => candidate === kind
     );
-    return { ...rest, module, ...(ownKind ? { kind } : {}), cursors };
+    if (ownKind) return { ...rest, module, kind, cursors };
+    return { ...rest, module, cursors };
   }
   // A kind belongs to its module (the API refuses one without it), so All never carries one.
   if (requested === undefined) return { ...rest, cursors };

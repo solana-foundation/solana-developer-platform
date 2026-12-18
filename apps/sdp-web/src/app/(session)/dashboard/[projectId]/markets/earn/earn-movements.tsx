@@ -2,6 +2,7 @@
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -15,6 +16,7 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import {
   EarnMovementsSkeleton,
   EarnTableSkeleton,
@@ -242,11 +244,16 @@ function EarnActivityToolbar({
   );
 }
 
-/** What an Activity row opens, or null for a plain row. */
-type EarnRowTarget =
-  | { kind: "review" }
-  | { kind: "transaction"; movementId: string }
-  | { kind: "strategy"; record: { id: string; name: string } };
+/** What an Activity row opens; a plain row has none. */
+const earnRowTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("review") }),
+  z.object({ kind: z.literal("transaction"), movementId: z.string() }),
+  z.object({
+    kind: z.literal("strategy"),
+    record: z.object({ id: z.string(), name: z.string() }),
+  }),
+]);
+type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
  * A row still moving opens its review, where it is acted on; one that has ended opens its
@@ -280,9 +287,8 @@ function EarnActivityRowOpener({
   );
   const movement = [row.direction, row.name].filter(Boolean).join(", ");
   const className = cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left");
-  switch (target?.kind) {
-    case undefined:
-      return identity;
+  if (target === null) return identity;
+  switch (target.kind) {
     case "review":
       return (
         <button
@@ -320,6 +326,8 @@ function EarnActivityRowOpener({
           {identity}
         </Link>
       );
+    default:
+      return assertNever(target);
   }
 }
 
