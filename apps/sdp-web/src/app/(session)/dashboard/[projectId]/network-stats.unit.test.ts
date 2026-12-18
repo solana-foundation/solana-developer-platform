@@ -38,6 +38,8 @@ describe("niceNetworkTicks", () => {
 
   it("never returns more ticks than asked and keeps float noise out", () => {
     const ticks = niceNetworkTicks(0.1, 0.7, 4);
+    // An empty list would make both checks below vacuous.
+    expect(ticks.length).toBeGreaterThan(0);
     expect(ticks.length).toBeLessThanOrEqual(4);
     expect(ticks.every((tick) => String(tick).length < 8)).toBe(true);
   });

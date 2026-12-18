@@ -141,6 +141,9 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Mosaic Template D
     "deploys tokenized-security template",
     { timeout: 180000 },
     async () => {
+      // Skipped under the shim Kora: the template's on-chain ABL allowlist
+      // cannot deploy against it. The ABL behavior is covered by the
+      // dedicated Mosaic ABL tests, so the skip hides no missing coverage.
       // Create token with tokenized-security template
       const createRes = await request("/v1/issuance/tokens", {
         method: "POST",

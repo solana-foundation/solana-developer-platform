@@ -75,6 +75,21 @@ describe("@sdp/types re-export", () => {
     expect(KAMINO_DEVNET_KVAULT_PROGRAM_ID).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
     expect(KAMINO_KVAULT_PROGRAM_IDS.devnet).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
   });
+
+  it("pins each cluster's kvault program id to its verified on-chain address", () => {
+    // The config/allowlist tests above assert against the same table the
+    // implementation reads, so they survive any edit to it — including one
+    // that re-points a cluster at the other's program, the exact silent
+    // mismatch (a confident empty shelf) the table exists to prevent. The
+    // literals are independent of the table: mainnet verified against
+    // Kamino's published program addresses (docs.kamino.com CLI config:
+    // KVAULT_PROGRAM_ID_MAINNET / KVAULT_PROGRAM_ID_DEVNET), devnet as in
+    // the test above.
+    expect(KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]).toBe(
+      "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd"
+    );
+    expect(KAMINO_KVAULT_PROGRAM_IDS.devnet).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
+  });
 });
 
 describe("depositFloorSupported", () => {
