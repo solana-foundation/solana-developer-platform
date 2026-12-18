@@ -12,6 +12,7 @@
 import { formatDecimalAmount } from "@sdp/solana/amount";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import {
+  AccountRole,
   type Address,
   decodeTransactionFromRpcResponse,
   getAccountMetasFromCompiledTransactionMessage,
@@ -19,8 +20,43 @@ import {
   getInstructionsFromCompiledTransactionMessage,
   type ReadonlyUint8Array,
 } from "@solana/kit";
-import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
-import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import {
+  identifySystemInstruction,
+  parseTransferSolInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+  SystemInstruction,
+} from "@solana-program/system";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+  AssociatedTokenInstruction,
+  getCreateAssociatedTokenInstructionDataEncoder,
+  identifyAssociatedTokenInstruction,
+  identifyTokenInstruction,
+  parseBurnCheckedInstruction,
+  parseBurnInstruction,
+  parseCloseAccountInstruction,
+  parseCreateAssociatedTokenIdempotentInstruction,
+  parseCreateAssociatedTokenInstruction,
+  parseGetAccountDataSizeInstruction,
+  parseInitializeAccount2Instruction,
+  parseInitializeAccount3Instruction,
+  parseInitializeAccountInstruction,
+  parseInitializeImmutableOwnerInstruction,
+  parseMintToCheckedInstruction,
+  parseMintToInstruction,
+  parseSetAuthorityInstruction,
+  parseSyncNativeInstruction,
+  parseTransferCheckedInstruction,
+  parseTransferInstruction,
+  TokenInstruction,
+} from "@solana-program/token";
+import {
+  AuthorityType,
+  identifyToken2022Instruction,
+  parseSetAuthorityInstruction as parseToken2022SetAuthorityInstruction,
+  parseTransferCheckedWithFeeInstruction,
+  Token2022Instruction,
+} from "@solana-program/token-2022";
 import type {
   TransactionEvidence,
   TransactionEvidenceInstruction,
@@ -108,32 +144,52 @@ function evidenceInstruction(
   data: ReadonlyUint8Array
 ): TransactionEvidenceInstruction | typeof UNSUPPORTED {
   const programId = String(programAddress);
-  if (programId === SYSTEM_PROGRAM_ADDRESS) return systemInstruction(accounts, data);
-  if (TOKEN_PROGRAMS.has(programId)) return tokenInstruction(programId, accounts, data);
-  if (programId === ASSOCIATED_TOKEN_PROGRAM_ADDRESS)
-    return associatedTokenInstruction(accounts, data);
+  // The program clients read account metas; the roles do not change what they decode.
+  const instruction = {
+    programAddress,
+    accounts: accounts.map((address) => ({ address, role: AccountRole.READONLY })),
+    data,
+  };
+  try {
+    if (programId === SYSTEM_PROGRAM_ADDRESS) return systemInstruction(instruction);
+    if (TOKEN_PROGRAMS.has(programId)) return tokenInstruction(programId, instruction);
+    if (programId === ASSOCIATED_TOKEN_PROGRAM_ADDRESS)
+      return associatedTokenInstruction(instruction);
+  } catch {
+    // A program client that cannot decode an instruction (too few accounts, short data, an
+    // unknown discriminator) leaves the evidence unable to show it as jsonParsed would.
+    return UNSUPPORTED;
+  }
   // Every other program is outside what the builder reads; jsonParsed names none with "token".
   return { programId };
 }
 
-/** A System transfer (instruction 2) with its source, destination and lamports; others unread. */
-function systemInstruction(
-  accounts: readonly Address[],
-  data: ReadonlyUint8Array
-): TransactionEvidenceInstruction | typeof UNSUPPORTED {
+type ClientInstruction = {
+  programAddress: Address;
+  accounts: { address: Address; role: AccountRole }[];
+  data: ReadonlyUint8Array;
+};
+
+/** A System transfer with its source, destination and lamports; other System instructions unread. */
+function systemInstruction(instruction: ClientInstruction): TransactionEvidenceInstruction {
   const programId = String(SYSTEM_PROGRAM_ADDRESS);
-  if (data.length < 4 || readU32(data, 0) !== 2) return { program: "system", programId };
-  const [source, destination] = accounts;
-  if (data.length < 12 || source === undefined || destination === undefined) return UNSUPPORTED;
+  let kind: SystemInstruction | null = null;
+  try {
+    kind = identifySystemInstruction(instruction);
+  } catch {
+    kind = null;
+  }
+  if (kind !== SystemInstruction.TransferSol) return { program: "system", programId };
+  const transfer = parseTransferSolInstruction(instruction);
   return {
     program: "system",
     programId,
     parsed: {
       type: "transfer",
       info: {
-        source: String(source),
-        destination: String(destination),
-        lamports: readU64(data, 4),
+        source: String(transfer.accounts.source.address),
+        destination: String(transfer.accounts.destination.address),
+        lamports: transfer.data.amount,
       },
     },
   };
@@ -141,165 +197,226 @@ function systemInstruction(
 
 /** Associated token account creation (`create`, `createIdempotent`), with jsonParsed's keys. */
 function associatedTokenInstruction(
-  accounts: readonly Address[],
-  data: ReadonlyUint8Array
+  instruction: ClientInstruction
 ): TransactionEvidenceInstruction | typeof UNSUPPORTED {
-  const kind = data.length === 0 ? 0 : data[0];
-  const [source, account, wallet, mint, systemProgram, tokenProgram] = accounts.map(String);
-  if ((kind !== 0 && kind !== 1) || tokenProgram === undefined) return UNSUPPORTED;
+  // The program reads empty data as `create`, as older clients send it.
+  const kind =
+    instruction.data.length === 0
+      ? AssociatedTokenInstruction.CreateAssociatedToken
+      : identifyAssociatedTokenInstruction(instruction);
+  let created: ReturnType<typeof parseCreateAssociatedTokenInstruction>;
+  if (kind === AssociatedTokenInstruction.CreateAssociatedToken) {
+    created = parseCreateAssociatedTokenInstruction({
+      ...instruction,
+      data: getCreateAssociatedTokenInstructionDataEncoder().encode({}),
+    });
+  } else if (kind === AssociatedTokenInstruction.CreateAssociatedTokenIdempotent) {
+    created = parseCreateAssociatedTokenIdempotentInstruction(instruction);
+  } else {
+    return UNSUPPORTED;
+  }
+  const { payer, ata, owner, mint, systemProgram, tokenProgram } = created.accounts;
   return {
     program: "spl-associated-token-account",
     programId: String(ASSOCIATED_TOKEN_PROGRAM_ADDRESS),
     parsed: {
-      type: kind === 0 ? "create" : "createIdempotent",
-      info: { source, account, wallet, mint, systemProgram, tokenProgram },
+      type:
+        kind === AssociatedTokenInstruction.CreateAssociatedToken ? "create" : "createIdempotent",
+      info: {
+        source: String(payer.address),
+        account: String(ata.address),
+        wallet: String(owner.address),
+        mint: String(mint.address),
+        systemProgram: String(systemProgram.address),
+        tokenProgram: String(tokenProgram.address),
+      },
     },
   };
 }
 
-/** `setAuthority`'s authority types, by their byte, as jsonParsed names them. */
-const AUTHORITY_TYPES = [
-  "mintTokens",
-  "freezeAccount",
-  "accountOwner",
-  "closeAccount",
-  "transferFeeConfig",
-  "withheldWithdraw",
-  "closeMint",
-  "interestRate",
-  "permanentDelegate",
-  "confidentialTransferMint",
-  "transferHookProgramId",
-  "confidentialTransferFeeConfig",
-  "metadataPointer",
-  "groupPointer",
-  "groupMemberPointer",
-  "scaledUiAmount",
-  "pause",
-];
-
 /** The authority types jsonParsed names under `account`; every other type names the mint. */
-const ACCOUNT_AUTHORITY_TYPES = new Set(["accountOwner", "closeAccount"]);
+const ACCOUNT_AUTHORITY_TYPES = new Set<AuthorityType>([
+  AuthorityType.AccountOwner,
+  AuthorityType.CloseAccount,
+]);
+
+/** An authority type as jsonParsed names it: `AccountOwner` reads `accountOwner`. */
+function authorityTypeName(type: AuthorityType): string | undefined {
+  const name = AuthorityType[type];
+  return name === undefined ? undefined : name.charAt(0).toLowerCase() + name.slice(1);
+}
 
 /**
- * The token instructions the builder reads or counts, under both token programs, with the info
- * keys jsonParsed gives them. Any other token instruction is unsupported.
+ * The instruction's type under its own program's client, by the name both clients give it:
+ * the two token programs share these layouts, but not every discriminator (legacy 26 is
+ * `UnwrapLamports`, Token-2022's 26 is its transfer fee extension).
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one case per instruction layout, each a few lines.
+function tokenInstructionName(
+  programId: string,
+  instruction: ClientInstruction
+): string | undefined {
+  return programId === SPL_TOKEN_PROGRAMS["token-2022"]
+    ? Token2022Instruction[identifyToken2022Instruction(instruction)]
+    : TokenInstruction[identifyTokenInstruction(instruction)];
+}
+
+function tokenAmount(amount: bigint, decimals: number) {
+  return {
+    amount: String(amount),
+    decimals,
+    uiAmountString: formatDecimalAmount(amount, decimals),
+  };
+}
+
+/**
+ * The token instructions the builder reads or counts, under both token programs, read with the
+ * program clients and given the info keys jsonParsed gives them. Any other token instruction is
+ * unsupported.
+ */
 function tokenInstruction(
   programId: string,
-  accounts: readonly Address[],
-  data: ReadonlyUint8Array
+  instruction: ClientInstruction
 ): TransactionEvidenceInstruction | typeof UNSUPPORTED {
-  const named = accounts.map(String);
   const parsed = (type: string, info: Record<string, unknown>): TransactionEvidenceInstruction => ({
     program: "spl-token",
     programId,
     parsed: { type, info },
   });
-  const amount = (offset: number) => (data.length >= offset + 8 ? readU64(data, offset) : null);
-  const tokenAmount = (offset: number) => {
-    const raw = amount(offset);
-    const decimals = data[offset + 8];
-    return raw === null || decimals === undefined
-      ? null
-      : { amount: String(raw), decimals, uiAmountString: formatDecimalAmount(raw, decimals) };
-  };
-  const [first, second, third] = named;
-  switch (data[0]) {
-    case 3: {
-      const value = amount(1);
-      if (value === null || first === undefined || second === undefined) return UNSUPPORTED;
-      return parsed("transfer", { source: first, destination: second, amount: String(value) });
-    }
-    case 12: {
-      const value = tokenAmount(1);
-      if (value === null || third === undefined) return UNSUPPORTED;
-      return parsed("transferChecked", {
-        source: first,
-        mint: second,
-        destination: third,
-        tokenAmount: value,
+  const named = (meta: { address: Address } | undefined) =>
+    meta === undefined ? undefined : String(meta.address);
+  switch (tokenInstructionName(programId, instruction)) {
+    case TokenInstruction[TokenInstruction.Transfer]: {
+      const { accounts, data } = parseTransferInstruction(instruction);
+      return parsed("transfer", {
+        source: named(accounts.source),
+        destination: named(accounts.destination),
+        amount: String(data.amount),
       });
     }
-    case 7:
-    case 14: {
-      const value = data[0] === 7 ? amount(1) : tokenAmount(1);
-      if (value === null || third === undefined) return UNSUPPORTED;
+    case TokenInstruction[TokenInstruction.TransferChecked]: {
+      const { accounts, data } = parseTransferCheckedInstruction(instruction);
+      return parsed("transferChecked", {
+        source: named(accounts.source),
+        mint: named(accounts.mint),
+        destination: named(accounts.destination),
+        tokenAmount: tokenAmount(data.amount, data.decimals),
+      });
+    }
+    case TokenInstruction[TokenInstruction.MintTo]:
+    case TokenInstruction[TokenInstruction.MintToChecked]: {
+      const checked =
+        tokenInstructionName(programId, instruction) ===
+        TokenInstruction[TokenInstruction.MintToChecked];
+      let amount: Record<string, unknown>;
+      let accounts: ReturnType<typeof parseMintToInstruction>["accounts"];
+      if (checked) {
+        const read = parseMintToCheckedInstruction(instruction);
+        accounts = read.accounts;
+        amount = { tokenAmount: tokenAmount(read.data.amount, read.data.decimals) };
+      } else {
+        const read = parseMintToInstruction(instruction);
+        accounts = read.accounts;
+        amount = { amount: String(read.data.amount) };
+      }
       // A multisig authority is named `multisigMintAuthority`, which the builder does not read.
       const authority =
-        named.length > 3 ? { multisigMintAuthority: third } : { mintAuthority: third };
-      return data[0] === 7
-        ? parsed("mintTo", { mint: first, account: second, amount: String(value), ...authority })
-        : parsed("mintToChecked", {
-            mint: first,
-            account: second,
-            tokenAmount: value,
-            ...authority,
-          });
+        instruction.accounts.length > 3
+          ? { multisigMintAuthority: named(accounts.mintAuthority) }
+          : { mintAuthority: named(accounts.mintAuthority) };
+      return parsed(checked ? "mintToChecked" : "mintTo", {
+        mint: named(accounts.mint),
+        account: named(accounts.token),
+        ...amount,
+        ...authority,
+      });
     }
-    case 8:
-    case 15: {
-      const value = data[0] === 8 ? amount(1) : tokenAmount(1);
-      if (value === null || second === undefined) return UNSUPPORTED;
-      return data[0] === 8
-        ? parsed("burn", { account: first, mint: second, amount: String(value) })
-        : parsed("burnChecked", { account: first, mint: second, tokenAmount: value });
+    case TokenInstruction[TokenInstruction.Burn]:
+    case TokenInstruction[TokenInstruction.BurnChecked]: {
+      const checked =
+        tokenInstructionName(programId, instruction) ===
+        TokenInstruction[TokenInstruction.BurnChecked];
+      let amount: Record<string, unknown>;
+      let accounts: ReturnType<typeof parseBurnInstruction>["accounts"];
+      if (checked) {
+        const read = parseBurnCheckedInstruction(instruction);
+        accounts = read.accounts;
+        amount = { tokenAmount: tokenAmount(read.data.amount, read.data.decimals) };
+      } else {
+        const read = parseBurnInstruction(instruction);
+        accounts = read.accounts;
+        amount = { amount: String(read.data.amount) };
+      }
+      return parsed(checked ? "burnChecked" : "burn", {
+        account: named(accounts.account),
+        mint: named(accounts.mint),
+        ...amount,
+      });
     }
-    case 6: {
-      const authorityType = AUTHORITY_TYPES[data[1] ?? -1];
-      if (authorityType === undefined || first === undefined) return UNSUPPORTED;
-      return ACCOUNT_AUTHORITY_TYPES.has(authorityType)
-        ? parsed("setAuthority", { account: first, authorityType })
-        : parsed("setAuthority", { mint: first, authorityType });
+    case TokenInstruction[TokenInstruction.SetAuthority]: {
+      // Each program's own client: Token-2022 has authority types the legacy program lacks.
+      const { accounts, data } =
+        programId === SPL_TOKEN_PROGRAMS["token-2022"]
+          ? parseToken2022SetAuthorityInstruction(instruction)
+          : parseSetAuthorityInstruction(instruction);
+      // The legacy types are Token-2022's first four, at the same values.
+      const type: AuthorityType = data.authorityType;
+      const authorityType = authorityTypeName(type);
+      if (authorityType === undefined) return UNSUPPORTED;
+      return ACCOUNT_AUTHORITY_TYPES.has(type)
+        ? parsed("setAuthority", { account: named(accounts.owned), authorityType })
+        : parsed("setAuthority", { mint: named(accounts.owned), authorityType });
     }
-    case 1:
-    case 16:
-    case 18:
-      if (second === undefined) return UNSUPPORTED;
-      return parsed(
-        { 1: "initializeAccount", 16: "initializeAccount2", 18: "initializeAccount3" }[data[0]],
-        { account: first, mint: second }
-      );
-    case 9:
-      if (second === undefined) return UNSUPPORTED;
-      return parsed("closeAccount", { account: first, destination: second });
-    case 17:
-      if (first === undefined) return UNSUPPORTED;
-      return parsed("syncNative", { account: first });
-    case 21:
-      if (first === undefined) return UNSUPPORTED;
-      return parsed("getAccountDataSize", { mint: first });
-    case 22:
-      if (first === undefined) return UNSUPPORTED;
-      return parsed("initializeImmutableOwner", { account: first });
-    case 26: {
-      // Token-2022's transfer fee extension: only `transferCheckedWithFee` (1).
-      if (programId !== SPL_TOKEN_PROGRAMS["token-2022"] || data[1] !== 1) return UNSUPPORTED;
-      const value = tokenAmount(2);
-      const fee = amount(11);
-      if (value === null || fee === null || third === undefined) return UNSUPPORTED;
+    case TokenInstruction[TokenInstruction.InitializeAccount]: {
+      const { accounts } = parseInitializeAccountInstruction(instruction);
+      return parsed("initializeAccount", {
+        account: named(accounts.account),
+        mint: named(accounts.mint),
+      });
+    }
+    case TokenInstruction[TokenInstruction.InitializeAccount2]: {
+      const { accounts } = parseInitializeAccount2Instruction(instruction);
+      return parsed("initializeAccount2", {
+        account: named(accounts.account),
+        mint: named(accounts.mint),
+      });
+    }
+    case TokenInstruction[TokenInstruction.InitializeAccount3]: {
+      const { accounts } = parseInitializeAccount3Instruction(instruction);
+      return parsed("initializeAccount3", {
+        account: named(accounts.account),
+        mint: named(accounts.mint),
+      });
+    }
+    case TokenInstruction[TokenInstruction.CloseAccount]: {
+      const { accounts } = parseCloseAccountInstruction(instruction);
+      return parsed("closeAccount", {
+        account: named(accounts.account),
+        destination: named(accounts.destination),
+      });
+    }
+    case TokenInstruction[TokenInstruction.SyncNative]:
+      return parsed("syncNative", {
+        account: named(parseSyncNativeInstruction(instruction).accounts.account),
+      });
+    case TokenInstruction[TokenInstruction.GetAccountDataSize]:
+      return parsed("getAccountDataSize", {
+        mint: named(parseGetAccountDataSizeInstruction(instruction).accounts.mint),
+      });
+    case TokenInstruction[TokenInstruction.InitializeImmutableOwner]:
+      return parsed("initializeImmutableOwner", {
+        account: named(parseInitializeImmutableOwnerInstruction(instruction).accounts.account),
+      });
+    case Token2022Instruction[Token2022Instruction.TransferCheckedWithFee]: {
+      const { accounts, data } = parseTransferCheckedWithFeeInstruction(instruction);
       return parsed("transferCheckedWithFee", {
-        source: first,
-        mint: second,
-        destination: third,
-        tokenAmount: value,
-        feeAmount: {
-          amount: String(fee),
-          decimals: value.decimals,
-          uiAmountString: formatDecimalAmount(fee, value.decimals),
-        },
+        source: named(accounts.source),
+        mint: named(accounts.mint),
+        destination: named(accounts.destination),
+        tokenAmount: tokenAmount(data.amount, data.decimals),
+        feeAmount: tokenAmount(data.fee, data.decimals),
       });
     }
     default:
       return UNSUPPORTED;
   }
-}
-
-function readU32(data: ReadonlyUint8Array, offset: number): number {
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(offset, true);
-}
-
-function readU64(data: ReadonlyUint8Array, offset: number): bigint {
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true);
 }
