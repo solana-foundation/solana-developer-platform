@@ -362,7 +362,9 @@
       "backToRecurringPayments": "Agendamentos",
       "home": "Visão geral",
       "backToHome": "Voltar para a Visão geral"
-    }
+    },
+    "activity": "Atividade",
+    "viewAllActivity": "Ver toda a atividade"
   },
   "validation": {
     "allowlistValueRequired": "O valor da allowlist é obrigatório",
@@ -478,7 +480,8 @@
         "one": "pagamento hoje",
         "other": "pagamentos hoje"
       },
-      "atLeast": "{figure}+"
+      "atLeast": "{figure}+",
+      "updating": "{label}, atualizando"
     },
     "recentActivity": "Atividade recente",
     "activityStatus": "{type} {status}",

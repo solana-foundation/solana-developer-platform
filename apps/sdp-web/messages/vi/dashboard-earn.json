@@ -727,7 +727,15 @@
       "returnedTo": "Đã trả về",
       "queueNote": "Shares của bạn được giữ riêng trong khi nhà cung cấp hoàn tất việc rút. Nếu không hoàn tất, bạn có thể nhận lại shares sau ngày hiển thị.",
       "slippageWithdrawHelp": "Withdrawal tức thì sẽ thất bại nếu {provider} trả ít hơn mức tối thiểu hiển thị.",
-      "withdrawal": "Rút"
+      "withdrawal": "Rút",
+      "payoutReceiveAs": "Nhận dưới dạng",
+      "moreOptions": "Thêm tùy chọn",
+      "payoutYouReceive": "Bạn nhận",
+      "payoutMinimumReceived": "Tối thiểu {token} nhận được",
+      "payoutMinimumHelp": "Swap trả ít nhất số tiền này, nếu không giao dịch rút sẽ thất bại và không có gì chuyển.",
+      "payoutSwap": "Swap",
+      "payoutSwapRoute": "{input} sang {to}, trong cùng giao dịch",
+      "payoutSwapRouteHelp": "Bất kỳ {from} nào vượt quá đầu vào của swap đều ở lại trong wallet."
     },
     "refreshHoldings": "Làm mới vị thế, số dư và hoạt động",
     "activity": {
@@ -752,7 +760,8 @@
       "errorTitle": "Không thể tải hoạt động",
       "errorDescription": "Làm mới để thử lại.",
       "readFailed": "Không đọc được toàn bộ hoạt động cho bộ lọc này. Làm mới để thử lại.",
-      "olderFailed": "Không đọc được hoạt động cũ hơn. Thử lại."
+      "olderFailed": "Không đọc được hoạt động cũ hơn. Thử lại.",
+      "openTransaction": "Mở {movement}"
     },
     "needsYou": {
       "title": "Cần thao tác",
@@ -820,7 +829,8 @@
       "withdrawalFailed": "Rút không thành công",
       "withdrawalExpired": "Rút đã hết hạn",
       "withdrawalCancelled": "Đã hủy rút",
-      "nothingMoved": "Không có gì thay đổi."
+      "nothingMoved": "Không có gì thay đổi.",
+      "payoutSwapFailedRetry": "Nếu vault trả ít hơn báo giá, hãy thử lại và nhận {token} thay vào đó."
     }
   },
   "DashboardMarkets": {
@@ -1674,7 +1684,9 @@
       "emptySandboxLine": "Sau khi bạn chuẩn bị một khoản nạp thử trên devnet, mọi số dư wallet nắm giữ trong strategy đó sẽ hiển thị ở đây.",
       "empty": "Chưa có vị thế nào của khách hàng",
       "emptyLine": "Sau khi bạn chuẩn bị khoản nạp cho wallet của khách hàng, mọi số dư wallet nắm giữ trong strategy đó sẽ hiển thị ở đây.",
-      "openEmbed": "Mở Embed"
+      "openEmbed": "Mở Embed",
+      "walletHoldings": "Nắm giữ trong Wallet",
+      "walletHoldingsHint": "Bao gồm cả khoản nạp ngoài SDP."
     },
     "embeddedYield": {
       "eyebrow": "Embedded yield",
