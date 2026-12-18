@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -130,7 +130,7 @@ function readsAsAmount(
   locale: string
 ): string | null {
   return isValidAmount(amount) && token
-    ? `${formatDecimalAmount(amount.trim(), locale)} ${token.symbol}`
+    ? `${formatReviewDecimalAmount(amount.trim(), locale)} ${token.symbol}`
     : null;
 }
 

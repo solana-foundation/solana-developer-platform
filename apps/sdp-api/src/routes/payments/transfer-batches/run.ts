@@ -18,6 +18,7 @@ import { readSponsoredRentLimit } from "./sponsored-rent";
 import {
   buildInstructionGroups,
   chunkInstructionGroups,
+  measureChunks,
   type TransactionChunk,
 } from "./transaction";
 import type { RecentBlockhash, ResolvedBatchRequest } from "./types";
@@ -77,13 +78,11 @@ export async function prepareBatchChunks(
     tokenContext: resolved.tokenContext,
     readConfiguration: () => feePayment.getSponsorshipConfiguration(),
   });
-  const chunks = chunkInstructionGroups({
-    groups,
-    sourceSigner: signer,
-    feePayer,
-    lifetime,
-    sponsoredRent,
-  });
+  const chunks = await measureChunks(
+    createClusterRpc(),
+    chunkInstructionGroups({ groups, sourceSigner: signer, feePayer, lifetime, sponsoredRent }),
+    { sourceSigner: signer, feePayer, lifetime }
+  );
   return { feePayment, lifetime, chunks, attemptId: crypto.randomUUID() };
 }
 

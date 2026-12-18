@@ -14,6 +14,7 @@ or with an explicit `GAP`.
 | Section        | Critical flows                               | Spec                                                                                               |
 | -------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | account        | profile, security, and preferences           | GAP                                                                                                |
+| activity       | search, filter and open the ledger           | payments-command-center.e2e.spec.ts                                                                |
 | allowlist      | manage the address allowlist                 | GAP                                                                                                |
 | feedback       | send feedback to the SDP team                | GAP                                                                                                |
 | api-keys       | create, reveal, and revoke API keys          | api-keys.e2e.spec.ts                                                                               |

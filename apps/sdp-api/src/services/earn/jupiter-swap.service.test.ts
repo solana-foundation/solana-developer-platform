@@ -8,13 +8,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 import {
+  addSwapLegToVaultPlan,
   COMPACT_SWAP_ROUTE,
   computeUnitLimitInstruction,
   fetchJupiterSwapLeg,
   fetchJupiterSwapQuote,
   JupiterIntermediateAtaRequiredError,
   type JupiterSwapRequest,
-  prependSwapLegToVaultPlan,
   requireEarnSwapMintMetadata,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
@@ -759,7 +759,7 @@ describe("fetchJupiterSwapLeg", () => {
   });
 });
 
-describe("prependSwapLegToVaultPlan", () => {
+describe("addSwapLegToVaultPlan", () => {
   it("prepends the swap instructions and unions lookup tables, keeping provider testimony", async () => {
     fetchMock.mockResolvedValue(okResponse(buildResponse()));
     const leg = await fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
@@ -781,7 +781,7 @@ describe("prependSwapLegToVaultPlan", () => {
       createsShareAccount: true,
     };
 
-    const composed = prependSwapLegToVaultPlan(plan, leg);
+    const composed = addSwapLegToVaultPlan(plan, leg, "before");
 
     expect(composed.instructions.map((instruction) => instruction.data)).toEqual([
       "AQ==",
@@ -797,6 +797,28 @@ describe("prependSwapLegToVaultPlan", () => {
     expect(composed.createsShareAccount).toBe(true);
     // The input plan is not mutated.
     expect(plan.instructions).toHaveLength(1);
+  });
+
+  it("appends the swap after an exit", async () => {
+    fetchMock.mockResolvedValue(okResponse(buildResponse()));
+    const leg = await fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+    const plan = {
+      cluster: "mainnet-beta" as const,
+      instructions: [{ programAddress: JUPITER_PROGRAM, accounts: [], data: "ZXhpdA==" }],
+      lookupTables: ["8gNiGmM7YtGz2CjNw1Cuja9BSTdBXDgFM9G5jTxeMLDF"],
+      assetIdentity: { depositTokenMint: PYUSD, shareMint: USDC },
+      accepted: { amount: "24.86505" },
+      createsShareAccount: false,
+    };
+
+    const composed = addSwapLegToVaultPlan(plan, leg, "after");
+
+    expect(composed.instructions.map((instruction) => instruction.data)).toEqual([
+      "ZXhpdA==",
+      "AQ==",
+      routeData(),
+    ]);
+    expect(composed.lookupTables[0]).toBe("8gNiGmM7YtGz2CjNw1Cuja9BSTdBXDgFM9G5jTxeMLDF");
   });
 });
 

@@ -403,11 +403,11 @@
       "retryingFailedRecipients": "Retrying failed recipients…",
       "outcomeUnknown": "We couldn’t confirm this batch",
       "outcomeUnknownToast": "It may already be paying recipients. Check its status before doing anything else.",
-      "outcomeUnknownDescription": "It may already be paying recipients, so it can’t be edited now. Check status sends this exact batch again: if it was recorded, you get that batch back and no one is paid twice. You can also find it in Transactions.",
+      "outcomeUnknownDescription": "It may already be paying recipients, so it can’t be edited now. Check status sends this exact batch again: if it was recorded, you get that batch back and no one is paid twice. You can also find it in Activity.",
       "checkStatus": "Check status",
       "viewTransactions": "View transactions",
       "referenceInUse": "Reference already used",
-      "referenceInUseDescription": "A different batch from this wallet already has this reference, so nothing was sent. Check that batch in Transactions; to pay these recipients again, give this batch its own reference.",
+      "referenceInUseDescription": "A different batch from this wallet already has this reference, so nothing was sent. Check that batch in Activity; to pay these recipients again, give this batch its own reference.",
       "retryAlreadyClaimed": "Another retry is already sending these recipients",
       "retryAlreadyClaimedDescription": "Nothing more was sent. This batch updates here as they settle.",
       "nothingToRetry": "No recipient is failed right now",
@@ -708,7 +708,7 @@
         "providerAccountsFailed": "Provider accounts could not be loaded: {error}",
         "providerAccountsRefreshFailed": "Provider accounts could not be refreshed: {error}. Showing the accounts loaded earlier.",
         "payments": "Payments",
-        "seeAllInTransactions": "See all in Transactions",
+        "seeAllInTransactions": "See all in Activity",
         "transaction": "Transaction",
         "amount": "Amount",
         "wallet": "Wallet",
@@ -813,10 +813,10 @@
         }
       },
       "noTransfersTitle": "You haven't sent a payment yet",
-      "noTransfersDescription": "Payments appear here once one settles. Anything still in flight shows in Transactions first.",
+      "noTransfersDescription": "Payments appear here once one settles. Anything still in flight shows in Activity first.",
       "noBatchesTitle": "You haven't sent a batch yet",
       "noBatchesDescription": "A batch pays many contacts in one go. Batches appear here once one is sent.",
-      "openTransactions": "Open Transactions"
+      "openTransactions": "Open Activity"
     },
     "totalSdpBalance": "Total SDP balance",
     "aggregatedAcrossWallets": "Aggregated across {count} {walletLabel}.",
@@ -825,7 +825,7 @@
     "noUsdValuedAssets": "No USD-valued asset rows available yet.",
     "recentTransactions": "Recent transactions",
     "recentTransactionsDescription": "Latest transfer activity across all organization wallets.",
-    "viewAllTransactions": "View all transactions",
+    "viewAllTransactions": "View Payments activity",
     "refreshing": "Refreshing...",
     "refresh": "Refresh",
     "status": "Status",
@@ -1227,8 +1227,10 @@
       "clearWallet": "Clear wallet filter",
       "clearToken": "Clear token filter",
       "loadFailed": "Unable to load transactions",
+      "refreshFailed": "Couldn’t refresh activity. It may be out of date.",
       "module": "Module",
       "noTransactionsFound": "No transactions found",
+      "updatingActivity": "Updating activity",
       "viewInModule": "View in {module}",
       "modules": {
         "payments": "Payments",
@@ -1244,12 +1246,14 @@
           "recurring_pay": "Recurring pay",
           "deposit": "Deposit",
           "request_deposit": "Request deposit",
+          "external_send": "External send",
+          "internal_transfer": "Internal transfer",
           "onramp": "Onramp",
           "offramp": "Offramp"
         },
         "earn": {
-          "deposit": "Deposit",
-          "withdraw": "Withdraw"
+          "deposit": "Earn deposit",
+          "withdraw": "Earn withdrawal"
         },
         "dvp": {
           "fund": "Fund leg",
@@ -1418,7 +1422,7 @@
       "watching": "Watching for deposits",
       "watchingLast": "Watching for deposits · last {date}",
       "recentTitle": "Recent deposits to this wallet",
-      "openInTransactions": "Open in Transactions",
+      "openInTransactions": "Open in Activity",
       "recentUnavailable": "Recent deposits are temporarily unavailable.",
       "noDeposits": "No deposits to this wallet yet.",
       "noWalletTitle": "No wallet to receive into",
@@ -1436,6 +1440,8 @@
     "transactionDetail": {
       "titleTo": "{amount} to {party}",
       "titleFrom": "{amount} from {party}",
+      "titleIn": "{amount} in {party}",
+      "sharesRedeemed": "{shares} redeemed",
       "notRecorded": "Not recorded",
       "direction": "Direction",
       "inbound": "Inbound",

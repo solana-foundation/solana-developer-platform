@@ -30,6 +30,8 @@ import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
 import { generateCustodyProposalId } from "./custody-proposals.repository.postgres";
+import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
+import { observedMovementInsert } from "./observed-movement-insert";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import { PAYMENT_TRANSACTION_KIND_SQL } from "./payments.kind";
 import type {
@@ -40,8 +42,10 @@ import type {
   PaymentsRepository,
   PaymentTransferRow,
   RampTransferTransitionInput,
+  RecordedMovement,
   UpdatePaymentTransferInput,
 } from "./payments.repository";
+import { generatePaymentTransferId } from "./payments.repository";
 
 /** SQL a repository method adds to a guarded status change, each list bound in order. */
 interface StatusChangeSql {
@@ -147,7 +151,12 @@ function buildTransferListWhere(params: ListTransfersInput): {
   };
 
   addEquals("pt.project_id", params.projectId ?? undefined);
-  addEquals("pt.custody_wallet_id", params.custodyWalletId);
+  if (params.custodyWalletId !== undefined) {
+    // A recorded movement may have come through a twin wallet at the same address.
+    clauses.push(`(pt.custody_wallet_id = ?
+      OR (pt.observed_at IS NOT NULL AND pt.custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})))`);
+    values.push(params.custodyWalletId, params.custodyWalletId);
+  }
   addEquals("pt.wallet_id", params.walletId);
   addEquals("pt.counterparty_id", params.counterpartyId);
 
@@ -309,7 +318,25 @@ function mapTransferRow(row: PaymentTransferProjectionRow): PaymentTransferRow {
       .parse(row.audit_intent_id ?? null),
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
+    recorded_movement: mapRecordedMovement(row),
     proposal: mapTransferProposal(row),
+  };
+}
+
+// Statements that return `pt.*` carry these; one that projects fewer columns reads none.
+const recordedMovementColumnsSchema = z.object({
+  observed_at: z.unknown(),
+  instruction_index: z.number().int().nonnegative().nullish(),
+  inner_instruction_index: z.number().int().nonnegative().nullish(),
+});
+
+/** 0305 requires an instruction index on every observed row and forbids one elsewhere. */
+function mapRecordedMovement(row: PaymentTransferProjectionRow): RecordedMovement | null {
+  const parsed = recordedMovementColumnsSchema.parse(row);
+  if (parsed.observed_at == null || parsed.instruction_index == null) return null;
+  return {
+    instruction_index: parsed.instruction_index,
+    inner_instruction_index: parsed.inner_instruction_index ?? null,
   };
 }
 
@@ -1316,6 +1343,45 @@ export function createPostgresPaymentsRepository(
         .bind(input.transferId, input.providerReference, input.providerObservedAt)
         .run();
       if (changed !== 1) throw new Error("MoonPay reference changed before failure release");
+    },
+
+    async recordObservedInbound(input) {
+      assertScope(input);
+      // Same identity as a recorded deposit (0306), one per instruction in the project, so
+      // whichever writer comes second adds nothing, whichever twin wallet it came through.
+      // Nothing is recorded, or adopted, while a transfer SDP made holds the signature: it owns
+      // the transaction, and the caller decides what that row is. A deposit the sync recorded
+      // before the operation took the signature is not handed out either.
+      const insert = observedMovementInsert(
+        { ...input, id: generatePaymentTransferId(), direction: "inbound" },
+        { unlessOwned: true }
+      );
+      await db
+        .prepare(insert.sql)
+        .bind(...insert.values)
+        .run();
+      const row = await db
+        .prepare(
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+             FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
+            WHERE pt.organization_id = ? AND pt.project_id = ?
+              AND pt.signature = ? AND pt.instruction_index = ?
+              AND pt.inner_instruction_index IS NOT DISTINCT FROM ? AND pt.observed_at IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM payment_transfers made
+                 WHERE made.organization_id = pt.organization_id
+                   AND made.project_id = pt.project_id
+                   AND made.signature = pt.signature AND made.observed_at IS NULL)`
+        )
+        .bind(
+          input.organizationId,
+          input.projectId,
+          input.signature,
+          input.instructionIndex,
+          input.innerInstructionIndex
+        )
+        .first<PaymentTransferProjectionRow>();
+      return row ? mapTransferRow(row) : null;
     },
 
     async listTransfersBySignatures(params) {

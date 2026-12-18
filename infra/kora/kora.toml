@@ -45,6 +45,7 @@ allowed_programs = [
     "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",   # Memo Program
     "AddressLookupTab1e1111111111111111111111111",   # Address Lookup Table
     "ComputeBudget111111111111111111111111111111",   # Compute Budget
+    "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",   # Lighthouse (Earn payout-swap balance check)
 
     # ── Earn provider programs ──────────────────────────────────────────────
     # Sponsored Earn vault execution: SDP compiles a provider's instructions

@@ -1,5 +1,6 @@
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { formatDecimalAmount } from "@sdp/solana/amount";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import {
   compileTransaction,
@@ -9,6 +10,7 @@ import {
 import { estimateNotAvailable } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { ValidatedBodyContext } from "@/middleware/validate";
+import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
 import {
   describeSolRentShortfall,
   findSolRentShortfall,
@@ -92,7 +94,12 @@ export async function estimateTransferBatch(
 ) {
   const body = c.req.valid("json");
   const resolved = await resolveBatchRequest(c, body);
-  const sourceSigner = createNoopSigner(resolved.sourceAddress);
+  // Packs at the version execution's custody signer takes, so the estimate
+  // prices the same chunks the batch will submit.
+  const sourceSigner = declareSignerTransactionVersion(
+    createNoopSigner(resolved.sourceAddress),
+    custodyProviderTransactionVersion(resolved.sourceProvider)
+  );
   const [feePayer, lifetime] = await Promise.all([
     resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),
     getRecentBlockhash(resolved.rpc, "confirmed"),

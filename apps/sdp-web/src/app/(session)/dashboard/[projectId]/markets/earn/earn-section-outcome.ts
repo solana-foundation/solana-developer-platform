@@ -7,6 +7,7 @@ import {
   formatIntentAmount,
   formatReviewTokenQuantity,
   formatShareAmount,
+  tokenSymbol,
 } from "./earn-format";
 import {
   deliveredAmount,
@@ -48,6 +49,22 @@ function providerName({ provider, t }: EarnOutcomeContext): string {
     : earnProviderLabel(provider);
 }
 
+/**
+ * Why a withdrawal failed: the error's own message. A payout swap whose transaction failed on
+ * chain (`TRANSACTION_FAILED`) may have failed its balance check, when the vault paid less than
+ * the swap needs, so it adds the same withdrawal without the swap. Any other failure, such as a
+ * signing refusal, keeps its message alone.
+ */
+function withdrawalFailedNote(operation: Operation, t: Translate): string | undefined {
+  const { payout } = operation.terms;
+  const reason = operation.error?.message;
+  if (payout === undefined || operation.error?.code !== "TRANSACTION_FAILED") return reason;
+  const retry = t("DashboardEarn.outcome.payoutSwapFailedRetry", {
+    token: tokenSymbol(payout.swapInput.mint),
+  });
+  return reason ? `${reason} ${retry}` : retry;
+}
+
 /** A movement that ended without landing: failed, expired or cancelled before it moved. */
 function endedOutcome(
   operation: Operation,
@@ -57,8 +74,9 @@ function endedOutcome(
 ): EarnSectionOutcome | undefined {
   switch (word) {
     case "depositFailed":
-    case "withdrawalFailed":
       return { tone: "failed", title: titles.failed, note: operation.error?.message };
+    case "withdrawalFailed":
+      return { tone: "failed", title: titles.failed, note: withdrawalFailedNote(operation, t) };
     case "expired":
       return {
         tone: "ended",

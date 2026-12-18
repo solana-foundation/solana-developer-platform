@@ -208,7 +208,7 @@ export async function resolveBatchMovement(
   input: TransferBatchMovementInput,
   authorized: AuthorizedBatchRequest
 ): Promise<ResolvedBatchRequest> {
-  await assertSynchronousCustodyWallet(c.env, {
+  const sourceProvider = await assertSynchronousCustodyWallet(c.env, {
     organizationId: authorized.scope.auth.organizationId,
     projectId: authorized.projectId,
     custodyWalletId: authorized.sourceWallet.id,
@@ -225,6 +225,7 @@ export async function resolveBatchMovement(
     scope: authorized.scope,
     projectId: authorized.projectId,
     sourceWallet: authorized.sourceWallet,
+    sourceProvider,
     sourceAddress: authorized.sourceAddress,
     tokenContext,
     recipients,

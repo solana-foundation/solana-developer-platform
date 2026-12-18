@@ -18,7 +18,7 @@ A wallet transfer, sent or received, has one of these statuses:
 
 `POST /v1/payments/transfers/execute` waits for finality, so a successful request usually answers `finalized`. If the wait runs out, it answers `processing`, and SDP moves the transfer to `confirmed`, `finalized` or `failed` as the chain settles. A `processing` transfer that never got a `signature` fails after 5 minutes, unless it is waiting on a custody approval.
 
-Inbound payments differ. A paid payment request is recorded at `finalized`. An observed row (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
+Inbound payments differ. A paid payment request and a recorded deposit are both recorded at `finalized`. An observed send (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
 
 `finalized` and `failed` are final. Transfers that other modules create document their own lifecycle.
 
@@ -39,7 +39,7 @@ Start from these ranges:
 - **Background reconciliation** (no one is waiting): every 15–30 seconds, or on each worker tick.
 - **After the fact**: one read when your application needs the answer, with no loop.
 
-Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Reads with `includeObserved=true` also count against their own quota of 30 a minute per API key, so spread them across your open orders.
+Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Listing reads a wallet for new deposits again once its last read is a minute old, so polling an order's wallet faster rarely shows more. A wallet with an open balance stream is also read seconds after it changes; see [Indexing and reconciliation](/docs/payments/accept-indexing).
 
 ## Independent verification
 

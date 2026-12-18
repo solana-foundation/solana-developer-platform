@@ -66,7 +66,14 @@ to minute recovery.
 
 `earn_customer_routes` stores only which wallet and instrument to observe for
 Customers. Register a watch in the operation write after admission, never on a
-raw build or a replay. Observations cannot create a position or movement.
+raw build or a replay. Balance reads cannot create a position or movement.
+Independent deposit scans follow each prepared operation, including earlier
+builds on the same watch. Only a verified finalized receipt consumes a build.
+Pin a matching signature before reading its receipt so retries survive missing
+history pages. A finalized receipt that contradicts its build ends the scan as
+`held`, never claimed again; it stays pinned, and
+`PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
+Neither the cursor nor the lease wakes an execution worker.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
@@ -138,6 +145,9 @@ Things that will bite:
   and earnings ignore them without `deposit_receipt_observed_at`. Repair claims
   prioritize rows with no recorded reconciliation attempt, then rotate retries
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
+  Fixed-input atomic deposits use the same claim to repair missing shares
+  from finalized receipts (0316), including async custody and older rows.
+  Only the provider-order reconciler can establish a later delivery.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.
 - **Earnings read the ledger by position, never by project or owner.**

@@ -36,7 +36,13 @@ Protocol-specific builders and ledger repositories remain shared domain code.
 Use `operationSuccess` for every operation response. The API ships before web,
 so dashboard sessions omit hidden quote fields before idempotency stores the
 response. API keys receive the available inline quote. Keep this projection
-until every supported proxy strips these fields for older tabs.
+until every supported proxy strips these fields for older tabs. A stored
+dashboard body replays through `operationReplayBody` (`idempotent`'s
+`replayBody`), which drops the payout swap's fields for a retry that no longer
+advertises `payout-terms`, and a queued payout's `result.movementId` for one that
+doesn't advertise `payout-movement`; the key and its outcome are unchanged. A new
+optional operation field gets its own feature: the previous web already sends the
+existing ones.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
@@ -84,16 +90,22 @@ Rules live in `handlers/jurisdictions.ts` (one per provider, exhaustive; `null`
 means unreviewed and refuses; `PROVIDER_RUNS_ELIGIBILITY` means the provider's
 own KYC/KYB decides, as WisdomTree's does, and SDP refuses only sanctioned
 countries). `services/earn/jurisdiction-gate.ts` reads the
-country and overrides fresh at both admissions (`assertVaultDepositAdmissible`
-and the worker's `assertRecordedStrategyDepositAdmitted`); discovery reports
-the same verdict as `region_unavailable`. Exits never read it (ADR 0002).
+country, overrides and API exemption fresh at every admission
+(`assertVaultDepositAdmissible`, submit, and the worker's
+`assertRecordedStrategyDepositAdmitted`), each with the credential acting on
+the deposit: the request's caller, or the worker's recorded attempt principal.
+Discovery reports the same verdict for its caller as `region_unavailable`,
+and publishes every row's lists to every caller as `jurisdictionRules`
+(`earnJurisdictionRulesFor`), so an integrator can screen its own customers.
+Exits never read it (ADR 0002).
 Rules record only what published terms say; a region bar blocks its whole
 country; qualified-investor-only countries are admitted (organizations count as
 qualified for now); ambiguous names follow the US government's treatment.
 
 Precedence, in `decideEarnJurisdiction` order: a sanctioned country
 (`SANCTIONED_JURISDICTIONS`) refuses; a `PROVIDER_RUNS_ELIGIBILITY` provider
-admits; an undeclared country refuses; an organization override naming the
+admits; an undeclared country refuses; an API key of an organization holding
+`earnApiJurisdictionExempt` admits; an organization override naming the
 provider or route admits; an unreviewed (`null`) provider refuses; the
 provider's and route's `prohibited` lists refuse; otherwise admit. The
 participation descriptor's `geographicallyRestricted` only describes terms
@@ -104,6 +116,19 @@ is not tied to a country: each entry is a provider id (every route it fronts)
 or `provider:providerReference` (one route), and it admits that route whatever
 the organization declared, except a sanctioned or undeclared jurisdiction.
 Removing the entry in Clerk retires it.
+
+A vetted business gets `"earnApiJurisdictionExempt": true` under `sdp`
+instead: SDP's jurisdiction check stops at the business, so its API keys
+deposit whatever it declared, while its dashboard sessions stay gated (route
+overrides still open routes there). Sanctioned and undeclared jurisdictions
+still refuse. Only a literal `true` grants it; the sync audits each change as
+`earn_api_jurisdiction_exemption_changed`, unless the same sync also changes
+production access or preview modules: then the entry's event is
+`production_entitlement_changed` or `preview_modules_changed`, and the
+exemption change is in its `metadata.earnApiJurisdictionExempt`. Search audit
+entries by that key, not by event name, to find every grant and revocation.
+Discovery's `jurisdictionRules` still lists the route's barred countries for an
+exempt caller; its `capabilities.deposit` is the caller's own verdict.
 Every grant and revocation is recorded in the internal Earn route override
 register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
 gate and route overrides"), which also holds the operator procedure. Organization
@@ -168,6 +193,44 @@ The final route supplies the quoted output and deposit amount in `terms.swap`.
 On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
+
+A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
+only): the build appends an ExactIn Jupiter leg after the exit, sized to the
+exit's quote less 10 base units, with the same compact retry and sponsored-venue
+checks as a swap-funded deposit. Around the exit and the swap, Lighthouse
+(`payout-balance-check.ts`) snapshots the owner's deposit-token balance inside the
+transaction: `CreateIdempotent` makes sure the account exists, `MemoryWrite` copies
+its amount into a memory account derived from the rent payer and a random id, and
+after the swap `AssertAccountDelta` fails the transaction if the balance fell, then
+`MemoryClose` refunds the rent to that payer. A vault that pays under its quote
+(Kamino's exit has no on-chain floor) can never pull the owner's own tokens into
+the swap, and nothing is read ahead of time, so parallel transactions on the same
+account don't matter. The memory account is the rent payer's (the sponsor on
+sponsored withdrawals), so Kora must allow its fee payer to create an account.
+Lighthouse must be in each Kora config's `allowed_programs` for sponsored
+withdrawals. A simulation that fails that check, or runs short inside Jupiter,
+refuses as `short_payout`; a shortfall inside the vault stays
+`withdrawal_route_unavailable`. Any other route, or a swap that won't compose,
+refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
+outcome for a payout withdrawal that failed on chain suggests retrying in the
+deposit token. The
+build stores the swap's input; settlement adds it back to the deposit-token
+change, so `token_amount_settled` stays the full exit
+(migration 0318), and `payout_swap_settled` records what the swap delivered.
+Settlement records both or neither, so the repair sweep (which retries rows
+with no `token_amount_settled`) also retries an unread swap delivery.
+Withdrawals carry no balance check of their own: a run or bad debt must never
+stop a holder from exiting, so Lighthouse appears only with a payout swap.
+`EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
+preparation and `suggestedPayoutMint` (left out on a cluster with no swap
+stablecoins, as on devnet, and null for a strategy that can also queue an exit,
+whose instant route may close). `suggestPayoutMints` (`core/payout-suggestion.ts`)
+answers it for a detail read and for a dashboard list read that passes
+`includePayoutSuggestions=true`, reading every page row's last 51 finalized
+deposits in one query (`readDepositFundingMintsByPosition`), so the withdraw form
+needs no live detail read; API keys can't pass the flag. An older revision
+settles a payout swap as a plain withdrawal and records only the remainder, so
+turn it on only once every API and worker revision is swap-aware.
 
 The dashboard's deposit eligibility read sizes a sample compact transaction
 per requested funding mint. Keep the vault's fallback table on compact
@@ -357,6 +420,23 @@ Close a pending watch only on a finalized zero from a check started at least
 24 hours after the latest preparation. Retry failed checks.
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
+`observe-earn-owner-transactions` scans unsponsored owner deposits and
+instant withdrawals that land within 24 hours of preparation. Start the last
+history pass only after the finalized bank has passed the deadline. Share that
+bank read in the batch and use its slot as the history read's minimum context.
+Pin and complete the receipt against the exposed signing action. Read it with
+`corroborateFinalizedReceipts`, so two independent providers must agree on it.
+An RPC memo selects a candidate. Verify signatures over the prepared
+message with the landed blockhash. Require finalized share delivery for a
+deposit, or both the expected share debit and the owner's actual payout for a
+withdrawal. A receipt whose present token metadata or Kamino instructions
+disprove that delivery (or a credit under the floor) moves the scan to
+`held`: it is never read again, keeps its candidate and the holding's earnings
+withheld, and logs `sdp_api_earn_owner_transaction_held` once. Omitted metadata
+stays retryable, as does a contradiction with no landing time yet.
+The ledger writer consumes the build in the same transaction as
+the observation-only attempt and operation completion. Never enqueue or
+broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.
@@ -370,10 +450,12 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. Movements
-are recorded before broadcast, so anything the live value reflects has a row.
+`aggregatePositionLedgers` read per request, after every live read. SDP records
+movements before sending. A wallet broadcast can precede its observation.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement or an open queued request. A ledger change within
+movement, a pending wallet receipt or an open queued request. Compare net
+settled share units with the live balance after the settlement window. Group
+claims on the same holding before comparing summary balances. A change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
 withholds `earned` only: the balance may predate it. Only financial transitions
 move `updated_at`, so polling never flaps it. A position uses only its own

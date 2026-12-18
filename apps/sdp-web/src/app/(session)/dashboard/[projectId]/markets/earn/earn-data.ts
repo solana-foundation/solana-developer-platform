@@ -147,6 +147,8 @@ export function useEarnStrategies(options?: {
   cluster?: SolanaCluster;
   /** Poll cadence for surfaces that render data the worker rewrites; omitted never polls. */
   refreshIntervalMs?: number;
+  /** False reads nothing, for a page that needs the shelf only for some rows. */
+  enabled?: boolean;
 }) {
   const cluster = options?.cluster;
   // The cluster is part of the key: two views of different shelves must never
@@ -163,7 +165,9 @@ export function useEarnStrategies(options?: {
   // cron between reloads (the Strategies tab's shelves, whose rows carry the
   // vault composition snapshot) opts into `refreshIntervalMs` instead.
   const { data, error, isLoading, mutate } = useSWR(
-    earnQueryKeys.strategies({ cluster: cluster ?? "environment-default" }),
+    options?.enabled === false
+      ? null
+      : earnQueryKeys.strategies({ cluster: cluster ?? "environment-default" }),
     () => fetchEarnStrategies(cluster),
     {
       keepPreviousData: true,
@@ -286,7 +290,10 @@ export async function fetchEarnVaultPositions(
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
-    (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
+    // Each custody position carries its payout suggestion, so the withdraw form reads none of
+    // its own; a targeted refresh reads position detail, which always carries it.
+    (query) =>
+      `/api/dashboard/markets/earn/positions?sourceType=wallet&includePayoutSuggestions=true&${query}`,
     "Vault positions",
     afterMovementIds,
     observeMinimumSlot,

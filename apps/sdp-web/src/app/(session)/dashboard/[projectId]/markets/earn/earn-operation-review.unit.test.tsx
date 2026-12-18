@@ -553,7 +553,7 @@ describe("Earn operation review", () => {
         },
         status: "completed",
         nextAction: null,
-        terms: { ...operation().terms, estimate: { mint, value: "6.999001" } },
+        terms: { ...operation().terms, estimate: { mint, value: "7.059001" } },
         result: {
           source: { walletId: "wallet" },
           signature: "final",
@@ -564,8 +564,8 @@ describe("Earn operation review", () => {
       });
       render(<EarnOperationReview operation={finished} canAct />);
       expect(screen.getByText(paid === null ? "amountUnknown" : "6.999 USDC")).toBeDefined();
-      expect(screen.queryByText("6.999001 USDC")).toBeNull();
-      expect(screen.queryByText("7 USDC")).toBeNull();
+      expect(screen.queryByText("7.05 USDC")).toBeNull();
+      expect(screen.queryByText("7.00 USDC")).toBeNull();
     }
   );
 
@@ -578,7 +578,7 @@ describe("Earn operation review", () => {
     step.terms.description = "Review the atomic swap and deposit.";
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("stepInput")).toBeDefined();
-    expect(screen.getByText("24.8 USDC")).toBeDefined();
+    expect(screen.getByText("24.80 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
     // No swap in the terms, no Swap row.
     expect(screen.queryByText("swapPair")).toBeNull();
@@ -595,7 +595,7 @@ describe("Earn operation review", () => {
       depositAmount: { mint: pyusd, value: "99.854556" },
     };
     render(<EarnOperationReview operation={step} canAct />);
-    expect(screen.getByText("100 USDC")).toBeDefined();
+    expect(screen.getByText("100.00 USDC")).toBeDefined();
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels.slice(0, 3)).toEqual(["stepInput", "swap", "quotedRate"]);
     expect(screen.getByText("swapPair")).toBeDefined();
@@ -603,6 +603,36 @@ describe("Earn operation review", () => {
     expect(screen.getByText("estimate")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("shows a payout swap's terms before a withdrawal opened from Activity can be confirmed", () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "token", mint: usdc, value: "10" },
+        payoutMint: usdt,
+      },
+    });
+    withdrawal.terms.inputAmount = { mint: usdc, value: "10" };
+    withdrawal.terms.estimate = { mint: usdc, value: "9.99" };
+    withdrawal.terms.minimum = { mint: usdc, value: "9.94" };
+    withdrawal.terms.payout = {
+      swapInput: { mint: usdc, value: "9.98999" },
+      quotedOutput: { mint: usdt, value: "9.938" },
+      minimumOutput: { mint: usdt, value: "9.918" },
+    };
+    render(<EarnOperationReview operation={withdrawal} shareMint="shares" canAct />);
+    const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
+    expect(labels.indexOf("payoutSwap")).toBeGreaterThan(labels.indexOf("minimum"));
+    expect(labels).toContain("payoutYouReceive");
+    expect(screen.getByText("payoutSwapRoute")).toBeDefined();
+    expect(screen.getByText("9.938 USDT")).toBeDefined();
+    expect(screen.getByText("9.918 USDT")).toBeDefined();
+    expect(screen.getByRole("button", { name: "confirmWithdrawal" })).toBeDefined();
   });
 
   it("omits a rate for a zero input instead of crashing review", () => {
@@ -837,7 +867,7 @@ describe("Earn operation review", () => {
     expect(screen.getByText("estimatedShares")).toBeDefined();
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
-    expect(screen.getByText(/^9\.5 /).textContent).not.toContain("share");
+    expect(screen.getByText(/^9\.50 /).textContent).not.toContain("share");
   });
 
   it.each([undefined, "other-mint"])(
@@ -1020,7 +1050,7 @@ describe("Earn movement review dialog", () => {
     });
     render(<EarnOperationReview operation={cancelled} canAct />);
     expect(screen.getByText("returned")).toBeDefined();
-    expect(screen.getByText("6.538246 shareUnit")).toBeDefined();
+    expect(screen.getByText("6.53824 shareUnit")).toBeDefined();
     expect(screen.queryByText("delivered")).toBeNull();
   });
 
@@ -1138,7 +1168,6 @@ describe("Earn withdrawal recovery dialog", () => {
         kind: "earn.withdraw",
         positionId: "position",
         amount: { kind: "all" },
-        slippageBps: 10,
       },
       nextAction: { type: "select_option" },
       terms: {
@@ -1187,7 +1216,8 @@ describe("Earn withdrawal recovery dialog", () => {
     await act(async () => {});
     expect(screen.getByText("preparing")).toBeDefined();
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { positionId: "position", amount: { kind: "all" }, slippageBps: 10 },
+      // A vault exit applies no minimum, so the request names no tolerance.
+      { positionId: "position", amount: { kind: "all" } },
       expect.any(String)
     );
     // A re-render, as a feed poll causes, sends nothing more.
@@ -1258,7 +1288,6 @@ describe("Earn withdrawal recovery dialog", () => {
     expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual({
       positionId: "position",
       amount: { kind: "all" },
-      slippageBps: 10,
       route: "solver_queue",
     });
     // A named route is a different request, so it never reuses the refused one's key.

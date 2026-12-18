@@ -41,7 +41,8 @@
     "@solana/fixed-points": "7.1.1",
     "@solana/kit": "catalog:",
     "@solana/mosaic-sdk": "catalog:",
-    "@solana/signers": "catalog:"
+    "@solana/signers": "catalog:",
+    "@solana-program/compute-budget": "0.17.0"
   },
   "devDependencies": {
     "tsx": "4.23.15"

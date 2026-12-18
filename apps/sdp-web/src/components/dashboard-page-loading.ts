@@ -106,9 +106,9 @@ function resolveCurrentPageLoadingComponent(
       return DvpCreateSkeleton;
     case "dvp-trade-detail":
       return DvpTradeDetailSkeleton;
-    case "payments-transactions":
+    case "activity":
       return PaymentsTransactionsPageSkeleton;
-    case "payment-transaction-detail":
+    case "activity-transaction":
       return PaymentTransactionDetailSkeleton;
     case "payments-pay":
       return PaymentsPayPageSkeleton;

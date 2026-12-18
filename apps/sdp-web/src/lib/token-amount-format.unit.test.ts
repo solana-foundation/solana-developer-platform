@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatListTokenAmount } from "./token-amount-format";
+import {
+  formatExactAmount,
+  formatListTokenAmount,
+  formatReviewTokenAmount,
+} from "./token-amount-format";
 
 describe("formatListTokenAmount", () => {
   it("cuts to two places with grouping, never rounding up", () => {
@@ -33,5 +37,39 @@ describe("formatListTokenAmount", () => {
     expect(formatListTokenAmount("n/a", "en-US", "USDC")).toBe("n/a USDC");
     expect(formatListTokenAmount(undefined, "en-US", "USDC")).toBe("— USDC");
     expect(formatListTokenAmount("", "en-US")).toBe("—");
+  });
+});
+
+describe("formatReviewTokenAmount", () => {
+  it("keeps six significant digits and at least two places, cut not rounded", () => {
+    expect(formatReviewTokenAmount("10.009665", "en-US", "USDT")).toBe("10.0096 USDT");
+    expect(formatReviewTokenAmount("25000.123456", "en-US")).toBe("25,000.12");
+    expect(formatReviewTokenAmount("1234.5", "en-US", "USDC")).toBe("1,234.50 USDC");
+    expect(formatReviewTokenAmount("200", "en-US")).toBe("200.00");
+  });
+
+  it("tells a quote from its minimum where two places would not", () => {
+    expect(formatReviewTokenAmount("0.999999", "en-US")).toBe("0.999999");
+    expect(formatReviewTokenAmount("0.994999", "en-US")).toBe("0.994999");
+    expect(formatReviewTokenAmount("0.000005001", "en-US")).toBe("0.000005001");
+  });
+
+  it("starts with the display figure, keeps a sign and passes text through", () => {
+    expect(
+      formatReviewTokenAmount("10.009665", "en-US").startsWith(
+        formatListTokenAmount("10.009665", "en-US")
+      )
+    ).toBe(true);
+    expect(formatReviewTokenAmount("-1.5", "de-DE")).toBe("-1,50");
+    expect(formatReviewTokenAmount("n/a", "en-US", "USDC")).toBe("n/a USDC");
+  });
+});
+
+describe("formatExactAmount", () => {
+  it("keeps every digit of fiat and fees, with at least two places", () => {
+    expect(formatExactAmount("12.349", "en-US", "KWD")).toBe("12.349 KWD");
+    expect(formatExactAmount("1200", "en-US", "USD")).toBe("1,200.00 USD");
+    expect(formatExactAmount("0.000005", "en-US", "SOL")).toBe("0.000005 SOL");
+    expect(formatExactAmount("-2.5", "de-DE")).toBe("-2,50");
   });
 });

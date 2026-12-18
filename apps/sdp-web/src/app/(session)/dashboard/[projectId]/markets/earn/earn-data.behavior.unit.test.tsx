@@ -212,6 +212,34 @@ it("refreshes only the affected position and retains unrelated holdings", async 
   ]);
 });
 
+it("keeps each position's payout suggestion through a targeted refresh", async () => {
+  const { requests } = stubPositionReads();
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
+    ...corePosition("position", "20", "withdrawal", 110),
+    suggestedPayoutMint: "USDT_MINT",
+  });
+  const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
+  await waitFor(() => expect(requests).toHaveLength(1));
+  await act(async () =>
+    requests[0]?.answer(200, [
+      { ...position, suggestedPayoutMint: "USDT_MINT" },
+      { ...position, id: "other", suggestedPayoutMint: null },
+    ])
+  );
+  expect(requests[0]?.url).toContain("includePayoutSuggestions=true");
+  await act(async () => {
+    await result.current.refresh(["withdrawal"], new Map([["withdrawal", "position"]]));
+  });
+  // The detail read that replaces the refreshed position carries its suggestion, and the
+  // position left alone keeps the one the list read gave it.
+  expect(
+    result.current.positions?.map(({ id, suggestedPayoutMint }) => [id, suggestedPayoutMint])
+  ).toEqual([
+    ["position", "USDT_MINT"],
+    ["other", null],
+  ]);
+});
+
 it("carries the last certified summary through targeted reads to the next full read", async () => {
   const { requests, fetchMock } = stubPositionReads();
   vi.spyOn(earnDashboardClient, "position")

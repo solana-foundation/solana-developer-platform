@@ -201,7 +201,7 @@ describe("dashboard shell page frame", () => {
     const first = frame();
     expect(first).not.toBeNull();
 
-    await renderAt(`${PROJECT}/payments/transactions`);
+    await renderAt(`${PROJECT}/activity`);
 
     expect(frame()).not.toBeNull();
     expect(frame()).not.toBe(first);
@@ -307,7 +307,7 @@ describe("dashboard shell page frame", () => {
 });
 
 describe("dashboard sidebar current row", () => {
-  const TRANSACTIONS = `${PROJECT}/payments/transactions`;
+  const CONTACTS = `${PROJECT}/payments/counterparty`;
 
   /** The href of the one row the sidebar marks as current; throws unless exactly one is. */
   function currentRow(): string | null {
@@ -320,13 +320,13 @@ describe("dashboard sidebar current row", () => {
   afterEach(() => window.localStorage.clear());
 
   it("marks the open page, not its section", async () => {
-    await renderAt(TRANSACTIONS);
+    await renderAt(CONTACTS);
 
-    expect(currentRow()).toBe(TRANSACTIONS);
+    expect(currentRow()).toBe(CONTACTS);
   });
 
   it("hands the mark to the section once it is folded", async () => {
-    await renderAt(TRANSACTIONS);
+    await renderAt(CONTACTS);
 
     await act(async () => screen.getByRole("button", { name: "Collapse Payments menu" }).click());
 
@@ -339,7 +339,7 @@ describe("dashboard sidebar current row", () => {
       isSidebarOpen: false,
     });
 
-    await renderAt(TRANSACTIONS);
+    await renderAt(CONTACTS);
 
     expect(currentRow()).toBe(`${PROJECT}/payments`);
   });

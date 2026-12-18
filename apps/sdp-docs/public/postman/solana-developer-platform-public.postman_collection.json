@@ -899,7 +899,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfers",
-            "description": "Lists recorded transfers. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include transfers observed on-chain."
+            "description": "Lists recorded transfers, including deposits SDP recorded (`kind: deposit`). Filter by `custodyWalletId` for one wallet or set `includeObserved=true` for on-chain activity SDP has not recorded."
           }
         },
         {
@@ -1525,7 +1525,16 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/transactions",
-            "description": "Lists project transactions, newest first. You only see transactions you have permission to read. You need `onramp.read` or `offramp.read` for a ramp transfer."
+            "description": "Lists project transactions you may read, newest first. `deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer."
+          }
+        },
+        {
+          "name": "Summarize transactions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/transactions/summary",
+            "description": "Totals each token over at most 31 days, over the rows `GET /v1/transactions` lists with these filters, `succeeded` by default. Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint."
           }
         }
       ]
@@ -1848,7 +1857,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/deposit",
-            "description": "Prepares a deposit without signing or sending it. Review [estimated shares and fees](https://platform.solana.com/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.",
+            "description": "Prepares a deposit. Review [shares and fees](https://platform.solana.com/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"source\": {\n    \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n  },\n  \"amount\": {\n    \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n    \"value\": \"100\"\n  }\n}",
@@ -1877,7 +1886,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/withdraw",
-            "description": "Estimates withdrawals net of fees and queue discounts. For `select_option`, pick a [route](https://platform.solana.com/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.",
+            "description": "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"amount\": {\n    \"kind\": \"all\"\n  }\n}",

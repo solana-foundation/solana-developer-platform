@@ -375,13 +375,13 @@ describe("shared strategy withdrawal routes", () => {
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
   });
 
-  it("keeps the queue open if the direct minimum rounds to zero", async () => {
+  it("keeps the queue open if the requested direct minimum rounds to zero", async () => {
     direct.quoteVaultWithdrawal.mockResolvedValueOnce({
       assetsOut: "0.000001",
       assetDecimals: 6,
       blockingIssues: [],
     });
-    const planned = await plan({ position, shares: "2" });
+    const planned = await plan({ position, shares: "2", slippageBps: 10 });
     expect(optionIds(selectStrategyWithdrawal(planned))).toEqual(["solver_queue"]);
     expect(() => selectStrategyWithdrawal(planned, { id: "direct" })).toThrow(
       expect.objectContaining({
@@ -665,5 +665,42 @@ describe("current Hastra redemption release choices", () => {
     await expect(prepare()).rejects.toThrow();
     expect(par.buildParRedemptionCancel).toHaveBeenCalledTimes(1);
     expect(buildQueued).not.toHaveBeenCalled();
+  });
+});
+
+describe("instant exit payout minimum", () => {
+  const hastraDexEnv = {
+    ...env,
+    EARN_HASTRA_DEX_EXIT_ENABLED: "true",
+    JUPITER_SWAP_API_KEY: "jup_test_key",
+  };
+  async function directOption(provider: string, slippageBps?: number) {
+    resolve.mockReturnValue(direct);
+    const planned = await runInClusterScope({ projectId: "project", environment: "sandbox" }, () =>
+      planStrategyWithdrawal(hastraDexEnv, {
+        position: { ...position, provider },
+        shares: "2",
+        slippageBps,
+      })
+    );
+    return prepared(selectStrategyWithdrawal(planned)).choice.option;
+  }
+
+  // A vault's exit rate can fall between preparation and signing (bad debt, a
+  // run), so a default floor would fail exits exactly when holders need out.
+  it.each(["veda", "jupiter_lend"])("%s carries no minimum unless the caller asks", async (p) => {
+    expect((await directOption(p)).minimum).toBeNull();
+    expect((await directOption(p, 100)).minimum).toEqual({ mint: "token", value: "9.9" });
+    expect((await directOption(p, 0)).minimum).toEqual({ mint: "token", value: "10" });
+  });
+
+  // A market swap can be sandwiched, so it keeps its default floor.
+  it.each(["ondo", "hastra"])("%s keeps its 50 bps swap floor by default", async (p) => {
+    expect((await directOption(p)).minimum).toEqual({ mint: "token", value: "9.95" });
+    expect((await directOption(p, 100)).minimum).toEqual({ mint: "token", value: "9.9" });
+  });
+
+  it("kamino cannot enforce a minimum, whatever the caller asks", async () => {
+    expect((await directOption("kamino", 100)).minimum).toBeNull();
   });
 });

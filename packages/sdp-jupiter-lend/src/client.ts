@@ -537,18 +537,16 @@ export class JupiterLendVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultWithdrawInput
   ): Promise<EarnVaultTransactionPlan> {
-    if (input.minAmountOut === undefined) {
-      throw new SdpJupiterLendError(
-        "INVALID_AMOUNT",
-        "Jupiter Lend withdrawals require minAmountOut: SDP will not choose a slippage floor on the caller's behalf."
-      );
-    }
     const market = this.market(input.providerReference);
     const asset = market.asset;
     const owner = publicKey("owner", input.owner);
     const rentPayer = publicKey("rentPayer", input.rentPayer ?? input.owner);
     const shares = redemptionShares(input.shares, market);
-    const minAmountOut = toAtoms("minAmountOut", input.minAmountOut, market.decimals);
+    // The caller's payout floor, or none: a zero floor never fails the exit.
+    const minAmountOut =
+      input.minAmountOut === undefined
+        ? null
+        : toAtoms("minAmountOut", input.minAmountOut, market.decimals);
 
     try {
       return await this.withConnection(
@@ -567,13 +565,13 @@ export class JupiterLendVaultDirectClient
           assertActive();
           // `getRedeemIxs` has the same legacy behavior on exits. The guarded
           // instruction compares the actual assets returned with this exact
-          // caller-selected floor inside the transaction.
+          // caller-selected floor inside the transaction; zero when none.
           const redeemIx = await getLendingProgram({
             connection,
             market: "main",
             signer: owner,
           })
-            .methods.redeemWithMinAmountOut(shares, minAmountOut)
+            .methods.redeemWithMinAmountOut(shares, minAmountOut ?? new BN(0))
             .accounts(context)
             .instruction();
           assertActive();
@@ -589,7 +587,8 @@ export class JupiterLendVaultDirectClient
             },
             accepted: {
               shares: fromAtoms(shares, market.decimals),
-              minAmountOut: fromAtoms(minAmountOut, market.decimals),
+              minAmountOut:
+                minAmountOut === null ? undefined : fromAtoms(minAmountOut, market.decimals),
             },
           });
         }

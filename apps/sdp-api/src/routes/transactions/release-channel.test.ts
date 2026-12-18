@@ -123,17 +123,24 @@ describe("GET /v1/transactions release channel", () => {
     });
   });
 
-  it("stable: refuses the Earn filter even for an organization allowlisted for its preview", async () => {
-    await getDb(env)
-      .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ previewModules: ["earn"] }), TEST_ORG.id)
-      .run();
+  it("stable: refuses the Earn filter for an organization not allowlisted for its preview", async () => {
     const response = await listTransactionsOn("stable", "?module=earn");
     expect(response.status).toBe(403);
     expect(errorResponseSchema.parse(await response.json()).error).toEqual({
       code: "FORBIDDEN",
       message: "The earn module is not available in this release channel.",
     });
+  });
+
+  // A private preview runs as if the module were stable for an allowlisted organization: its
+  // rows list in the ledger like any other module's (ADR 0005).
+  it("stable: serves the Earn filter to an organization allowlisted for its preview", async () => {
+    await getDb(env)
+      .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+      .bind(JSON.stringify({ previewModules: ["earn"] }), TEST_ORG.id)
+      .run();
+    const response = await listTransactionsOn("stable", "?module=earn");
+    expect(response.status).toBe(200);
   });
 
   it("stable: serves Payments, without ramp rows of providers outside the release channel", async () => {

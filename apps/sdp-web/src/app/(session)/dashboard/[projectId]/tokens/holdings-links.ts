@@ -1,7 +1,9 @@
+import { activityHref } from "@/lib/payments-routes";
+
 /**
  * Where a holding's activity lives.
  *
- * The transactions table filters by token, so a per-token history needs no
+ * Activity filters by token, so a per-token history needs no
  * new surface, only a link into the filter that exists.
  *
  * 🚨 Takes a **mint address, not a symbol.** The filter is an exact match on
@@ -17,8 +19,5 @@ const ASSET_FILTER_MAX_LENGTH = 64;
 
 export function tokenActivityHref(mint: string): string {
   const token = mint.trim().slice(0, ASSET_FILTER_MAX_LENGTH);
-  if (!token) {
-    return "/dashboard/payments/transactions";
-  }
-  return `/dashboard/payments/transactions?token=${encodeURIComponent(token)}`;
+  return token ? activityHref({ token }) : activityHref();
 }

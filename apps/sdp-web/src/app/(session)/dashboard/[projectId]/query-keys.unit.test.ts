@@ -34,7 +34,6 @@ const parameterizedKeys: [key: readonly unknown[], params: unknown[]][] = [
   [paymentsQueryKeys.batchRecipients({ page: 3, search: "acme" }), [3, "acme"]],
   [paymentsQueryKeys.batchEstimate({ serializedRequest: '{"a":1}' }), ['{"a":1}']],
   [paymentsQueryKeys.transactionFilterOptions({ projectId: "prj_1" }), ["prj_1"]],
-  [custodyQueryKeys.walletActivity({ walletId: "wal_1" }), ["wal_1"]],
   [
     custodyQueryKeys.fireblocksProposals({ walletId: "wal_4", kind: "signing", offset: 20 }),
     ["wal_4", "signing", 20],
@@ -56,7 +55,7 @@ describe("dashboard query-key factories", () => {
   it("matches every wallet live-data key and nothing else", () => {
     const matches = [
       custodyQueryKeys.walletBalances({ walletId: "wal_1", readAt: 1 }),
-      custodyQueryKeys.walletActivity({ walletId: "wal_1" }),
+      paymentsQueryKeys.transactions({ query: "custodyWalletId=cwlt_1&limit=5" }),
       custodyQueryKeys.walletCardBalances(),
       custodyQueryKeys.walletCardBalanceFallback({ walletId: "wal_1" }),
     ];

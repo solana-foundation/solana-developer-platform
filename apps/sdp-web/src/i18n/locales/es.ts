@@ -3,6 +3,7 @@ import type { LocalizedMessages } from "@/i18n/translate";
 import dashboardCustody from "@/messages/es/dashboard-custody.json";
 import dashboardIssuance from "@/messages/es/dashboard-issuance.json";
 import dashboardPayments from "@/messages/es/dashboard-payments.json";
+import homepage from "@/messages/es/homepage.json";
 import esShared from "@/messages/es/shared.json";
 import es from "@/messages/es.json";
 
@@ -11,5 +12,6 @@ export const catalog = {
   ...dashboardCustody,
   ...dashboardIssuance,
   ...dashboardPayments,
+  ...homepage,
   Shared: esShared,
 } satisfies LocalizedMessages<Messages>;

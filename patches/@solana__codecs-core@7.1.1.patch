@@ -1,0 +1,130 @@
+diff --git a/dist/index.browser.cjs b/dist/index.browser.cjs
+index bd3c4b689dd54a38a4af5f6f5dca1fb18b04f825..4a91f71b16e0adfc2ae49fafe259ee92a5ebf53f 100644
+--- a/dist/index.browser.cjs
++++ b/dist/index.browser.cjs
+@@ -248,7 +248,7 @@ function addCodecSizePrefix(codec, prefix) {
+ 
+ // src/array-buffers.ts
+ function toArrayBuffer(bytes, offset, length) {
+-  const bytesOffset = bytes.byteOffset + (offset ?? 0);
++  let bytesOffset = bytes.byteOffset + (offset ?? 0);
+   const bytesLength = length ?? bytes.byteLength;
+   let buffer;
+   if (typeof SharedArrayBuffer === "undefined") {
+@@ -256,10 +256,11 @@ function toArrayBuffer(bytes, offset, length) {
+   } else if (bytes.buffer instanceof SharedArrayBuffer) {
+     buffer = new ArrayBuffer(bytes.length);
+     new Uint8Array(buffer).set(new Uint8Array(bytes));
++    bytesOffset = offset ?? 0;
+   } else {
+     buffer = bytes.buffer;
+   }
+-  return (bytesOffset === 0 || bytesOffset === -bytes.byteLength) && bytesLength === bytes.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
++  return (bytesOffset === 0 || bytesOffset === -buffer.byteLength) && bytesLength === buffer.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
+ }
+ function createDecoderThatConsumesEntireByteArray(decoder) {
+   return createDecoder({
+diff --git a/dist/index.browser.mjs b/dist/index.browser.mjs
+index ef8e7ba96584e11fd1b069eddb27ec2610f0e824..dcebe1a1864e18284fc235cc9c989ccaefb39a0d 100644
+--- a/dist/index.browser.mjs
++++ b/dist/index.browser.mjs
+@@ -246,7 +246,7 @@ function addCodecSizePrefix(codec, prefix) {
+ 
+ // src/array-buffers.ts
+ function toArrayBuffer(bytes, offset, length) {
+-  const bytesOffset = bytes.byteOffset + (offset ?? 0);
++  let bytesOffset = bytes.byteOffset + (offset ?? 0);
+   const bytesLength = length ?? bytes.byteLength;
+   let buffer;
+   if (typeof SharedArrayBuffer === "undefined") {
+@@ -254,10 +254,11 @@ function toArrayBuffer(bytes, offset, length) {
+   } else if (bytes.buffer instanceof SharedArrayBuffer) {
+     buffer = new ArrayBuffer(bytes.length);
+     new Uint8Array(buffer).set(new Uint8Array(bytes));
++    bytesOffset = offset ?? 0;
+   } else {
+     buffer = bytes.buffer;
+   }
+-  return (bytesOffset === 0 || bytesOffset === -bytes.byteLength) && bytesLength === bytes.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
++  return (bytesOffset === 0 || bytesOffset === -buffer.byteLength) && bytesLength === buffer.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
+ }
+ function createDecoderThatConsumesEntireByteArray(decoder) {
+   return createDecoder({
+diff --git a/dist/index.native.mjs b/dist/index.native.mjs
+index 6ad5280dc61d6b793bf92386ee2c7f9b018dee1f..2f5835b7a49b1ccde714283122d1a1b796fd0126 100644
+--- a/dist/index.native.mjs
++++ b/dist/index.native.mjs
+@@ -246,7 +246,7 @@ function addCodecSizePrefix(codec, prefix) {
+ 
+ // src/array-buffers.ts
+ function toArrayBuffer(bytes, offset, length) {
+-  const bytesOffset = bytes.byteOffset + (offset ?? 0);
++  let bytesOffset = bytes.byteOffset + (offset ?? 0);
+   const bytesLength = length ?? bytes.byteLength;
+   let buffer;
+   if (typeof SharedArrayBuffer === "undefined") {
+@@ -254,10 +254,11 @@ function toArrayBuffer(bytes, offset, length) {
+   } else if (bytes.buffer instanceof SharedArrayBuffer) {
+     buffer = new ArrayBuffer(bytes.length);
+     new Uint8Array(buffer).set(new Uint8Array(bytes));
++    bytesOffset = offset ?? 0;
+   } else {
+     buffer = bytes.buffer;
+   }
+-  return (bytesOffset === 0 || bytesOffset === -bytes.byteLength) && bytesLength === bytes.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
++  return (bytesOffset === 0 || bytesOffset === -buffer.byteLength) && bytesLength === buffer.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
+ }
+ function createDecoderThatConsumesEntireByteArray(decoder) {
+   return createDecoder({
+diff --git a/dist/index.node.cjs b/dist/index.node.cjs
+index 27311fdf6952bd7a41e086b3e18f68bd54768320..a9fa3d14d8c07a0f89d02954cc7a3296dc900bda 100644
+--- a/dist/index.node.cjs
++++ b/dist/index.node.cjs
+@@ -248,7 +248,7 @@ function addCodecSizePrefix(codec, prefix) {
+ 
+ // src/array-buffers.ts
+ function toArrayBuffer(bytes, offset, length) {
+-  const bytesOffset = bytes.byteOffset + (offset ?? 0);
++  let bytesOffset = bytes.byteOffset + (offset ?? 0);
+   const bytesLength = length ?? bytes.byteLength;
+   let buffer;
+   if (typeof SharedArrayBuffer === "undefined") {
+@@ -256,10 +256,11 @@ function toArrayBuffer(bytes, offset, length) {
+   } else if (bytes.buffer instanceof SharedArrayBuffer) {
+     buffer = new ArrayBuffer(bytes.length);
+     new Uint8Array(buffer).set(new Uint8Array(bytes));
++    bytesOffset = offset ?? 0;
+   } else {
+     buffer = bytes.buffer;
+   }
+-  return (bytesOffset === 0 || bytesOffset === -bytes.byteLength) && bytesLength === bytes.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
++  return (bytesOffset === 0 || bytesOffset === -buffer.byteLength) && bytesLength === buffer.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
+ }
+ function createDecoderThatConsumesEntireByteArray(decoder) {
+   return createDecoder({
+diff --git a/dist/index.node.mjs b/dist/index.node.mjs
+index 54b452138a253d066fb2551d8f22d25b53818935..ffff3f17a46d5c9e0c2d9e80baa4c3d730787797 100644
+--- a/dist/index.node.mjs
++++ b/dist/index.node.mjs
+@@ -246,7 +246,7 @@ function addCodecSizePrefix(codec, prefix) {
+ 
+ // src/array-buffers.ts
+ function toArrayBuffer(bytes, offset, length) {
+-  const bytesOffset = bytes.byteOffset + (offset ?? 0);
++  let bytesOffset = bytes.byteOffset + (offset ?? 0);
+   const bytesLength = length ?? bytes.byteLength;
+   let buffer;
+   if (typeof SharedArrayBuffer === "undefined") {
+@@ -254,10 +254,11 @@ function toArrayBuffer(bytes, offset, length) {
+   } else if (bytes.buffer instanceof SharedArrayBuffer) {
+     buffer = new ArrayBuffer(bytes.length);
+     new Uint8Array(buffer).set(new Uint8Array(bytes));
++    bytesOffset = offset ?? 0;
+   } else {
+     buffer = bytes.buffer;
+   }
+-  return (bytesOffset === 0 || bytesOffset === -bytes.byteLength) && bytesLength === bytes.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
++  return (bytesOffset === 0 || bytesOffset === -buffer.byteLength) && bytesLength === buffer.byteLength ? buffer : buffer.slice(bytesOffset, bytesOffset + bytesLength);
+ }
+ function createDecoderThatConsumesEntireByteArray(decoder) {
+   return createDecoder({

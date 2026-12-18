@@ -18,6 +18,7 @@ import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
 import { earnCustomerRoutesCron } from "@/cron/earn-customer-routes";
 import { earnMetricsRefreshCron } from "@/cron/earn-metrics-refresh";
+import { observeOwnerTransactionsCron } from "@/cron/earn-owner-transactions";
 import { earnVaultMovementsCron } from "@/cron/earn-vault-movements";
 import { fireblocksProposalsCron } from "@/cron/fireblocks-proposals";
 import { idempotencyKeyPruneCron } from "@/cron/idempotency-keys";
@@ -36,8 +37,14 @@ import { secretRetirementsCron } from "@/cron/secret-retirements";
 import { slackDailyGrowthCron } from "@/cron/slack-daily-growth";
 import { sponsorshipBudgetsCron } from "@/cron/sponsorship-budgets";
 import { subscriptionAuthoritiesCron } from "@/cron/subscription-authorities";
+import { walletDepositsCron } from "@/cron/wallet-deposits";
 import { startWalletWakes } from "@/cron/wallet-wakes";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
+import {
+  DEPOSIT_SYNC_WANTED_CHANNEL,
+  depositSyncWantedSchema,
+  listenOnWalletChannel,
+} from "@/db/wallet-watch-notifications";
 import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import type { BackgroundRunner } from "@/runtime/background";
 import {
@@ -50,6 +57,7 @@ import { observeEarnTransactions } from "@/services/jobs/observe-earn-transactio
 import { startOperationWorker } from "@/services/jobs/operation-worker";
 import { reconcileHotPaymentRequests } from "@/services/jobs/reconcile-payment-requests";
 import { trackWalletTransfers } from "@/services/jobs/track-pending-transfers";
+import { syncWalletDeposits } from "@/services/payments/deposit-sync";
 import { startWalletChainWatcher } from "@/services/wallet-watch/chain-watcher";
 import type { Env } from "@/types/env";
 import type { CronDefinition, CronRunContext } from "./define-cron";
@@ -81,6 +89,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   rampTransferStatusesCron,
   earnVaultMovementsCron,
   dvpTradesCron,
+  walletDepositsCron,
   deletedOrganizationSecretsCron,
   secretRetirementsCron,
   providerCredentialSecretCleanupCron,
@@ -90,6 +99,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   earnCatalogueSyncCron,
   earnMetricsRefreshCron,
   earnCustomerRoutesCron,
+  observeOwnerTransactionsCron,
   earnCompositionsRefreshCron,
   adminAlertEmailsCron,
   slackDailyGrowthCron,
@@ -212,6 +222,8 @@ async function runSlot(
 const HOT_LANE_WAKE_DELAYS_MS = [0, 2_000, 13_000, 18_000] as const;
 /** A changed wallet's transfers: `confirmed` at once, `finalized` on the same schedule as the hot lane. */
 const TRANSFER_WAKE_DELAYS_MS = [0, 2_000, 14_000] as const;
+/** A changed wallet's deposits: read at `finalized`, so after the slots a change takes to root. */
+const DEPOSIT_WAKE_DELAYS_MS = [14_000, 30_000] as const;
 
 export function startCron(deps: CronDeps): CronHandle | null {
   if (isCronDisabled(deps.env)) {
@@ -275,6 +287,13 @@ export function startCron(deps: CronDeps): CronHandle | null {
           trackWalletTransfers(deps.env, walletId)
         ),
       },
+      {
+        name: walletDepositsCron.name,
+        delaysMs: DEPOSIT_WAKE_DELAYS_MS,
+        work: walletJob(walletDepositsCron.name, (walletId) =>
+          syncWalletDeposits(deps.env, walletId, { dueOnly: false })
+        ),
+      },
     ],
     track: (run) => deps.bg.run(run),
     failed: (error, environment, cron) =>
@@ -291,6 +310,36 @@ export function startCron(deps: CronDeps): CronHandle | null {
         runInEnvironmentClusterScopeSync(environment, work)
       ),
     walletWakes.walletChanged
+  );
+
+  // Reads that want a wallet's deposits name the due wallets (ADR 0015): sync them now, one at a
+  // time per environment, rather than at the next minute's run. Hints only: each sync claims
+  // its wallet and does nothing when another worker holds it.
+  const depositWakes = startWalletWakes({
+    environments: operationEnvironments,
+    jobs: [
+      {
+        name: `${walletDepositsCron.name}:wanted`,
+        delaysMs: [0],
+        work: walletJob(walletDepositsCron.name, (walletId) =>
+          syncWalletDeposits(deps.env, walletId, { dueOnly: true })
+        ),
+      },
+    ],
+    track: (run) => deps.bg.run(run),
+    failed: (error, environment, cron) =>
+      getLogger().warn({ error, environment, cron }, "deposit sync wake failed"),
+  });
+  const depositWanted = listenOnWalletChannel(
+    deps.env,
+    DEPOSIT_SYNC_WANTED_CHANNEL,
+    depositSyncWantedSchema,
+    {
+      received: ({ environment, walletIds }) => {
+        for (const walletId of walletIds) depositWakes.walletChanged(environment, walletId);
+      },
+      failed: (error) => getLogger().warn({ error }, "deposit sync wanted listener failed"),
+    }
   );
 
   for (const definition of CRON_DEFINITIONS) {
@@ -355,7 +404,9 @@ export function startCron(deps: CronDeps): CronHandle | null {
         task.stop();
       }
       walletWakes.stop();
+      depositWakes.stop();
       await Promise.all([
+        depositWanted.stop(),
         operationWorker.stop(),
         transactionObserver.stop(),
         walletChainWatcher.stop(),

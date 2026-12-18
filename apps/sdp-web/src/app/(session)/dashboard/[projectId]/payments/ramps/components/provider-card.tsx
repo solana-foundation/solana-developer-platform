@@ -12,6 +12,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-estimate-copy";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { RAMP_PROVIDER_LOGOS, type RampProviderOption } from "@/lib/ramps";
+import { formatExactAmount } from "@/lib/token-amount-format";
 
 function QuoteCardEstimate({
   estimate,
@@ -80,7 +81,9 @@ function QuoteCardEstimate({
       </span>
       <span className="mt-1.5 flex items-baseline gap-1.5">
         <span className="text-quote font-medium text-primary tabular-nums">
-          {formatEstimateFigure(isFiatOut ? ok.fiatAmount : ok.cryptoAmount, locale)}
+          {isFiatOut
+            ? formatExactAmount(ok.fiatAmount, locale)
+            : formatEstimateFigure(ok.cryptoAmount, locale)}
         </span>
         <span className="text-body text-secondary">
           {isFiatOut ? ok.fiatCurrency : getCryptoRailAssetLabel(ok.assetRail)}

@@ -1,5 +1,9 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  measureTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import {
@@ -21,6 +25,20 @@ import { badRequest, internalError, sponsoredRentOverCap } from "@/lib/errors";
 import type { RecentBlockhash, ResolvedRecipient, TokenContext } from "./types";
 
 export const MAX_RECIPIENTS_PER_TRANSACTION = 20;
+
+/**
+ * The runtime's instruction trace limit: top-level instructions and every CPI they make. v1's
+ * larger size lets a chunk reach it before the size limit does.
+ */
+const MAX_INSTRUCTION_TRACE_LENGTH = 64;
+/** The chunk's distinguishing memo. */
+const CHUNK_MEMO_TRACE = 1;
+/**
+ * An idempotent create-ATA that creates the account: the ATA program, then getAccountDataSize,
+ * the System Program's create (transfer, allocate and assign for a prefunded address),
+ * InitializeImmutableOwner and InitializeAccount3.
+ */
+const CREATE_TOKEN_ACCOUNT_TRACE = 7;
 
 export interface RecipientInstructionGroup extends ResolvedRecipient {
   instructions: Instruction[];
@@ -44,6 +62,8 @@ export interface TransactionChunk {
   instructions: Instruction[];
   message: ReturnType<typeof buildBatchTransactionMessage>;
   amount: string;
+  /** True when measuring this v1 message already simulated it successfully: execute skips its preflight. */
+  simulated?: boolean;
 }
 
 /**
@@ -114,7 +134,7 @@ export async function buildInstructionGroups(params: {
 }
 
 /**
- * Assembles a version-0 transaction message for one chunk's instructions.
+ * Assembles a transaction message for one chunk's instructions.
  *
  * @param params.instructions - Flattened instructions for the chunk.
  * @param params.sourceSigner - Signer for the source wallet.
@@ -136,6 +156,7 @@ function buildBatchTransactionMessage(params: {
         lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
       },
       instructions: params.instructions,
+      version: transactionVersionForSigners([params.sourceSigner]),
     }),
     (m) => addSignersToTransactionMessage([params.sourceSigner], m)
   );
@@ -181,6 +202,46 @@ function buildCandidateChunk(
 }
 
 /**
+ * Sets each v1 chunk's compute-unit and loaded-account limits from its own simulation, after
+ * packing (the limits never change a v1 message's size). One `simulateTransaction` per v1
+ * chunk, in parallel; v0 chunks are returned as they are, with no RPC.
+ *
+ * @param rpc - Solana RPC client.
+ * @param chunks - Packed chunks.
+ * @param params.sourceSigner - Signer for the source wallet.
+ * @param params.feePayer - Fee payer address.
+ * @param params.lifetime - Blockhash lifetime shared by the chunks.
+ * @returns The chunks, each v1 message rebuilt with its measured limits and marked `simulated`
+ * when that simulation succeeded.
+ */
+export function measureChunks(
+  rpc: Parameters<typeof measureTransactionMessage>[0],
+  chunks: TransactionChunk[],
+  params: { sourceSigner: TransactionSigner; feePayer: Address; lifetime: RecentBlockhash }
+): Promise<TransactionChunk[]> {
+  const version = transactionVersionForSigners([params.sourceSigner]);
+  if (version === 0) return Promise.resolve(chunks);
+  return Promise.all(
+    chunks.map(async (chunk) => {
+      const { message, simulated } = await measureTransactionMessage(rpc, {
+        feePayer: params.feePayer,
+        lifetime: {
+          blockhash: params.lifetime.blockhash,
+          lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
+        },
+        instructions: chunk.instructions,
+        version,
+      });
+      return {
+        ...chunk,
+        message: addSignersToTransactionMessage([params.sourceSigner], message),
+        simulated,
+      };
+    })
+  );
+}
+
+/**
  * Rejects a chunk whose compiled transaction exceeds the Solana size limit.
  *
  * @param chunk - Candidate chunk to validate.
@@ -219,9 +280,31 @@ function sponsoredRentOf(
 }
 
 /**
+ * The most instructions a chunk of these groups executes, CPIs included. A SOL or token transfer
+ * is one; a create-ATA is one when its account exists and {@link CREATE_TOKEN_ACCOUNT_TRACE} when
+ * it creates it (an account the sponsor funds rent for).
+ */
+function instructionTraceOf(
+  groups: readonly RecipientInstructionGroup[],
+  limit: SponsoredRentLimit
+): number {
+  let trace = CHUNK_MEMO_TRACE;
+  for (const group of groups) {
+    trace += group.instructions.length;
+    if (
+      group.destinationTokenAccount !== undefined &&
+      limit.rentByTokenAccount.has(group.destinationTokenAccount)
+    ) {
+      trace += CREATE_TOKEN_ACCOUNT_TRACE - 1;
+    }
+  }
+  return trace;
+}
+
+/**
  * Packs instruction groups into transaction chunks, greedily filling each chunk up to
- * {@link MAX_RECIPIENTS_PER_TRANSACTION}, the Solana transaction size limit and the sponsor's
- * per-transaction rent cap.
+ * {@link MAX_RECIPIENTS_PER_TRANSACTION}, the Solana transaction size limit, the instruction trace
+ * limit and the sponsor's per-transaction rent cap.
  * A recipient whose own token account rent exceeds the cap is refused before any chunk is built,
  * so nothing is stored or sent.
  *
@@ -278,7 +361,10 @@ export function chunkInstructionGroups(params: {
     }
 
     const candidateGroups = [...pending, group];
-    if (capLamports !== null && sponsoredRentOf(candidateGroups, sponsoredRent) > capLamports) {
+    if (
+      (capLamports !== null && sponsoredRentOf(candidateGroups, sponsoredRent) > capLamports) ||
+      instructionTraceOf(candidateGroups, sponsoredRent) > MAX_INSTRUCTION_TRACE_LENGTH
+    ) {
       flush();
       pending = [group];
       continue;

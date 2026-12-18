@@ -1005,25 +1005,31 @@ async function readJupiterError(response: Response): Promise<string> {
 }
 
 /**
- * Prepend a swap leg to a provider-built vault plan.
+ * Add a swap leg to a provider-built vault plan, `before` a deposit or `after` an exit.
  *
- * Instruction order is the contract: the swap's setup/swap/cleanup run first
- * so the deposit instruction finds its funds; the caller then appends the
- * request memo last, exactly as an unswapped plan does. Everything else on the
- * plan — asset identity, accepted amounts, `createsShareAccount` — is the
- * PROVIDER's testimony about the deposit leg and passes through untouched.
- * Lookup tables are the union, deduplicated, because both legs were sized
- * against their own tables and compiling without either set could overflow
- * the packet.
+ * Instruction order is the contract. Before a deposit, the swap's setup/swap/cleanup run
+ * first so the deposit instruction finds its funds. After an exit, the exit pays the deposit
+ * token into the owner's account and the ExactIn swap then spends a fixed input from it, sized
+ * to the exit's quote less a small margin; an exit that pays less fails the whole transaction
+ * rather than leaving a partial swap. Either way the caller appends the request memo last,
+ * exactly as an unswapped plan does. Everything else on the plan (asset identity, accepted
+ * amounts, `createsShareAccount`) is the PROVIDER's testimony about its own leg and passes
+ * through untouched. Lookup tables are the union, deduplicated, because both legs were sized
+ * against their own tables and compiling without either set could overflow the packet.
  */
-export function prependSwapLegToVaultPlan(
+export function addSwapLegToVaultPlan(
   plan: EarnVaultTransactionPlan,
   leg: EarnSwapLeg,
+  position: "before" | "after",
   options?: { includeFallbackTable: boolean }
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)
     throw badRequest("A provider-signed transaction cannot be composed with a swap.");
-  const tables = new Set([...leg.lookupTableAddresses, ...plan.lookupTables]);
+  const tables = new Set(
+    position === "before"
+      ? [...leg.lookupTableAddresses, ...plan.lookupTables]
+      : [...plan.lookupTables, ...leg.lookupTableAddresses]
+  );
   // Large reserve lists can overflow even a single-signer transaction.
   // Include the vault table in the compact route's existing batch, once.
   if (options?.includeFallbackTable && plan.lookupTableIfOversized) {
@@ -1031,7 +1037,10 @@ export function prependSwapLegToVaultPlan(
   }
   return {
     ...plan,
-    instructions: [...leg.instructions, ...plan.instructions],
+    instructions:
+      position === "before"
+        ? [...leg.instructions, ...plan.instructions]
+        : [...plan.instructions, ...leg.instructions],
     lookupTables: [...tables],
   };
 }

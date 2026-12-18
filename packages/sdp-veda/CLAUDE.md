@@ -79,7 +79,10 @@ lands first, and alone"): burn shares, receive the vault asset, one
 transaction, prepared through `POST /v1/earn/withdraw` and executed by the
 shared asynchronous operation worker. Kamino uses the same API lifecycle. `quoteVaultWithdrawal` (`supportsVaultWithdrawQuote`) is the read
 the exit floor derives from, exactly as `quoteVaultDeposit` feeds the deposit
-floor; `minAmountOut` is required for the same reason `minSharesOut` is.
+floor. `minAmountOut` is the caller's choice: without one the build passes the
+SDK an explicit zero floor (never a bps tolerance) and reports no accepted
+floor, because a default exit floor only fails withdrawals when the vault's
+rate falls, which is when holders most need out.
 
 The exit build deliberately does NOT run `assertVedaVaultUsable`: that check
 demands the withdrawal QUEUE and exists to stop money going IN. The vault's
