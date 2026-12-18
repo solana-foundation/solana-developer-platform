@@ -63,6 +63,11 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "requiresKyb": null,
   "geographicallyRestricted": true,
   "termsUrl": "https://kamino.com/terms",
+  "jurisdictionRules": {
+    "basis": "provider_terms",
+    "prohibited": ["BY", "CU", "GB", "IR", "KP", "PA", "RU", "SY", "US", "..."],
+    "qualifiedOnly": []
+  },
   "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -79,6 +84,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
+| `jurisdictionRules` | Countries SDP refuses for production deposits, and countries open only to qualified investors. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements

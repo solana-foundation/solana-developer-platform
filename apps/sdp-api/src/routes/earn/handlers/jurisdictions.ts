@@ -1,4 +1,5 @@
 import { type CountryCode, isCountryCode } from "@sdp/types/countries";
+import type { EarnStrategyJurisdictionRules } from "@sdp/types/earn-core";
 import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
@@ -285,6 +286,47 @@ export const EARN_STRATEGY_JURISDICTION_RULES: Partial<
     } satisfies EarnJurisdictionRule,
   ])
 );
+
+/**
+ * What discovery publishes about a route's jurisdiction rules, so a caller can
+ * apply them to its own customers. `provider_terms`: SDP read the provider's
+ * (and the route's) terms; `provider_screens`: the provider's own KYC/KYB
+ * decides, and only the sanctioned floor is listed; `unreviewed`: nobody has
+ * read the terms yet, so production deposits refuse and only the floor is
+ * listed. `prohibited` always includes `SANCTIONED_JURISDICTIONS`.
+ */
+export type EarnJurisdictionRules = EarnStrategyJurisdictionRules;
+
+/** Pure. The rules `decideEarnJurisdiction` applies to one route, as country lists. */
+export function earnJurisdictionRulesFor(
+  provider: EarnProviderId,
+  providerReference: string
+): EarnJurisdictionRules {
+  const providerRule: EarnProviderJurisdictionPolicy = EARN_PROVIDER_JURISDICTION_RULES[provider];
+  if (providerRule === PROVIDER_RUNS_ELIGIBILITY || providerRule === null) {
+    return {
+      basis: providerRule === null ? "unreviewed" : "provider_screens",
+      prohibited: [...SANCTIONED_JURISDICTIONS].sort(),
+      qualifiedOnly: [],
+    };
+  }
+  const routeRule = EARN_STRATEGY_JURISDICTION_RULES[`${provider}:${providerReference}`];
+  const prohibited = new Set<CountryCode>([
+    ...SANCTIONED_JURISDICTIONS,
+    ...providerRule.prohibited,
+    ...(routeRule?.prohibited ?? []),
+  ]);
+  const qualifiedOnly = new Set<CountryCode>(
+    [...providerRule.qualifiedOnly, ...(routeRule?.qualifiedOnly ?? [])].filter(
+      (country) => !prohibited.has(country)
+    )
+  );
+  return {
+    basis: "provider_terms",
+    prohibited: [...prohibited].sort(),
+    qualifiedOnly: [...qualifiedOnly].sort(),
+  };
+}
 
 export type EarnJurisdictionRefusal =
   | "jurisdiction_undeclared"

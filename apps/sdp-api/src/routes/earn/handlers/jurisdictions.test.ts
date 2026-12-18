@@ -7,6 +7,7 @@ import {
   EARN_PROVIDER_JURISDICTION_RULES,
   EARN_STRATEGY_JURISDICTION_RULES,
   type EarnProviderJurisdictionPolicy,
+  earnJurisdictionRulesFor,
   PROVIDER_RUNS_ELIGIBILITY,
   SANCTIONED_JURISDICTIONS,
 } from "./jurisdictions";
@@ -265,5 +266,45 @@ describe("EARN_PROVIDER_JURISDICTION_RULES", () => {
       }
       expect(rule.sources.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("earnJurisdictionRulesFor", () => {
+  const FLOOR = [...SANCTIONED_JURISDICTIONS].sort();
+
+  it("publishes exactly the countries the gate refuses, sanctions included", () => {
+    const rules = earnJurisdictionRulesFor(ONDO.provider, ONDO.providerReference);
+    expect(rules.basis).toBe("provider_terms");
+    expect(rules.prohibited).toEqual([...rules.prohibited].sort());
+    for (const country of FLOOR) expect(rules.prohibited).toContain(country);
+    for (const country of rules.prohibited) {
+      expect(
+        decideEarnJurisdiction({ ...ONDO, countryCode: country, overrides: [] })
+      ).toMatchObject({ available: false });
+    }
+    expect(rules.qualifiedOnly).toContain("SG");
+    expect(decideEarnJurisdiction({ ...ONDO, countryCode: "SG", overrides: [] })).toMatchObject({
+      available: true,
+    });
+  });
+
+  it("adds a route's rule to its provider's", () => {
+    const vault = VEDA_MAINNET_VAULTS[0];
+    if (!vault) throw new Error("missing Veda vault");
+    expect(earnJurisdictionRulesFor("veda", vault.vaultStateAddress).prohibited).toContain("US");
+    expect(earnJurisdictionRulesFor("veda", "another-vault").prohibited).not.toContain("US");
+  });
+
+  it("lists only the sanctioned floor where the provider screens or nobody has reviewed", () => {
+    expect(earnJurisdictionRulesFor("wisdomtree", "any")).toEqual({
+      basis: "provider_screens",
+      prohibited: FLOOR,
+      qualifiedOnly: [],
+    });
+    expect(earnJurisdictionRulesFor("plume", "any")).toEqual({
+      basis: "unreviewed",
+      prohibited: FLOOR,
+      qualifiedOnly: [],
+    });
   });
 });

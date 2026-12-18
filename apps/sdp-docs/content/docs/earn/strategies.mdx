@@ -64,6 +64,21 @@ Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
 `jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
 Contact SDP for a review if needed. This check doesn't block withdrawals.
 
+### Screen your customers
+
+SDP checks your organization's declared jurisdiction, not your customers'.
+Each strategy's `jurisdictionRules` lists the countries SDP applies to it,
+as ISO 3166-1 alpha-2 codes. Use them to screen the customers you deposit for.
+
+| Field | Meaning |
+| --- | --- |
+| `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
+| `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms and refuses production deposits. |
+
+The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
+for the full terms.
+
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.

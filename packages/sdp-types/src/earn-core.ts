@@ -25,8 +25,26 @@ export interface EarnDepositEligibilityOnboarding {
   url: string;
 }
 
+/**
+ * The jurisdiction rules SDP applies to a strategy's production deposits, as
+ * ISO 3166-1 alpha-2 lists, so a caller can screen its own customers.
+ * `provider_terms`: read from the provider's and the strategy's terms.
+ * `provider_screens`: the provider's own KYC/KYB decides; only sanctioned
+ * countries are listed. `unreviewed`: SDP hasn't read the terms, so production
+ * deposits are refused; only sanctioned countries are listed.
+ */
+export interface EarnStrategyJurisdictionRules {
+  basis: "provider_terms" | "provider_screens" | "unreviewed";
+  /** Where an owner may not be located, resident or organized; always includes sanctioned countries. */
+  prohibited: string[];
+  /** Open only to qualified, professional or accredited investors. */
+  qualifiedOnly: string[];
+}
+
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
+  /** Discovery only. */
+  jurisdictionRules?: EarnStrategyJurisdictionRules;
   /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
   composition?: EarnCachedVaultComposition;
   rate: {

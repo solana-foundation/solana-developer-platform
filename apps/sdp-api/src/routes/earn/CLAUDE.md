@@ -91,7 +91,9 @@ country, overrides and API exemption fresh at every admission
 (`assertVaultDepositAdmissible`, submit, and the worker's
 `assertRecordedStrategyDepositAdmitted`), each with the credential acting on
 the deposit: the request's caller, or the worker's recorded attempt principal.
-Discovery reports the same verdict for its caller as `region_unavailable`.
+Discovery reports the same verdict for its caller as `region_unavailable`,
+and publishes every row's lists to every caller as `jurisdictionRules`
+(`earnJurisdictionRulesFor`), so an integrator can screen its own customers.
 Exits never read it (ADR 0002).
 Rules record only what published terms say; a region bar blocks its whole
 country; qualified-investor-only countries are admitted (organizations count as
