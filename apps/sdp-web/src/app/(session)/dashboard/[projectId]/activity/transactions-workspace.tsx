@@ -106,13 +106,12 @@ function useTransactionsPage(
   const key = paymentsQueryKeys.transactions({ query: apiQuery });
   const { cache, mutate } = useSWRConfig();
   const cached = () => cache.get(unstable_serialize(key))?.data !== undefined;
-  const [cachedAtMount] = useState(cached);
   const seeded = apiQuery === initialQuery && initialResult !== undefined;
-  // Once, on mount: the server's page replaces an earlier view's cached one.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once for the page the server read.
+  // Fixed at mount: the server's page, when an earlier view already cached its key.
+  const [mountSeed] = useState(() => (seeded && cached() ? { key, page: initialResult } : null));
   useLayoutEffect(() => {
-    if (seeded && cachedAtMount) void mutate(key, initialResult, { revalidate: false });
-  }, []);
+    if (mountSeed) void mutate(mountSeed.key, mountSeed.page, { revalidate: false });
+  }, [mountSeed, mutate]);
   const page = useDepositSyncSWR<TransactionsPageResult>(
     key,
     () => fetchTransactionsPageFromDashboard(apiQuery),
