@@ -511,7 +511,8 @@ or cancel an onchain withdrawal request.
 The API deploys first and omits hidden quote details for dashboard sessions.
 The proxy also strips them so older tabs stay readable when the API starts
 returning them again. List and detail reads request `custody-deadline` in
-`sdp-operation-features`.
+`sdp-operation-features`, and every operation request asks for `payout-terms` and
+`payout-movement` (a queued withdrawal's `result.movementId`, which Activity opens).
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through

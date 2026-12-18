@@ -131,10 +131,11 @@ export function TransactionsTable({
         <TableBody>
           {transactions.map((transaction) => {
             const status = statusOf(transaction);
-            const token =
+            const resolved =
               transaction.token === null
                 ? null
-                : resolveTokenByMint(transaction.token, issuedTokensByMint).tokenName;
+                : resolveTokenByMint(transaction.token, issuedTokensByMint);
+            const token = resolved?.tokenName ?? null;
             const contact =
               transaction.counterpartyId === null
                 ? null
@@ -192,13 +193,10 @@ export function TransactionsTable({
                         </span>
                         {token === null ? null : <span className="text-secondary"> {token}</span>}
                       </span>
-                      {/* A name from the token's own metadata can say anything ("USDC"): a mint
-                          neither well known nor issued by the project is marked. */}
+                      {/* Two mints can share a symbol: mark the one that isn't well known. */}
                       <UnknownMintBadge
                         mint={transaction.token}
-                        issued={Boolean(
-                          transaction.token && issuedTokensByMint[transaction.token]?.id
-                        )}
+                        issued={Boolean(resolved?.tokenId)}
                         receiptToken={Boolean(
                           transaction.token && receiptTokenMints?.has(transaction.token)
                         )}

@@ -215,7 +215,9 @@ describe("Earn core client", () => {
     const [path, init] = transport.mock.calls[0] ?? [];
     expect(path).toBe("/v1/earn/deposit");
     expect(JSON.parse(String(init.body))).toEqual(intent);
-    expect(new Headers(init.headers).get("sdp-operation-features")).toBe("payout-terms");
+    expect(new Headers(init.headers).get("sdp-operation-features")).toBe(
+      "payout-terms, payout-movement"
+    );
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe("stable-prepare-key");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
   });
@@ -230,7 +232,7 @@ describe("Earn core client", () => {
     await client.submit("operation/with space", action, "stable-submit-key");
     expect(transport.mock.calls[0]?.[0]).toBe("/v1/operations/operation%2Fwith%20space/submit");
     const headers = new Headers(transport.mock.calls[0]?.[1]?.headers);
-    expect(headers.get("sdp-operation-features")).toBe("payout-terms");
+    expect(headers.get("sdp-operation-features")).toBe("payout-terms, payout-movement");
     expect(headers.get("Idempotency-Key")).toBe("stable-submit-key");
     expect(transport.mock.calls[0]?.[1]).toEqual(transport.mock.calls[1]?.[1]);
   });
@@ -261,11 +263,11 @@ describe("Earn core client", () => {
         new Headers(init?.headers).get("sdp-operation-features")
       )
     ).toEqual([
-      "payout-terms",
-      "payout-terms",
-      "payout-terms",
-      "custody-deadline, payout-terms",
-      "custody-deadline, payout-terms",
+      "payout-terms, payout-movement",
+      "payout-terms, payout-movement",
+      "payout-terms, payout-movement",
+      "custody-deadline, payout-terms, payout-movement",
+      "custody-deadline, payout-terms, payout-movement",
     ]);
   });
 

@@ -1550,6 +1550,14 @@
       "revokeDescription": "Qualquer coisa que o use para de funcionar imediatamente. Isso não pode ser desfeito.",
       "revokeAction": "Revogar chave…",
       "revokeConfirm": "Revogar chave"
-    }
+    },
+    "ipAllowlistSetup": "Configuração de allowlist de IP",
+    "outboundIpHint": "Você pode restringir o acesso da API aos endereços IP de saída da SDP nas configurações do seu provedor.",
+    "showOutboundIps": "Mostrar endereços IP de saída",
+    "outboundIp": "Endereço IP de saída da SDP",
+    "outboundIps": "Endereços IP de saída da SDP",
+    "privyAllowlist": "Adicione cada endereço à allowlist de IP do seu app da Privy.",
+    "fireblocksAllowlist": "Adicione cada endereço à allowlist de IP do novo usuário da API Fireblocks.",
+    "outboundIpFailed": "Não foi possível carregar os endereços IP de saída da SDP."
   }
 }

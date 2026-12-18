@@ -21,6 +21,7 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
+  type EarnVaultWithdrawalRequestReadRow,
   type EarnVaultWithdrawalRequestRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type {
@@ -190,7 +191,7 @@ async function projectQueuedOperation(
   scope: OperationScope,
   operation: Operation,
   requestId: string,
-  snapshot?: { request: EarnVaultWithdrawalRequestRow; position: EarnPositionRow | null }
+  snapshot?: { request: EarnVaultWithdrawalRequestReadRow; position: EarnPositionRow | null }
 ): Promise<Operation> {
   const requests = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
   const request =
@@ -258,6 +259,7 @@ async function projectQueuedOperation(
           : { mint: request.token_mint, value: request.assets_paid },
       settlementOutcome: progress.outcome,
       withdrawalRequest: projectSolverRequest(request),
+      movementId: request.payout_movement_id ?? undefined,
     },
   };
 }

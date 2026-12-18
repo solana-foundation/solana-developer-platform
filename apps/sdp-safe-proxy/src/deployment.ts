@@ -1,6 +1,12 @@
-import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { type CustodyMode, isCustodyModeAllowedInEnvironment } from "@sdp/types/custody";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import {
+  SDP_ENVIRONMENT_BY_CLUSTER,
+  SOLANA_CLUSTERS,
+  type SolanaCluster,
+} from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import { readEnv } from "./utils";
+import { inReleaseChannel, readEnv } from "./utils";
 
 function readAllowedClusters(): readonly SolanaCluster[] {
   if (process.env.K_SERVICE === undefined) return SOLANA_CLUSTERS;
@@ -14,3 +20,14 @@ function readAllowedClusters(): readonly SolanaCluster[] {
 
 // Validate once at startup, before the server can accept requests.
 export const deployment = { allowedClusters: readAllowedClusters() } as const;
+
+export function custodyModeAllowedOnCluster(mode: CustodyMode, cluster: SolanaCluster): boolean {
+  return isCustodyModeAllowedInEnvironment(SDP_ENVIRONMENT_BY_CLUSTER[cluster], mode);
+}
+
+export function servesCustodyMode(provider: SafeProxyProvider, mode: CustodyMode): boolean {
+  return (
+    inReleaseChannel(provider, mode) &&
+    deployment.allowedClusters.some((cluster) => custodyModeAllowedOnCluster(mode, cluster))
+  );
+}

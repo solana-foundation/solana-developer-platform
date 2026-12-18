@@ -1549,7 +1549,9 @@
       "filterToken": "Token",
       "filterContact": "Contato",
       "filterDate": "Data",
-      "searchIdOrSignature": "Buscar por id ou assinatura"
+      "searchIdOrSignature": "Buscar por id ou assinatura",
+      "refreshFailed": "Não foi possível atualizar a atividade. Exibindo as últimas linhas carregadas.",
+      "updatingActivity": "Atualizando atividade"
     },
     "requests": {
       "loadFailed": "Não foi possível carregar as solicitações de pagamento",

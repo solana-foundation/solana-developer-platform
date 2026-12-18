@@ -107,8 +107,10 @@ function useTransactionsPage(
   const { cache, mutate } = useSWRConfig();
   const cached = () => cache.get(unstable_serialize(key))?.data !== undefined;
   const seeded = apiQuery === initialQuery && initialResult !== undefined;
-  // Fixed at mount: the server's page, when an earlier view already cached its key.
-  const [mountSeed] = useState(() => (seeded && cached() ? { key, page: initialResult } : null));
+  // Fixed at mount: the server's page goes in the cache, over any page an earlier view read,
+  // so coming back to it from page 2 shows it even when that read fails (fallbackData alone
+  // would lose to keepPreviousData's page 2).
+  const [mountSeed] = useState(() => (seeded ? { key, page: initialResult } : null));
   useLayoutEffect(() => {
     if (mountSeed) void mutate(mountSeed.key, mountSeed.page, { revalidate: false });
   }, [mountSeed, mutate]);

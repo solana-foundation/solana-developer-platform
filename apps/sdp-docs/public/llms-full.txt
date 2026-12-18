@@ -2380,6 +2380,9 @@ shares that remain in escrow. Both are stored UTC dates. They read `null`
 until SDP observes the request's creation. Use `terms.options` for timing
 estimates before submission.
 
+Once SDP records a queued withdrawal's payout, `result.movementId` is its
+transaction's `id` in `GET /v1/transactions`. It's absent until then.
+
 ---
 
 ## Earn: Integrate
@@ -36983,6 +36986,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -37788,6 +37795,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -38583,6 +38594,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -39305,6 +39320,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -39969,6 +39988,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -40644,6 +40667,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -41332,6 +41359,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 

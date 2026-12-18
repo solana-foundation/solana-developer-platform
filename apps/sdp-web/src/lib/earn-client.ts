@@ -30,12 +30,16 @@ const OPERATION_READ_HEADERS = {
   [OPERATION_FEATURES_HEADER]: [
     OPERATION_FEATURES.custodyDeadline,
     OPERATION_FEATURES.payoutTerms,
+    OPERATION_FEATURES.payoutMovement,
   ].join(", "),
 };
 
-/** Writes answer with the operation too, so they ask for a payout swap's terms. */
+/** Writes answer with the operation too, so they ask for its optional payout fields. */
 const OPERATION_WRITE_HEADERS = {
-  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.payoutTerms,
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.payoutTerms,
+    OPERATION_FEATURES.payoutMovement,
+  ].join(", "),
 };
 
 /** Filters refer to strategies, while admission remains a server decision. */

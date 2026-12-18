@@ -364,7 +364,9 @@
       "backToRecurringPayments": "Retour aux échéanciers",
       "home": "Aperçu",
       "backToHome": "Retour à l’aperçu"
-    }
+    },
+    "activity": "Activité",
+    "viewAllActivity": "Voir toute l'activité"
   },
   "validation": {
     "allowlistValueRequired": "La valeur Allowlist est requise",
@@ -483,7 +485,8 @@
         "one": "paiement aujourd’hui",
         "other": "paiements aujourd’hui"
       },
-      "atLeast": "{figure}+"
+      "atLeast": "{figure}+",
+      "updating": "{label}, mise à jour"
     },
     "recentActivity": "Activité récente",
     "activityStatus": "{type} {status}",

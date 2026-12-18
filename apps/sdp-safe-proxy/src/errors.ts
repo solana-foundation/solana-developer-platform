@@ -12,6 +12,7 @@ type ForbiddenName =
   | "endpoint_not_allowed"
   | "body_not_allowed"
   | "provider_not_in_release_channel"
+  | "custody_mode_not_allowed_on_cluster"
   | "caller_not_allowed"
   | "credential_ref_invalid"
   | "api_key_header_not_allowed";

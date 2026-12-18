@@ -362,7 +362,9 @@
       "backToRecurringPayments": "Quay lại Lịch trình",
       "home": "Tổng quan",
       "backToHome": "Quay lại Tổng quan"
-    }
+    },
+    "activity": "Hoạt động",
+    "viewAllActivity": "Xem tất cả hoạt động"
   },
   "validation": {
     "allowlistValueRequired": "Giá trị Allowlist là bắt buộc",
@@ -478,7 +480,8 @@
         "one": "thanh toán hôm nay",
         "other": "thanh toán hôm nay"
       },
-      "atLeast": "{figure}+"
+      "atLeast": "{figure}+",
+      "updating": "{label}, đang cập nhật"
     },
     "recentActivity": "Hoạt động gần đây",
     "activityStatus": "{type} {status}",

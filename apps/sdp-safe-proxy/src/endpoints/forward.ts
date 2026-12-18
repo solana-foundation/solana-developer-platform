@@ -14,6 +14,7 @@ import {
   generatedKeyCredential,
 } from "@/credentials/payload";
 import type { CredentialStore } from "@/credentials/store";
+import { custodyModeAllowedOnCluster } from "@/deployment";
 import type { AllowedEndpoint } from "@/endpoints/endpoint";
 import { FireblocksAssets } from "@/endpoints/fireblocks/assets";
 import {
@@ -132,6 +133,17 @@ function credentialSource(
   return { mode: "byok", stored: "generated_key", ref: credentialRef, apiKey: parsed.data };
 }
 
+function requireCustodyModeServed(
+  provider: SafeProxyProvider,
+  mode: CredentialSource["mode"],
+  cluster: SolanaCluster
+): void {
+  if (!inReleaseChannel(provider, mode)) throw forbidden("provider_not_in_release_channel");
+  if (!custodyModeAllowedOnCluster(mode, cluster)) {
+    throw forbidden("custody_mode_not_allowed_on_cluster");
+  }
+}
+
 interface ForwardOptions {
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
@@ -218,9 +230,7 @@ export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
         requestLogEntry.credential_version = version.version;
       }
     }
-    if (!inReleaseChannel(match.provider, source.mode)) {
-      throw forbidden("provider_not_in_release_channel");
-    }
+    requireCustodyModeServed(match.provider, source.mode, match.cluster);
     if (!endpoint.callers.includes(caller)) throw forbidden("caller_not_allowed");
     const credential = await loadCredential(
       options,
