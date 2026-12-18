@@ -16,7 +16,7 @@ import { missingAction } from "@/lib/errors";
 import { moduleNotAvailable } from "@/lib/private-preview";
 import { success } from "@/lib/response";
 import { callerMayPerform } from "@/middleware/require-action";
-import { isModulePublishedInChannel, isRampProviderInChannel } from "@/middleware/require-module";
+import { isModuleInChannel, isRampProviderInChannel } from "@/middleware/require-module";
 import type { ValidatedContext } from "@/middleware/validate";
 import { createDepositSyncsRepository, requestDepositSync } from "@/services/payments/deposit-sync";
 import type { Env } from "@/types/env";
@@ -49,7 +49,7 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
   const auth = getAuth(c);
   if (query.module !== undefined) {
     const sdpModule = UNIFIED_TRANSACTION_SDP_MODULES[query.module];
-    if (!isModulePublishedInChannel(c, sdpModule)) {
+    if (!isModuleInChannel(c, sdpModule)) {
       throw moduleNotAvailable(sdpModule);
     }
   }
@@ -68,11 +68,12 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
   if (query.module === "payments" && query.kind !== undefined) {
     assertPaymentKindPermitted(query.kind, paymentKinds);
   }
-  // Rows of a module the release channel leaves out are not listed, private previews included:
-  // the published response schema names only the channel's modules (ADR 0005).
+  // Rows of a module the caller's organization cannot use are not listed. A private preview the
+  // organization is allowlisted for counts as in the channel, so its rows list as they would
+  // once the module is stable (ADR 0005).
   const modules = grantedModules.filter(
     (module) =>
-      isModulePublishedInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[module]) &&
+      isModuleInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[module]) &&
       (module !== "payments" || paymentKinds.length > 0)
   );
   if (modules.length === 0) return null;
@@ -150,7 +151,7 @@ export async function summarizeUnifiedTransactions(
 }
 
 function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boolean {
-  return isActionInReleaseChannel(action, (module) => isModulePublishedInChannel(c, module));
+  return isActionInReleaseChannel(action, (module) => isModuleInChannel(c, module));
 }
 
 const paymentTransactionKindSchema = z.enum(PAYMENT_TRANSACTION_KINDS);
