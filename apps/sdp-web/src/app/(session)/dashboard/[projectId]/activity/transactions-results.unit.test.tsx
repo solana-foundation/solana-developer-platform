@@ -308,6 +308,66 @@ describe("TransactionsResults", () => {
     );
   });
 
+  it("counts an unfinished withdrawal's shares without calling them redeemed", async () => {
+    const shareMint = "ShareMint1111111111111111111111111111111111";
+    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [
+        testEarnOperation({
+          kind: "earn.withdraw",
+          status: "settling",
+          resourceRef: { kind: "earn.movement", id: "earn_op_withdraw" },
+          intent: {
+            kind: "earn.withdraw",
+            positionId: "treasury-position",
+            amount: { kind: "all" },
+          },
+          result: {
+            positionId: "treasury-position",
+            strategyId: "earn_strategy_test",
+            source: { walletId: "cwlt_test" },
+            signature: null,
+            settledAmount: null,
+            settlementOutcome: null,
+          },
+        }),
+      ],
+      nextCursor: null,
+    });
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ name: "Test Vault", shareMint })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const requested: UnifiedTransaction = {
+      ...DVP_LEG,
+      id: "earn_op:withdraw",
+      module: "earn",
+      kind: "withdraw",
+      moduleId: "earn_op_withdraw",
+      moduleStatus: "requested",
+      status: "pending",
+      token: shareMint,
+      amount: "4",
+    };
+    render(
+      <FreshSWRCache>
+        <EnglishI18n>
+          <DashboardHeaderHost>
+            <TransactionDetailWorkspace
+              transaction={requested}
+              transfer={null}
+              issuedTokensByMint={ISSUED_TOKENS}
+            />
+          </DashboardHeaderHost>
+        </EnglishI18n>
+      </FreshSWRCache>
+    );
+
+    await screen.findByRole("link", { name: "Test Vault" });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("4 shares in Test Vault");
+  });
+
   it("reads nothing from Earn for another module's row", () => {
     const operations = vi.spyOn(earnDashboardClient, "operations");
     renderDetail(PAYMENT);

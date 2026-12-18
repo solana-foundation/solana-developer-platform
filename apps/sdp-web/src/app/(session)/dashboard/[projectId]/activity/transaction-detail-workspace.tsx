@@ -1,6 +1,6 @@
 "use client";
 
-import type { PaymentTransferStatus } from "@sdp/types/payments";
+import { assertNever, type PaymentTransferStatus } from "@sdp/types/payments";
 import type { PersistedRampProviderId } from "@sdp/types/provider-access";
 import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { Button } from "@sdp/ui/button";
@@ -37,7 +37,6 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { useEarnLinkedOperation } from "@/lib/earn-operations";
-import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
 import { earnStrategyHref } from "@/lib/earn-routes";
 import { explorerTxUrl } from "@/lib/explorer";
 import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
@@ -144,18 +143,43 @@ function chainRow(label: string, value: string): ReactNode {
 }
 
 /**
- * Whether an Earn withdrawal's row counts the vault shares it redeemed rather than a payout. The
- * ledger falls back to the shares when SDP could not observe the tokens that came back, so the
- * row's token is then the strategy's share mint.
+ * Whether an Earn withdrawal's row counts vault shares rather than tokens paid out. The ledger
+ * counts the shares until SDP observes the tokens that came back, so the row's token is then the
+ * strategy's share mint. The strategy is read only for an Earn row.
  */
-function redeemsUnobservedShares(
+function countsWithdrawnShares(
   transaction: UnifiedTransaction,
-  receiptTokens: ReadonlyMap<string, string>,
   strategy: EarnMovementStrategy | undefined
 ): boolean {
-  if (transaction.module !== "earn" || transaction.kind !== "withdraw") return false;
-  const { token } = transaction;
-  return token !== null && (receiptTokens.has(token) || token === strategy?.shareMint);
+  return (
+    transaction.module === "earn" &&
+    transaction.kind === "withdraw" &&
+    transaction.token !== null &&
+    transaction.token === strategy?.shareMint
+  );
+}
+
+/** The title's form: shares stay "in" their vault; money moves "from" or "to" the party. */
+type TransactionTitleForm = "shares" | "inbound" | "outbound";
+
+/** Money that came in reads "from" its party; anything else, "to". */
+function transactionTitleDirection(
+  direction: "inbound" | "outbound" | null
+): Exclude<TransactionTitleForm, "shares"> {
+  return direction === "inbound" ? "inbound" : "outbound";
+}
+
+function transactionTitleKey(form: TransactionTitleForm): MessageKey {
+  switch (form) {
+    case "shares":
+      return "DashboardPayments.transactionDetail.titleIn";
+    case "inbound":
+      return "DashboardPayments.transactionDetail.titleFrom";
+    case "outbound":
+      return "DashboardPayments.transactionDetail.titleTo";
+    default:
+      return assertNever(form);
+  }
 }
 
 /** The amount with its token's name, or null when the row carries no amount. */
@@ -164,13 +188,16 @@ function transactionAmountLabel(
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>,
   locale: string,
   t: Translate,
-  redeemedShares: boolean
+  countsShares: boolean
 ): { amount: string | null; token: string | null } {
-  if (redeemedShares && transaction.amount !== null) {
+  if (countsShares && transaction.amount !== null) {
+    const shares = formatShareAmount(transaction.amount, locale, t);
+    // Only a finished withdrawal redeemed them; an open or failed one only asked to.
     return {
-      amount: t("DashboardPayments.transactionDetail.sharesRedeemed", {
-        shares: formatShareAmount(transaction.amount, locale, t),
-      }),
+      amount:
+        transaction.status === "succeeded"
+          ? t("DashboardPayments.transactionDetail.sharesRedeemed", { shares })
+          : shares,
       token: null,
     };
   }
@@ -217,14 +244,13 @@ function useTransactionSummary(
   const t = useTranslations();
   const locale = useLocale();
   const ledgerStatus = useTransactionStatus()(transaction);
-  const receiptTokens = useEarnReceiptTokens();
-  const redeemedShares = redeemsUnobservedShares(transaction, receiptTokens, strategy);
+  const countsShares = countsWithdrawnShares(transaction, strategy);
   const { amount: cryptoAmount, token } = transactionAmountLabel(
     transaction,
     issuedTokensByMint,
     locale,
     t,
-    redeemedShares
+    countsShares
   );
   // A sale moves crypto to the provider, but the contact gets fiat: name what they get.
   const saleFiat = transfer?.type === "offramp" ? saleFiatLabel(transfer, locale) : null;
@@ -237,12 +263,10 @@ function useTransactionSummary(
     counterpartyName,
     strategy
   );
-  // Redeemed shares are not money received, so the title never says they came "from" the vault.
-  const titleKey = redeemedShares
-    ? "DashboardPayments.transactionDetail.titleIn"
-    : direction === "inbound"
-      ? "DashboardPayments.transactionDetail.titleFrom"
-      : "DashboardPayments.transactionDetail.titleTo";
+  // Shares are not money received, so the title never says they came "from" the vault.
+  const titleKey = transactionTitleKey(
+    countsShares ? "shares" : transactionTitleDirection(direction)
+  );
   const title = amount && party ? t(titleKey, { amount, party }) : (amount ?? transaction.id);
   // A ramp reads from its whole transfer, so a held delivery or a reported payout says so.
   const ramp =

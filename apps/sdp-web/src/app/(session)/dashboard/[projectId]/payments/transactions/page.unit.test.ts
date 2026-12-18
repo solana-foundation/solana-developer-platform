@@ -1,22 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextNavigationMock, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import LegacyTransactionsPage from "./page";
 
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/sdp-api", () => ({ requestProjectHref: async (path: string) => path }));
-vi.mock("next/navigation", () => ({
-  redirect: (url: string) => {
-    throw new Error(`redirect:${url}`);
-  },
-}));
 
-/** Where the legacy Transactions link lands, read from the redirect it throws. */
+/** Where the legacy Transactions link lands: the URL the page redirected to. */
 async function destination(params: Record<string, string>): Promise<string> {
-  try {
-    await LegacyTransactionsPage({ searchParams: Promise.resolve(params) });
-  } catch (error) {
-    return String((error as Error).message).replace(/^redirect:/, "");
-  }
-  throw new Error("The page did not redirect.");
+  await expect(LegacyTransactionsPage({ searchParams: Promise.resolve(params) })).rejects.toThrow(
+    "NEXT_REDIRECT"
+  );
+  const [url] = nextNavigationMock.redirect.mock.lastCall ?? [];
+  if (url === undefined) throw new Error("The page did not redirect.");
+  return url;
 }
+
+beforeEach(() => {
+  resetDashboardNavigation();
+});
 
 describe("LegacyTransactionsPage", () => {
   // The old list showed every module unless its link named one.
@@ -33,9 +34,12 @@ describe("LegacyTransactionsPage", () => {
   });
 
   it("opens Payments' Activity tab for a link scoped to Payments", async () => {
-    const href = await destination({ module: "payments", token: "trackedMint" });
-    expect(href.startsWith("/dashboard/payments?")).toBe(true);
-    expect(new URL(href, "http://x").searchParams.get("token")).toBe("trackedMint");
-    expect(new URL(href, "http://x").searchParams.get("module")).toBeNull();
+    const href = new URL(
+      await destination({ module: "payments", token: "trackedMint" }),
+      "http://localhost"
+    );
+    expect(href.pathname).toBe("/dashboard/payments");
+    expect(href.searchParams.get("token")).toBe("trackedMint");
+    expect(href.searchParams.get("module")).toBeNull();
   });
 });
