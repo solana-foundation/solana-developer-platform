@@ -408,6 +408,139 @@ describe("Payments routes — list transfers", () => {
       expect(body.meta.total).toBe(3);
     });
 
+    it("keeps a deposit recorded during the live read", async () => {
+      // The sync commits the deposit after the page is read: the snapshot sees it in neither
+      // read, so the first response shows it live and the next one shows the recorded row.
+      const sig = answerObservedSolDeposit(TEST_SOLANA_ADDRESSES.wallet1, []);
+      const { vi } = await import("vitest");
+      const postgres = await import("@/db/repositories/payments.repository.postgres");
+      const { createPaymentsRepository } = await import("@/db/repositories/repository-factory");
+      const original = postgres.createPostgresPaymentsRepository;
+      const spy = vi
+        .spyOn(postgres, "createPostgresPaymentsRepository")
+        .mockImplementation((db, scope) => {
+          const repo = original(db, scope);
+          return {
+            ...repo,
+            async listTransfers(input) {
+              const result = await repo.listTransfers(input);
+              spy.mockRestore();
+              if (scope === undefined) throw new Error("the snapshot read has a tenant scope");
+              // Committed on its own connection, outside the read's snapshot.
+              await createPaymentsRepository(env, scope).recordObservedInbound({
+                organizationId: TEST_ORG.id,
+                projectId: TEST_PROJECT.id,
+                custodyWalletId: TEST_CUSTODY_WALLET_ID,
+                walletId: TEST_WALLET_ID,
+                signature: sig,
+                instructionIndex: 0,
+                innerInstructionIndex: null,
+                sourceAddress: TEST_SOLANA_ADDRESSES.wallet2,
+                destinationAddress: TEST_SOLANA_ADDRESSES.wallet1,
+                token: SOL_MINT,
+                amount: "0.002",
+                slot: 104,
+                fee: 5000,
+                occurredAt: new Date(1700000400000).toISOString(),
+              });
+              return result;
+            },
+          };
+        });
+      try {
+        const first = await listObservedTransfers(TEST_CUSTODY_WALLET_ID);
+        const second = await listObservedTransfers(TEST_CUSTODY_WALLET_ID);
+        expect(first.data.map((tr) => tr.signature)).toEqual([sig]);
+        expect(second.data.map((tr) => tr.signature)).toEqual([sig]);
+        // The second row is the recorded one, not the live read again.
+        expect(second.data[0]?.id).not.toBe(first.data[0]?.id);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("hides only the recorded deposit's own movement, keeping its transaction's other leg", async () => {
+      // A recorded deposit (observed_at set) used to hide its whole signature, dropping the
+      // outbound leg of the same transaction from the live wallet history.
+      const sharedSig = syntheticSignature(40);
+      await seedTransfer({
+        id: "xfr_recorded_deposit",
+        status: "finalized",
+        signature: sharedSig,
+        direction: "inbound",
+        source: TEST_SOLANA_ADDRESSES.wallet2,
+        destination: TEST_SOLANA_ADDRESSES.wallet1,
+        amount: "0.002",
+      });
+      await getDb(env).execute(
+        "UPDATE payment_transfers SET observed_at = now(), instruction_index = 0 WHERE id = ?",
+        ["xfr_recorded_deposit"]
+      );
+      respondSignatureHistory(
+        new Map([
+          [
+            TEST_SOLANA_ADDRESSES.wallet1,
+            [confirmedHistoryEntry({ signature: sharedSig, slot: 110, blockTime: 1700001000 })],
+          ],
+        ])
+      );
+      rpc.answer(
+        "getTransaction",
+        parsedTransactionResult({
+          signature: sharedSig,
+          slot: 110,
+          blockTime: 1700001000,
+          accountKeys: [
+            TEST_SOLANA_ADDRESSES.wallet2,
+            TEST_SOLANA_ADDRESSES.wallet1,
+            TEST_SOLANA_ADDRESSES.wallet3,
+          ],
+          instructions: [
+            parsedSystemTransfer({
+              source: TEST_SOLANA_ADDRESSES.wallet2,
+              destination: TEST_SOLANA_ADDRESSES.wallet1,
+              lamports: 2_000_000,
+            }),
+            parsedSystemTransfer({
+              source: TEST_SOLANA_ADDRESSES.wallet1,
+              destination: TEST_SOLANA_ADDRESSES.wallet3,
+              lamports: 1_000_000,
+            }),
+          ],
+          innerInstructions: [],
+          preTokenBalances: [],
+          postTokenBalances: [],
+        })
+      );
+      const listRows = async (extraQuery: string) => {
+        const res = await app.request(
+          `/v1/payments/transfers?custodyWalletId=${TEST_CUSTODY_WALLET_ID}&includeObserved=true${extraQuery}`,
+          { method: "GET", headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+          env
+        );
+        expect(res.status).toBe(200);
+        const body = observedTransfersResponseSchema.parse(await res.json());
+        return body.data
+          .map((row) => ({ recorded: row.id === "xfr_recorded_deposit", direction: row.direction }))
+          .sort((left, right) => left.direction.localeCompare(right.direction));
+      };
+
+      expect(await listRows("")).toEqual([
+        { recorded: true, direction: "inbound" },
+        { recorded: false, direction: "outbound" },
+      ]);
+      expect(await listRows("&direction=outbound")).toEqual([
+        { recorded: false, direction: "outbound" },
+      ]);
+
+      // A transfer SDP made (observed_at null) still owns its whole transaction.
+      await getDb(env).execute(
+        "UPDATE payment_transfers SET observed_at = NULL, instruction_index = NULL WHERE id = ?",
+        ["xfr_recorded_deposit"]
+      );
+      expect(await listRows("")).toEqual([{ recorded: true, direction: "inbound" }]);
+    });
+
     it("429s the observed-transfer path before any RPC call once the metered quota is exhausted", async () => {
       await seedRateLimit(
         env,

@@ -899,7 +899,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfers",
-            "description": "Lists recorded transfers. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include transfers observed on-chain."
+            "description": "Lists recorded transfers, including deposits SDP recorded (`kind: deposit`). Filter by `custodyWalletId` for one wallet or set `includeObserved=true` for on-chain activity SDP has not recorded."
           }
         },
         {
@@ -1525,7 +1525,16 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/transactions",
-            "description": "Lists project transactions, newest first. You only see transactions you have permission to read. You need `onramp.read` or `offramp.read` for a ramp transfer."
+            "description": "Lists project transactions, newest first. You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer."
+          }
+        },
+        {
+          "name": "Summarize transactions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/transactions/summary",
+            "description": "Totals each token's amount over at most 31 days, over the rows `GET /v1/transactions` lists with these filters. Counts `succeeded` transactions by default. Each total names its token's mint."
           }
         }
       ]

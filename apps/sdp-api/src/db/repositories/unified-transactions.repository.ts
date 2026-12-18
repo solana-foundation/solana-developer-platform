@@ -4,10 +4,12 @@ import type {
   UnifiedTransaction,
   UnifiedTransactionModule,
   UnifiedTransactionStatus,
+  UnifiedTransactionsTokenTotal,
 } from "@sdp/types/unified-transactions";
 import type { DatabaseClient as RepositoryDbClient } from "@/db/client";
 
-export interface ListUnifiedTransactionsInput {
+/** Which rows of the ledger a read covers: what the caller may see, narrowed by its filters. */
+export interface UnifiedTransactionsFilterInput {
   organizationId: string;
   projectId: string | null;
   modules: readonly UnifiedTransactionModule[];
@@ -24,11 +26,24 @@ export interface ListUnifiedTransactionsInput {
   custodyWalletId?: string;
   counterpartyId?: string;
   token?: string;
-  search?: string;
   createdAtFrom?: string;
   createdAtTo?: string;
+}
+
+export interface ListUnifiedTransactionsInput extends UnifiedTransactionsFilterInput {
+  search?: string;
   cursor?: string;
   limit: number;
+}
+
+export interface SummarizeUnifiedTransactionsInput extends UnifiedTransactionsFilterInput {
+  createdAtFrom: string;
+}
+
+interface UnifiedTransactionsSummary {
+  totals: UnifiedTransactionsTokenTotal[];
+  transactionCount: number;
+  withoutAmountCount: number;
 }
 
 interface ListUnifiedTransactionsResult {
@@ -38,6 +53,8 @@ interface ListUnifiedTransactionsResult {
 
 export interface UnifiedTransactionsRepository {
   list(input: ListUnifiedTransactionsInput): Promise<ListUnifiedTransactionsResult>;
+  /** Totals per token over the rows the filters cover, summed exactly in the database. */
+  summarize(input: SummarizeUnifiedTransactionsInput): Promise<UnifiedTransactionsSummary>;
 }
 
 export type UnifiedTransactionsRepositoryDb = RepositoryDbClient;

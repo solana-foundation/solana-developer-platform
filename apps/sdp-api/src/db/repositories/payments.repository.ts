@@ -11,8 +11,8 @@ import type {
 } from "@sdp/types/payments";
 import type { PersistedRampProviderId, RampProviderId } from "@sdp/types/provider-access";
 import type { PaymentTransactionKind } from "@sdp/types/unified-transactions";
-
 import type { MoneyPrincipal } from "@/lib/money-principal";
+import type { ObservedMovementRecord } from "./observed-movement-insert";
 
 export type PaymentTransferDirection = "inbound" | "outbound";
 type PaymentTransferDeliveryMode = "hosted" | "manual_instructions" | "session_widget";
@@ -65,6 +65,11 @@ export interface PaymentTransferRow {
   audit_intent_id: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * The instruction a row observed on chain records (ADR 0015): a recorded deposit, or a
+   * payment request's settlement. Null for a transfer SDP made, which owns its whole transaction.
+   */
+  recorded_movement: RecordedMovement | null;
   /** The transfer's custody proposal, read in the same statement; null when it proposes none. */
   proposal: {
     provider: CustodyProvider;
@@ -96,6 +101,18 @@ export type ConfirmedTransferPollVerdict = {
   transferId: string;
   organizationId: string;
 } & ({ finalized: true; slot: number } | { finalized: false; slot: null });
+
+/** One instruction of a transaction: `instruction`, or an inner one under it. */
+export interface RecordedMovement {
+  instruction_index: number;
+  inner_instruction_index: number | null;
+}
+
+/**
+ * A payment's movement, recorded as the deposit sync records it (`ObservedMovementRecord`): its
+ * sender, block time and network fee as the chain shows them.
+ */
+export type RecordObservedInboundInput = Omit<ObservedMovementRecord, "id">;
 
 export interface CreatePaymentTransferInput {
   /** Server-generated transfer id reserved before an external provider call. */
@@ -506,5 +523,11 @@ export interface PaymentsRepository {
     organizationId: string;
     projectId: string;
   }): Promise<PaymentTransferRow[]>;
+  /**
+   * Record an inbound movement observed at one outer instruction, or return the row already
+   * recorded there (the deposit sync may have recorded it first). One row per instruction.
+   * Null, recording nothing, when a transfer SDP made holds the signature.
+   */
+  recordObservedInbound(input: RecordObservedInboundInput): Promise<PaymentTransferRow | null>;
   listTransfers(params: ListTransfersInput): Promise<ListTransfersResult>;
 }
