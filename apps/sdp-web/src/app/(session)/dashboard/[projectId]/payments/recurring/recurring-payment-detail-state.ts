@@ -79,15 +79,23 @@ export function refreshIfOutcomeUnknown(cause: unknown, refresh: () => void): vo
 }
 
 /**
- * A schedule's amount: by the review rule while it waits on Activate, since the page is where
- * someone approves it, and by the display rule once it runs.
+ * A schedule's amount: by the review rule while the page offers an action that moves money
+ * (Activate, Collect now or Retry now, Resume), since that is where someone approves it, and by
+ * the display rule otherwise.
+ *
+ * @param amount - The schedule's decimal amount.
+ * @param locale - The viewer's locale.
+ * @param tokenLabel - The token's ticker.
+ * @param approvable - Whether the page offers an action that moves money.
+ * @returns The amount as it reads.
  */
 export function formatScheduleAmount(
-  recurringPayment: { amount: string; status: PaymentRecurringPaymentStatus },
+  amount: string,
   locale: string,
-  tokenLabel: string
+  tokenLabel: string,
+  approvable: boolean
 ): string {
-  return recurringPayment.status === "pending_activation"
-    ? formatReviewTokenAmount(recurringPayment.amount, locale, tokenLabel)
-    : formatListTokenAmount(recurringPayment.amount, locale, tokenLabel);
+  return approvable
+    ? formatReviewTokenAmount(amount, locale, tokenLabel)
+    : formatListTokenAmount(amount, locale, tokenLabel);
 }

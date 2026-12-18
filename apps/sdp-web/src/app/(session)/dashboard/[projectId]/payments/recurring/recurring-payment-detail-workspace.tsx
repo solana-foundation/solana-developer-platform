@@ -169,6 +169,15 @@ function footerActionIds(
   }
 }
 
+/**
+ * Whether the schedule's state offers an action that moves money (Activate, Resume, or Collect
+ * now whenever a run is due), so its amount reads as a review. It reads no clock: an active
+ * schedule counts whether or not a run is due yet, so the server and the browser agree.
+ */
+function offersMoneyAction(recurringPayment: PaymentRecurringPayment): boolean {
+  return footerActionIds(recurringPayment, true).some((action) => action !== "cancel");
+}
+
 /** An action's words: a retry after it failed, and Retry now for a failed run still due. */
 function footerActionLabel(
   action: RecurringPaymentAction,
@@ -515,14 +524,15 @@ function SchedulePlan({
   wallet,
   counterpartyLabel,
   counterpartyAccounts,
-  tokenLabel,
+  amountText,
   scheduleLabel,
 }: {
   recurringPayment: ScheduleRecord;
   wallet: RecurringPaymentWalletView | null;
   counterpartyLabel: string;
   counterpartyAccounts: CounterpartyAccount[];
-  tokenLabel: string;
+  /** The amount as the page states it (`formatScheduleAmount`). */
+  amountText: string;
   scheduleLabel: string;
 }) {
   const t = useTranslations();
@@ -539,9 +549,7 @@ function SchedulePlan({
   const lapsed = recurringPayment.status === "canceled" || recurringPayment.status === "expired";
   return (
     <dl>
-      <RecordLine label={t("DashboardPayments.recurring.pays")}>
-        {formatScheduleAmount(recurringPayment, locale, tokenLabel)}
-      </RecordLine>
+      <RecordLine label={t("DashboardPayments.recurring.pays")}>{amountText}</RecordLine>
       <RecordLine label={t("DashboardPayments.recurring.detailTo")}>
         <Link
           href={projectHref(
@@ -834,8 +842,14 @@ export function RecurringPaymentDetailWorkspace({
   const tokenLabelForMint = (mint: string) =>
     resolveTokenByMint(mint, issuedTokensByMint, resolveTokenLabel(mint, wallets)).tokenName;
   const tokenLabel = tokenLabelForMint(recurringPayment.token);
+  const amountText = formatScheduleAmount(
+    recurringPayment.amount,
+    locale,
+    tokenLabel,
+    offersMoneyAction(recurringPayment)
+  );
   const scheduleTitle = t("DashboardPayments.recurring.amountToCounterparty", {
-    amount: formatScheduleAmount(recurringPayment, locale, tokenLabel),
+    amount: amountText,
     counterparty: counterpartyLabel,
   });
   const scheduleLabel = formatPeriodHours(recurringPayment.periodHours, t);
@@ -948,7 +962,7 @@ export function RecurringPaymentDetailWorkspace({
                 wallet={wallet}
                 counterpartyLabel={counterpartyLabel}
                 counterpartyAccounts={counterpartyAccounts}
-                tokenLabel={tokenLabel}
+                amountText={amountText}
                 scheduleLabel={scheduleLabel}
               />
             )}

@@ -142,15 +142,9 @@ describe("recurringPaymentReadFailureOutcome", () => {
 });
 
 describe("formatScheduleAmount", () => {
-  it("states a schedule awaiting Activate by the review rule, a running one by the display rule", () => {
-    expect(
-      formatScheduleAmount({ amount: "0.000123", status: "pending_activation" }, "en-US", "USDC")
-    ).toBe("0.000123 USDC");
-    expect(formatScheduleAmount({ amount: "0.000123", status: "active" }, "en-US", "USDC")).toBe(
-      "<0.01 USDC"
-    );
-    expect(formatScheduleAmount({ amount: "25", status: "active" }, "en-US", "USDC")).toBe(
-      "25.00 USDC"
-    );
+  it("states the amount by the review rule while a money action is offered, else by the display rule", () => {
+    expect(formatScheduleAmount("0.000123", "en-US", "USDC", true)).toBe("0.000123 USDC");
+    expect(formatScheduleAmount("0.000123", "en-US", "USDC", false)).toBe("<0.01 USDC");
+    expect(formatScheduleAmount("25", "en-US", "USDC", false)).toBe("25.00 USDC");
   });
 });
