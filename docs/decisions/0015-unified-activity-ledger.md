@@ -224,7 +224,13 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    previous revision parses (an external send reads `pay`, an internal
    transfer `deposit`), and the current kind is the added `ledger_kind`
    column: the view is replaced while that revision still serves, and stays
-   after a rollback to it.
+   after a rollback to it. The revision before read past sends without
+   recording them, so 0320 adds `wallet_deposit_syncs.sends_recorded_at`: this
+   revision's first claim of an address where it is null restarts the scan as
+   a first read (the last 24 hours, and at least the newest 200 transactions
+   per address) and stamps it, once. Only this revision's claims restart a
+   scan, so the previous one, still serving, cannot read past the sends again.
+   The restart costs one first read per address already synced.
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1
 is not rolled back: the dropped constraint guarded nothing any code relies on.

@@ -155,6 +155,23 @@ const REOPENED_FROM = WALLET_DEPOSIT_SYNC_TRANSITIONS.reading.filter(
   (status) => !WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES.some((unfinished) => unfinished === status)
 );
 
+/**
+ * The first claim of an address since sends are recorded (`sends_recorded_at`, 0320) restarts its
+ * scan as a first read: the revision before read past sends without recording them. The claim
+ * stamps the column, so the restart happens once, and only this revision's claims make it.
+ */
+function sendsRescan(status: { sql: string; values: readonly unknown[] }): {
+  sql: string;
+  values: unknown[];
+} {
+  return {
+    sql: `scan = CASE WHEN s.sends_recorded_at IS NULL THEN '{}'::jsonb ELSE s.scan END,
+                  status = CASE WHEN s.sends_recorded_at IS NULL THEN ? ELSE ${status.sql} END,
+                  sends_recorded_at = COALESCE(s.sends_recorded_at, now())`,
+    values: ["unread", ...status.values],
+  };
+}
+
 function reopenedStatus(column: string, flagSql: string): { sql: string; values: string[] } {
   const from = statusIn(column, REOPENED_FROM);
   return {
@@ -439,9 +456,9 @@ export function createPostgresWalletDepositSyncsRepository(
          ),
          wanted AS (
            INSERT INTO wallet_deposit_syncs
-             (organization_id, project_id, environment, address, wanted_at)
+             (organization_id, project_id, environment, address, wanted_at, sends_recorded_at)
            -- In address order, so two reads lock the rows they share in the same order.
-           SELECT organization_id, project_id, environment, public_key, now() FROM wallets
+           SELECT organization_id, project_id, environment, public_key, now(), now() FROM wallets
             ORDER BY public_key
            ON CONFLICT (organization_id, project_id, address) DO UPDATE SET wanted_at = now()
              WHERE wallet_deposit_syncs.wanted_at IS NULL
@@ -509,7 +526,7 @@ export function createPostgresWalletDepositSyncsRepository(
 
     async claimDue(params) {
       const unfinished = statusIn("s.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
-      const reopened = reopenedStatus("s.status", "s.woken_at IS NOT NULL");
+      const reopened = sendsRescan(reopenedStatus("s.status", "s.woken_at IS NOT NULL"));
       const rows = await db.queryMany(
         `WITH due AS (
            SELECT s.organization_id, s.project_id, s.address FROM wallet_deposit_syncs s
@@ -534,7 +551,7 @@ export function createPostgresWalletDepositSyncsRepository(
            UPDATE wallet_deposit_syncs s
               SET lease_token = gen_random_uuid()::text,
                   lease_until = now() + make_interval(secs => ?::double precision / 1000),
-                  status = ${reopened.sql}, woken_at = NULL,
+                  ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
              FROM due
             WHERE s.organization_id = due.organization_id AND s.project_id = due.project_id
@@ -561,7 +578,8 @@ export function createPostgresWalletDepositSyncsRepository(
       // A chain change reopens an address read through (`reopenedStatus`), so a wake that fails
       // or stops part way stays due without a reader. So does one queued while another worker held
       // the address (`woken_at`), whichever claim takes it, as `claimDue` does.
-      const reopened = reopenedStatus("s.status", "(?::boolean OR s.woken_at IS NOT NULL)");
+      const status = reopenedStatus("s.status", "(?::boolean OR s.woken_at IS NOT NULL)");
+      const reopened = sendsRescan({ sql: status.sql, values: [chainChange, ...status.values] });
       const row = await db.queryOne(
         `WITH address AS (
            SELECT me.organization_id, me.project_id, p.environment, me.public_key
@@ -576,13 +594,14 @@ export function createPostgresWalletDepositSyncsRepository(
          ),
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
-             (organization_id, project_id, environment, address, lease_token, lease_until)
+             (organization_id, project_id, environment, address, lease_token, lease_until,
+              sends_recorded_at)
            SELECT organization_id, project_id, environment, public_key, gen_random_uuid()::text,
-                  now() + make_interval(secs => ?::double precision / 1000)
+                  now() + make_interval(secs => ?::double precision / 1000), now()
              FROM address
            ON CONFLICT (organization_id, project_id, address) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  status = ${reopened.sql}, woken_at = NULL,
+                  ${reopened.sql}, woken_at = NULL,
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
               -- An address backing off after a failure waits out its retry, whatever woke it.
@@ -598,7 +617,6 @@ export function createPostgresWalletDepositSyncsRepository(
           params.custodyWalletId,
           params.environment,
           params.leaseMs,
-          chainChange,
           ...reopened.values,
           params.dueBeforeMs,
           params.dueBeforeMs,

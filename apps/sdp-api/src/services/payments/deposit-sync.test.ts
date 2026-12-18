@@ -257,6 +257,34 @@ describe("deposit sync", () => {
     ]);
   });
 
+  // The revision before 0320 read past sends without recording them: this revision's first claim
+  // of an address it scanned restarts the scan, once, so those sends are recorded.
+  it("records the sends an earlier revision read past, restarting the scan once", async () => {
+    const tx = sig(5);
+    setHistory([tx]);
+    chain.movements.set(tx, [deposit(tx, "0", "4")]);
+    await syncOnce();
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        "UPDATE wallet_deposit_syncs SET sends_recorded_at = NULL WHERE address = ?",
+        [WALLET_ADDRESS]
+      )
+    );
+    // What the earlier revision dropped: a send in a transaction already read through.
+    chain.movements.set(tx, [deposit(tx, "0", "4"), send(tx, "1", SENDER, "1")]);
+
+    await syncOnce();
+    const reads = chain.bodyReads;
+    await syncOnce();
+
+    expect(await recordedMovements()).toEqual([
+      { direction: "inbound", kind: "deposit", amount: "4", source_address: SENDER },
+      { direction: "outbound", kind: "external_send", amount: "1", source_address: WALLET_ADDRESS },
+    ]);
+    // Once: the next sync reads nothing it already read.
+    expect(chain.bodyReads).toBe(reads);
+  });
+
   it("records a move between two of the project's wallets once, by the receiving wallet", async () => {
     const other = await seedOtherWallet();
     const tx = sig(3);
