@@ -257,14 +257,18 @@ type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
  * A row still moving opens its review, where it is acted on; one that has ended opens its
- * transaction's page, as every activity list does, or its strategy's record before SDP has
- * recorded the movement; anything else is a plain row.
+ * transaction's page, as every activity list does (a queued withdrawal's is its recorded
+ * payout), or its strategy's record before SDP has recorded the movement; anything else is a
+ * plain row.
  */
 function earnRowTarget(row: EarnActivityRow): EarnRowTarget | null {
   const { operation } = row;
   if (!isEarnOperationTerminal(operation)) return { kind: "review" };
   if (operation.resourceRef?.kind === "earn.movement") {
     return { kind: "transaction", movementId: operation.resourceRef.id };
+  }
+  if (operation.result?.movementId) {
+    return { kind: "transaction", movementId: operation.result.movementId };
   }
   return row.record ? { kind: "strategy", record: row.record } : null;
 }
@@ -421,7 +425,9 @@ function EarnActivityRowView({
           "text-secondary tabular-nums"
         )}
       >
-        <time dateTime={operation.createdAt}>{time}</time>
+        <time className="whitespace-normal" dateTime={operation.createdAt}>
+          {time}
+        </time>
       </TableCell>
     </TableRow>
   );

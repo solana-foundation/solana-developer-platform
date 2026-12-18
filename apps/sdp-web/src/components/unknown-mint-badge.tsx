@@ -30,17 +30,22 @@ export function UnknownMintBadge({
   receiptToken?: boolean;
   className?: string;
 }) {
-  const t = useTranslations();
   const cluster = useSolanaCluster();
-  const receiptTokens = useEarnReceiptTokens();
   const address = mint?.trim();
-  if (
-    issued ||
-    receiptToken ||
-    !address ||
-    !isUnknownMint(address, cluster) ||
-    receiptTokens.has(address)
-  ) {
+  if (issued || receiptToken || !address || !isUnknownMint(address, cluster)) {
+    return null;
+  }
+  return <UnlistedMintBadge address={address} className={className} />;
+}
+
+/**
+ * The badge for a mint off the well-known list. A separate component so Earn discovery is read
+ * only for a mint that needs the receipt-token check, never for rows of known or issued tokens.
+ */
+function UnlistedMintBadge({ address, className }: { address: string; className?: string }) {
+  const t = useTranslations();
+  const receiptTokens = useEarnReceiptTokens();
+  if (receiptTokens.has(address)) {
     return null;
   }
   return (

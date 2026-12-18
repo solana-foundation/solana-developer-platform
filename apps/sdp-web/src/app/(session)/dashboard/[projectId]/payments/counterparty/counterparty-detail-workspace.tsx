@@ -33,6 +33,7 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { formatDate, formatDateTime } from "@/lib/date-format";
 import { paymentsActivityHref } from "@/lib/payments-routes";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { AddExternalAccountDialog } from "./add-external-account-dialog";
 import { SETTLED_PAYOUT_STATUSES } from "./counterparty-detail.data";
@@ -377,7 +378,7 @@ function PaymentAmount({ transfer }: { transfer: PaymentTransferSummary }) {
       <>
         <span className="font-medium text-primary">
           {sign}
-          {formatDecimalAmount(transfer.fiatAmount, locale)}
+          {formatExactAmount(transfer.fiatAmount, locale)}
         </span>
         <span className="text-secondary"> {transfer.fiatCurrency.toUpperCase()}</span>
       </>

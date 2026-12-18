@@ -18,6 +18,7 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
@@ -85,10 +86,13 @@ export function TransactionsResults({
 export function TransactionsTable({
   transactions,
   issuedTokensByMint,
+  receiptTokenMints,
   counterpartyNames,
 }: {
   transactions: readonly UnifiedTransaction[];
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  /** Earn receipt tokens the surface already knows (a wallet's own holdings): never marked unknown. */
+  receiptTokenMints?: ReadonlySet<string>;
   counterpartyNames: ReadonlyMap<string, string>;
 }) {
   const locale = useLocale();
@@ -127,10 +131,11 @@ export function TransactionsTable({
         <TableBody>
           {transactions.map((transaction) => {
             const status = statusOf(transaction);
-            const token =
+            const resolved =
               transaction.token === null
                 ? null
-                : resolveTokenByMint(transaction.token, issuedTokensByMint).tokenName;
+                : resolveTokenByMint(transaction.token, issuedTokensByMint);
+            const token = resolved?.tokenName ?? null;
             const contact =
               transaction.counterpartyId === null
                 ? null
@@ -181,12 +186,22 @@ export function TransactionsTable({
                   {transaction.amount === null ? (
                     <span className="text-tertiary">—</span>
                   ) : (
-                    <>
-                      <span className="font-medium text-primary">
-                        {formatListTokenAmount(transaction.amount, locale)}
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      <span>
+                        <span className="font-medium text-primary">
+                          {formatListTokenAmount(transaction.amount, locale)}
+                        </span>
+                        {token === null ? null : <span className="text-secondary"> {token}</span>}
                       </span>
-                      {token === null ? null : <span className="text-secondary"> {token}</span>}
-                    </>
+                      {/* Two mints can share a symbol: mark the one that isn't well known. */}
+                      <UnknownMintBadge
+                        mint={transaction.token}
+                        issued={Boolean(resolved?.tokenId)}
+                        receiptToken={Boolean(
+                          transaction.token && receiptTokenMints?.has(transaction.token)
+                        )}
+                      />
+                    </span>
                   )}
                 </TableCell>
                 <TableCell

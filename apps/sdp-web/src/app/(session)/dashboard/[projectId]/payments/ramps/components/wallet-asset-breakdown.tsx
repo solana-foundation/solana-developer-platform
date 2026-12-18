@@ -11,12 +11,14 @@ import {
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 
 interface BreakdownRow {
   mint: string;
   token: string;
   issued: boolean;
-  amount: number;
+  /** The balance as a decimal string, formatted by the dashboard's two-place rule. */
+  amount: string;
   usdValue: number | null;
 }
 
@@ -44,7 +46,7 @@ function breakdownRows(
             withReceiptTokenNames({ [balance.mint]: balance.token }, receiptTokens)
           ) ?? balance.mint,
         issued: balance.mint in issuedTokenSymbolsByMint,
-        amount: Number(balance.uiAmount),
+        amount: balance.uiAmount,
         usdValue: resolveUsdBalanceValue(balance),
       },
     ];
@@ -112,7 +114,7 @@ export function WalletAssetBreakdown({
                   ) : null}
                 </div>
                 <p className="shrink-0 text-sm text-secondary">
-                  {formatTwoDecimals(row.amount, locale)}
+                  {formatListTokenAmount(row.amount, locale)}
                   {shareValue !== null ? ` · ${formatTwoDecimals(shareValue, locale)}%` : ""}
                 </p>
               </div>

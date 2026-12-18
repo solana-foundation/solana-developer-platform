@@ -51,7 +51,7 @@ describe("providerTransferDetailRows", () => {
       ],
       ["DashboardPayments.transferDetails.providerFee", "2.00 SOL"],
       ["DashboardPayments.transferDetails.networkFee", "0.27 SOL"],
-      ["DashboardPayments.transferDetails.exchangeRate", "1 USD = 125 SOL"],
+      ["DashboardPayments.transferDetails.exchangeRate", "1 USD = 125.00 SOL"],
       ["DashboardPayments.transferDetails.solanaSignature", "TestDe…1111"],
     ]);
     expect(rows[0]).toMatchObject({

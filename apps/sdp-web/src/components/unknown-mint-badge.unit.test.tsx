@@ -91,3 +91,16 @@ describe("UnknownMintBadge with SDP's Earn receipt tokens", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+describe("UnknownMintBadge's Earn discovery read", () => {
+  it("reads receipt tokens only for a mint off the well-known list", () => {
+    const receiptTokens = vi
+      .spyOn(earnReceiptTokens, "useEarnReceiptTokens")
+      .mockReturnValue(new Map());
+    renderBadge(USDC_MAINNET);
+    renderBadge(SPOOF_MINT, true);
+    expect(receiptTokens).not.toHaveBeenCalled();
+    renderBadge(SPOOF_MINT);
+    expect(receiptTokens).toHaveBeenCalled();
+  });
+});

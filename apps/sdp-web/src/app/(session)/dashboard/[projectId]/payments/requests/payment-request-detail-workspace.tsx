@@ -40,6 +40,7 @@ import { formatDateTime } from "@/lib/date-format";
 import { transactionHref } from "@/lib/payments-routes";
 import { useProjectChanges } from "@/lib/project-changes";
 import { downloadSolanaQrCode } from "@/lib/solana-qr";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { createdRequestLinkCopied, forgetCreatedRequestLink } from "./created-request-link";
@@ -210,7 +211,8 @@ function RequestPaymentLink({
   // link and its mark never arrive a frame apart.
   const origin = useSyncExternalStore(subscribeToNothing, readOrigin, noOrigin);
   const payLink = origin ? `${origin}/pay/${publicToken}` : "";
-  const amount = `${formatDecimalAmount(request.amount, locale)} ${symbol}`;
+  // The share title states the amount the payer pays, every digit, as the pay page does.
+  const amount = formatExactAmount(request.amount, locale, symbol);
   const [copied, flashCopied] = useCopiedFlash(linkCopiedOnCreate === true);
   // A copy that failed on the way here is said under the buttons until Copy link copies it.
   const [arrivalCopyFailed, setArrivalCopyFailed] = useState(linkCopiedOnCreate === false);

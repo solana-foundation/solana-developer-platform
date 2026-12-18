@@ -716,6 +716,14 @@ describe("vault lookup-table reads", () => {
       });
     }
 
+    /** `swapped`, too large for v0 even with its tables, so a v1-capable build moves to v1. */
+    const oversizedSwapped: EarnVaultTransactionPlan = {
+      ...swapped,
+      instructions: swapped.instructions.map((instruction, index) =>
+        index === 0 ? { ...instruction, data: Buffer.alloc(1_300).toString("base64") } : instruction
+      ),
+    };
+
     it("resolves loaded addresses in message order and permits the vault's own CPI", async () => {
       lookupTableSend.mockResolvedValue(
         tableResponse([venue, plan.assetIdentity.depositTokenMint])
@@ -749,6 +757,9 @@ describe("vault lookup-table reads", () => {
     });
 
     it("checks a v1 swap's inner programs against its static accounts", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -761,17 +772,21 @@ describe("vault lookup-table reads", () => {
       const result = await simulateVaultPlan({
         deadline: createVaultDeadline(),
         expectedAssetIdentity: plan.assetIdentity,
-        plan: swapped,
+        plan: oversizedSwapped,
         owner: ownerAddress,
         fee: depositFee("sponsored", feePayerAddress),
         sponsoredSwapPrograms: programs,
         allowedVersion: 1,
       });
       expect(result).toMatchObject({ ok: true, prepared: { version: 1, lookupTables: {} } });
-      expect(lookupTableSend).not.toHaveBeenCalled();
+      // v0 is tried first with its tables; the oversized result moves to v1 without them.
+      expect(lookupTableSend).toHaveBeenCalledOnce();
     });
 
     it("lets a payout swap's Lighthouse snapshot create its memory account", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -785,9 +800,9 @@ describe("vault lookup-table reads", () => {
         deadline: createVaultDeadline(),
         expectedAssetIdentity: plan.assetIdentity,
         plan: {
-          ...swapped,
+          ...oversizedSwapped,
           instructions: [
-            ...swapped.instructions,
+            ...oversizedSwapped.instructions,
             {
               programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
               accounts: [
@@ -807,6 +822,9 @@ describe("vault lookup-table reads", () => {
     });
 
     it("refuses a v1 swap whose inner programs include one not approved for its step", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -819,7 +837,7 @@ describe("vault lookup-table reads", () => {
         simulateVaultPlan({
           deadline: createVaultDeadline(),
           expectedAssetIdentity: plan.assetIdentity,
-          plan: swapped,
+          plan: oversizedSwapped,
           owner: ownerAddress,
           fee: depositFee("sponsored", feePayerAddress),
           sponsoredSwapPrograms: programs,
@@ -829,7 +847,8 @@ describe("vault lookup-table reads", () => {
         code: "BAD_REQUEST",
         details: { reason: "atomic_swap_route_unavailable" },
       });
-      expect(lookupTableSend).not.toHaveBeenCalled();
+      // v0 is tried first with its tables; the oversized result moves to v1 without them.
+      expect(lookupTableSend).toHaveBeenCalledOnce();
     });
 
     it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
@@ -1014,12 +1033,59 @@ describe("v1 vault transactions", () => {
     return getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   }
 
-  it("simulates and compiles v1 without reading the plan's lookup tables", async () => {
+  /** A plan over the v0 limit: one instruction carries 1,300 bytes of data. */
+  function oversized(): EarnVaultTransactionPlan {
+    return {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_300).toString("base64"),
+        },
+      ],
+    };
+  }
+
+  it("reads each lookup table once across retries that share their reads", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
+    const tableReads = new Map();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const simulation = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: tabled.assetIdentity,
+        plan: tabled,
+        owner: ownerAddress,
+        fee: { kind: "caller-provided", feePayer: feePayerAddress },
+        tableReads,
+      });
+      if (!simulation.ok) throw new Error(simulation.error);
+      expect(Object.keys(simulation.prepared.lookupTables)).toEqual([lookupTable]);
+    }
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a plan that fits v0 at v0 even when every signer takes v1", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
     const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
     const simulation = await simulateAt(tabled, 1);
     if (!simulation.ok) throw new Error(simulation.error);
+    expect(simulation.prepared.version).toBe(0);
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(simulatedMessage().version).toBe(0);
+  });
+
+  it("moves a plan its lookup tables leave oversized to v1, compiled without them", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...oversized(), lookupTables: [lookupTable] };
+    const simulation = await simulateAt(tabled, 1);
+    if (!simulation.ok) throw new Error(simulation.error);
     expect(simulation.prepared).toMatchObject({ version: 1, lookupTables: {} });
-    expect(lookupTableSend).not.toHaveBeenCalled();
+    // The tables are read once for the v0 attempt; the blockhash is kept for v1.
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
+    expect(simulateSend).toHaveBeenCalledOnce();
     expect(simulatedMessage().version).toBe(1);
     const unsigned = compileUnsignedVaultTransaction({
       deadline: createVaultDeadline(),
@@ -1039,7 +1105,7 @@ describe("v1 vault transactions", () => {
     simulateSend.mockResolvedValueOnce({
       value: { err: null, logs: [], unitsConsumed: 50_000n, loadedAccountsDataSize: 200_000 },
     });
-    const simulation = await simulateAt(planForOwner(ownerAddress), 1);
+    const simulation = await simulateAt(oversized(), 1);
     if (!simulation.ok) throw new Error(simulation.error);
     expect(simulation.prepared.computeBudget).toEqual({
       computeUnitLimit: 61_000,
@@ -1050,16 +1116,7 @@ describe("v1 vault transactions", () => {
   });
 
   it("fits a plan over the v0 limit into one v1 transaction", async () => {
-    const large: EarnVaultTransactionPlan = {
-      ...planForOwner(ownerAddress),
-      instructions: [
-        {
-          programAddress: "11111111111111111111111111111111",
-          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
-          data: Buffer.alloc(1_300).toString("base64"),
-        },
-      ],
-    };
+    const large = oversized();
     await expect(simulateAt(large, 0)).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
     await expect(simulateAt(large, 1)).resolves.toMatchObject({
       ok: true,

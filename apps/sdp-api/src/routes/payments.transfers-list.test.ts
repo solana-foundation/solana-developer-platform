@@ -533,6 +533,34 @@ describe("Payments routes — list transfers", () => {
         { recorded: false, direction: "outbound" },
       ]);
 
+      // Once the sync records the send too, its live leg gives way to the recorded row.
+      await seedTransfer({
+        id: "xfr_recorded_send",
+        status: "finalized",
+        signature: sharedSig,
+        direction: "outbound",
+        source: TEST_SOLANA_ADDRESSES.wallet1,
+        destination: TEST_SOLANA_ADDRESSES.wallet3,
+        amount: "0.001",
+      });
+      await getDb(env).execute(
+        "UPDATE payment_transfers SET observed_at = now(), instruction_index = 1 WHERE id = ?",
+        ["xfr_recorded_send"]
+      );
+      const ids = async () => {
+        const res = await app.request(
+          `/v1/payments/transfers?custodyWalletId=${TEST_CUSTODY_WALLET_ID}&includeObserved=true`,
+          { method: "GET", headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+          env
+        );
+        return observedTransfersResponseSchema
+          .parse(await res.json())
+          .data.map((row) => row.id)
+          .sort();
+      };
+      expect(await ids()).toEqual(["xfr_recorded_deposit", "xfr_recorded_send"]);
+      await getDb(env).execute("DELETE FROM payment_transfers WHERE id = ?", ["xfr_recorded_send"]);
+
       // A transfer SDP made (observed_at null) still owns its whole transaction.
       await getDb(env).execute(
         "UPDATE payment_transfers SET observed_at = NULL, instruction_index = NULL WHERE id = ?",

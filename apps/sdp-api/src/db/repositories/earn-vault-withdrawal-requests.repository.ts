@@ -54,6 +54,20 @@ export class QueuedWithdrawalLeaseConflictError extends AppError {
 type EarnVaultWithdrawalRequestActionKind = "request" | "cancel";
 export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
 
+/**
+ * A request as its scoped reads return it, with the ledger movement that recorded its payout:
+ * null until SDP stores one.
+ */
+export interface EarnVaultWithdrawalRequestReadRow extends EarnVaultWithdrawalRequestRow {
+  payout_movement_id: string | null;
+}
+
+/** The stored payout movement, by the unique index on `withdrawal_request_id`. */
+const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
+    WHERE movement.withdrawal_request_id = earn_vault_withdrawal_requests.id
+      AND movement.organization_id = earn_vault_withdrawal_requests.organization_id
+  ) AS payout_movement_id`;
+
 export interface EarnVaultWithdrawalRequestRow {
   id: string;
   organization_id: string;
@@ -332,14 +346,14 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     organizationId: string;
     environment: SdpEnvironment;
     withdrawalRequestId: string;
-  }): Promise<EarnVaultWithdrawalRequestRow | null>;
+  }): Promise<EarnVaultWithdrawalRequestReadRow | null>;
   /** Canonical request evidence for a scoped operation page. */
   getByIds(params: {
     organizationId: string;
     projectId: string;
     environment: SdpEnvironment;
     withdrawalRequestIds: readonly string[];
-  }): Promise<EarnVaultWithdrawalRequestRow[]>;
+  }): Promise<EarnVaultWithdrawalRequestReadRow[]>;
   getByAddress(params: {
     environment: SdpEnvironment;
     provider: string;
@@ -490,6 +504,13 @@ function mapRequest(row: Record<string, unknown>): EarnVaultWithdrawalRequestRow
         : String(row.creation_timestamp),
     maturity_timestamp: row.maturity_timestamp == null ? null : String(row.maturity_timestamp),
     deadline_timestamp: row.deadline_timestamp == null ? null : String(row.deadline_timestamp),
+  };
+}
+
+function mapReadRequest(row: Record<string, unknown>): EarnVaultWithdrawalRequestReadRow {
+  return {
+    ...mapRequest(row),
+    payout_movement_id: row.payout_movement_id == null ? null : String(row.payout_movement_id),
   };
 }
 
@@ -1066,12 +1087,12 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL} FROM earn_vault_withdrawal_requests
             WHERE id = ? AND organization_id = ? AND environment = ?`
         )
         .bind(params.withdrawalRequestId, params.organizationId, params.environment)
         .first<Record<string, unknown>>();
-      return row ? mapRequest(row) : null;
+      return row ? mapReadRequest(row) : null;
     },
 
     async getByAddress(params) {
@@ -1092,7 +1113,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       if (params.withdrawalRequestIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL} FROM earn_vault_withdrawal_requests
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
@@ -1103,7 +1124,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           params.withdrawalRequestIds
         )
         .all<Record<string, unknown>>();
-      return (rows.results ?? []).map(mapRequest);
+      return (rows.results ?? []).map(mapReadRequest);
     },
 
     async findOldestExpiredEscrow(params) {

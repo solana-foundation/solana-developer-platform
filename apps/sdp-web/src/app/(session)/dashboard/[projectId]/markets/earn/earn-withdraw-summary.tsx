@@ -94,7 +94,7 @@ function WithdrawalShares({ value }: { value: string }) {
   const locale = useLocale();
   return (
     <DetailRow fit="figure" label={t("DashboardEarn.core.redeeming")}>
-      {formatShareAmount(value, locale, t)}
+      {formatShareAmount(value, locale, t, "review")}
     </DetailRow>
   );
 }

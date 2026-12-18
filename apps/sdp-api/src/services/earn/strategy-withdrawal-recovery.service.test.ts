@@ -171,7 +171,7 @@ beforeEach(() => {
   mocks.findOldestExpiredEscrow.mockImplementation(async (input: { after?: { id: string } }) =>
     input.after === undefined ? request() : null
   );
-  mocks.getById.mockResolvedValue(request());
+  mocks.getById.mockResolvedValue({ ...request(), payout_movement_id: null });
   mocks.advanceRequest.mockResolvedValue(request());
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
@@ -596,7 +596,10 @@ describe("expired strategy escrow recovery", () => {
   });
 
   it("rechecks provider truth when a selected request fills before building", async () => {
-    mocks.getById.mockResolvedValue(request({ status: "fulfilled" }));
+    mocks.getById.mockResolvedValue({
+      ...request({ status: "fulfilled" }),
+      payout_movement_id: null,
+    });
     await expect(
       inScope(() =>
         buildWalletQueuedWithdrawalRecovery(env, {

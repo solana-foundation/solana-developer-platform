@@ -46,6 +46,16 @@ export async function expectSqlstate(
 }
 
 /**
+ * The ledger view reads the observation columns 0305 adds, so a schema before it gets the view
+ * as it stood before it read them (`unified-transactions-before-0305.sql`), not today's.
+ */
+const LEDGER_VIEW_NEEDS = "0305_payment_transfer_observations.sql";
+const LEDGER_VIEW_BEFORE_0305 = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "unified-transactions-before-0305.sql"
+);
+
+/**
  * Creates a database on the test container holding the complete schema up to,
  * not including, `migrationFile`, so a suite seeds the real parent graph and
  * applies that migration itself. The global container owns the database's
@@ -82,6 +92,12 @@ export async function openDatabaseBefore(
       cpSync(path.join(MIGRATIONS_DIR, "repeatable"), path.join(fixtureDir, "repeatable"), {
         recursive: true,
       });
+      if (migrationFile.localeCompare(LEDGER_VIEW_NEEDS) <= 0) {
+        copyFileSync(
+          LEDGER_VIEW_BEFORE_0305,
+          path.join(fixtureDir, "repeatable", "unified_transactions.sql")
+        );
+      }
     }
     await runPostgresMigrations({ databaseUrl: url.toString(), migrationsDir: fixtureDir });
   } finally {

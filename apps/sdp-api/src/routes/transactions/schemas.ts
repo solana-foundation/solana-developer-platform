@@ -116,7 +116,13 @@ const filterFields = {
     .describe(
       "Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`)."
     ),
-  custodyWalletId: z.string().max(128).optional(),
+  custodyWalletId: z
+    .string()
+    .max(128)
+    .optional()
+    .describe(
+      "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets."
+    ),
   counterpartyId: z.string().max(128).optional(),
   token: z
     .string()

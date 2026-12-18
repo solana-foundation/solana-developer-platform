@@ -29,6 +29,7 @@ import { transactionHref } from "@/lib/payments-routes";
 import { filterEnabledRampProviderAccess } from "@/lib/provider-availability";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { requestMemberRole, requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
 import {
   fetchIssuedTokenSymbolsWhenIssuanceEnabled,
@@ -67,7 +68,6 @@ import {
 import {
   ACTIVITY_KIND_MESSAGE_KEYS,
   activityKind,
-  formatDecimalAmount,
   formatElapsedShort,
   formatSignedAmount,
   PAYMENT_STATUS_TONE,
@@ -432,7 +432,7 @@ function transferRow(
   const amount = lead
     ? formatSignedAmount(lead.amount, lead.direction, lead.unit, lead.kind, locale)
     : null;
-  const fiat = rampFiat ? `${formatDecimalAmount(rampFiat.amount, locale)} ${rampFiat.unit}` : null;
+  const fiat = rampFiat ? formatExactAmount(rampFiat.amount, locale, rampFiat.unit) : null;
   const wallet = walletName(walletsById, transfer.custodyWalletId);
   const kind = t(ACTIVITY_KIND_MESSAGE_KEYS[activityKind(transfer)]);
   const detail = [kind, wallet, transfer.amount ? fiat : null].filter(Boolean).join(" · ");

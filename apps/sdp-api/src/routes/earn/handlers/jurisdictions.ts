@@ -1,4 +1,5 @@
 import { type CountryCode, isCountryCode } from "@sdp/types/countries";
+import type { EarnStrategyJurisdictionRules } from "@sdp/types/earn-core";
 import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
@@ -343,6 +344,48 @@ export const EARN_STRATEGY_JURISDICTION_RULES: Partial<
   ])
 );
 
+/**
+ * What discovery publishes about a route's jurisdiction rules, so a caller can
+ * apply them to its own customers. `provider_terms`: SDP read the provider's
+ * (and the route's) terms; `provider_screens`: the provider's own KYC/KYB
+ * decides, and only the sanctioned floor is listed; `unreviewed`: nobody has
+ * read the terms yet, and only the floor is listed. The rules describe the
+ * route, not one caller's verdict: an exempt API key or an override can be
+ * admitted to a country listed here. `prohibited` always includes `SANCTIONED_JURISDICTIONS`.
+ */
+export type EarnJurisdictionRules = EarnStrategyJurisdictionRules;
+
+/** Pure. The rules `decideEarnJurisdiction` applies to one route, as country lists. */
+export function earnJurisdictionRulesFor(
+  provider: EarnProviderId,
+  providerReference: string
+): EarnJurisdictionRules {
+  const providerRule: EarnProviderJurisdictionPolicy = EARN_PROVIDER_JURISDICTION_RULES[provider];
+  if (providerRule === PROVIDER_RUNS_ELIGIBILITY || providerRule === null) {
+    return {
+      basis: providerRule === null ? "unreviewed" : "provider_screens",
+      prohibited: [...SANCTIONED_JURISDICTIONS].sort(),
+      qualifiedOnly: [],
+    };
+  }
+  const routeRule = EARN_STRATEGY_JURISDICTION_RULES[`${provider}:${providerReference}`];
+  const prohibited = new Set<CountryCode>([
+    ...SANCTIONED_JURISDICTIONS,
+    ...providerRule.prohibited,
+    ...(routeRule?.prohibited ?? []),
+  ]);
+  const qualifiedOnly = new Set<CountryCode>(
+    [...providerRule.qualifiedOnly, ...(routeRule?.qualifiedOnly ?? [])].filter(
+      (country) => !prohibited.has(country)
+    )
+  );
+  return {
+    basis: "provider_terms",
+    prohibited: [...prohibited].sort(),
+    qualifiedOnly: [...qualifiedOnly].sort(),
+  };
+}
+
 export type EarnJurisdictionRefusal =
   | "jurisdiction_undeclared"
   | "jurisdiction_sanctioned"
@@ -350,7 +393,7 @@ export type EarnJurisdictionRefusal =
   | "terms_unreviewed";
 
 export type EarnJurisdictionVerdict =
-  | { available: true; override: boolean }
+  | { available: true; override: boolean; apiExemption?: true }
   | { available: false; reason: EarnJurisdictionRefusal };
 
 /**
@@ -359,15 +402,22 @@ export type EarnJurisdictionVerdict =
  *
  * Order: a sanctioned jurisdiction refuses whatever the overrides say; a
  * provider that runs its own eligibility is admitted (it decides); an
- * undeclared jurisdiction refuses; then an organization override that names
- * the provider or the route admits it; then the provider's rule and the
- * route's rule apply.
+ * undeclared jurisdiction refuses; then an API key of a vetted business
+ * (`apiExempt`) is admitted; then an organization override that names the
+ * provider or the route admits it; then the provider's rule and the route's
+ * rule apply.
+ *
+ * `apiExempt` is true only when the organization holds
+ * `earnApiJurisdictionExempt` AND the credential acting on the deposit is an
+ * API key: SDP's check stops at the business, and a dashboard session stays
+ * gated.
  */
 export function decideEarnJurisdiction(input: {
   provider: EarnProviderId;
   providerReference: string;
   countryCode: string | null;
   overrides: readonly EarnJurisdictionOverride[];
+  apiExempt?: boolean;
 }): EarnJurisdictionVerdict {
   const { provider, providerReference } = input;
   // A stored value that is not an ISO 3166-1 code reads as undeclared (fails closed).
@@ -379,6 +429,7 @@ export function decideEarnJurisdiction(input: {
   const providerRule: EarnProviderJurisdictionPolicy = EARN_PROVIDER_JURISDICTION_RULES[provider];
   if (providerRule === PROVIDER_RUNS_ELIGIBILITY) return { available: true, override: false };
   if (countryCode === null) return { available: false, reason: "jurisdiction_undeclared" };
+  if (input.apiExempt === true) return { available: true, override: false, apiExemption: true };
 
   const routeKey: `${EarnProviderId}:${string}` = `${provider}:${providerReference}`;
   const overridden = input.overrides.some((entry) => entry === provider || entry === routeKey);

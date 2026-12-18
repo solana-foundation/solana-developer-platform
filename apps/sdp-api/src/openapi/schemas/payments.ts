@@ -341,7 +341,7 @@ export const transferSchema = z
     type: transferTypeSchema,
     kind: z.enum(UNIFIED_TRANSACTION_MODULE_CONTRACTS.payments.kinds).openapi({
       description:
-        "Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.",
+        "Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.",
     }),
     direction: transferDirectionSchema,
     status: transferStatusSchema,
