@@ -1071,13 +1071,31 @@ async function readTransactionTokenAccounts(
  */
 const BALANCE_ACCOUNT_KEYS = ["source", "destination", "account", "feeRecipient"] as const;
 
-/** Token accounts each token instruction of the transaction names, counted per account. */
+/**
+ * Whether an instruction is associated token account setup, which never changes a token balance:
+ * `create` opens the account empty, and `createIdempotent` does that or nothing. A wrapped SOL
+ * account is the exception, since it opens holding any lamports already sent to its address.
+ */
+function isBalanceNeutralSetup(instruction: PositionedParsedInstruction["instruction"]): boolean {
+  const type = instruction.parsed?.type;
+  return (
+    instruction.program === "spl-associated-token-account" &&
+    (type === "create" || type === "createIdempotent") &&
+    readInstructionInfoString(instruction.parsed?.info, "mint") !== SOL_MINT
+  );
+}
+
+/**
+ * Token accounts each token instruction of the transaction names, counted per account. Setup
+ * that moves no balance (`isBalanceNeutralSetup`) is not counted.
+ */
 function countTokenAccountMentions(
   instructions: readonly PositionedParsedInstruction[]
 ): Map<string, number> {
   const mentions = new Map<string, number>();
   for (const { instruction } of instructions) {
     if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
+    if (isBalanceNeutralSetup(instruction)) continue;
     for (const key of BALANCE_ACCOUNT_KEYS) {
       const account = readInstructionInfoString(instruction.parsed?.info, key);
       if (account) mentions.set(account, (mentions.get(account) ?? 0) + 1);
@@ -1331,6 +1349,7 @@ function spendableFloor(
     const info = instruction.parsed?.info;
     if (other === position || !type || !info) continue;
     if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
+    if (isBalanceNeutralSetup(instruction)) continue;
     const named = BALANCE_ACCOUNT_KEYS.filter(
       (key) => readInstructionInfoString(info, key) === account
     );
