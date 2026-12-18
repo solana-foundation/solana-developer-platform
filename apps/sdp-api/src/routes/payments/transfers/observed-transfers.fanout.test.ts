@@ -809,7 +809,7 @@ describe("readObservedMovements: unknown block time", () => {
 
   /** The finalized history entry `index`, dated by neither the history nor the body. */
   function undatedDeposit(index: number) {
-    const entry = { ...signatureHistoryEntry(index, "finalized"), blockTime: null };
+    const entry = { ...signatureHistoryEntry(index, "finalized"), slot: 46n, blockTime: null };
     answerUndatedDeposit(entry.signature);
     return runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
       readObservedMovements(entry, context)
@@ -832,5 +832,79 @@ describe("readObservedMovements: unknown block time", () => {
     rpc.respond("getBlockTime", () => ({ result: null }));
 
     await expect(undatedDeposit(111)).rejects.toThrow("The transaction's block has no time yet");
+  });
+});
+
+// The durable scan records what the history saw land, and SOL moved by either System transfer.
+describe("readObservedMovements: finalized bodies", () => {
+  const rpc = installClusterRpcResponder();
+
+  function deposit(signature: string, slot: number, instruction: JsonRpcResult) {
+    return parsedTransactionResult({
+      signature,
+      slot,
+      blockTime: 1700000000,
+      accountKeys: [PAYER, WALLET_ADDRESS],
+      instructions: [instruction],
+      innerInstructions: [],
+      preTokenBalances: [],
+      postTokenBalances: [],
+    });
+  }
+
+  function read(entry: SignatureInfo) {
+    return runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      readObservedMovements(entry, context)
+    );
+  }
+
+  const transfer = parsedSystemTransfer({
+    source: PAYER,
+    destination: WALLET_ADDRESS,
+    lamports: 1_000_000_000,
+  });
+
+  it("reads at finalized commitment and never records or caches a body that landed elsewhere", async () => {
+    const entry = signatureHistoryEntry(120, "finalized");
+    const bodies = [deposit(entry.signature, 119, transfer)];
+    bodies.push(deposit(entry.signature, 120, transfer));
+    rpc.respond("getTransaction", () => ({ result: bodies.shift() ?? null }));
+
+    expect(await read(entry)).toBeNull();
+    const movements = await read(entry);
+
+    expect(movements?.map(({ row }) => row.amount)).toEqual(["1"]);
+    const reads = rpc.requests.filter((request) => request.method === "getTransaction");
+    expect(reads).toHaveLength(2);
+    // Kit sends no commitment for finalized, the RPC's default; a confirmed read would name it.
+    expect(
+      reads.map((request) => (request.params[1] as { commitment?: string }).commitment)
+    ).toEqual([undefined, undefined]);
+  });
+
+  it("records SOL moved by transferWithSeed", async () => {
+    const entry = signatureHistoryEntry(121, "finalized");
+    const seeded: JsonRpcResult = {
+      program: "system",
+      programId: "11111111111111111111111111111111",
+      parsed: {
+        type: "transferWithSeed",
+        info: {
+          source: PAYER,
+          sourceBase: syntheticAddress(9),
+          destination: WALLET_ADDRESS,
+          lamports: 2_000_000_000,
+          sourceSeed: "seed",
+          sourceOwner: syntheticAddress(10),
+        },
+      },
+    };
+    rpc.answer("getTransaction", deposit(entry.signature, 121, seeded));
+
+    const movements = await read(entry);
+
+    expect(movements?.map(({ row }) => [row.direction, row.token, row.amount])).toEqual([
+      ["inbound", SOL_MINT, "2"],
+    ]);
   });
 });

@@ -509,7 +509,7 @@ describe("deposit sync", () => {
     expect(await claim(null)).not.toBeNull();
   });
 
-  it("marks a large project's wallets in turn, least recently synced first", async () => {
+  it("marks a large project's wallets in turn, a backing-off wallet included", async () => {
     const repo = createDepositSyncsRepository(env);
     const system = <T>(work: () => Promise<T>) =>
       runWithSystemDatabaseIdentity("test:deposit-sync", work);
@@ -540,9 +540,10 @@ describe("deposit sync", () => {
       );
     await mark();
     const first = (await wanted())[0]?.custody_wallet_id;
+    // The first wallet backs off and never finishes a sync: the next read still marks the other.
     await system(() =>
       getDb(env).execute(
-        "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
+        "UPDATE wallet_deposit_syncs SET retry_at = now() + interval '10 minutes', wanted_at = now() - interval '2 minutes' WHERE address = (SELECT public_key FROM custody_wallets WHERE id = ?)",
         [first]
       )
     );
@@ -1517,6 +1518,36 @@ describe("deposit sync coverage", () => {
     await system(() => repo.release({ claim: next, outcome: { kind: "synced" } }));
     // The claim took the wake: a sync that finishes leaves nothing due.
     expect(await due()).toEqual([]);
+  });
+
+  it("keeps a wake queued while held when a reader's claim takes the address", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+    const repo = createDepositSyncsRepository(env);
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    const held = await system(() =>
+      repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000, dueBeforeMs: 0 })
+    );
+    if (held === null) throw new Error("wallet not claimed");
+    await system(() =>
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
+    );
+    await system(() => repo.release({ claim: held, outcome: { kind: "synced" } }));
+
+    // A reader takes the address next: the queued chain change reopens it, so a read that then
+    // fails leaves it due for the cron, whoever wants it.
+    const reader = await system(() =>
+      repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000, dueBeforeMs: 0 })
+    );
+    expect(reader).toMatchObject({ status: "reading" });
   });
 
   // Two connections to one key share the address's one sync row: whichever reads it continues the

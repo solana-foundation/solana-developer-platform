@@ -437,12 +437,13 @@ function writeParsedTransactionCache(cacheKey: string, parsed: ParsedTransaction
  */
 async function fetchParsedTransactionFromRpc(
   rpc: SolanaRpc,
-  signature: Signature
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
 ): Promise<ParsedTransactionResponse["result"]> {
   const parsedTransaction = await rpc
     .getTransaction(signature, {
       encoding: "jsonParsed",
-      commitment: "confirmed",
+      commitment,
       maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
     })
     .send();
@@ -453,9 +454,29 @@ async function fetchParsedTransactionFromRpc(
   return parsedTransaction as ParsedTransactionResponse["result"];
 }
 
+/**
+ * Where the signature history says a finalized transaction landed. A body read for it that names
+ * another slot or outcome is not the one the history saw, so it is never cached or recorded.
+ */
+interface ExpectedLanding {
+  slot: bigint;
+  failed: boolean;
+}
+
+/** Whether a body landed where the signature history says its transaction did. */
+function landedAsExpected(
+  parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>,
+  expected: ExpectedLanding | undefined
+): boolean {
+  if (expected === undefined) return true;
+  const failed = parsedTransaction.meta?.err != null;
+  return parsedTransaction.slot === expected.slot && failed === expected.failed;
+}
+
 async function fetchParsedTransaction(
   signature: Signature,
-  isFinalized: boolean
+  isFinalized: boolean,
+  expected?: ExpectedLanding
 ): Promise<ParsedTransactionResponse["result"]> {
   const cacheKey = `${currentClusterScope().cluster} ${signature}`;
   const cached = readCachedParsedTransaction(cacheKey);
@@ -463,12 +484,16 @@ async function fetchParsedTransaction(
     return cached;
   }
 
-  const inFlight = inFlightParsedTransactions.get(cacheKey);
+  // A finalized signature is read at finalized commitment, so its body is the rooted one; reads
+  // at different commitments never share a request.
+  const commitment = isFinalized ? "finalized" : "confirmed";
+  const inFlightKey = `${cacheKey} ${commitment}`;
+  const inFlight = inFlightParsedTransactions.get(inFlightKey);
   if (inFlight) {
     return inFlight;
   }
 
-  const pending = fetchParsedTransactionFromRpc(createClusterHistoryRpc(), signature)
+  const pending = fetchParsedTransactionFromRpc(createClusterHistoryRpc(), signature, commitment)
     .then((parsedTransaction) => {
       // Cache a body only once the fresh signature history reports the
       // signature finalized. A null means the transaction is not yet indexed
@@ -479,15 +504,16 @@ async function fetchParsedTransaction(
       // every read until it roots (the fetch happens per read, so freshness
       // is never traded for the cache). Failures stay uncached so the next
       // read retries.
-      if (parsedTransaction && isFinalized) {
+      // A body that disagrees with the history's slot or outcome is not cached either.
+      if (parsedTransaction && isFinalized && landedAsExpected(parsedTransaction, expected)) {
         writeParsedTransactionCache(cacheKey, parsedTransaction);
       }
       return parsedTransaction;
     })
     .finally(() => {
-      inFlightParsedTransactions.delete(cacheKey);
+      inFlightParsedTransactions.delete(inFlightKey);
     });
-  inFlightParsedTransactions.set(cacheKey, pending);
+  inFlightParsedTransactions.set(inFlightKey, pending);
 
   return pending;
 }
@@ -553,7 +579,11 @@ function buildObservedTransferRows(
       continue;
     }
 
-    if ((instruction.program ?? "").startsWith("system") && parsedType === "transfer") {
+    // `transferWithSeed` moves lamports from a seed-derived source with the same fields.
+    if (
+      (instruction.program ?? "").startsWith("system") &&
+      (parsedType === "transfer" || parsedType === "transferWithSeed")
+    ) {
       const sourceAddress = readInstructionInfoString(info, "source");
       const destinationAddress = readInstructionInfoString(info, "destination");
       const lamports = readInstructionInfoInteger(info, "lamports");
@@ -1188,11 +1218,15 @@ export async function readObservedMovements(
   signatureInfo: SignatureHistoryEntry,
   context: ObservedTransferContext
 ): Promise<ObservedMovement[] | null> {
+  const expected = { slot: BigInt(signatureInfo.slot), failed: signatureInfo.err !== null };
   const parsedTransaction = await fetchParsedTransaction(
     signatureInfo.signature,
-    signatureInfo.confirmationStatus === "finalized"
+    signatureInfo.confirmationStatus === "finalized",
+    expected
   );
-  if (!parsedTransaction) return null;
+  // A body from another slot or with another outcome than the history's reads as not there yet:
+  // the scan stops at it and reads it again, never checkpointing past a transaction it misread.
+  if (!parsedTransaction || !landedAsExpected(parsedTransaction, expected)) return null;
   const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
   // A recorded movement keeps its time forever, so it is never stamped with the time it was read:
   // a transaction neither read names a time for takes its block's, or the read fails and retries.
