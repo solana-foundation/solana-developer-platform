@@ -8,6 +8,7 @@ import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { CustodyAllowlist } from "@/app/(session)/dashboard/[projectId]/wallets/setup/custody-allowlist";
 import { FireblocksCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/fireblocks-credential-fields";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
@@ -167,6 +168,7 @@ export function RotateCredentialsModal({
               />
             </div>
 
+            <CustodyAllowlist provider="privy" />
             <SecretField
               name="appSecret"
               label={t("DashboardCustody.rotateNewSecretLabel")}

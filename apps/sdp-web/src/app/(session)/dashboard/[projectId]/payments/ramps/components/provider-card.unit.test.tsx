@@ -98,6 +98,35 @@ describe("ProviderQuoteCard", () => {
     expect(screen.getByText(/1 USDC = 0\.998 USD/)).toBeTruthy();
   });
 
+  it("keeps every digit of a payout in a three-place currency", () => {
+    const estimate: RampProviderEstimateResult = {
+      provider: "moonpay",
+      status: "ok",
+      estimate: {
+        provider: "moonpay",
+        direction: "offramp",
+        fiatCurrency: "KWD",
+        assetRail: "usdc.solana",
+        fiatAmount: "1000.129",
+        cryptoAmount: "3300",
+        exchangeRate: "0.303",
+        fees: { currency: "KWD", total: "2" },
+      },
+    };
+    render(
+      <ProviderQuoteCard
+        name="provider"
+        option={moonpay}
+        active={false}
+        estimate={estimate}
+        onSelect={vi.fn()}
+      />,
+      { wrapper }
+    );
+
+    expect(screen.getByText("1,000.129")).toBeTruthy();
+  });
+
   it("asks for an amount before any quote exists", () => {
     render(
       <ProviderQuoteCard name="provider" option={moonpay} active={false} onSelect={vi.fn()} />,

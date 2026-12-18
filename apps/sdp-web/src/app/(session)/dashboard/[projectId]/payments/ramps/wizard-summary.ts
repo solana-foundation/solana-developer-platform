@@ -1,10 +1,10 @@
 import type { RampProviderId } from "@sdp/types/provider-access";
 import { CreditCardIcon, FileTextIcon, type LucideIcon, UserRoundIcon } from "lucide-react";
-import { formatTokenAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { WizardSummaryDetail } from "@/app/(session)/dashboard/[projectId]/payments/wizard-summary-list";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { getRampProviderLabel, RAMP_PROVIDER_LOGOS, RAMP_PROVIDER_WEBSITES } from "@/lib/ramps";
+import { formatReviewTokenAmount } from "@/lib/token-amount-format";
 import { isEmptyMemoRow, type MemoRow, memoRowsToRecord } from "./memo";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -23,7 +23,7 @@ export function summaryAmount(amount: string, locale: string): string | null {
   if (amount.length === 0) {
     return null;
   }
-  return COMPLETE_AMOUNT_PATTERN.test(amount) ? formatTokenAmount(amount, locale) : amount;
+  return COMPLETE_AMOUNT_PATTERN.test(amount) ? formatReviewTokenAmount(amount, locale) : amount;
 }
 
 /**

@@ -739,7 +739,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const ready = request("ready");
-    expect(ready.textContent).toContain("500 USDC");
+    expect(ready.textContent).toContain("500.00 USDC");
     // Any withdrawal from the position lists the recovery beside its open exits, to be chosen.
     await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
     expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
@@ -900,7 +900,7 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({ balances: { ...balances, positionSummary: undefined } });
     const view = renderRecord();
 
-    expect(screen.getByText("1.999999")).toBeTruthy();
+    expect(screen.getByText("1.99")).toBeTruthy();
     expect(detail("Deposited").textContent).toBe("2.00 USDC");
     expect(detail("Net earnings").textContent).toBe("Updating");
     expect(screen.queryByText("Net change")).toBeNull();
@@ -918,18 +918,18 @@ describe("EarnStrategyRecord", () => {
       balances: { positions: [position(settled)], positionSummary: positionSummary(settled) },
     });
     view.rerender(recordElement());
-    expect(detail("Net earnings").textContent).toBe("+0.000001 USDC");
+    expect(detail("Net earnings").textContent).toBe("+<0.01 USDC");
     expect(screen.queryByText("Updating")).toBeNull();
     expect(screen.queryByRole("button", { name: /30 seconds/ })).toBeNull();
   });
 
-  it("keeps a sub-cent change signed under Net earnings", () => {
+  it("keeps a sub-cent change signed under Net earnings, as <0.01", () => {
     const holding = { tokenValue: "1.999999", costBasis: "2", earned: "-0.000001" };
     mocks.summary = summary({
       balances: { positions: [position(holding)], positionSummary: positionSummary(holding) },
     });
     renderRecord();
-    expect(detail("Net earnings").textContent).toBe("−0.000001 USDC");
+    expect(detail("Net earnings").textContent).toBe("−<0.01 USDC");
     expect(screen.getByRole("button", { name: /Fees, rounding/ })).toBeTruthy();
   });
 
@@ -951,8 +951,8 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText(/^−0\.000001 USDC net earnings since /)).toBeDefined();
-    expect(screen.getByText("+3.920001 USDC net earnings.")).toBeDefined();
+    expect(screen.getByText(/^−<0\.01 USDC net earnings since /)).toBeDefined();
+    expect(screen.getByText("+3.92 USDC net earnings.")).toBeDefined();
     expect(detail("Net earnings").textContent).toBe("+3.92 USDC");
   });
 

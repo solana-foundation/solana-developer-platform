@@ -24,6 +24,7 @@ import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/w
 import { useWalletInventoryRefresh } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-inventory-refresh";
 import { useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { CustodyAllowlist } from "./custody-allowlist";
 import { FireblocksCredentialFields } from "./fireblocks-credential-fields";
 
 type CheckState =
@@ -127,6 +128,7 @@ function CredentialFields({
             />
           </CredentialField>
 
+          <CustodyAllowlist provider="privy" />
           <SecretField
             name="appSecret"
             label={t("DashboardCustody.providerPrivyAppSecret")}
@@ -645,15 +647,6 @@ export function ByokCredentialForm({
             className="text-secondary underline underline-offset-4 hover:text-primary"
           >
             {t("DashboardCustody.privyPolicySetup")}
-          </a>
-          {" · "}
-          <a
-            href="https://docs.privy.io/security/implementation-guide/ip-allowlist"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-secondary underline underline-offset-4 hover:text-primary"
-          >
-            {t("DashboardCustody.privyIpAllowlistSetup")}
           </a>
         </p>
       ) : null}

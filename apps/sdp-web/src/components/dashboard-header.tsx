@@ -37,9 +37,10 @@ import {
 } from "@/lib/dashboard-navigation-loading";
 import { EARN_TABS } from "@/lib/earn-routes";
 import {
+  ACTIVITY_HREF,
   PAYMENT_REQUEST_NEW_HREF,
   PAYMENT_REQUESTS_HREF,
-  PAYMENT_TRANSACTIONS_HREF,
+  TRANSACTIONS_EXPORT_HREF,
 } from "@/lib/payments-routes";
 import { CUSTODY_BRAND_MARKS } from "@/lib/provider-brand-marks";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -1078,18 +1079,27 @@ function getPaymentsPageConfig(
   if (pathname === "/dashboard/payments") {
     return {
       title: t("Shared.dashboardShell.payments"),
-      headerTabs: playgroundHeaderTabs(t),
+      // Payments' own activity sits between its overview and its playground, as Earn's does. A
+      // phone keeps Overview and Activity; the playground is desktop only, as before.
+      headerTabs: {
+        tabs: [
+          { id: "overview", label: t("Shared.tabs.overview") },
+          { id: "activity", label: t("Shared.tabs.activity") },
+          { id: "playground", label: t("Shared.tabs.apiPlayground"), desktopOnly: true },
+        ],
+        hideOnMobile: false,
+      },
       contentWidthClass: PAGE_WIDTH,
     };
   }
-  if (pathname === "/dashboard/payments/transactions") {
+  if (pathname === ACTIVITY_HREF) {
     return {
-      title: t("Shared.dashboardShell.transactions"),
+      title: t("Shared.dashboardShell.activity"),
       titlePosition: "left",
       contentWidthClass: PAGE_WIDTH,
       headerAction: {
         label: t("DashboardPayments.transactions.downloadCsv"),
-        href: "/api/dashboard/payments/transactions/export",
+        href: TRANSACTIONS_EXPORT_HREF,
         icon: "download",
         variant: "outline",
         withCurrentQuery: true,
@@ -1127,16 +1137,13 @@ function getPaymentsPageConfig(
       backAction: { href: PAYMENT_REQUESTS_HREF, label: t("Shared.dashboardShell.requests") },
     };
   }
-  if (pathname.startsWith(`${PAYMENT_TRANSACTIONS_HREF}/`)) {
+  if (pathname.startsWith(`${ACTIVITY_HREF}/`)) {
     // The page titles itself with what moved and between whom; "Transaction" holds the place
     // until it does.
     return {
       title: t("Shared.dashboardShell.transaction"),
       contentWidthClass: PAGE_WIDTH,
-      backAction: {
-        href: PAYMENT_TRANSACTIONS_HREF,
-        label: t("Shared.dashboardShell.transactions"),
-      },
+      backAction: { href: ACTIVITY_HREF, label: t("Shared.dashboardShell.activity") },
     };
   }
   if (pathname === "/dashboard/payments/recurring") {

@@ -1074,6 +1074,26 @@ describe("buildVedaWithdrawPlan is the ungated instant exit", () => {
     expect(createVedaRpc).not.toHaveBeenCalled();
   });
 
+  it("encodes an explicit zero floor and accepts none when the caller names no minimum", async () => {
+    primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
+    mocks.vault.buildWithdraw.mockResolvedValue({
+      instructions: [
+        { programAddress: config.vaultProgramAddress, accounts: [], data: new Uint8Array([2]) },
+      ],
+    });
+
+    const plan = await buildVedaWithdrawPlan(runtime, config, {
+      vault: VAULT,
+      owner: OWNER,
+      shares: "2.5",
+    });
+
+    expect(plan.accepted).toEqual({ shares: "2.5" });
+    expect(mocks.vault.buildWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({ shares: 2_500_000n, protection: { minAmountOut: 0n } })
+    );
+  });
+
   it("maps a vault exit refusal to WITHDRAW_REFUSED with the SDK's own sentence", async () => {
     primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
     const { VedaSdkError } = await import("@vedatech/svm-sdk");

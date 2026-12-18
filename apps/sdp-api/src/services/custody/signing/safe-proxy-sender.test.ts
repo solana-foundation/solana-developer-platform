@@ -197,6 +197,23 @@ describe("custody provider requests through Safe Proxy", () => {
 });
 
 describe("assertSafeProxyConfigured", () => {
+  it("needs outbound addresses at startup only on Cloud Run", () => {
+    expect(() => assertSafeProxyConfigured({ SDP_SAFE_PROXY_PORT: "8790" })).not.toThrow();
+    const cloud = {
+      K_SERVICE: "sdp-api",
+      SAFE_PROXY_URL: "https://safe-proxy.test",
+      SAFE_PROXY_CLOUD_RUN_AUDIENCE: "https://safe-proxy.test",
+    };
+    for (const value of [undefined, "192.0.2.10,invalid"]) {
+      expect(() =>
+        assertSafeProxyConfigured({ ...cloud, SAFE_PROXY_EGRESS_ADDRESSES: value })
+      ).toThrow(/SAFE_PROXY_EGRESS_ADDRESSES/);
+    }
+    expect(() =>
+      assertSafeProxyConfigured({ ...cloud, SAFE_PROXY_EGRESS_ADDRESSES: "192.0.2.10" })
+    ).not.toThrow();
+  });
+
   it.each([
     ["off Cloud Run without a port", { SDP_SAFE_PROXY_PORT: undefined }, /SDP_SAFE_PROXY_PORT/],
     [

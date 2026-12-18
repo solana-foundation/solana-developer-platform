@@ -6,13 +6,13 @@ import { Button } from "@sdp/ui/button";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import Image from "next/image";
 import {
-  formatDisplayAmount,
   formatTimestamp,
   resolveTransferTokenLabel,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { saleFiatLabel } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { providerTransferDetailRows } from "@/app/(session)/dashboard/[projectId]/payments/provider-transfer-details";
+import { formatEstimateRate } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-estimate-copy";
 import { EntityLink } from "@/components/entity-link";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -41,7 +41,8 @@ interface CompletionDetailRow {
 function derivedExchangeRateRow(
   transfer: PaymentTransferSummary,
   tokenLabel: string | null | undefined,
-  t: Translate
+  t: Translate,
+  locale: string
 ): CompletionDetailRow | undefined {
   const fiatValue = Number(transfer.fiatAmount);
   const cryptoValue = Number(transfer.amount);
@@ -57,10 +58,7 @@ function derivedExchangeRateRow(
   }
   return {
     label: t("DashboardPayments.transferDetails.exchangeRate"),
-    value: `1 ${tokenLabel} = ${formatDisplayAmount(
-      String(fiatValue / cryptoValue),
-      fiatCurrency.toUpperCase()
-    )}`,
+    value: `1 ${tokenLabel} = ${formatEstimateRate(String(fiatValue / cryptoValue), locale)} ${fiatCurrency.toUpperCase()}`,
   };
 }
 
@@ -96,7 +94,9 @@ function completionDetailRows(
   });
 
   // A sale's fiat is the payout net of fees, so a rate derived from it would misstate the rate.
-  const exchangeRateRow = onramp ? derivedExchangeRateRow(transfer, tokenLabel, t) : undefined;
+  const exchangeRateRow = onramp
+    ? derivedExchangeRateRow(transfer, tokenLabel, t, locale)
+    : undefined;
   const exchangeRate = exchangeRateRow?.value;
   if (exchangeRateRow) {
     rows.push(exchangeRateRow);

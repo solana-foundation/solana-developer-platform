@@ -472,9 +472,9 @@ export interface EarnVaultWithdrawInput {
   rentPayer?: string;
   /**
    * Minimum deposit-token amount to accept for those shares — the exit's
-   * slippage floor, in the deposit token's own units. Optional on the
-   * contract; a provider whose builder refuses an implicit tolerance (Veda)
-   * refuses its absence with a typed error rather than inventing one.
+   * slippage floor, in the deposit token's own units. Optional: a vault exit
+   * (Veda, Jupiter Lend) encodes no floor without one, while a market-swap
+   * exit (Ondo, Hastra) refuses its absence rather than inventing one.
    */
   minAmountOut?: string;
 }

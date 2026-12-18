@@ -5,16 +5,18 @@ import {
 import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import {
+  buildTransactionMessage,
+  type SdpTransactionVersion,
+} from "@sdp/solana/transaction-message";
 import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import {
   address,
-  appendTransactionMessageInstruction,
   blockhash,
   compileTransaction,
-  createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
   getBase64Encoder,
@@ -22,9 +24,6 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +34,10 @@ import {
 } from "@/db/repositories/custody-async-transactions.repository";
 import * as earnRepositories from "@/db/repositories/earn.repository.postgres";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
-import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type {
+  EarnVaultWithdrawalRequestReadRow,
+  EarnVaultWithdrawalRequestRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import {
@@ -232,26 +234,23 @@ function operation(): Operation {
   };
 }
 
-async function transaction(message: string) {
+async function transaction(message: string, version: SdpTransactionVersion = 0) {
   const compiled = compileTransaction(
-    pipe(
-      createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
-      (value) =>
-        setTransactionMessageLifetimeUsingBlockhash(
-          { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 100n },
-          value
-        ),
-      (value) =>
-        appendTransactionMessageInstruction(
-          {
-            programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
-            data: new TextEncoder().encode(message),
-          },
-          value
-        )
-    )
+    buildTransactionMessage({
+      feePayer: address(owner),
+      lifetime: {
+        blockhash: blockhash("11111111111111111111111111111111"),
+        lastValidBlockHeight: 100n,
+      },
+      instructions: [
+        {
+          programAddress: MEMO_PROGRAM_ADDRESS,
+          accounts: [],
+          data: new TextEncoder().encode(message),
+        },
+      ],
+      version,
+    })
   );
   const authorized = await partiallySignTransaction([keyPair], compiled);
   return {
@@ -321,7 +320,7 @@ beforeEach(async () => {
     fee_mode: "wallet",
     last_valid_block_height: "100",
     movement: "earn.deposit",
-    swapFundedDeposit: false,
+    swapLeg: false,
   };
   claim = {
     operation: operation(),
@@ -1161,6 +1160,26 @@ describe("asynchronous operation execution", () => {
     );
     expect(mocks.submit).toHaveBeenCalledWith(signed, true);
   });
+
+  it("persists a signed v1 transaction larger than any v0 one before submission", async () => {
+    const large = await transaction("x".repeat(3_000), 1);
+    expect(large.signed.length).toBeGreaterThan(1_700);
+    target.unsigned_transaction = large.unsigned;
+    mocks.sign.mockResolvedValue(large.signed);
+    // The service's own input check runs; only the database write is stubbed.
+    mocks.recordSigned.mockRestore();
+    const persisted = vi
+      .spyOn(operationServices.createOperationsService(env).repository, "recordSignedAttempt")
+      .mockImplementation(async (_scope, current, record) => ({ ...current.attempt, ...record }));
+
+    expect(await advance()).toMatchObject({ status: "submitted" });
+    expect(persisted).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ signedTransaction: large.signed })
+    );
+    expect(mocks.submit).toHaveBeenCalledWith(large.signed, true);
+  });
 });
 
 describe("custody proposal recovery", () => {
@@ -1863,7 +1882,7 @@ describe("observation reads", () => {
 });
 
 describe("operation settlement projection", () => {
-  let request: Partial<EarnVaultWithdrawalRequestRow>;
+  let request: Partial<EarnVaultWithdrawalRequestReadRow>;
 
   function queue(
     status: EarnVaultWithdrawalRequestStatus,
@@ -1940,6 +1959,23 @@ describe("operation settlement projection", () => {
     expect(pending.nextAction).toEqual({ type: "wait", reason: "Waiting for provider settlement" });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("names a fulfilled request's recorded payout, and nothing before SDP records it", async () => {
+    queue("fulfilled", "solver_queue");
+    request = {
+      ...request,
+      closing_signature: "payout-signature",
+      assets_paid: "4.1",
+      payout_movement_id: null,
+    };
+    const unrecorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(unrecorded.result?.movementId).toBeUndefined();
+
+    request = { ...request, payout_movement_id: "payout-movement" };
+    const recorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(recorded.result?.movementId).toBe("payout-movement");
+    expect(recorded.resourceRef).toEqual({ kind: "earn.withdrawal_request", id: "request" });
   });
 
   it("retains later operation metadata when request evidence has an older timestamp", async () => {

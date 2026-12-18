@@ -276,23 +276,25 @@ export async function executeChunk(params: {
       return { entry: settled ? outcome : null, result: settled };
     });
 
-  try {
-    const simulated = await simulateTransaction(resolved.rpc, txBytes);
-    if (!simulated.success) {
-      const shortfall = simulatedInsufficientFundsError(
-        simulated.error,
-        chunk.message.instructions
-      );
-      if (shortfall) throw shortfall;
-      throw transactionFailed(
-        `Batch transfer preflight failed: ${simulated.error ?? "unknown simulation error"}`,
-        { logs: simulated.logs }
-      );
+  // A v1 chunk whose measuring simulation succeeded was simulated at build: no second RPC.
+  if (!chunk.simulated)
+    try {
+      const simulated = await simulateTransaction(resolved.rpc, txBytes);
+      if (!simulated.success) {
+        const shortfall = simulatedInsufficientFundsError(
+          simulated.error,
+          chunk.message.instructions
+        );
+        if (shortfall) throw shortfall;
+        throw transactionFailed(
+          `Batch transfer preflight failed: ${simulated.error ?? "unknown simulation error"}`,
+          { logs: simulated.logs }
+        );
+      }
+    } catch (error) {
+      await failAuditedChunk(error);
+      return;
     }
-  } catch (error) {
-    await failAuditedChunk(error);
-    return;
-  }
 
   const submissionStore = createTransferSignedSubmissionStore(getPaymentsRepository(c), transfer);
   try {

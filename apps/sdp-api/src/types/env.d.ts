@@ -1,17 +1,17 @@
 /** Environment variables consumed by the Node API runtime. */
 
-import type { OperationRecord } from "@/db/repositories/operations.repository";
-import type { WalletAccess } from "@/lib/auth";
-import type { ClerkJwtPayload } from "@/lib/clerk-token";
-import type { SdpDeploymentMode } from "@/lib/runtime-env";
-import type { GatewayIdentity } from "@/lib/gateway-identity";
+import type { ManagedRpcEnv } from "@sdp/rpc/types";
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { EgressReadiness } from "@sdp/types/health";
 import type { OrganizationEntitlements } from "@sdp/types/organization-entitlements";
-import type { OrganizationRole } from "@sdp/types/roles";
 import type { SdpModule, SdpRampProviderMaturity } from "@sdp/types/release-channels";
-import type { ManagedRpcEnv } from "@sdp/rpc/types";
+import type { OrganizationRole } from "@sdp/types/roles";
+import type { OperationRecord } from "@/db/repositories/operations.repository";
+import type { WalletAccess } from "@/lib/auth";
+import type { ClerkJwtPayload } from "@/lib/clerk-token";
+import type { GatewayIdentity } from "@/lib/gateway-identity";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import type { RequestGateContext } from "@/middleware/request-gate";
 import type { KVStoreSet } from "@/runtime/kv";
 
@@ -60,8 +60,8 @@ export interface Env extends ManagedRpcEnv {
 
   // Where this API runs. Unset means "managed".
   //  - "managed": the Cloud Run deployment. Provider credentials go to GCP
-  //    Secret Manager, custody secrets need CUSTODY_KMS_KEY_NAME, platform-held
-  //    signing keys are refused, and boot requires the managed RPC config.
+  //    Secret Manager, platform-held signing keys are refused, and boot
+  //    requires the managed RPC config.
   //  - "local": `pnpm dev`, the CI integration harness, the browser e2e and an
   //    operator's own compose deployment. Provider credentials default to the
   //    encrypted database, the legacy custody key and platform-held signing
@@ -94,6 +94,8 @@ export interface Env extends ManagedRpcEnv {
   // Start-up fails without the settings its runtime needs.
   SAFE_PROXY_URL?: string;
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
+  // Ordered IPv4 list for dashboard setup. Required at startup on Cloud Run.
+  SAFE_PROXY_EGRESS_ADDRESSES?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
@@ -104,7 +106,6 @@ export interface Env extends ManagedRpcEnv {
   API_KEY_PEPPER?: string;
   CREDENTIAL_FINGERPRINT_PEPPER?: string;
   CUSTODY_ENCRYPTION_KEY?: string; // For encrypting org private keys in DB
-  CUSTODY_KMS_KEY_NAME?: string;
   CUSTODY_KMS_API_BASE_URL?: string;
   CUSTODY_KMS_METADATA_TOKEN_URL?: string;
   FRONTEND_URL?: string;
@@ -158,15 +159,15 @@ export interface Env extends ManagedRpcEnv {
   RUN_INTEGRATION_TESTS?: string;
 
   SIGNING_PROVIDER?:
-  | "local"
-  | "fireblocks"
-  | "privy"
-  | "coinbase_cdp"
-  | "para"
-  | "turnkey"
-  | "dfns"
-  | "ibm_haven"
-  | "utila";
+    | "local"
+    | "fireblocks"
+    | "privy"
+    | "coinbase_cdp"
+    | "para"
+    | "turnkey"
+    | "dfns"
+    | "ibm_haven"
+    | "utila";
 
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
@@ -245,6 +246,9 @@ export interface Env extends ManagedRpcEnv {
   // Optional Hastra PRIME -> wYLDS -> Jupiter -> USDC exit. Off by default;
   // Hastra's operator-settled par redemption remains available independently.
   EARN_HASTRA_DEX_EXIT_ENABLED?: string;
+  // Earn withdrawals paid out in another stablecoin (a Jupiter swap after the exit). Off by
+  // default: turn it on only once every API and worker revision settles payout swaps.
+  EARN_PAYOUT_SWAP_ENABLED?: string;
   // Settlement authority for DvP trades. Only this key can Settle or Cancel;
   // the parties can only unwind. It cannot be either party or an executable
   // account. Where it ultimately lives is still an open decision (PRO-1796).

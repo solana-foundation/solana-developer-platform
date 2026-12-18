@@ -10,7 +10,9 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { ArrowDownIcon, Link2Icon, ReceiptTextIcon, Repeat2Icon } from "lucide-react";
 import Link from "next/link";
 import { Fragment, Suspense } from "react";
+import { toTransactionUrlUpdates } from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import {
   dashboardOverviewColumnsClassName,
   dashboardOverviewTilesClassName,
@@ -23,9 +25,11 @@ import type { MessageKey } from "@/i18n/messages";
 import { getRequestLocale, getRequestTimeZone, getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { projectHref } from "@/lib/dashboard-project-path";
+import { transactionHref } from "@/lib/payments-routes";
 import { filterEnabledRampProviderAccess } from "@/lib/provider-availability";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { requestMemberRole, requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
 import {
   fetchIssuedTokenSymbolsWhenIssuanceEnabled,
@@ -64,7 +68,6 @@ import {
 import {
   ACTIVITY_KIND_MESSAGE_KEYS,
   activityKind,
-  formatDecimalAmount,
   formatElapsedShort,
   formatSignedAmount,
   PAYMENT_STATUS_TONE,
@@ -73,6 +76,12 @@ import {
 } from "./payments-presentation";
 import { fetchRecurringPayments } from "./recurring/recurring-payments.data";
 import { fetchPaymentRequests } from "./requests/payment-requests-page.data";
+
+/**
+ * Every param the Activity tab filters on: an overview link opens exactly the filters it names,
+ * never ones left from an earlier visit.
+ */
+const LEDGER_FILTER_PARAMS = Object.keys(toTransactionUrlUpdates({ cursors: [] }));
 
 type ApiClientPromise = Promise<{ request: SdpApiClient["request"] }>;
 type Translate = Awaited<ReturnType<typeof getTranslations>>;
@@ -336,6 +345,7 @@ function ActivityList({
   /** The design's empty state: what would show here, and the one way on from it. */
   empty: { title: string; description: string; actionLabel: string };
   unavailable: string;
+  /** The Payments page's Activity tab, switched to in place. */
   viewAll: { href: string; label: string };
 }) {
   if (rows !== null && rows.length === 0) {
@@ -346,7 +356,9 @@ function ActivityList({
         description={empty.description}
         action={
           <Button asChild variant="outline">
-            <Link href={viewAll.href}>{empty.actionLabel}</Link>
+            <DashboardTabLink href={viewAll.href} clears={LEDGER_FILTER_PARAMS}>
+              {empty.actionLabel}
+            </DashboardTabLink>
           </Button>
         }
       />
@@ -364,7 +376,9 @@ function ActivityList({
         </ul>
       )}
       <Button asChild variant="outline" size="sm" className="mt-6">
-        <Link href={viewAll.href}>{viewAll.label}</Link>
+        <DashboardTabLink href={viewAll.href} clears={LEDGER_FILTER_PARAMS}>
+          {viewAll.label}
+        </DashboardTabLink>
       </Button>
     </>
   );
@@ -418,15 +432,12 @@ function transferRow(
   const amount = lead
     ? formatSignedAmount(lead.amount, lead.direction, lead.unit, lead.kind, locale)
     : null;
-  const fiat = rampFiat ? `${formatDecimalAmount(rampFiat.amount, locale)} ${rampFiat.unit}` : null;
+  const fiat = rampFiat ? formatExactAmount(rampFiat.amount, locale, rampFiat.unit) : null;
   const wallet = walletName(walletsById, transfer.custodyWalletId);
   const kind = t(ACTIVITY_KIND_MESSAGE_KEYS[activityKind(transfer)]);
   const detail = [kind, wallet, transfer.amount ? fiat : null].filter(Boolean).join(" · ");
   return {
-    href: projectHref(
-      projectId,
-      `/dashboard/payments/transactions?search=${encodeURIComponent(transfer.id)}`
-    ),
+    href: projectHref(projectId, transactionHref(transfer.id)),
     name: counterparty.length > 24 ? shortenAddress(counterparty) : counterparty,
     detail,
     status: {

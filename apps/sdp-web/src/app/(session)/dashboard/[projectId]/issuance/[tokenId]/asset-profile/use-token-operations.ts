@@ -46,7 +46,7 @@ import {
   hasAccessControlList,
 } from "@/app/(session)/dashboard/[projectId]/issuance/access-control.utils";
 import { buildDraftDeployRequest } from "@/app/(session)/dashboard/[projectId]/issuance/draft-permissions";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { explorerAddressUrl } from "@/lib/explorer";
@@ -188,7 +188,7 @@ export function useTokenOperations({
   // A confirmation shows the amount as the form's button does ("1,000,000.00 ACME"), not as typed.
   const amountDetail = (amount: string) => ({
     label: t("DashboardIssuance.forms.amount"),
-    value: `${formatDecimalAmount(amount, locale)} ${token.symbol}`,
+    value: `${formatReviewDecimalAmount(amount, locale)} ${token.symbol}`,
   });
   const explorerHref = token.mintAddress
     ? explorerAddressUrl(token.mintAddress, CLUSTER_BY_SDP_ENVIRONMENT[sdpEnvironment])

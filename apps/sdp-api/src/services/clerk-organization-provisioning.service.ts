@@ -105,6 +105,7 @@ export async function syncClerkOrganization(params: {
   | (ClerkOrganizationMapping & {
       productionEntitlementChangedTo: boolean | null;
       previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
+      earnApiJurisdictionExemptChangedTo: boolean | null;
     })
   | null
 > {
@@ -125,5 +126,6 @@ export async function syncClerkOrganization(params: {
       ? synced.settings?.enableProductionProject === true
       : null,
     previewModulesChange: synced.previewModulesChange,
+    earnApiJurisdictionExemptChangedTo: synced.earnApiJurisdictionExemptChangedTo,
   };
 }

@@ -1,4 +1,5 @@
 import type { getRecentBlockhash, SolanaRpc } from "@sdp/rpc/solana";
+import type { CustodyProvider } from "@sdp/types/custody";
 import type { Address } from "@solana/kit";
 import type { z } from "zod";
 import type { ResolvedScope } from "@/routes/payments/wallets";
@@ -46,6 +47,8 @@ export interface ResolvedBatchRequest {
   scope: ResolvedScope;
   projectId: string;
   sourceWallet: CustodyWallet;
+  /** The source wallet's custody provider; it decides the transaction version. */
+  sourceProvider: CustodyProvider;
   sourceAddress: Address;
   tokenContext: TokenContext;
   recipients: ResolvedRecipient[];

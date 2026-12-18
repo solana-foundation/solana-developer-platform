@@ -338,7 +338,7 @@ export const transferSchema = z
     type: transferTypeSchema,
     kind: z.enum(UNIFIED_TRANSACTION_MODULE_CONTRACTS.payments.kinds).openapi({
       description:
-        "Dashboard transaction kind derived from the transfer type and originating Payments resource.",
+        "Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.",
     }),
     direction: transferDirectionSchema,
     status: transferStatusSchema,
@@ -1604,7 +1604,7 @@ export const paymentListTransfersQuerySchema = listTransfersQuerySchemaBase
     }),
     includeObserved: withOpenApi(listTransfersQuerySchemaBase.shape.includeObserved, {
       description:
-        "When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.",
+        "When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.",
       example: false,
     }),
     sortBy: withOpenApi(listTransfersQuerySchemaBase.shape.sortBy, {

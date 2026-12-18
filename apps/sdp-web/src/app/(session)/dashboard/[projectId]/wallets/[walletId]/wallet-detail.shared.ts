@@ -1,14 +1,9 @@
 import type { CustodyWalletTokenBalance, ProviderPolicyCheck } from "@sdp/types/custody";
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-/** The Transactions ledger narrowed to one wallet, where its whole history pages. */
+import { activityHref } from "@/lib/payments-routes";
+/** Activity narrowed to one wallet, where its whole history pages. */
 export function walletTransactionsHref(custodyWalletId: string): string {
-  return `/dashboard/payments/transactions?${new URLSearchParams({ custodyWalletId })}`;
-}
-
-/** The transfer or transaction id the row carries, without the feed's source prefix. */
-export function activityDisplayId(id: string): string {
-  const bare = id.replace(/^(payment|issuance)-/, "");
-  return bare.length > 14 ? `${bare.slice(0, 8)}…${bare.slice(-4)}` : bare;
+  return activityHref({ custodyWalletId });
 }
 
 /** What the wallet's page shows about the wallet itself, resolved on the server. */

@@ -12,6 +12,14 @@ import { type DatabaseBindings, getConnectionString, getDb } from "./client";
  */
 export const WALLET_WATCH_CHANNEL = "sdp_wallet_watch";
 export const WALLET_CHANGED_CHANNEL = "sdp_wallet_changed";
+/** API → worker: a read wants these wallets' deposits and they are due (ADR 0015). */
+export const DEPOSIT_SYNC_WANTED_CHANNEL = "sdp_deposit_sync_wanted";
+
+export const depositSyncWantedSchema = z.object({
+  environment: z.enum(SDP_ENVIRONMENTS),
+  walletIds: z.array(z.string().min(1).max(128)).max(200),
+});
+export type DepositSyncWanted = z.infer<typeof depositSyncWantedSchema>;
 
 /** API → watcher: keep watching this wallet for another lease period. */
 export const walletWatchLeaseSchema = z.object({
@@ -65,7 +73,11 @@ export interface WalletChannelListener {
  */
 export function listenOnWalletChannel<T>(
   bindings: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null },
-  channel: typeof WALLET_WATCH_CHANNEL | typeof WALLET_CHANGED_CHANNEL | typeof CHANGES_CHANNEL,
+  channel:
+    | typeof WALLET_WATCH_CHANNEL
+    | typeof WALLET_CHANGED_CHANNEL
+    | typeof DEPOSIT_SYNC_WANTED_CHANNEL
+    | typeof CHANGES_CHANNEL,
   schema: z.ZodType<T>,
   handlers: {
     received: (payload: T) => void;

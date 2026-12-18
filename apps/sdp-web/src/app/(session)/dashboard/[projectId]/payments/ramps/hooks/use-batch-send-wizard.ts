@@ -50,6 +50,7 @@ import { useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
 import { MOVEMENT_POLL_INTERVAL_MS } from "@/lib/dashboard-fetch";
 import { isMovementInFlight } from "@/lib/idempotency";
+import { PAYMENTS_ACTIVITY_HREF } from "@/lib/payments-routes";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import {
   supportsSynchronousSigning,
@@ -785,7 +786,7 @@ export function useBatchSendWizard({
     estimateError: estimateErrorMessage(estimateError, t),
     submitting,
     recovering,
-    transactionsHref: href("/dashboard/payments/transactions"),
+    transactionsHref: href(PAYMENTS_ACTIVITY_HREF),
     batchResult: currentBatch,
     failedRecipientCount,
     retrying,

@@ -1337,8 +1337,8 @@ wallet in the selected strategy. If the wallet holds two strategies and your
 project prepared a deposit only for the first, Customers shows only the first.
 Withdrawing from the second through SDP doesn't add it to Customers.
 
-The balance includes all funds in the selected strategy, including earlier
-deposits and funds added outside SDP. An existing balance can appear even if
+**Wallet holdings** includes all funds in the selected strategy, including
+earlier deposits and funds added outside SDP. An existing balance can appear even if
 the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
@@ -1350,9 +1350,12 @@ Once Earn sees a balance, Customers reads it live. A full withdrawal through
 any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
-For transaction history, submit the signed transaction through
-`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
-a deposit or add it to the API's tracked positions, cost basis or earnings.
+A balance alone can't establish cost basis or earnings. Use
+`POST /v1/operations/{operationId}/submit` for transaction history. Earn can
+also record a wallet-broadcast
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+after verifying the finalized transaction.
 
 ---
 
@@ -1422,6 +1425,15 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "requiresKyb": null,
   "geographicallyRestricted": true,
   "termsUrl": "https://kamino.com/terms",
+  "jurisdictionRules": {
+    "basis": "provider_terms",
+    "prohibited": [
+      "AS", "BY", "CD", "CI", "CU", "GB", "GU", "IQ", "IR",
+      "KP", "LY", "ML", "MM", "MP", "NI", "PA", "PR", "RU",
+      "SD", "SO", "SY", "UA", "UM", "US", "VI", "YE", "ZW"
+    ],
+    "qualifiedOnly": []
+  },
   "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -1438,6 +1450,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
+| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements
@@ -1616,6 +1629,23 @@ Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
 `jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
 Contact SDP for a review if needed. This check doesn't block withdrawals.
 
+### Screen your customers
+
+SDP checks your organization's declared jurisdiction, not your customers'.
+Each strategy's `jurisdictionRules` lists its screening rules as ISO 3166-1
+alpha-2 codes. Use them to screen the customers you deposit for. They describe
+the strategy, not your organization's access: `capabilities.deposit` and
+`depositUnavailableReason` say whether your organization can deposit.
+
+| Field | Meaning |
+| --- | --- |
+| `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
+| `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms, so only sanctioned countries are listed. |
+
+The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
+for the full terms.
+
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
@@ -1683,8 +1713,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
-- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
-  If it's `null`, omit the tolerance control. Check the selected route's
+- `withdrawalSlippage.defaultToleranceBps` is the tolerance an instant
+  withdrawal uses when you omit `slippageBps`. A `null` default sets no payout
+  minimum unless you send one. If `withdrawalSlippage` is `null`, the strategy
+  can't enforce a minimum, so omit the tolerance control. Check the selected route's
   [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's
@@ -1858,10 +1890,35 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
+If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+save the signature and check the operation before submitting anything else.
+
 If the wallet never signs, no further call is needed.
 The operation stays `prepared` and still appears under `status=active`. Once
 the network passes its `lastValidBlockHeight`, the transaction can no longer
 land. You can then prepare a new deposit.
+
+## Broadcast from your wallet
+
+Use `/submit` for reliable tracking. If you send an owner-address deposit
+directly to Solana, **keep the SDP memo unchanged**, including its request ID
+or compact code. You can refresh the recent blockhash before signing for a
+direct broadcast. Keep every other part of the message intact. `/submit`
+requires the original blockhash too.
+
+SDP checks the wallet's finalized history for deposits that land within 24
+hours of preparation. The last scan and receipt retries can finish later.
+When the transaction delivers shares to the owner, SDP
+verifies the signatures, records the deposit and marks the operation
+`completed`. Check `result.signature` and `result.settledAmount`.
+
+Tracking is best effort. If history is unavailable or the message changed,
+the operation can stay `prepared` even after the deposit lands. Check your
+signature on Solana before retrying. Signing the same deposit again with a
+different blockhash can move funds twice. SDP records one deposit per
+preparation. This lookup covers unsponsored deposits that deliver shares in
+the same transaction. For an exit, see
+[broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 ## Track
 
@@ -1987,6 +2044,9 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
+A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
+principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
 Each position reports its earnings in its deposit token:
 
 - `costBasis` is the net principal: finalized deposits minus observed
@@ -2001,6 +2061,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
 - A deposit or payout amount isn't observed yet.
+- SDP is checking a matching prepared transaction in the wallet's history.
+- After settlement, the recorded shares are missing or differ from the wallet's
+  balance. This can happen after an untracked withdrawal or a share transfer.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable, and for 30
@@ -2009,13 +2072,10 @@ total carries both fields. They stay `null` while `summary.costBasisCoverage` is
 `unknown`, which means some position in the selection has no purchase history.
 A closed position leaves the totals, along with what it earned.
 
-SDP reads the wallet's whole balance in the strategy, so shares moved in or out
-of the wallet outside SDP shift `earned` by their value. Two positions on the
-same wallet and strategy each subtract their own `costBasis` from that balance.
-
-A summary total counts that balance once, against both positions' `costBasis`,
-so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
-3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
+A summary counts the wallet's balance in each strategy once. If two positions
+share a holding, SDP compares their combined shares with that balance. For
+example, positions with 3 and 2 shares can explain a balance of 5 together.
+The summary can show earnings even when neither position can on its own.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
@@ -2072,9 +2132,18 @@ Send `POST /v1/earn/withdraw` with a position from
 
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
-[read the position](/docs/earn/balances#read-one-position). `slippageBps` is
-optional and goes at the top level. See
+[read the position](/docs/earn/balances#read-one-position).
+
+`slippageBps` is optional and goes at the top level. It sets the payout floor,
+`terms.minimum`, below the quote, and the program checks it on chain. A route
+with no on-chain payout floor, such as a Kamino vault's, returns
+`terms.minimum: null` and ignores `slippageBps`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
+
+When you omit `slippageBps`, the strategy's
+`withdrawalSlippage.defaultToleranceBps` applies. That default is `null` for a
+vault's own exit, so the withdrawal sets no floor and still lands if the
+vault's rate falls before it does. A swap exit keeps a default.
 
 | `amount.kind` | Withdraws |
 | --- | --- |
@@ -2119,6 +2188,43 @@ and available liquidity can change.
 
 After delivery, show the verified `result.settledAmount` in its own mint.
 Keep all significant decimals. If it's `null`, leave the payout unknown.
+
+## Receive another stablecoin
+
+Where SDP offers payout swaps, an instant mainnet withdrawal can pay out in
+USDC, USDG, PYUSD or USDT instead of the deposit token. Add `payoutMint`:
+
+```json title="withdrawal-payout.json"
+{
+  "positionId": "<position-id>",
+  "amount": { "kind": "all" },
+  "payoutMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+}
+```
+
+SDP swaps the proceeds in the same transaction, so both happen or neither does.
+`payoutSlippageBps` sets the swap's tolerance (default 2, or 0.02%).
+`terms.payout` shows the quoted output and the least the swap pays;
+`result.settledPayout` is what arrived. The amount, `terms.estimate` and
+`result.settledAmount` stay in the deposit token.
+
+If SDP can't swap the payout, preparation returns `400` with `details.reason`
+`payout_swap_unavailable` and a `details.cause`:
+
+| `details.cause` | Why |
+| --- | --- |
+| `no_route` | No supported swap route pays this withdrawal in that token. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction. |
+| `delayed_route` | The route pays out later, so it can't swap. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
+| `short_payout` | The vault would pay less than the swap needs. |
+
+If the withdrawal pays less than quoted when it lands, the transaction fails
+and nothing moves. Either way, withdraw without `payoutMint`.
+
+A position read's `suggestedPayoutMint` names the stablecoin the position's
+deposits were swapped from, a good default for `payoutMint`. It's `null` when
+SDP can't name one, and absent where payout swaps aren't offered.
 
 ## How SDP picks the route
 
@@ -2271,6 +2377,22 @@ retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
 replacement with a new `Idempotency-Key` after confirming the withdrawal
 never ran.
 
+### Broadcast an instant withdrawal
+
+Use `/submit` for reliable tracking. If the owner wallet broadcasts an
+unsponsored `direct` withdrawal, keep the memo and the rest of the prepared
+message intact. You can refresh the recent blockhash before signing.
+
+SDP checks finalized transactions that land within 24 hours of preparation.
+It verifies the prepared message, the shares taken from the owner, and the
+payout to the owner before it records the withdrawal. Check
+`result.signature` and `result.settledAmount` on the same operation. The
+last scan and receipt retries can finish later.
+
+Save the signature and check it on Solana before retrying or refreshing the
+operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+recoveries, and sponsored transactions.
+
 ### Track a queued request
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
@@ -2294,6 +2416,9 @@ to show its progress and when to offer recovery.
 shares that remain in escrow. Both are stored UTC dates. They read `null`
 until SDP observes the request's creation. Use `terms.options` for timing
 estimates before submission.
+
+Once SDP records a queued withdrawal's payout, `result.movementId` is its
+transaction's `id` in `GET /v1/transactions`. It's absent until then.
 
 ---
 
@@ -2351,10 +2476,16 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
+If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+keep the SDP memo intact and save the signature. Tracking can take longer or
+miss a deposit. Check the signature before retrying.
+
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout.
+before signing. A recovery returns assets without a payout. The wallet can
+also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
 quoted `terms.providerFee` or queue discount. After delivery, show the
@@ -2465,8 +2596,12 @@ or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
-wallet already broadcast it, use the same signed bytes so SDP can track it.
-Never prepare a replacement just because the status is still `prepared`.
+wallet already broadcast a
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal),
+check the operation first. Only submit the same signed bytes, and only if
+the wallet kept the original message and blockhash. Never prepare a
+replacement just because the status is still `prepared`.
 
 ## Async custody execution
 
@@ -15627,6 +15762,7 @@ Source: https://platform.solana.com/docs/reference/api/payments
 | --- | --- | --- |
 | `GET` | `/v1/payments/wallets/{walletId}/balances` | [Get wallet balances](/docs/reference/api/payments/get-payment-wallet-balances.md) |
 | `GET` | `/v1/transactions` | [List transactions](/docs/reference/api/payments/list-unified-transactions.md) |
+| `GET` | `/v1/transactions/summary` | [Summarize transactions](/docs/reference/api/payments/summarize-unified-transactions.md) |
 
 ## Transfers
 
@@ -15931,11 +16067,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transactions
 Source: https://platform.solana.com/docs/reference/api/payments/list-unified-transactions
 
-> Lists project transactions, newest first.
+> Lists project transactions you may read, newest first.
 
 `GET /v1/transactions`
 
-You only see transactions you have permission to read. You need `onramp.read` or `offramp.read` for a ramp transfer.
+`deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -15951,9 +16087,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 - **`custodyWalletId`** · `string` · max length 128
 
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
+
 - **`counterpartyId`** · `string` · max length 128
 
-- **`token`** · `string` · max length 128
+- **`token`** · `string` · max length 128 · pattern `\S`
+
+  A token mint, or a well-known token's symbol. Not blank.
 
 - **`search`** · `string` · min length 3 · max length 200
 
@@ -16011,7 +16151,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`module`** · `string` · required · always `payments`
 
-        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`, `awaiting_payment`, `settling`, `completed`, `canceled`, `expired`
 
@@ -16113,6 +16253,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
     - **`nextCursor`** · `string | null` · required
 
+    - **`depositSync`** · `object`
+
+      Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module`, `kind` or `status` filter (any but `succeeded`) that leaves deposits out.
+
+      - **`status`** · `string` · required · one of `current`, `updating`
+
+        `updating` while a listed wallet has not been read for deposits in the last two minutes, or is part way through a read; `current` otherwise. While it is `updating`, a deposit can still appear: read again later, a list from its first page.
+
+      - **`syncedAt`** · `string | null` · required · format `date-time`
+
+        When the least recently synced wallet was last synced, or null until every wallet has synced once.
+
 - **`400`** Bad Request
 
   - **`error`** · `object` · required
@@ -16206,7 +16358,11 @@ r = requests.get("https://sdp-api.solana.com/v1/transactions",
         "moduleStatus": "pending"
       }
     ],
-    "nextCursor": "example"
+    "nextCursor": "example",
+    "depositSync": {
+      "status": "current",
+      "syncedAt": "2026-01-01T00:00:00.000Z"
+    }
   }
 }
 ```
@@ -16219,6 +16375,194 @@ r = requests.get("https://sdp-api.solana.com/v1/transactions",
     "details": {
       "action": "transactions.read"
     }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+Error responses use the [standard error shape](/docs/reference/conventions/errors).
+
+---
+
+### Summarize transactions
+Source: https://platform.solana.com/docs/reference/api/payments/summarize-unified-transactions
+
+> Totals each token over at most 31 days, over the rows GET /v1/transactions lists with these filters, succeeded by default.
+
+`GET /v1/transactions/summary`
+
+Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint.
+
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
+
+## Query parameters
+
+- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
+
+- **`kind`** · `string`
+
+  Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`).
+
+- **`status`** · `string` · one of `pending`, `succeeded`, `failed`, `canceled` · default `succeeded`
+
+  Which transactions to count. Defaults to `succeeded`: the ones that moved value.
+
+- **`custodyWalletId`** · `string` · max length 128
+
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
+
+- **`counterpartyId`** · `string` · max length 128
+
+- **`token`** · `string` · max length 128 · pattern `\S`
+
+  A token mint, or a well-known token's symbol. Not blank.
+
+- **`createdAtFrom`** · `string` · required · format `date-time`
+
+  Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight.
+
+- **`createdAtTo`** · `string` · format `date-time`
+
+  Inclusive upper timestamp bound. Defaults to now. The range spans at most 31 days.
+
+## Responses
+
+- **`200`** Totals per token
+
+  - **`data`** · `object` · required
+
+    - **`totals`** · `object[]` · required
+
+      Per token, the counted transactions with a disclosed amount. Amounts of different tokens never add: price each token to compare them.
+
+      - **`token`** · `string` · required
+
+        The token's mint address.
+
+      - **`amount`** · `string` · required
+
+        What these transactions moved, summed exactly, as a decimal in token units.
+
+      - **`transactionCount`** · `integer` · required · min 0
+
+    - **`transactionCount`** · `integer` · required · min 0
+
+      Every transaction counted, with or without a disclosed amount.
+
+    - **`withoutAmountCount`** · `integer` · required · min 0
+
+      Counted transactions with no amount to add, such as a confidential payment. They are in `transactionCount` and in no total.
+
+    - **`depositSync`** · `object`
+
+      Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module`, `kind` or `status` filter (any but `succeeded`) that leaves deposits out.
+
+      - **`status`** · `string` · required · one of `current`, `updating`
+
+        `updating` while a listed wallet has not been read for deposits in the last two minutes, or is part way through a read; `current` otherwise. While it is `updating`, a deposit can still appear: read again later, a list from its first page.
+
+      - **`syncedAt`** · `string | null` · required · format `date-time`
+
+        When the least recently synced wallet was last synced, or null until every wallet has synced once.
+
+- **`400`** `createdAtFrom` is required, and the range can span at most 31 days.
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
+
+  Same fields as `400`.
+
+- **`403`** Forbidden. Requires the `transactions.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`. Filtering by a module or payment type also requires its read action. Check `error.details.action` for the missing permission.
+
+  Same fields as `400`.
+
+- **`429`** Shares the list's limit: 60 requests per minute per credential and 240 per minute per organization.
+
+  Same fields as `400`.
+
+- **`500`** Internal Server Error
+
+  Same fields as `400`.
+
+- **`503`** The service couldn't check the request quota. Retry later.
+
+  Same fields as `400`.
+
+## Example request
+
+```bash tab="cURL"
+curl 'https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z' \
+  -H "Authorization: Bearer $SDP_API_KEY"
+```
+
+```ts tab="TypeScript"
+const res = await fetch("https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`
+  }
+});
+```
+
+```python tab="Python"
+import os, requests
+
+r = requests.get("https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z",
+  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
+```
+
+## Example responses
+
+```json tab="200"
+{
+  "data": {
+    "totals": [
+      {
+        "token": "example",
+        "amount": "example",
+        "transactionCount": 1
+      }
+    ],
+    "transactionCount": 1,
+    "withoutAmountCount": 1,
+    "depositSync": {
+      "status": "current",
+      "syncedAt": "2026-01-01T00:00:00.000Z"
+    }
+  }
+}
+```
+
+```json tab="400"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
@@ -16333,9 +16677,9 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -16765,11 +17109,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transfers
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-transfers
 
-> Lists recorded transfers.
+> Lists recorded transfers, including deposits SDP recorded (kind: deposit).
 
 `GET /v1/payments/transfers`
 
-Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include transfers observed on-chain.
+Filter by `custodyWalletId` for one wallet or set `includeObserved=true` for on-chain activity SDP has not recorded.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.read` action.
 
@@ -16825,7 +17169,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 - **`includeObserved`** · `string` · one of `true`, `false` · default `false` · example `false`
 
-  When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.
+  When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.
 
 - **`sortBy`** · `string` · one of `createdAt`, `updatedAt`, `amount`, `status` · default `createdAt` · example `createdAt`
 
@@ -16883,9 +17227,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       Transfer type.
 
-    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-      Dashboard transaction kind derived from the transfer type and originating Payments resource.
+      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
     - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17353,9 +17697,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18245,9 +18589,9 @@ Create an outbound transfer batch.
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18910,9 +19254,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -19764,9 +20108,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -22622,9 +22966,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -36335,11 +36679,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`quoteRequired`** · `boolean` · required · always `true`
 
-          Preparation reads a live quote before building this direction.
+          Preparation reads a live quote before building an instant withdrawal.
 
-        - **`defaultToleranceBps`** · `integer` · required · example `50`
+        - **`defaultToleranceBps`** · `integer | null` · required · example `null`
 
-          Suggested tolerance in basis points. Core preparation derives the protection floor.
+          Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout minimum unless you send `slippageBps`.
 
       - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -36360,6 +36704,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`jurisdictionRules`** · `object` · required
+
+        The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.
+
+        - **`basis`** · `string` · required · one of `provider_terms`, `provider_screens`, `unreviewed`
+
+          `provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.
+
+        - **`prohibited`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.
+
+        - **`qualifiedOnly`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.
 
       - **`rate`** · `object` · required
 
@@ -36526,6 +36886,39 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "feeSponsored": false,
         "createdAt": "2026-11-04T00:17:15.491Z",
         "updatedAt": "2026-11-06T17:52:10.042Z",
+        "jurisdictionRules": {
+          "basis": "provider_terms",
+          "prohibited": [
+            "AS",
+            "BY",
+            "CD",
+            "CI",
+            "CU",
+            "GB",
+            "GU",
+            "IQ",
+            "IR",
+            "KP",
+            "LY",
+            "ML",
+            "MM",
+            "MP",
+            "NI",
+            "PA",
+            "PR",
+            "RU",
+            "SD",
+            "SO",
+            "SY",
+            "UA",
+            "UM",
+            "US",
+            "VI",
+            "YE",
+            "ZW"
+          ],
+          "qualifiedOnly": []
+        },
         "rate": {
           "value": null,
           "measure": "apy",
@@ -36724,7 +37117,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -37170,7 +37563,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.
+      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -37185,6 +37578,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
       - **`minimumSlotMovementId`** · `string`
 
         On a position detail read, the accepted movement establishing minimumSlot. Retain this ID as that position's freshness floor instead of accumulating completed movements.
+
+    - **`suggestedPayoutMint`** · `string | null`
+
+      The stablecoin this position's deposits were swapped from, a default for a withdrawal's `payoutMint`. null when SDP can't name one. Absent where payout swaps aren't offered.
 
   - **`meta`** · `object` · required
 
@@ -37332,13 +37729,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a deposit
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
-> Prepares a deposit without signing or sending it.
+> Prepares a deposit.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/deposit`
 
-Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
+Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37498,7 +37895,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -37507,6 +37904,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -37615,6 +38020,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37734,6 +38167,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -37749,6 +38190,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -38077,13 +38522,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Estimates withdrawals net of fees and queue discounts.
+> Prepares a withdrawal net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
+For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38135,7 +38580,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`slippageBps`** · `integer` · min 0 · max 500
 
-  Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+  Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -38144,6 +38589,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 
   Choose a route from `terms.options`. By default, SDP tries instant routes before delayed ones. A closed route returns 400. If SDP can't check the route, it returns 503.
+
+- **`payoutMint`** · `string` · min length 1 · max length 256
+
+  Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+- **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+  Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
 ## Responses
 
@@ -38251,7 +38704,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -38260,6 +38713,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -38368,6 +38829,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38487,6 +38976,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -38502,6 +38999,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -38527,7 +39028,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is `no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 
@@ -39002,7 +39503,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39011,6 +39512,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -39119,6 +39628,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39238,6 +39775,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -39253,6 +39798,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -39680,7 +40229,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -39689,6 +40238,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -39797,6 +40354,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39916,6 +40501,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -39931,6 +40524,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -40301,7 +40898,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -40310,6 +40907,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -40418,6 +41023,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40537,6 +41170,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -40552,6 +41193,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -40932,7 +41577,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -40941,6 +41586,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -41049,6 +41702,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -41168,6 +41849,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -41183,6 +41872,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -41576,7 +42269,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`slippageBps`** · `integer` · min 0 · max 500
 
-            Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing.
+            Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value.
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
@@ -41585,6 +42278,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`route`** · `string` · min length 1 · max length 256
 
             The exit the withdrawal request named, when it named one.
+
+          - **`payoutMint`** · `string` · min length 1 · max length 256
+
+            Stablecoin to receive on a mainnet instant withdrawal. Omit it for the deposit token. Another supported stablecoin is swapped to in the same transaction.
+
+          - **`payoutSlippageBps`** · `integer` · min 0 · max 500
+
+            Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%).
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -41693,6 +42394,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`depositAmount`** · `object` · required
 
             Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`payout`** · `object`
+
+          For a withdrawal paid out in another stablecoin, the payout swap's amounts.
+
+          - **`swapInput`** · `object` · required
+
+            Deposit-token amount the swap spends. Anything the withdrawal pays above it stays in the deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the payout token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`minimumOutput`** · `object` · required
+
+            The least the swap can pay in the payout token. The transaction fails rather than pay less.
 
             - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -41812,6 +42541,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`settledPayout`** · `object | null`
+
+          For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver-queue requests. resourceRef.id identifies the request.
@@ -41827,6 +42564,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
 
             The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
+        - **`movementId`** · `string` · min length 1 · max length 256
+
+          For a queued withdrawal, the `id` of the transaction in `GET /v1/transactions` that recorded its payout. Absent until SDP records the payout.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -42217,10 +42958,20 @@ If prompted, choose an account. For example, Privy offers these options.
 
 With SDP's account, enter a **Wallet label** and click **Create wallet**.
 
-With your own Privy account, check the **Credential label** and enter
-your **Privy app ID** and **Privy app secret**. Add a **Wallet label**
-and click **Connect and create wallet**. SDP verifies the credentials
-before creating the wallet.
+With your own Privy account, use a separate Privy app for SDP.
+
+1. On the setup screen, click **Show outbound IP addresses**. Copy each address
+   to the app's [IP allowlist](https://docs.privy.io/security/implementation-guide/ip-allowlist)
+   before you enter the app secret. Use only the addresses shown for this deployment.
+2. Enter the **App ID** and **App secret** from Privy. Check the **Connection name**
+   and **Wallet label**, then click **Connect and create wallet**.
+   SDP verifies the credentials before creating the wallet.
+3. Attach a [wallet policy](https://docs.privy.io/controls/policies/create-a-policy)
+   in Privy to limit what each wallet can sign. Assign a policy owner to control changes.
+
+The allowlist blocks requests that use a stolen app secret from other IP addresses.
+SDP customers share outbound addresses, so the allowlist can't distinguish between them.
+Use the wallet policy to control which transactions the wallet can sign.
 
 ![Privy provider setup with example credentials and a masked secret](/images/go-to-mainnet/04-connect-privy.png)
 
@@ -42787,7 +43538,7 @@ Check that the transfer settled.
 
 **UI**
 
-Click **View on explorer** to open the transaction on Solana Explorer. The transfer also appears under **Payments** > **Transactions** with its status, such as **Finalized**.
+Click **View on explorer** to open the transaction on Solana Explorer. The transfer also appears under **Payments** > **Activity**, and in **Activity**, with its status, such as **Finalized**.
 
 Click a row to open the transaction's record, which has its own **View on explorer** link.
 
@@ -42853,7 +43604,7 @@ a timeout.
 A [replay](/docs/developing-with-sdp/idempotency) returns the original
 response. Use `GET` for current status.
 
-Persist the returned `Transfer.id` as your local primary key. Once populated, the on-chain `signature` is also unique across SDP transfers and can deduplicate records across SDP and another chain indexer.
+Persist the returned `Transfer.id` as your local primary key. Within your project, a transfer SDP sent is the only operation with its `signature`, so the signature cross-checks another chain indexer. Deposits can share a signature, so key every record by `id`.
 
 See [Payouts and disbursements](/docs/payments/send-payouts#dedup-and-retries-for-single-transfers) for the same pattern applied to a run of transfers.
 
@@ -43150,7 +43901,7 @@ To tie a single transfer to a saved counterparty account, pass `counterpartyAcco
    with a transfer ID. Retry the rest with their original keys.
 
 A new key can pay the same address twice, even with an identical request.
-Use the unique `signature` to match transfers across indexers.
+Use the transfer's `signature` to match transfers across indexers: within your project, only one SDP operation has it.
 
 **curl**
 
@@ -43291,7 +44042,7 @@ In the dashboard, open **Payments** > **Requests**, click **New**, and set the a
 
 The destination wallet receives exactly the requested amount. When the token is a Token-2022 mint that charges a transfer fee, the payer sends the amount plus that fee, and the payment page and wallet prompt show both. If the fee changes while the page is open, the page shows the new total, and a wallet that scanned the old QR code is asked to refresh.
 
-When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
+When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. If SDP already recorded the payment as a deposit, that transfer becomes the request's, with the same `id`. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
 When creating a link through the API, give `expiresAt` an explicit time zone,
 such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
@@ -43309,16 +44060,16 @@ as `null`. A request that was awaiting payment appears as expired in the list.
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.
 
-SDP does not record these payments. You see them through `GET /v1/payments/transfers` with that wallet's `custodyWalletId` and `includeObserved=true`, which reads the wallet's recent on-chain history. These observed rows carry no memo or reference, and they never reach `finalized`; see [Observed transfers](/docs/payments/accept-indexing#observed-transfers).
+SDP records a payment in SOL, a well-known token such as USDC, or a token your project already uses as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. A payment in any other token is not recorded, though the wallet's balance shows it. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
 
 ### Match payments to orders
 
-An observed payment's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
+A deposit's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
 
 ## What SDP gives you
 
 - **Payment links**: payment requests, from the dashboard or `POST /v1/payments/requests`, recorded as inbound transfers once paid.
-- **Observed payments**: a wallet's recent on-chain activity, from `GET /v1/payments/transfers?custodyWalletId=…&includeObserved=true`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
+- **Deposits**: transfers into a wallet that SDP did not send, from `GET /v1/payments/transfers?custodyWalletId=…&direction=inbound`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
 - **Status reads**: `GET /v1/payments/transfers/{transferId}` for one recorded transfer. See [Verifying a payment](/docs/payments/accept-verification).
 - **Balances**: `GET /v1/payments/wallets/{walletId}/balances`, where `walletId` is the provider wallet id (`walletId` from `GET /v1/wallets`). See [Wallet balances](/docs/wallet-operations/balances).
 
@@ -43334,8 +44085,8 @@ A minimal accept flow on per-order wallets:
 1. At checkout, create a custody wallet for the order, or take one from a pool you keep. Store its `id`, its `publicKey`, the token and the expected amount on your `orders` row.
 2. Show the payer the address, token and amount, or a Solana Pay QR code you build from them.
 3. The payer's wallet sends the transfer.
-4. Your worker polls each open order's wallet with `custodyWalletId` and `includeObserved=true`, and looks for an inbound transfer whose `token` and `amount` fit the order. Observed reads have their own quota, so space the polls out.
-5. Check with Solana RPC that the transfer's `signature` is `finalized`, then mark the order paid. Store the `signature` so a rerun of the worker never applies the payment twice.
+4. Your worker polls each open order's wallet with `custodyWalletId` and `direction=inbound`, and looks for a deposit whose `token` and `amount` fit the order. Listing reads a wallet again once its last read is a minute old, so polling faster rarely shows more; see [when SDP reads a wallet](/docs/payments/accept-indexing).
+5. Mark the order paid and store the transfer's `id` (and its `signature` for reference), so a rerun of the worker never applies the payment twice. A deposit is already `finalized`; verify it with Solana RPC only if your process requires it.
 
 Treat your `orders` table as the checkout state machine and SDP as the wallet and settlement backend.
 
@@ -43366,7 +44117,7 @@ A wallet transfer, sent or received, has one of these statuses:
 
 `POST /v1/payments/transfers/execute` waits for finality, so a successful request usually answers `finalized`. If the wait runs out, it answers `processing`, and SDP moves the transfer to `confirmed`, `finalized` or `failed` as the chain settles. A `processing` transfer that never got a `signature` fails after 5 minutes, unless it is waiting on a custody approval.
 
-Inbound payments differ. A paid payment request is recorded at `finalized`. An observed row (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
+Inbound payments differ. A paid payment request and a recorded deposit are both recorded at `finalized`. An observed send (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
 
 `finalized` and `failed` are final. Transfers that other modules create document their own lifecycle.
 
@@ -43387,7 +44138,7 @@ Start from these ranges:
 - **Background reconciliation** (no one is waiting): every 15–30 seconds, or on each worker tick.
 - **After the fact**: one read when your application needs the answer, with no loop.
 
-Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Reads with `includeObserved=true` also count against their own quota of 30 a minute per API key, so spread them across your open orders.
+Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Listing reads a wallet for new deposits again once its last read is a minute old, so polling an order's wallet faster rarely shows more. A wallet with an open balance stream is also read seconds after it changes; see [Indexing and reconciliation](/docs/payments/accept-indexing).
 
 ## Independent verification
 
@@ -43419,9 +44170,9 @@ When `status` is `failed`:
 ### Indexing and reconciliation
 Source: https://platform.solana.com/docs/payments/accept-indexing
 
-> List transfers, read a wallet's observed payments, dedupe, and reconcile against your own ledger.
+> List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project, including what you sent (single, batch and recurring) and paid payment requests. Filter by direction, status, token, wallet, counterparty and date. To also see payments SDP never recorded, such as a customer's direct transfer to your address, pass one wallet's `custodyWalletId` with `includeObserved=true`.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address, and sends from your wallets that SDP did not sign. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -43449,7 +44200,7 @@ const { data, meta } = await res.json();
 // meta: { total, page, pageSize, hasMore, requestId }
 ```
 
-Without `includeObserved`, this returns recorded inbound transfers only, such as paid payment requests.
+This returns recorded inbound transfers: paid payment requests and [recorded deposits](#recorded-deposits).
 
 ### Query parameters
 
@@ -43458,7 +44209,7 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 | `direction` | `inbound` \| `outbound` | Inbound is a payment into one of your wallets. |
 | `status` | string | One or more of `processing`, `confirmed`, `finalized`, `failed`, comma-separated. |
 | `custodyWalletId` | string | One wallet's SDP `id` (`cwlt_…` from `GET /v1/wallets`). |
-| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity; see [Observed transfers](#observed-transfers). |
+| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity SDP has not recorded, such as sends it did not make; see [Observed transfers](#observed-transfers). |
 | `token` | string | A well-known symbol (`SOL`, `USDC`) or a mint address. A well-known token matches either form. |
 | `counterpartyId` | string | Transfers tied to one counterparty (`cpty_…`). |
 | `search` | string | 3 or more characters, matched against ids, signatures, addresses, memo and counterparty names. |
@@ -43468,9 +44219,32 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 
 [List transfers](/docs/reference/api/payments/list-payment-transfers) has every parameter.
 
+## Recorded deposits
+
+SDP records a SOL or token transfer into one of your wallets that it did not send, once the transaction is `finalized`:
+
+- It records SOL, well-known tokens such as USDC, and tokens your project already uses: one your organization issued through SDP, or one a payment, payout or payment request of the project names. Anyone can send a wallet a token, so a deposit in any other token is not recorded. Your wallet's balance still shows it.
+- It is an inbound `transfer` with `kind: deposit`, `status: finalized` and an `id` starting with `xfr_`. `GET /v1/payments/transfers/{transferId}` finds it, and [`GET /v1/transactions`](/docs/reference/api/payments/list-unified-transactions) lists it.
+- `counterpartyId` is set when exactly one of your counterparties holds the sender's address. There is no `memo`.
+- A transfer that is part of an SDP operation, such as a send between your wallets or a ramp delivery, is that operation's row, not a deposit. SDP can record a deposit before the operation it belongs to; when the operation is recorded, it replaces the deposit, and the deposit's `id` is no longer found. When a payment request settles on a recorded deposit, the same `id` becomes `kind: request_deposit`.
+- Listing transfers or transactions asks SDP to read the wallets for new deposits, as does an open balance stream for a wallet. SDP reads a listed wallet again once its last read is a minute old, and a wallet with an open balance stream about 15 and 30 seconds after it changes, so a deposit appears on a later read. A list across a project with more than 200 wallets reads them in turns; pass `custodyWalletId` for one wallet's deposits.
+- `GET /v1/transactions` returns `depositSync`. It is `updating` while a listed wallet has not been read in the last two minutes or is part way through a read, and `current` otherwise.
+- [`GET /v1/transactions/summary`](/docs/reference/api/payments/summarize-unified-transactions) totals the same rows per token over a range of up to 31 days, such as today's deposits from your midnight. It returns the same `depositSync`: while it is `updating`, a total can still grow.
+- A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
+- A wallet's first read covers the last 24 hours, and at least the newest 200 transactions, of its address and of each of its token accounts. Older history is not imported. A token account the wallet opens later is read from its start.
+
+## Recorded sends
+
+The same read records what left a wallet in a transaction SDP did not sign, such as a send from another app that holds the wallet's key. The token rule, `finalized` status, contact matching and replacement by an SDP operation work as they do for deposits.
+
+- A send to an address outside your project is an outbound `transfer` with `kind: external_send`. `counterpartyId` is set when exactly one of your counterparties holds the recipient's address.
+- A move between two of your project's wallets is one row with `kind: internal_transfer`, whichever wallet SDP reads first. It is recorded inbound under the receiving wallet, or outbound under the sending wallet when it went into a token account of the receiving wallet that is not its associated one. Listing either wallet with `custodyWalletId` on `GET /v1/transactions` returns it.
+- A summary leaves out `external_send` and `internal_transfer` rows unless you pass that `kind`: neither is a payment made through SDP, and a move between your wallets is not volume.
+- An `external_send` records the amount that left the wallet. An `internal_transfer` recorded inbound records what the receiving wallet can spend, as a deposit does, so a Token-2022 transfer fee is left out, or the amount is missing when SDP can't determine the fee. One recorded outbound records the amount that left.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet's recent on-chain history shows and SDP has no record of:
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.
@@ -43479,16 +44253,16 @@ With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet
 
 ## Deduplication
 
-- **Recorded transfers**: key them by `id` (`xfr_…`), which exists before any `signature` does. Once set, `signature` is unique across SDP's recorded transfers, so it also dedupes against another chain indexer.
+- **Recorded transfers**: key them by `id` (`xfr_…`). A transfer SDP sends has its `id` before any `signature` exists; a deposit gets its `id` when SDP records it, after the transaction is `finalized`. A transfer SDP sent is the only operation row for its `signature`, but one transaction can hold several deposits, so key deposits by `id`, not `signature`.
 - **Observed rows**: key them by `id`, not `signature`. One transaction can produce more than one row.
 
 ## Reconciling an order
 
-For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: observed rows carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
+For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: deposits carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
 
-1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&includeObserved=true&direction=inbound&pageSize=100`.
-2. **Match** a transfer whose `token` and `amount` fit the order.
-3. **Check finality**: observed rows stop at `confirmed`, so check with Solana RPC (`getSignatureStatuses`) that the `signature` is `finalized` before any irreversible step.
+1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&direction=inbound&pageSize=100`.
+2. **Match** a transfer whose `token` and `amount` fit the order. A deposit recorded without an `amount` (a Token-2022 fee SDP could not determine) cannot be matched by amount: check it by hand.
+3. **Check finality**: a recorded deposit is already `finalized`. Verify it independently with Solana RPC if your process requires it.
 4. **Apply** the payment once: mark the order paid, store the `signature`, and start downstream work (email, shipment, ledger entry).
 5. **Leave unmatched transfers** for the next pass, or flag them for review after a grace period.
 
@@ -43501,9 +44275,8 @@ A worker that checks each open order's wallet on every tick:
 **TypeScript**
 
 ```typescript title="reconcile-tick.ts"
-// Observed reads have their own quota (30 a minute per API key), and each
-// page is one read. Past it, the worker waits out Retry-After and reads the
-// same page again, so no order is skipped.
+// Each page is one read against the key's rate limit. Past it, the worker
+// waits out Retry-After and reads the same page again, so no order is skipped.
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reconcileTick(openOrders: Order[]) {
@@ -43512,7 +44285,6 @@ async function reconcileTick(openOrders: Order[]) {
     while (true) {
       const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
       url.searchParams.set("custodyWalletId", order.custodyWalletId);
-      url.searchParams.set("includeObserved", "true");
       url.searchParams.set("direction", "inbound");
       url.searchParams.set("pageSize", "100");
       url.searchParams.set("page", String(page));
@@ -43527,10 +44299,14 @@ async function reconcileTick(openOrders: Order[]) {
       const { data, meta } = await res.json();
 
       for (const tr of data) {
-        if (tr.status === "failed" || (await alreadyApplied(tr.id))) continue;
-        if (tr.token !== order.mint || !sameAmount(tr.amount, order.amount)) continue;
-        // Observed rows stop at "confirmed": check finality with your own RPC.
-        if (!(await isFinalized(tr.signature))) continue;
+        // A deposit is recorded finalized; a payment still settling is picked up on a later tick.
+        if (tr.status !== "finalized" || (await alreadyApplied(tr.id))) continue;
+        if (tr.token !== order.mint) continue;
+        if (tr.amount == null) {
+          await flagForReview(order, tr); // a fee SDP could not determine: check it by hand
+          continue;
+        }
+        if (!sameAmount(tr.amount, order.amount)) continue;
         await markOrderPaid(order, tr); // stores tr.id and tr.signature
         continue orders; // paid: apply it once, then move to the next order
       }
@@ -43541,7 +44317,7 @@ async function reconcileTick(openOrders: Order[]) {
 }
 ```
 
-Stop polling an order's wallet once the order is paid or expired, so the quota goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
+Stop polling an order's wallet once the order is paid or expired, so your rate limit goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
 
 ## Related
 
@@ -45335,9 +46111,12 @@ workspace. A Testnet workspace can't be connected.
    Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**.
    Have the workspace owner approve it; wait until active.
 
-   For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
-   get SDP's outbound IPs from the SDP team. Have an authorized operator add them
-   under **⋯ → Allowlist IP address** before continuing.
+   In the API user registration step in SDP, click **Show outbound IP addresses**.
+   Have the workspace owner copy each address to the new API user's
+   [IP allowlist](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys)
+   under **⋯ → Allowlist IP address** before loading vaults.
+   The allowlist blocks requests from other addresses. SDP customers share
+   outbound addresses, so use Fireblocks policies to control transfers and signing.
 
 3. **Import vaults in SDP.** Copy **API User (ID)** into SDP. Click **Load vaults**,
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
@@ -45411,7 +46190,7 @@ Open **Accounts → Vault**, select the source vault's Solana wallet, and use it
 deposit address. Add **SOL for network fees**, including for USDC transfers.
 
 Send a [small payment](/docs/payments/send-basic-payment), then open
-**Payments → Transactions** in SDP. While awaiting approval, it shows
+**Payments → Activity** in SDP. While awaiting approval, it shows
 **Processing**; open it for the Fireblocks transaction ID and status.
 
 Approve the matching transaction in Fireblocks. In **Transaction history**,

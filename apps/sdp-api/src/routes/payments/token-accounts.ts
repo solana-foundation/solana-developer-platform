@@ -211,6 +211,15 @@ export async function getSplTokenAccountAddresses(
   return accounts.map(({ tokenAccount }) => tokenAccount);
 }
 
+/** The owner's associated token accounts with each one's mint, from the same reads. */
+export async function getSplTokenAccountMints(
+  rpc: SolanaRpc,
+  owner: Address
+): Promise<Array<{ tokenAccount: Address; mint: string }>> {
+  const accounts = await readOwnerAssociatedTokenAccounts(rpc, owner);
+  return accounts.map(({ tokenAccount, info }) => ({ tokenAccount, mint: String(info.mint) }));
+}
+
 /** The owner's associated token account for a mint, as one read found it. */
 export interface OwnerTokenAccount {
   tokenAccount: Address;

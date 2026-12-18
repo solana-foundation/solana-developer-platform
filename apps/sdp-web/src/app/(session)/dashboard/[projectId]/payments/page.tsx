@@ -13,8 +13,10 @@ import { getTranslations } from "@/i18n/server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
+import { PaymentsActivityOptions } from "./payments-activity-options";
 import { PaymentsCommandCenter } from "./payments-command-center";
 import { fetchPaymentsWallets, fetchPaymentTransfers } from "./payments-page.data";
+import { PaymentsTransactionsPageSkeleton } from "./payments-route-skeletons";
 import { PaymentsPlaygroundWorkspace } from "./payments-workspace";
 
 type ApiClientPromise = ReturnType<typeof createSdpApiClient>;
@@ -92,6 +94,15 @@ export default async function PaymentsPage() {
           id: "overview",
           className: dashboardWorkspaceOverviewPanelClassName,
           content: <PaymentsCommandCenter apiClientPromise={apiClientPromise} />,
+        },
+        {
+          id: "activity",
+          className: dashboardWorkspaceOverviewPanelClassName,
+          content: (
+            <Suspense fallback={<PaymentsTransactionsPageSkeleton />}>
+              <PaymentsActivityOptions />
+            </Suspense>
+          ),
         },
         {
           id: "playground",

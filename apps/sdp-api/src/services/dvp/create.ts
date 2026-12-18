@@ -27,7 +27,10 @@
 import { findDvpNonceTombstonePda, findSwapDvpPda, getCreateDvpInstruction } from "@sdp/dvp";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, type SolanaRpc } from "@sdp/rpc/solana";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildMeasuredTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   type Address,
@@ -537,10 +540,12 @@ export async function createDvpTrade(
     });
 
     const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-    const message = buildTransactionMessage({
+    const message = await buildMeasuredTransactionMessage(rpc, {
       feePayer: sponsor,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions: [instruction],
+      // Only the sponsor signs a create.
+      version: transactionVersionForSigners([]),
     });
     const compiled = compileTransaction(message);
     const bytes = new Uint8Array(getTransactionEncoder().encode(compiled));

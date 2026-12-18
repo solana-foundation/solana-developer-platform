@@ -17,13 +17,19 @@ function opensElsewhere(event: MouseEvent<HTMLAnchorElement>): boolean {
  *
  * @param props - Next `Link` props.
  * @param props.href - The tab's project-scoped href, its `?tab=` included.
+ * @param props.clears - Params the switch removes unless the href sets them, such as the
+ *   destination tab's filters, so a link names the whole view it opens.
  * @returns The tab link.
  */
 export function DashboardTabLink({
   href,
+  clears = [],
   onClick,
   ...props
-}: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string }) {
+}: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & {
+  href: string;
+  clears?: readonly string[];
+}) {
   return (
     <Link
       {...props}
@@ -38,6 +44,7 @@ export function DashboardTabLink({
         event.preventDefault();
         // The strip's update: the href's params, the default tab as no `?tab=`, page 1.
         replaceDashboardSearchParams({
+          ...Object.fromEntries(clears.map((key) => [key, null])),
           ...Object.fromEntries(target.searchParams),
           tab: target.searchParams.get("tab"),
           page: null,

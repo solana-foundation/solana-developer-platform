@@ -15,7 +15,8 @@ describe("dashboard loading route", () => {
     ["/dashboard/issuance/create", "issuance-create"],
     ["/dashboard/issuance/token-1", "issuance-detail"],
     ["/dashboard/payments", "payments-overview"],
-    ["/dashboard/payments/transactions", "payments-transactions"],
+    ["/dashboard/activity", "activity"],
+    ["/dashboard/activity/tx_test_1", "activity-transaction"],
     ["/dashboard/payments/pay", "payments-pay"],
     ["/dashboard/payments/deposit", "payments-deposit"],
     ["/dashboard/payments/requests", "payment-requests"],
@@ -132,7 +133,7 @@ describe("project switch destination", () => {
   it.each([
     ["/dashboard/wallets/cwlt_test_1", "/dashboard/wallets"],
     ["/dashboard/wallets/setup", "/dashboard/wallets"],
-    ["/dashboard/payments/transactions/tx_test_1", "/dashboard/payments/transactions"],
+    ["/dashboard/activity/tx_test_1", "/dashboard/activity"],
     ["/dashboard/payments", "/dashboard/payments"],
     ["/dashboard/markets/dvp/trades/dvp_test_1", "/dashboard/markets/dvp"],
     ["/dashboard/issuance/tok_test_1", "/dashboard/issuance"],

@@ -29,7 +29,7 @@ program creation and allocation configuration.
 Customers refreshes one project-scoped position summary from the tab row's
 read stamp, and `earn-customers-data.ts` derives every view from it. A row
 holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
-Held for customers and Breakdown show dollars, by one rule (`dollarTotal`): the
+Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
 USD stablecoin holdings added up and other currencies left out, Held saying so
 behind its (i). A strategy in another currency gets no slice and states its
 amount. Only an unread dollar position withholds Held, and then Breakdown
@@ -177,10 +177,9 @@ sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Net earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts keep every significant digit (`formatTickerAmount`), so a
-balance of 1.999999 beside a deposit of 2.00 shows the exact difference.
-Net earnings and the wallet breakdown keep the signed token amount at full
-precision, including `−0.000001 USDC`. While balances refresh, withhold
+Position amounts, Net earnings and the wallet breakdown are displayed amounts
+(see Amount precision): a signed change under a hundredth reads `<0.01`, never
+zero, and Net earnings keeps the exact figure in its hint. While balances refresh, withhold
 previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
@@ -248,7 +247,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   from `earn-transaction-fields.tsx`, which both sections share, so keep them
   free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
-  strategy, and changing it clears the amount, as does a read that changes
+  strategy, and changing it clears the amount and any chosen payout, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so
   typed digits never change meaning. Amount, Max and the hint read
   the live position (`earnWithdrawLimit`): Max takes the free shares, All once
@@ -262,6 +261,26 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   separately from estimated proceeds. Invalidate an unprepared Max when its
   share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
+  On a mainnet strategy whose token is a swap stablecoin, a Receive as select
+  under More options (folded like Other ways to withdraw) lists the stablecoins
+  to receive (`earnPayoutMints`), defaulting to the position's
+  `suggestedPayoutMint`, which the holdings read asks for
+  (`includePayoutSuggestions=true`) and a targeted refresh's detail read carries,
+  so the form reads nothing of its own. More options opens on its own while the payout differs
+  from the position's token (a suggestion or a held request), so a swap is never
+  chosen out of sight. The amount always counts in the position's token. More
+  options appears only where the position carries the field, which the API leaves out while payout swaps are off
+  and for a strategy with no instant exit, so a delayed-only strategy offers none. A chosen payout adds `payoutMint`, and the summary shows the swap from
+  `terms.payout` (`EarnPayoutSwapRows`), which the review Activity opens
+  draws too, so no confirmation path leaves the swap out. Operation requests
+  advertise `payout-terms` so the API keeps those fields for this tab. Each
+  position carries its own suggestion, and switching From clears a chosen
+  payout, so one position's payout never rides on another's withdrawal.
+  A failed payout withdrawal's outcome keeps the error's message and, only for
+  an on-chain failure (`TRANSACTION_FAILED`), adds retrying in the deposit
+  token: the vault may have paid under its quote and failed the balance check. A completed payout
+  withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
+  unknown while it is.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.
@@ -491,7 +510,8 @@ or cancel an onchain withdrawal request.
 The API deploys first and omits hidden quote details for dashboard sessions.
 The proxy also strips them so older tabs stay readable when the API starts
 returning them again. List and detail reads request `custody-deadline` in
-`sdp-operation-features`.
+`sdp-operation-features`, and every operation request asks for `payout-terms` and
+`payout-movement` (a queued withdrawal's `result.movementId`, which Activity opens).
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through
@@ -603,9 +623,7 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
-Keep every significant digit in token and share amounts, including balances,
-reviews, Activity and confirmations. Only aggregate USD valuations and USD
-fields use cents. A withdrawal's token input sizes the redemption. Review
+A withdrawal's token input sizes the redemption. Review
 shows shares and estimated proceeds. Keep network fees, rent and queue
 discounts separate.
 
@@ -621,6 +639,22 @@ Keep loading, empty and error states at the ready layout footprint. Long names
 wrap or clamp inside child spans; amounts remain whole. In a `DetailRow`, use
 `fit="figure"` for amounts and `fit="wrap"` for names. Design-system `cn` joins
 classes without Tailwind merging, so conflicting parent classes are unsafe.
+
+### Amount precision
+
+Token and share amounts follow the two dashboard-wide rules in
+`src/lib/token-amount-format.ts`, as every other page does:
+
+- Display: two places, cut not rounded, `<0.01` for dust. Balances, holdings,
+  the strategy record, Activity, Needs action, hints, toasts and Customers.
+- Review: up to six significant digits, at least two places, cut. The review
+  dialog, the deposit and withdraw summaries and route cards, where a quote and
+  its minimum must not read alike (`0.999999` and `0.994999`). Pass `"review"`
+  (`AmountPrecision`), as `formatReviewAmount` does.
+
+Both cut, so a displayed figure always begins its review figure. Network fees
+keep every digit (`formatFeeTokenQuantity`), and an exchange rate passes its own
+precision. Aggregate USD valuations and USD fields use cents.
 
 ## Checks
 

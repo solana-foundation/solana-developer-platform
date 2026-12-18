@@ -29,6 +29,7 @@ import {
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
+import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import {
   isTerminalOperation,
   projectEarnOperation,
@@ -41,7 +42,7 @@ import {
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { approvalDeadlines } from "./approval-deadlines";
-import { operationSuccess } from "./response";
+import { operationReplayBody, operationSuccess } from "./response";
 import {
   emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
@@ -200,7 +201,12 @@ operations.post(
   validateParams(paramsSchema),
   validateBody(submitOperationSchema),
   authorize((c) => authorizeOperation(c, true)),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+  }),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
     const body = submitOperationSchema.parse(await c.req.json());
@@ -210,7 +216,12 @@ operations.post(
         c,
         record.operation.intent.strategyId
       );
-      await assertRecordedStrategyDepositAdmitted(c.env, record.scope, strategy);
+      await assertRecordedStrategyDepositAdmitted(
+        c.env,
+        record.scope,
+        strategy,
+        earnJurisdictionCredentialOf(getAuth(c))
+      );
     }
     return operationSuccess(
       c,
@@ -227,7 +238,12 @@ operations.post(
   validateParams(paramsSchema),
   validateBody(refreshOperationSchema),
   authorize(authorizeRefresh),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+  }),
   async (c) => {
     const { record, preparation } = getAuthorized<AuthorizedOperation>(c);
     const body = refreshOperationSchema.parse(await c.req.json());
@@ -283,7 +299,12 @@ operations.post(
   validateParams(paramsSchema),
   validateBody(emptyBody),
   authorize((c) => authorizeOperation(c, true)),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+  }),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
     const service = createOperationsService(c.env);

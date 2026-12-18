@@ -103,3 +103,13 @@ describe("startWalletWakes", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+it("processes a continuously changing wallet during a two-minute watch", async () => {
+  const { wakes, runs } = setup([14_000, 30_000]);
+  for (let i = 0; i < 12; i++) {
+    wakes.walletChanged("sandbox", "wal_1");
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+  wakes.stop();
+  expect(runs.length).toBeGreaterThan(0);
+});

@@ -131,7 +131,7 @@ or a line under the link says the copy failed. A clipboard write of text an
 answer brings, like that link, starts inside the press with `copyPendingText`
 (`src/lib`): Safari refuses a write that starts after an `await`.
 
-Run the unit suite on Node 24.22.1, the version CI pins. On Node 26 every test
+Run the unit suite on Node 24.24.0, the version CI pins. On Node 26 every test
 that touches `localStorage` or `sessionStorage` fails with "Cannot read
 properties of undefined (reading 'clear')", although `engines` allows it.
 

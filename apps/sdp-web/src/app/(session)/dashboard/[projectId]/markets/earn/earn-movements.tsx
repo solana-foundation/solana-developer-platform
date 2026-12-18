@@ -2,6 +2,7 @@
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -14,7 +15,8 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import {
   EarnMovementsSkeleton,
   EarnTableSkeleton,
@@ -31,6 +33,7 @@ import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
+import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
@@ -158,6 +161,7 @@ function EarnActivityToolbar({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const href = useProjectHref();
   const anyLabel = t("Shared.SharedComponents.any");
   const words = useMemo(() => {
     const collator = new Intl.Collator(locale, { sensitivity: "base" });
@@ -233,14 +237,109 @@ function EarnActivityToolbar({
         placeholder={t("DashboardEarn.activity.search")}
         value={query.search}
       />
+      <Button asChild variant="outline" size="sm" className="shrink-0">
+        <Link href={href(ACTIVITY_HREF)}>{t("Shared.dashboardShell.viewAllActivity")}</Link>
+      </Button>
     </ListToolbar>
   );
 }
 
+/** What an Activity row opens; a plain row has none. */
+const earnRowTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("review") }),
+  z.object({ kind: z.literal("transaction"), movementId: z.string() }),
+  z.object({
+    kind: z.literal("strategy"),
+    record: z.object({ id: z.string(), name: z.string() }),
+  }),
+]);
+type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
+
+/**
+ * A row still moving opens its review, where it is acted on; one that has ended opens its
+ * transaction's page, as every activity list does (a queued withdrawal's is its recorded
+ * payout), or its strategy's record before SDP has recorded the movement; anything else is a
+ * plain row.
+ */
+function earnRowTarget(row: EarnActivityRow): EarnRowTarget | null {
+  const { operation } = row;
+  if (!isEarnOperationTerminal(operation)) return { kind: "review" };
+  if (operation.resourceRef?.kind === "earn.movement") {
+    return { kind: "transaction", movementId: operation.resourceRef.id };
+  }
+  if (operation.result?.movementId) {
+    return { kind: "transaction", movementId: operation.result.movementId };
+  }
+  return row.record ? { kind: "strategy", record: row.record } : null;
+}
+
+/** The row's movement cell, as the button or link its target calls for. */
+function EarnActivityRowOpener({
+  onReview,
+  row,
+  target,
+}: {
+  onReview: (operation: Operation) => void;
+  row: EarnActivityRow;
+  target: EarnRowTarget | null;
+}) {
+  const t = useTranslations();
+  const href = useProjectHref();
+  const { operation } = row;
+  const identity = (
+    <EarnRowIdentity asset={row.asset} detail={row.name ?? "—"} name={row.direction} />
+  );
+  const movement = [row.direction, row.name].filter(Boolean).join(", ");
+  const className = cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left");
+  if (target === null) return identity;
+  switch (target.kind) {
+    case "review":
+      return (
+        <button
+          aria-haspopup="dialog"
+          aria-label={t("DashboardEarn.activity.review", { movement })}
+          className={className}
+          data-earn-activity-row={operation.id}
+          onClick={() => onReview(operation)}
+          type="button"
+        >
+          {identity}
+        </button>
+      );
+    case "transaction":
+      return (
+        <Link
+          aria-label={t("DashboardEarn.activity.openTransaction", { movement })}
+          className={className}
+          data-earn-activity-row={operation.id}
+          href={href(transactionHref(target.movementId))}
+          prefetch={false}
+        >
+          {identity}
+        </Link>
+      );
+    case "strategy":
+      return (
+        <Link
+          aria-label={t("DashboardEarn.activity.openStrategy", { name: target.record.name })}
+          className={className}
+          data-earn-activity-row={operation.id}
+          href={href(earnStrategyHref(target.record.id))}
+          prefetch={false}
+        >
+          {identity}
+        </Link>
+      );
+    default:
+      return assertNever(target);
+  }
+}
+
 /**
  * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
- * it started. A row still moving opens its review; one that has ended opens its strategy's
- * record, and stays a plain row when no shelf lists the strategy.
+ * it started. A row still moving opens its review, where it is acted on; one that has ended opens
+ * its transaction's page, as every activity list does, or its strategy's record before SDP has
+ * recorded the movement, and stays a plain row when it has neither.
  */
 function EarnActivityRowView({
   linked,
@@ -252,10 +351,8 @@ function EarnActivityRowView({
   onReview: (operation: Operation) => void;
   row: EarnActivityRow;
 }) {
-  const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const href = useProjectHref();
   const anchorRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!linked) return;
@@ -264,46 +361,13 @@ function EarnActivityRowView({
     replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
   }, [linked]);
   const { operation } = row;
-  const pending = !isEarnOperationTerminal(operation);
-  const record = pending ? undefined : row.record;
-  const identity = (
-    <EarnRowIdentity asset={row.asset} detail={row.name ?? "—"} name={row.direction} />
-  );
-  let opener: ReactNode = identity;
-  if (pending) {
-    opener = (
-      <button
-        aria-haspopup="dialog"
-        aria-label={t("DashboardEarn.activity.review", {
-          movement: [row.direction, row.name].filter(Boolean).join(", "),
-        })}
-        className={cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left")}
-        data-earn-activity-row={operation.id}
-        onClick={() => onReview(operation)}
-        type="button"
-      >
-        {identity}
-      </button>
-    );
-  } else if (record) {
-    opener = (
-      <Link
-        aria-label={t("DashboardEarn.activity.openStrategy", { name: record.name })}
-        className={cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left")}
-        data-earn-activity-row={operation.id}
-        href={href(earnStrategyHref(record.id))}
-        prefetch={false}
-      >
-        {identity}
-      </Link>
-    );
-  }
+  const target = earnRowTarget(row);
   const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
     <TableRow
       aria-current={linked ? "true" : undefined}
       className={cn(
-        (pending || record) && DASHBOARD_TABLE_ROW_LINK.row,
+        target !== null && DASHBOARD_TABLE_ROW_LINK.row,
         // The linked row takes the rail's wash.
         linked && "bg-primary/4"
       )}
@@ -311,7 +375,7 @@ function EarnActivityRowView({
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.movement)}>
         <span className="block min-w-0" ref={anchorRef}>
-          {opener}
+          <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
         </span>
       </TableCell>
       <TableCell
@@ -361,7 +425,9 @@ function EarnActivityRowView({
           "text-secondary tabular-nums"
         )}
       >
-        <time dateTime={operation.createdAt}>{time}</time>
+        <time className="whitespace-normal" dateTime={operation.createdAt}>
+          {time}
+        </time>
       </TableCell>
     </TableRow>
   );

@@ -38,6 +38,27 @@ const earnStrategySlippagePolicySchema = z
       "accepting an implicit tolerance.",
   });
 
+const earnStrategyWithdrawalSlippagePolicySchema = z
+  .object({
+    quoteRequired: z.literal(true).openapi({
+      description: "Preparation reads a live quote before building an instant withdrawal.",
+    }),
+    defaultToleranceBps: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({
+        description:
+          "Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout " +
+          "minimum unless you send `slippageBps`.",
+        example: null,
+      }),
+  })
+  .openapi({
+    description:
+      "This strategy's instant withdrawal can enforce a quote-derived payout minimum on chain.",
+  });
+
 const earnStrategySchema = z
   .object({
     ...earnStrategyParticipationSchema.shape,
@@ -116,7 +137,7 @@ const earnStrategySchema = z
       description:
         "Quote protection supported for deposits. Preparation derives the minimum shares from the live quote and chosen tolerance.",
     }),
-    withdrawalSlippage: earnStrategySlippagePolicySchema.nullable().openapi({
+    withdrawalSlippage: earnStrategyWithdrawalSlippagePolicySchema.nullable().openapi({
       description:
         "Slippage policy for instant withdrawals. A null policy means the strategy cannot enforce a minimum payout. Check the selected option’s minimum before signing.",
     }),

@@ -784,9 +784,9 @@ export async function previewVedaDeposit(
  * inside the post-deposit lock window) surface as `WITHDRAW_REFUSED` with the
  * SDK's own sentence.
  *
- * `minAmountOut` is required for the same reason `minSharesOut` is on the
- * deposit: the SDK refuses an implicit slippage tolerance and SDP will not
- * choose one. The asset resolves exactly as the deposit's does — the vault's
+ * `minAmountOut` is the caller's payout floor. Omitted, the plan passes the
+ * SDK an explicit zero floor (never `slippageBps`, which would be a tolerance
+ * SDP chose) and reports no accepted floor. The asset resolves exactly as the deposit's does — the vault's
  * own configured assets, cluster-exact, ambiguity refused — and deliberately
  * ignores `allow_deposits`, which gates the other money direction.
  *
@@ -827,7 +827,10 @@ export async function buildVedaWithdrawPlan(
     input.shares,
     shareMintDecimals(state.shareDecimals, input.vault)
   );
-  const minAmountOut = acceptPositiveAtMintScale("minAmountOut", input.minAmountOut, assetDecimals);
+  const minAmountOut =
+    input.minAmountOut === undefined
+      ? null
+      : acceptPositiveAtMintScale("minAmountOut", input.minAmountOut, assetDecimals);
 
   let plan: { instructions: readonly Kit7[] };
   try {
@@ -836,8 +839,9 @@ export async function buildVedaWithdrawPlan(
       asset: operation.assetMint,
       shares: shares.baseUnits,
       // `minAmountOut`, never `slippageBps` — same rule as the deposit: the
-      // floor the caller was quoted is the one that must be encoded.
-      protection: { minAmountOut: minAmountOut.baseUnits },
+      // floor the caller was quoted is the one that must be encoded, and no
+      // floor is an explicit zero.
+      protection: { minAmountOut: minAmountOut === null ? 0n : minAmountOut.baseUnits },
     });
   } catch (cause) {
     throw mapVedaSdkError(
@@ -865,7 +869,10 @@ export async function buildVedaWithdrawPlan(
         depositTokenMint: operation.assetMint,
         shareMint: state.shareMint,
       },
-      accepted: { shares: shares.canonical, minAmountOut: minAmountOut.canonical },
+      accepted: {
+        shares: shares.canonical,
+        minAmountOut: minAmountOut === null ? undefined : minAmountOut.canonical,
+      },
     },
     config
   );
@@ -1922,7 +1929,8 @@ export function mapVedaSdkError(
     case "INVALID_QUEUE_PARAMETERS":
       return new SdpVedaError("INVALID_QUEUE_PARAMETERS", message, { cause });
     case "SLIPPAGE_PROTECTION_REQUIRED":
-      // Unreachable: this package always supplies `minAmountOut`. Mapped
+      // Unreachable: this package always supplies `minAmountOut` (zero when
+      // the caller names no floor). Mapped
       // anyway, so a future path that forgets gets a caller-fixable answer
       // rather than an infrastructure one.
       return new SdpVedaError("INVALID_AMOUNT", message, { cause });
