@@ -1245,6 +1245,8 @@
           "recurring_pay": "Recurring pay",
           "deposit": "Deposit",
           "request_deposit": "Request deposit",
+          "external_send": "External send",
+          "internal_transfer": "Internal transfer",
           "onramp": "Onramp",
           "offramp": "Offramp"
         },

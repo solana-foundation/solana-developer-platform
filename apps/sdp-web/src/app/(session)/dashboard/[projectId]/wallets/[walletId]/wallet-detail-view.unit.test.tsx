@@ -2,37 +2,35 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
+import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
-import type {
-  WalletActivityPayload,
-  WalletActivityRow,
-} from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
+import type { TransactionsPageResult } from "@/app/(session)/dashboard/[projectId]/activity/transactions-page.data";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
-  type SentDashboardRequest,
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
-import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
+import {
+  dashboardRouter,
+  resetDashboardNavigation,
+  setDashboardUrl,
+} from "@/test/dashboard-navigation";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { required } from "@/test/required";
-import {
-  syntheticWalletAddress,
-  syntheticWalletSignature,
-  WalletsTestWorkspace,
-} from "@/test/wallets";
+import { syntheticWalletAddress, WalletsTestWorkspace } from "@/test/wallets";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import type { WalletPageView, WalletTab } from "./wallet-detail.shared";
 import { WalletDetailView } from "./wallet-detail-view";
+import { walletLedgerQuery } from "./wallet-ledger";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
@@ -47,31 +45,34 @@ const USDC_BALANCE: CustodyWalletTokenBalance = {
   decimals: USDC.mints.devnet.decimals,
 };
 const WALLET_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets/wallet_one`;
-const ACTIVITY_PATH = "/api/dashboard/wallets/wallet_one/activity";
+const LEDGER_PATH = "/api/dashboard/payments/transactions";
 
 const OUTGOING_ROW = {
-  id: "payment-xfr_7c1c0000c1c7",
-  sourceKind: "payments",
-  operationLabel: "Outgoing",
-  status: "finalized",
-  signature: null,
+  id: "xfr_7c1c0000c1c7",
+  module: "payments",
+  kind: "pay",
+  moduleId: "xfr_7c1c0000c1c7",
+  moduleStatus: "finalized",
+  status: "succeeded",
+  organizationId: "org_test",
+  projectId: SANDBOX_PROJECT.id,
+  custodyWalletId: "cwlt_one",
+  custodyWalletLabel: "Settlement Fireblocks",
   token: USDC_MINT,
-  amount: "500.00",
-  address: syntheticWalletAddress(2),
+  amount: "500",
+  counterpartyId: null,
+  signature: null,
   createdAt: "2026-09-11T00:00:00.000Z",
-} satisfies WalletActivityRow;
+} satisfies UnifiedTransaction;
 
 const INCOMING_ROW = {
-  id: "payment-xfr_a0460000a2a63",
-  sourceKind: "payments",
-  operationLabel: "Incoming",
-  status: "pending",
-  signature: null,
-  token: USDC_MINT,
-  amount: "1250.00",
-  address: syntheticWalletAddress(3),
+  ...OUTGOING_ROW,
+  id: "xfr_a0460000a2a63",
+  kind: "deposit",
+  moduleId: "xfr_a0460000a2a63",
+  amount: "1250",
   createdAt: "2026-09-10T00:00:00.000Z",
-} satisfies WalletActivityRow;
+} satisfies UnifiedTransaction;
 
 const wallet: WalletPageView = {
   walletId: "wallet_one",
@@ -89,41 +90,30 @@ const wallet: WalletPageView = {
   canManageCustody: true,
 };
 
-/** The feed's answer; its rows stay plain JSON so the stub can serve them. */
-function feed<Row extends WalletActivityRow>(activityRows: Row[], hasMore: boolean) {
-  return { activityRows, activityError: null, activityNotice: null, hasMore };
+/** The ledger's answer; its rows stay plain JSON so the stub can serve them. */
+function page(
+  transactions: (typeof OUTGOING_ROW | typeof INCOMING_ROW)[],
+  nextCursor: string | null = null,
+  depositSync: { status: "updating" | "current"; syncedAt: string | null } | undefined = undefined
+) {
+  return { transactions, nextCursor, ...(depositSync ? { depositSync } : {}) };
 }
 
-function rowsOf(count: number) {
-  return Array.from({ length: count }, (_, index) => ({
-    ...OUTGOING_ROW,
-    id: `payment-xfr_row_${index}`,
-  }));
+/** The ledger reads sent, leaving out the page's balance stream. */
+function ledgerRequests(fetchMock: Parameters<typeof sentDashboardRequests>[0]) {
+  return sentDashboardRequests(fetchMock)
+    .map((request) => new URL(request.path, "https://dashboard.test"))
+    .filter((url) => url.pathname === LEDGER_PATH);
 }
 
-/** The activity reads sent, leaving out the page's balance stream. */
-function activityRequests(fetchMock: Parameters<typeof sentDashboardRequests>[0]) {
-  return sentDashboardRequests(fetchMock).filter(
-    (request) => new URL(request.path, "https://dashboard.test").pathname === ACTIVITY_PATH
-  );
+/** Serves `answer` for every ledger read. */
+function stubLedger(answer: () => Response) {
+  return stubDashboardFetch(() => answer());
 }
 
-/** The window an activity read asked for; the route reads 20 rows when the page names none. */
-function windowOf(request: SentDashboardRequest): number {
-  const url = new URL(request.path, "https://dashboard.test");
-  expect(url.pathname).toBe(ACTIVITY_PATH);
-  const limit = url.searchParams.get("limit");
-  return limit === null ? 20 : Number(limit);
-}
-
-/** Serves the wallet's activity feed: `answer` decides each window's read. */
-function stubActivity(answer: (window: number) => Response) {
-  return stubDashboardFetch((request) => answer(windowOf(request)));
-}
-
-/** Serves `payload` for every window. */
-function serveActivity(payload: Parameters<typeof dashboardDataResponse>[1]) {
-  return stubActivity(() => dashboardDataResponse(200, payload));
+/** Serves `result` for every ledger read. */
+function serveLedger(result: ReturnType<typeof page>) {
+  return stubLedger(() => dashboardDataResponse(200, result));
 }
 
 /**
@@ -133,7 +123,7 @@ function serveActivity(payload: Parameters<typeof dashboardDataResponse>[1]) {
 async function renderView(
   view: WalletPageView,
   tab: WalletTab,
-  cachedActivity: WalletActivityPayload | null,
+  cachedActivity: TransactionsPageResult | null,
   {
     releaseChannel = "stable",
     balances = [USDC_BALANCE],
@@ -144,7 +134,8 @@ async function renderView(
   setWindowPathname(url);
   const cache = new Map<string, State>();
   if (cachedActivity !== null) {
-    cache.set(unstable_serialize(custodyQueryKeys.walletActivity({ walletId: "wallet_one" })), {
+    const query = walletLedgerQuery("cwlt_one", tab === "overview" ? 5 : 50);
+    cache.set(unstable_serialize(paymentsQueryKeys.transactions({ query })), {
       data: cachedActivity,
     });
   }
@@ -166,25 +157,15 @@ async function renderView(
   });
 }
 
-/** The activity table, once the feed has rendered it. */
-async function activityTable(): Promise<HTMLElement> {
-  await screen.findAllByText(/xfr_/);
-  const table = document.querySelector<HTMLElement>("[data-wallet-activity-table]");
-  if (table === null) throw new Error("Expected the activity table on the page");
-  return table;
+/** The row of the activity table whose type reads `kind`, once the ledger has rendered it. */
+async function activityRow(kind: string): Promise<HTMLElement> {
+  return required((await screen.findByText(kind)).closest<HTMLElement>("tr"));
 }
 
 /** The wallet's total balance, once its balances have resolved. */
 async function walletBalance(): Promise<HTMLElement> {
   await screen.findAllByText("$4,000.00");
   return required(document.querySelector<HTMLElement>("[data-wallet-balance]"));
-}
-
-/** The details under the one open activity row. */
-function openRowDetails(): HTMLElement {
-  const details = document.querySelector<HTMLElement>("[data-wallet-activity-details]");
-  if (details === null) throw new Error("Expected an open row's details on the page");
-  return details;
 }
 
 beforeEach(() => {
@@ -212,7 +193,7 @@ describe("Overview", () => {
   ] as const)(
     "shows the fee warning for %s with %s native lamports: %s",
     async (provider, amount, uiAmount, warn, shown) => {
-      serveActivity(feed([], false));
+      serveLedger(page([]));
       await renderView({ ...wallet, provider }, "overview", null, {
         balances: [
           { token: "SOL", mint: SOL_MINT, decimals: 9, amount, uiAmount },
@@ -227,29 +208,29 @@ describe("Overview", () => {
   );
 
   it("does not treat missing native balance data as zero SOL", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView(wallet, "overview", null);
     expect(screen.queryByText(/Low SOL balance/)).toBeNull();
   });
 
   it("shows the balance and the recent activity, and opens the Activity tab from it", async () => {
-    serveActivity(feed([OUTGOING_ROW, INCOMING_ROW], false));
+    const fetchMock = serveLedger(page([OUTGOING_ROW, INCOMING_ROW]));
     await renderView(wallet, "overview", null);
 
     expect((await walletBalance()).textContent).toBe("$4,000.00");
     expect(screen.getByText("Active")).toBeTruthy();
-    const activity = await activityTable();
-    expect(within(activity).getByText("−500.00 USDC")).toBeTruthy();
-    expect(within(activity).getByText("+1,250.00 USDC")).toBeTruthy();
+    expect((await activityRow("Pay")).textContent).toContain("500.00 USDC");
+    expect((await activityRow("Deposit")).textContent).toContain("1,250.00 USDC");
+    expect(ledgerRequests(fetchMock)[0]?.search).toBe("?custodyWalletId=cwlt_one&limit=5");
 
     fireEvent.click(screen.getByRole("button", { name: "View all activity" }));
 
     expect(window.location.search).toBe("?tab=activity");
-    expect(await screen.findByPlaceholderText("Search this wallet's activity")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Open in Activity" })).toBeTruthy();
   });
 
   it("shows the provider and purpose, and lists the held token with its mint", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView(wallet, "overview", null);
 
     const mint = await screen.findByText("4zMM...ncDU");
@@ -311,21 +292,7 @@ describe("Overview", () => {
       nextCursor: null,
       coverage: "sdp_tracked_positions",
     });
-    serveActivity(
-      feed(
-        [
-          {
-            ...INCOMING_ROW,
-            id: "payment-xfr_earn0000receipt",
-            status: "confirmed",
-            token: shareMint,
-            mint: shareMint,
-            amount: "15",
-          },
-        ],
-        false
-      )
-    );
+    serveLedger(page([{ ...INCOMING_ROW, token: shareMint, amount: "15" }]));
     await renderView(wallet, "overview", null, {
       releaseChannel: "beta",
       balances: [
@@ -350,8 +317,8 @@ describe("Overview", () => {
       )
     );
     // Recent activity names the receipt token from the same holding, not its mint.
-    const activity = await activityTable();
-    expect(within(activity).getByText("+15.00 Steakhouse USDC")).toBeTruthy();
+    const activity = await activityRow("Deposit");
+    expect(activity.textContent).toContain("15.00 Steakhouse USDC");
     expect(within(activity).queryByText("Unknown mint")).toBeNull();
     // One holdings read serves the total, the row and the activity, by the custody wallet id.
     expect(positions).toHaveBeenCalledExactlyOnceWith({ walletId: "cwlt_one", limit: 100 });
@@ -359,7 +326,7 @@ describe("Overview", () => {
 
   // Stable runs neither Ramps nor Issuance, so the band names Payments alone.
   it("names the connection the wallet signs through and links it", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView(
       {
         ...wallet,
@@ -379,43 +346,28 @@ describe("Overview", () => {
     );
   });
 
-  it("opens one row at a time, with the explorer only for a signed row", async () => {
-    const signature = syntheticWalletSignature(1);
-    serveActivity(feed([{ ...OUTGOING_ROW, signature }, INCOMING_ROW], false));
+  it("opens a row's transaction page, as every activity list does", async () => {
+    serveLedger(page([OUTGOING_ROW, INCOMING_ROW]));
     await renderView(wallet, "overview", null);
 
-    const [openFirst, openSecond] = within(await activityTable()).getAllByRole("button", {
-      name: "Details",
-    });
-    if (openFirst === undefined || openSecond === undefined) {
-      throw new Error("Expected a Details toggle on each row");
-    }
+    fireEvent.click(await screen.findByText("Pay"));
 
-    fireEvent.click(openFirst);
-    expect(openFirst.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      within(openRowDetails()).getByRole("link", { name: "View on explorer" }).getAttribute("href")
-    ).toContain(signature);
-
-    fireEvent.click(openSecond);
-    expect(openFirst.getAttribute("aria-expanded")).toBe("false");
-    const pending = openRowDetails();
-    expect(within(pending).getByText("None yet")).toBeTruthy();
-    expect(within(pending).queryByRole("link", { name: "View on explorer" })).toBeNull();
+    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+      `/dashboard/${SANDBOX_PROJECT.id}/activity/${OUTGOING_ROW.id}`
+    );
   });
 
-  it("keeps the recent rows when a refresh fails, and says the activity is unavailable", async () => {
-    stubActivity(() => dashboardErrorResponse(503, "upstream unavailable"));
-    await renderView(wallet, "overview", feed([OUTGOING_ROW, INCOMING_ROW], false));
+  it("keeps the recent rows when a refresh fails", async () => {
+    const fetchMock = stubLedger(() => dashboardErrorResponse(503, "upstream unavailable"));
+    await renderView(wallet, "overview", page([OUTGOING_ROW, INCOMING_ROW]));
 
-    expect(await screen.findByText("Wallet activity is unavailable right now.")).toBeTruthy();
-    const activity = await activityTable();
-    expect(within(activity).getByText("−500.00 USDC")).toBeTruthy();
-    expect(within(activity).getByText("+1,250.00 USDC")).toBeTruthy();
+    await waitFor(() => expect(ledgerRequests(fetchMock)).not.toHaveLength(0));
+    expect((await activityRow("Pay")).textContent).toContain("500.00 USDC");
+    expect((await activityRow("Deposit")).textContent).toContain("1,250.00 USDC");
   });
 
   it("says a restricted wallet cannot sign, and offers no faucet", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView({ ...wallet, isRuntimeExecutionAllowed: false }, "overview", null);
 
     expect(await screen.findByText("Restricted")).toBeTruthy();
@@ -424,94 +376,37 @@ describe("Overview", () => {
 });
 
 describe("Activity", () => {
-  it("searches the wallet's activity and points the full history at this wallet's ledger", async () => {
-    serveActivity(feed([OUTGOING_ROW, INCOMING_ROW], false));
+  it("lists the wallet's newest ledger rows and points the full history at its ledger", async () => {
+    const fetchMock = serveLedger(page([OUTGOING_ROW, INCOMING_ROW]));
     await renderView(wallet, "activity", null);
 
-    expect(await screen.findAllByText(/xfr_/)).toHaveLength(2);
-    fireEvent.change(screen.getByPlaceholderText("Search this wallet's activity"), {
-      target: { value: "a046" },
-    });
-
-    expect(screen.getAllByText(/xfr_/)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Load older activity" })).toBeNull();
-    const ledgerLinks = screen.getAllByRole("link", { name: "Open in Activity" });
-    expect(ledgerLinks.map((link) => link.getAttribute("href"))).toEqual(
-      ledgerLinks.map(() => `/dashboard/${SANDBOX_PROJECT.id}/activity?custodyWalletId=cwlt_one`)
+    expect(await activityRow("Pay")).toBeTruthy();
+    expect(await activityRow("Deposit")).toBeTruthy();
+    expect(ledgerRequests(fetchMock)[0]?.search).toBe("?custodyWalletId=cwlt_one&limit=50");
+    expect(screen.queryByText(/latest 2 transactions/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Open in Activity" }).getAttribute("href")).toBe(
+      `/dashboard/${SANDBOX_PROJECT.id}/activity?custodyWalletId=cwlt_one`
     );
   });
 
-  it("keeps the loaded rows when a refresh fails, and says the activity is unavailable", async () => {
-    stubActivity(() => dashboardErrorResponse(503, "upstream unavailable"));
-    await renderView(wallet, "activity", feed([OUTGOING_ROW, INCOMING_ROW], false));
-
-    expect(await screen.findByText("Wallet activity is unavailable right now.")).toBeTruthy();
-    expect(screen.getAllByText(/xfr_/)).toHaveLength(2);
-  });
-
-  it("asks the feed for 100 more rows when the user loads older activity", async () => {
-    const fetchMock = serveActivity(feed(rowsOf(20), true));
+  it("says when older rows are only on Transactions", async () => {
+    serveLedger(page([OUTGOING_ROW, INCOMING_ROW], "cursor_2"));
     await renderView(wallet, "activity", null);
 
-    expect(await screen.findByText(/latest 20 transactions loaded here/)).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Load older activity" }));
-    });
-
-    expect(activityRequests(fetchMock).map(windowOf)).toContain(120);
+    expect(await screen.findByText(/latest 2 transactions/)).toBeTruthy();
   });
 
-  it("keeps the loaded rows when older activity fails, and tries the same window again", async () => {
-    const fetchMock = stubActivity((window) =>
-      window === 20
-        ? dashboardDataResponse(200, feed(rowsOf(20), true))
-        : dashboardErrorResponse(503, "upstream unavailable")
-    );
+  it("says activity is updating instead of empty while deposits are recorded", async () => {
+    serveLedger(page([], null, { status: "updating", syncedAt: null }));
     await renderView(wallet, "activity", null);
 
-    await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Load older activity" }));
-    });
-
-    expect(
-      await screen.findByText(
-        "Older activity didn't load. The latest 20 transactions are still shown."
-      )
-    ).toBeTruthy();
-    expect(screen.getAllByText(/xfr_row_/)).toHaveLength(20);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Try loading older activity again" }));
-    });
-
-    await waitFor(() =>
-      expect(
-        activityRequests(fetchMock)
-          .map(windowOf)
-          .filter((window) => window !== 20)
-      ).toEqual([120, 120])
-    );
-    expect(
-      await screen.findByRole("button", { name: "Try loading older activity again" })
-    ).toBeTruthy();
-  });
-
-  it("offers older activity only from the last page of what is loaded", async () => {
-    serveActivity(feed(rowsOf(30), true));
-    await renderView(wallet, "activity", null);
-
-    expect(await screen.findByText("Page 1 of 2")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Load older activity" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-
-    expect(screen.getByRole("button", { name: "Load older activity" })).toBeTruthy();
+    expect(await screen.findByText("Updating activity")).toBeTruthy();
   });
 });
 
 describe("Settings", () => {
   it("lets a signing wallet prove ownership", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView(wallet, "settings", null);
 
     expect(await screen.findByRole("button", { name: "Prove ownership" })).toHaveProperty(
@@ -521,7 +416,7 @@ describe("Settings", () => {
   });
 
   it("explains why a restricted wallet cannot prove ownership", async () => {
-    serveActivity(feed([], false));
+    serveLedger(page([]));
     await renderView({ ...wallet, isRuntimeExecutionAllowed: false }, "settings", null);
 
     expect(await screen.findByRole("button", { name: "Prove ownership" })).toHaveProperty(

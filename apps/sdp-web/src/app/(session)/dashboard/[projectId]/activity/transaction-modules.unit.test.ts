@@ -58,6 +58,8 @@ describe("enabledPaymentTransactionKinds", () => {
       "recurring_pay",
       "deposit",
       "request_deposit",
+      "external_send",
+      "internal_transfer",
     ]);
     expect(enabledPaymentTransactionKinds({ ramps: true })).toEqual([
       "pay",
@@ -65,6 +67,8 @@ describe("enabledPaymentTransactionKinds", () => {
       "recurring_pay",
       "deposit",
       "request_deposit",
+      "external_send",
+      "internal_transfer",
       "onramp",
       "offramp",
     ]);
