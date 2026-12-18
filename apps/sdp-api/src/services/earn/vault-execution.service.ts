@@ -216,19 +216,38 @@ function immutableVaultTransaction(
  */
 async function resolveLookupTables(
   deadline: VaultDeadline,
-  tables: readonly string[]
+  tables: readonly string[],
+  reads?: VaultLookupTableReads
 ): Promise<AddressesByLookupTableAddress> {
   if (tables.length === 0) return {};
+  const missing = reads === undefined ? tables : tables.filter((table) => !reads.has(table));
   const rpc = createClusterRpc();
-  return deadline.run("Fetching the vault lookup tables", () =>
-    withTransientRpcRetry(() =>
-      fetchAddressesForLookupTables(
-        tables.map((table) => address(table)),
-        rpc
-      )
-    )
-  );
+  const fetched =
+    missing.length === 0
+      ? {}
+      : await deadline.run("Fetching the vault lookup tables", () =>
+          withTransientRpcRetry(() =>
+            fetchAddressesForLookupTables(
+              missing.map((table) => address(table)),
+              rpc
+            )
+          )
+        );
+  if (reads === undefined) return fetched;
+  for (const [table, addresses] of Object.entries(fetched)) reads.set(table, addresses);
+  const resolved: AddressesByLookupTableAddress = {};
+  for (const table of tables) {
+    const addresses = reads.get(table);
+    if (addresses !== undefined) resolved[address(table)] = addresses;
+  }
+  return resolved;
 }
+
+/**
+ * Lookup tables one preparation has read, by table address, so each retry of the same build
+ * reads only the tables it adds. Only successful reads are kept; a failed read is retried.
+ */
+export type VaultLookupTableReads = Map<string, Address[]>;
 
 function applyLookupTables<TMessage>(
   message: TMessage,
@@ -729,6 +748,8 @@ export async function simulateVaultPlan(
     allowedVersion?: SdpTransactionVersion;
     /** Provider CPI targets for the final sponsored funding swap. */
     sponsoredSwapPrograms?: readonly string[];
+    /** Tables this preparation already read; shared across its retries. */
+    tableReads?: VaultLookupTableReads;
     /**
      * The SAME fee mode signing will use. Simulation enforces that the fee
      * payer can cover the fee, so simulating as the owner while signing as a
@@ -836,7 +857,9 @@ export async function simulateVaultPlan(
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
   const [readTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
     input.swapProbe?.lookupTables ??
-      (version === 1 ? {} : resolveLookupTables(input.deadline, input.plan.lookupTables)),
+      (version === 1
+        ? {}
+        : resolveLookupTables(input.deadline, input.plan.lookupTables, input.tableReads)),
     input.swapProbe ??
       input.deadline.run("Fetching the vault simulation blockhash", () =>
         getRecentBlockhash(rpc, "confirmed")

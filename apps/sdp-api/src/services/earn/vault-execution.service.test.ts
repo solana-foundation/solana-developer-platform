@@ -1047,6 +1047,25 @@ describe("v1 vault transactions", () => {
     };
   }
 
+  it("reads each lookup table once across retries that share their reads", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
+    const tableReads = new Map();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const simulation = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: tabled.assetIdentity,
+        plan: tabled,
+        owner: ownerAddress,
+        fee: { kind: "caller-provided", feePayer: feePayerAddress },
+        tableReads,
+      });
+      if (!simulation.ok) throw new Error(simulation.error);
+      expect(Object.keys(simulation.prepared.lookupTables)).toEqual([lookupTable]);
+    }
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+  });
+
   it("keeps a plan that fits v0 at v0 even when every signer takes v1", async () => {
     lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
     const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };

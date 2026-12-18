@@ -65,6 +65,7 @@ import {
   type PreparedVaultPlanExecution,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
+  type VaultLookupTableReads,
   type VaultSimulationFailure,
   type VaultSimulationReads,
   VaultTransactionTooLargeError,
@@ -354,7 +355,7 @@ export type VaultBuildWidth = "full" | "compact_memo" | "narrow_route";
 /** Retry `attempt` one width narrower while it's too large; a direct build has no route to narrow. */
 async function buildWithWidthLadder<T>(
   attempt: (width: VaultBuildWidth) => Promise<T>,
-  retryable: (error: unknown) => boolean,
+  retryable: (cause: unknown) => boolean,
   swap: boolean
 ): Promise<T> {
   const widths: readonly VaultBuildWidth[] = swap
@@ -363,8 +364,8 @@ async function buildWithWidthLadder<T>(
   for (const [index, width] of widths.entries()) {
     try {
       return await attempt(width);
-    } catch (error) {
-      if (index === widths.length - 1 || !retryable(error)) throw error;
+    } catch (cause) {
+      if (index === widths.length - 1 || !retryable(cause)) throw cause;
     }
   }
   throw internalError("Unreachable build width");
@@ -381,12 +382,12 @@ async function buildDepositWithCompactRetry(
     error instanceof VaultTransactionTooLargeError ||
     (swapDepositMint !== undefined &&
       isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES));
-  const intermediateAta = (error: unknown) =>
-    swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError;
+  const intermediateAta = (cause: unknown) =>
+    swapDepositMint !== undefined && cause instanceof JupiterIntermediateAtaRequiredError;
   try {
     return await buildWithWidthLadder(
       attemptBuild,
-      (error) => tooLarge(error) || intermediateAta(error),
+      (cause) => tooLarge(cause) || intermediateAta(cause),
       swapDepositMint !== undefined
     );
   } catch (error) {
@@ -511,6 +512,8 @@ export async function buildWalletDepositTransaction(
     fullRoute ??= fetchSwap(false);
     return fullRoute;
   };
+  // Each retry reads only the lookup tables it adds.
+  const tableReads: VaultLookupTableReads = new Map();
 
   /**
    * One build attempt at a given width (`VaultBuildWidth`). Swap-funded builds may run it three
@@ -606,6 +609,7 @@ export async function buildWalletDepositTransaction(
         // A v1 probe is the final simulation, so it runs the sponsored swap check too.
         sponsoredSwapPrograms:
           input.allowedTransactionVersion === 1 ? sponsoredSwapPrograms : undefined,
+        tableReads,
       });
       const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
       swapProbe = { lookupTables, blockhash, lastValidBlockHeight, version };
@@ -635,6 +639,7 @@ export async function buildWalletDepositTransaction(
           swapProbe,
           allowedVersion: input.allowedTransactionVersion,
           sponsoredSwapPrograms,
+          tableReads,
         }).catch((error: unknown) => {
           // A provider can require the same table even with a full memo. Only
           // skip the rebuild if local sizing already tried the compact binding.
@@ -721,6 +726,7 @@ async function probeSwapComputeUnits(input: {
   fee: VaultFeeMode;
   allowedVersion: SdpTransactionVersion | undefined;
   sponsoredSwapPrograms: readonly string[] | undefined;
+  tableReads: VaultLookupTableReads;
 }) {
   const probe = await simulateVaultPlan({
     deadline: input.deadline,
@@ -730,6 +736,7 @@ async function probeSwapComputeUnits(input: {
     fee: input.fee,
     allowedVersion: input.allowedVersion,
     sponsoredSwapPrograms: input.sponsoredSwapPrograms,
+    tableReads: input.tableReads,
   });
   if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
   return probe;
@@ -880,6 +887,8 @@ export async function buildWalletWithdrawalTransaction(
     fullRoute ??= fetchSwap(false);
     return fullRoute;
   };
+  // Each retry reads only the lookup tables it adds.
+  const tableReads: VaultLookupTableReads = new Map();
 
   const buildPlan = async (width: VaultBuildWidth): Promise<EarnVaultTransactionPlan> => {
     const compact = width !== "full";
@@ -958,7 +967,7 @@ export async function buildWalletWithdrawalTransaction(
   // caller gets the withdrawal's refusal instead, from either simulation.
   const simulate = async (args: Parameters<typeof simulateVaultPlan>[0]) => {
     try {
-      return await simulateVaultPlan(args);
+      return await simulateVaultPlan({ ...args, tableReads });
     } catch (error) {
       if (
         payoutSwap !== undefined &&
