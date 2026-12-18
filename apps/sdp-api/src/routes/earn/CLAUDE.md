@@ -39,7 +39,10 @@ response. API keys receive the available inline quote. Keep this projection
 until every supported proxy strips these fields for older tabs. A stored
 dashboard body replays through `operationReplayBody` (`idempotent`'s
 `replayBody`), which drops the payout swap's fields for a retry that no longer
-advertises `payout-terms`; the key and its outcome are unchanged.
+advertises `payout-terms`, and a queued payout's `result.movementId` for one that
+doesn't advertise `payout-movement`; the key and its outcome are unchanged. A new
+optional operation field gets its own feature: the previous web already sends the
+existing ones.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
