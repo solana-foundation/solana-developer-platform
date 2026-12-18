@@ -15,7 +15,11 @@ const STORED = JSON.stringify({
         payoutSlippageBps: 2,
       },
       terms: { estimate: null, payout: { swapInput: { mint: "usdc", value: "9.99999" } } },
-      result: { settledAmount: null, settledPayout: { mint: "usdt", value: "9.98" } },
+      result: {
+        settledAmount: null,
+        settledPayout: { mint: "usdt", value: "9.98" },
+        movementId: "payout-movement",
+      },
     },
   },
   meta: { requestId: "req-1", timestamp: "2026-12-16T00:00:00.000Z" },
@@ -73,10 +77,23 @@ describe("operationReplayBody", () => {
     });
   });
 
-  it("replays the stored body unchanged for a tab that asks for payout terms, or an API key", async () => {
+  it("replays the stored body unchanged for a tab that reads every payout field, or an API key", async () => {
     const stored = JSON.parse(STORED);
-    expect(await replayed("clerk", "custody-deadline, payout-terms")).toEqual(stored);
+    expect(await replayed("clerk", "custody-deadline, payout-terms, payout-movement")).toEqual(
+      stored
+    );
     expect(await replayed("api_key")).toEqual(stored);
+  });
+
+  // The previous dashboard already asks for payout terms, but its strict reader rejects
+  // `movementId`.
+  it("drops a queued payout's movement for a tab that asks only for payout terms", async () => {
+    const stored = JSON.parse(STORED);
+    const { movementId: _, ...result } = stored.data.operation.result;
+    expect(await replayed("clerk", "custody-deadline, payout-terms")).toEqual({
+      ...stored,
+      data: { operation: { ...stored.data.operation, result } },
+    });
   });
 
   it("drops them from every operation in a stored page", async () => {
@@ -84,7 +101,7 @@ describe("operationReplayBody", () => {
     const page = JSON.stringify({ data: { operations: [one, one], nextCursor: null } });
     const body = await replayed("clerk", undefined, page);
     expect(body).toMatchObject({ data: { nextCursor: null } });
-    expect(JSON.stringify(body)).not.toMatch(/payout|settledPayout/i);
+    expect(JSON.stringify(body)).not.toMatch(/payout|settledPayout|movementId/i);
   });
 
   it("replays a body that isn't a stored operation response as it was", async () => {

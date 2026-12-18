@@ -1437,6 +1437,8 @@
     "transactionDetail": {
       "titleTo": "{amount} to {party}",
       "titleFrom": "{amount} from {party}",
+      "titleIn": "{amount} in {party}",
+      "sharesRedeemed": "{shares} redeemed",
       "notRecorded": "Not recorded",
       "direction": "Direction",
       "inbound": "Inbound",

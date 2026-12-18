@@ -18,6 +18,7 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
@@ -127,10 +128,11 @@ export function TransactionsTable({
         <TableBody>
           {transactions.map((transaction) => {
             const status = statusOf(transaction);
-            const token =
+            const resolved =
               transaction.token === null
                 ? null
-                : resolveTokenByMint(transaction.token, issuedTokensByMint).tokenName;
+                : resolveTokenByMint(transaction.token, issuedTokensByMint);
+            const token = resolved?.tokenName ?? null;
             const contact =
               transaction.counterpartyId === null
                 ? null
@@ -186,6 +188,12 @@ export function TransactionsTable({
                         {formatListTokenAmount(transaction.amount, locale)}
                       </span>
                       {token === null ? null : <span className="text-secondary"> {token}</span>}
+                      {/* Two mints can share a symbol: mark the one that isn't well known. */}
+                      <UnknownMintBadge
+                        mint={transaction.token}
+                        issued={Boolean(resolved?.tokenId)}
+                        className="ml-1.5"
+                      />
                     </>
                   )}
                 </TableCell>

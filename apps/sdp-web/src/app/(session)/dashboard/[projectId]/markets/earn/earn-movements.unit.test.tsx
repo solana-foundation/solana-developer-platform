@@ -887,6 +887,30 @@ describe("View in Earn links", () => {
     expect(document.querySelectorAll('tr[aria-current="true"]')).toHaveLength(1);
   });
 
+  it("opens a fulfilled queued withdrawal's recorded payout, or its strategy before then", () => {
+    const payout = (movementId?: string) =>
+      withdrawal("payout", "completed", {
+        resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+        result: settled(
+          "delivered",
+          { mint: USDC, value: "4.1" },
+          movementId ? { movementId } : {}
+        ),
+      });
+    feed.operations = [payout("earn_queue_fulfillment_request")];
+    const view = renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity/earn_queue_fulfillment_request"
+    );
+    view.unmount();
+
+    feed.operations = [payout()];
+    renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/treasury"
+    );
+  });
+
   it("names nothing and keeps the link when no operation is behind its movement", () => {
     window.history.replaceState(null, "", "/?tab=movements&transaction=older-movement");
     feed.operations = [withdrawal("recent", "completed")];

@@ -329,7 +329,7 @@ const STATUS_MESSAGE_KEYS = {
   pending: "DashboardPayments.transactions.pending",
   processing: "DashboardPayments.transactions.processing",
   confirmed: "DashboardPayments.transactions.confirmed",
-  finalized: "DashboardPayments.transactions.finalized",
+  finalized: "DashboardPayments.transactions.statuses.succeeded",
   failed: "DashboardPayments.transactions.failed",
   awaiting_payment: "DashboardPayments.transactions.awaitingPayment",
   settling: "DashboardPayments.transactions.settling",

@@ -34,7 +34,10 @@ import {
 } from "@/db/repositories/custody-async-transactions.repository";
 import * as earnRepositories from "@/db/repositories/earn.repository.postgres";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
-import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type {
+  EarnVaultWithdrawalRequestReadRow,
+  EarnVaultWithdrawalRequestRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import {
@@ -1879,7 +1882,7 @@ describe("observation reads", () => {
 });
 
 describe("operation settlement projection", () => {
-  let request: Partial<EarnVaultWithdrawalRequestRow>;
+  let request: Partial<EarnVaultWithdrawalRequestReadRow>;
 
   function queue(
     status: EarnVaultWithdrawalRequestStatus,
@@ -1956,6 +1959,23 @@ describe("operation settlement projection", () => {
     expect(pending.nextAction).toEqual({ type: "wait", reason: "Waiting for provider settlement" });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("names a fulfilled request's recorded payout, and nothing before SDP records it", async () => {
+    queue("fulfilled", "solver_queue");
+    request = {
+      ...request,
+      closing_signature: "payout-signature",
+      assets_paid: "4.1",
+      payout_movement_id: null,
+    };
+    const unrecorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(unrecorded.result?.movementId).toBeUndefined();
+
+    request = { ...request, payout_movement_id: "payout-movement" };
+    const recorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(recorded.result?.movementId).toBe("payout-movement");
+    expect(recorded.resourceRef).toEqual({ kind: "earn.withdrawal_request", id: "request" });
   });
 
   it("retains later operation metadata when request evidence has an older timestamp", async () => {

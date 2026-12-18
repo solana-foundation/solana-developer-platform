@@ -16,7 +16,8 @@ import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
 import { paymentsQueryKeys } from "./payments/payments-query-key";
 
 const ISSUED_MINT = "Iss1edMintAddress1111111111111111111111111";
-const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
+// A sandbox project runs on devnet, where this is the well-known USDC.
+const USDC_MINT = wellKnownMint("USDC", "devnet") ?? "";
 const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 /** The cache entry Recent activity reads, as the Transactions page would for the same query. */
 const RECENT_TRANSACTIONS_KEY = unstable_serialize(
@@ -561,6 +562,22 @@ describe("Overview (HomeWorkspace)", () => {
     seedTransactions({ error: new Error("") });
     renderOverview();
     expect(screen.getByText("Activity is unavailable right now.")).toBeTruthy();
+  });
+
+  it("marks an unknown mint in Recent activity, so a spoofed USDC never reads as the real one", () => {
+    const spoofed = "9xQeWvG816bUx9EPfEZq1tWyT4a7edP1Y2KkkMT7VQSw";
+    seedTransactions({
+      data: {
+        transactions: [PAYMENT, { ...PAYMENT, id: "xfr_spoofed", token: spoofed }],
+        nextCursor: null,
+      },
+    });
+    renderOverview();
+
+    const badges = requireSection("activity").querySelectorAll("[data-unknown-mint]");
+    expect(Array.from(badges, (badge) => badge.getAttribute("data-unknown-mint"))).toEqual([
+      spoofed,
+    ]);
   });
 
   it("asks for a first wallet in the activity list while the wallet read is empty", () => {
