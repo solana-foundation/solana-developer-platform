@@ -16024,11 +16024,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transactions
 Source: https://platform.solana.com/docs/reference/api/payments/list-unified-transactions
 
-> Lists project transactions, newest first.
+> Lists project transactions you may read, newest first.
 
 `GET /v1/transactions`
 
-You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
+`deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -16043,6 +16043,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 - **`status`** · `string` · one of `pending`, `succeeded`, `failed`, `canceled`
 
 - **`custodyWalletId`** · `string` · max length 128
+
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
 
 - **`counterpartyId`** · `string` · max length 128
 
@@ -16106,7 +16108,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`module`** · `string` · required · always `payments`
 
-        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`, `awaiting_payment`, `settling`, `completed`, `canceled`, `expired`
 
@@ -16344,11 +16346,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Summarize transactions
 Source: https://platform.solana.com/docs/reference/api/payments/summarize-unified-transactions
 
-> Totals each token's amount over at most 31 days, over the rows GET /v1/transactions lists with these filters.
+> Totals each token over at most 31 days, over the rows GET /v1/transactions lists with these filters, succeeded by default.
 
 `GET /v1/transactions/summary`
 
-Counts `succeeded` transactions by default. Each total names its token's mint.
+Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -16365,6 +16367,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
   Which transactions to count. Defaults to `succeeded`: the ones that moved value.
 
 - **`custodyWalletId`** · `string` · max length 128
+
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
 
 - **`counterpartyId`** · `string` · max length 128
 
@@ -16630,9 +16634,9 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17180,9 +17184,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       Transfer type.
 
-    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
     - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17650,9 +17654,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18542,9 +18546,9 @@ Create an outbound transfer batch.
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -19207,9 +19211,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -20061,9 +20065,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -22909,9 +22913,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, recorded once, inbound, under the receiving wallet.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -42932,7 +42936,7 @@ Source: https://platform.solana.com/docs/payments/accept-indexing
 
 > List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, and deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address. Filter by direction, status, token, wallet, counterparty and date.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address, and sends from your wallets that SDP did not sign. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -42993,9 +42997,18 @@ SDP records a SOL or token transfer into one of your wallets that it did not sen
 - A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
 - A wallet's first read covers the last 24 hours, and at least the newest 200 transactions, of its address and of each of its token accounts. Older history is not imported. A token account the wallet opens later is read from its start.
 
+## Recorded sends
+
+The same read records what left a wallet in a transaction SDP did not sign, such as a send from another app that holds the wallet's key. The token rule, `finalized` status, contact matching and replacement by an SDP operation work as they do for deposits.
+
+- A send to an address outside your project is an outbound `transfer` with `kind: external_send`. `counterpartyId` is set when exactly one of your counterparties holds the recipient's address.
+- A move between two of your project's wallets is one row with `kind: internal_transfer`, recorded inbound under the receiving wallet, whichever wallet SDP reads first. Listing either wallet with `custodyWalletId` on `GET /v1/transactions` returns it.
+- A summary leaves out `external_send` and `internal_transfer` rows unless you pass that `kind`: neither is a payment made through SDP, and a move between your wallets is not volume.
+- A send records the amount that left the wallet.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded: sends SDP did not make, and deposits it has not recorded yet.
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.

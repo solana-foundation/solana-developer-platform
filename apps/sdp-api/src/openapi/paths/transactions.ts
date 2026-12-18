@@ -15,12 +15,12 @@ const responseSchema = z.object({ data: unifiedTransactionsListResponseSchema })
 const summaryResponseSchema = z.object({ data: unifiedTransactionsSummaryResponseSchema });
 
 const SUMMARY_DESCRIPTION =
-  "Totals each token's amount over at most 31 days, over the rows `GET /v1/transactions` lists with these filters. Counts `succeeded` transactions by default. Each total names its token's mint.";
+  "Totals each token over at most 31 days, over the rows `GET /v1/transactions` lists with these filters, `succeeded` by default. Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint.";
 
 /** Keep each resource's read grants visible wherever that resource is published. */
 function transactionListDescription(includeRamps: boolean): string {
   const description =
-    "Lists project transactions, newest first. You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are.";
+    "Lists project transactions you may read, newest first. `deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are.";
   return includeRamps
     ? `${description} You need \`onramp.read\` or \`offramp.read\` for a ramp transfer.`
     : description;

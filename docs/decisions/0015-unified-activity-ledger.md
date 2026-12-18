@@ -50,16 +50,29 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    deals in (issued by its organization through SDP, or named by one of its
    payments, payouts or payment requests) are recorded: anyone can send a
    wallet a token, and an airdropped one is not the project's activity. The
-   wallet's balance and live read still show it. Outbound sends signed outside SDP stay in the wallet's live
-   activity read and are not recorded yet.
-3. **One row per movement.** An observed row's identity is its project,
+   wallet's balance and live read still show it.
+3. **Sends signed outside SDP are recorded too.** The same read records each
+   movement out of the wallet (its address, or its own token accounts) under
+   the same token rule, as an outbound observed `transfer` with what left the
+   wallet: kind `external_send` when it went to an address outside the
+   project. A move between two of the project's wallets is one movement, so
+   it is one row: kind `internal_transfer`, recorded inbound by the receiving
+   wallet's sync. The sending wallet's sync writes nothing for a movement into
+   an active wallet of the project (itself included), so the row has one shape
+   whichever wallet is read first, and the identity in point 4 needs no
+   direction. A wallet filter matches a Payments row by the wallet's address
+   on either side, so the sending wallet lists the move, and a payment SDP sent
+   into a wallet from another lists on both. The contact is matched at the
+   other side's address: the sender's for a deposit, the recipient's for a
+   send.
+4. **One row per movement.** An observed row's identity is its project,
    signature, outer instruction index and inner instruction index (null for a
    top-level instruction), enforced by a unique index. A replay adds nothing;
    two identical transfers in one transaction are two rows. Two custody
    wallets of a project at one address (two connections to one key) record a
    movement once: the lowest active id syncs the address, and either wallet's
    filter finds the row.
-4. **A module's operation owns its transaction.** A movement is not recorded,
+5. **A module's operation owns its transaction.** A movement is not recorded,
    and its transaction body is not read, when the project's ledger already
    holds an SDP operation with that signature (an Earn deposit, a send between
    project wallets, an issuance, a ramp delivery), or when it is the verified
@@ -81,7 +94,7 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    equal transfer from another sender, and those stay deposits. A transaction
    an SDP operation already recorded is that operation's, and the request
    never settles on it.
-5. **The existing crons keep it fresh; reads only ask.** A list that can
+6. **The existing crons keep it fresh; reads only ask.** A list that can
    include deposits (`GET /v1/transactions`, `GET /v1/payments/transfers`,
    with or without `includeObserved`) marks up to 200 of the project's
    wallets as wanted, least recently synced first, in one statement with no
@@ -102,7 +115,7 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    lowest-id active one records its deposits. Every claim takes the address's
    lease, and every page commit checks it, so two workers never sync one
    address at once.
-6. **Each address is scanned between two signatures.** For the wallet and
+7. **Each address is scanned between two signatures.** For the wallet and
    up to 24 of its token accounts in a mint a deposit is recorded in (well
    known on the cluster, or the project's own; accounts in any other mint are
    never read, so junk accounts cannot crowd the real ones out), those part
@@ -134,21 +147,23 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    after it went missing (the open-account read is `confirmed`, the history
    `finalized`), then dropped; only a read that finished cleanly, new head
    included, retires it.
-7. **Freshness is part of the answer.** `GET /v1/transactions` returns
+8. **Freshness is part of the answer.** `GET /v1/transactions` returns
    `depositSync` when the list can include deposits. It is `updating` while
    a marked wallet has not been read in the last two minutes or is part way
    through a read, and `current` otherwise, with the time of the oldest last
    read. Two minutes is above the minute cadence, so the status holds steady
    while someone keeps reading. The dashboard says "Updating activity" and
    reads every 4 s while it is `updating`, for at most two minutes.
-8. **Totals come from the ledger.** `GET /v1/transactions/summary` sums the
+9. **Totals come from the ledger.** `GET /v1/transactions/summary` sums the
    rows a list with the same filters returns, per token, exactly, in the
    database, over at most 31 days, counting `succeeded` rows by default. A
    well-known token an older row stored by name (`SOL`) counts under its mint. Home's
    today's volume is that summary for Payments from the viewer's local
    midnight: SDP's payments and the deposits it recorded, the rows Recent
-   activity lists. A send signed outside SDP is not SDP activity and is not
-   counted. While `depositSync` is `updating` the volume is a floor.
+   activity lists. A send signed outside SDP is not SDP activity, and a move
+   between the project's wallets is not volume: a summary leaves
+   `external_send` and `internal_transfer` out unless its `kind` filter names
+   one. While `depositSync` is `updating` the volume is a floor.
 
 ## Consequences
 
@@ -173,7 +188,9 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
   settlements as persisted transfers and skips their signatures in its live
   read, so nothing is shown twice. It settles a payment request on the first
   row under its signature, so a request whose transaction also holds another
-  recorded deposit can be refused until the new revision is back.
+  recorded deposit can be refused until the new revision is back. A revision
+  from before 0319 lists recorded sends as `pay` and internal transfers as
+  `deposit`, and counts them in its totals, until the new revision is back.
 
 ## Operations
 
@@ -202,6 +219,12 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    before them, and they reland with step 2.
 2. The sync, the API fields, the dashboard and the docs, with 0317
    (`wallet_deposit_syncs`).
+3. Recorded sends, with 0319, which widens the observed-row shape check to
+   either direction (`NOT VALID`). The view's `kind` keeps the kinds the
+   previous revision parses (an external send reads `pay`, an internal
+   transfer `deposit`), and the current kind is the added `ledger_kind`
+   column: the view is replaced while that revision still serves, and stays
+   after a rollback to it.
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1
 is not rolled back: the dropped constraint guarded nothing any code relies on.
@@ -211,5 +234,7 @@ is not rolled back: the dropped constraint guarded nothing any code relies on.
 - A history reader built on `getTransactionsForAddress` where the provider
   supports it, behind the same scan.
 - Import of history older than a wallet's first sync.
-- Recording outbound sends signed outside SDP, then retiring
-  `includeObserved`.
+- Retiring `includeObserved` now that sends are recorded, once nothing reads
+  it.
+- Folding `ledger_kind` back into `kind` once no serving or rollback revision
+  predates 0319 (a breaking view change in a migrations-only pull request).

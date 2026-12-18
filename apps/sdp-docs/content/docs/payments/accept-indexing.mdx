@@ -3,7 +3,7 @@ title: Indexing and reconciliation
 description: List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 ---
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, and deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address. Filter by direction, status, token, wallet, counterparty and date.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address, and sends from your wallets that SDP did not sign. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -65,9 +65,18 @@ SDP records a SOL or token transfer into one of your wallets that it did not sen
 - A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
 - A wallet's first read covers the last 24 hours, and at least the newest 200 transactions, of its address and of each of its token accounts. Older history is not imported. A token account the wallet opens later is read from its start.
 
+## Recorded sends
+
+The same read records what left a wallet in a transaction SDP did not sign, such as a send from another app that holds the wallet's key. The token rule, `finalized` status, contact matching and replacement by an SDP operation work as they do for deposits.
+
+- A send to an address outside your project is an outbound `transfer` with `kind: external_send`. `counterpartyId` is set when exactly one of your counterparties holds the recipient's address.
+- A move between two of your project's wallets is one row with `kind: internal_transfer`, recorded inbound under the receiving wallet, whichever wallet SDP reads first. Listing either wallet with `custodyWalletId` on `GET /v1/transactions` returns it.
+- A summary leaves out `external_send` and `internal_transfer` rows unless you pass that `kind`: neither is a payment made through SDP, and a move between your wallets is not volume.
+- A send records the amount that left the wallet.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded: sends SDP did not make, and deposits it has not recorded yet.
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.

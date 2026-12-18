@@ -4048,6 +4048,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
@@ -4192,6 +4193,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
@@ -9672,6 +9674,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
@@ -9806,6 +9809,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
@@ -10726,6 +10730,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
@@ -10856,6 +10861,7 @@
           {
             "key": "custodyWalletId",
             "label": "custodyWalletId",
+            "description": "A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.",
             "required": false
           },
           {
