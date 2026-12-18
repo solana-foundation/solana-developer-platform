@@ -161,6 +161,13 @@ export type UnifiedTransaction = {
 export const DEPOSIT_SYNC_STATUSES = ["current", "updating"] as const;
 export type DepositSyncStatus = (typeof DEPOSIT_SYNC_STATUSES)[number];
 
+/** Whether a read's deposits are still being recorded: a deposit can still appear in it. */
+export function isDepositSyncUpdating(
+  depositSync: { status: DepositSyncStatus } | null | undefined
+): boolean {
+  return depositSync?.status === "updating";
+}
+
 /**
  * Where an address's deposit sync stands (ADR 0015): `unread` until its first full read finishes
  * (however many passes it takes), `reading` while a later interval is part read, `read` once the

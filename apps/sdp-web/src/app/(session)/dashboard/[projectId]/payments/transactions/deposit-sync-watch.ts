@@ -1,6 +1,9 @@
 "use client";
 
-import type { UnifiedTransactionsDepositSync } from "@sdp/types/unified-transactions";
+import {
+  isDepositSyncUpdating,
+  type UnifiedTransactionsDepositSync,
+} from "@sdp/types/unified-transactions";
 import { useEffect, useState } from "react";
 import type { Key, SWRConfiguration, SWRResponse } from "swr";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
@@ -24,7 +27,7 @@ export const DEPOSIT_SYNC_SLOW_POLL_MS = 30_000;
 
 /** Whether the read's deposits are still being read from the chain. */
 export function isUpdatingDeposits(result: DepositSyncRead | undefined): boolean {
-  return result?.depositSync?.status === "updating";
+  return isDepositSyncUpdating(result?.depositSync);
 }
 
 /**

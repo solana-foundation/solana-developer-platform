@@ -33,6 +33,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { countHeldTokens } from "./home-balance-breakdown";
 import { resolveHomeHeroState } from "./home-first-run";
 import {
+  activityTokenNames,
   priceTodaysVolume,
   type TodaysVolume,
   type TodaysVolumeFigure,
@@ -663,6 +664,9 @@ export function HomeWorkspace({
   );
   const network = useOverviewNetwork();
   const todaysVolume = useTodaysVolume(!firstRun);
+  // Recent activity names tokens as the balances and Earn do, not only the issued ones.
+  const receiptTokens = useEarnReceiptTokens();
+  const activityTokens = activityTokenNames(issuedTokensByMint, balances, receiptTokens);
   const counterpartyNames = new Map(
     counterparties.map((counterparty) => [counterparty.id, counterparty.name])
   );
@@ -747,7 +751,7 @@ export function HomeWorkspace({
               ? "Shared.homeWorkspace.createFirstWalletActivity"
               : "Shared.homeWorkspace.noRecentActivity"
           )}
-          issuedTokensByMint={issuedTokensByMint}
+          issuedTokensByMint={activityTokens}
           counterpartyNames={counterpartyNames}
           showSeeAll={flags.payments}
         />

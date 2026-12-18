@@ -2,7 +2,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { UnifiedTransactionsSummaryResponse } from "@sdp/types/unified-transactions";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
-import { priceTodaysVolume, todaysVolumeFromSummary } from "./home-page.data";
+import { activityTokenNames, priceTodaysVolume, todaysVolumeFromSummary } from "./home-page.data";
 
 describe("today's volume", () => {
   const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
@@ -92,5 +92,32 @@ describe("today's volume", () => {
       usd: 0,
       atLeast: false,
     });
+  });
+});
+
+describe("activityTokenNames", () => {
+  const balance = (mint: string, token: string): CustodyWalletTokenBalance => ({
+    mint,
+    token,
+    amount: "1",
+    uiAmount: "1",
+    decimals: 0,
+  });
+
+  it("names held tokens and Earn receipt tokens, with issued symbols winning", () => {
+    const names = activityTokenNames(
+      { MINT_ISSUED: { id: "tok_1", mintAddress: "MINT_ISSUED", symbol: "ISS", imageUrl: null } },
+      [
+        balance("MINT_HELD", "HELD"),
+        balance("MINT_ISSUED", "WRONG"),
+        balance("MINT_RAW", "MINT_RAW"),
+      ],
+      new Map([["MINT_RECEIPT", "Steady USDC"]])
+    );
+
+    expect(names.MINT_HELD?.symbol).toBe("HELD");
+    expect(names.MINT_RECEIPT?.symbol).toBe("Steady USDC");
+    expect(names.MINT_ISSUED?.symbol).toBe("ISS");
+    expect(names.MINT_RAW).toBeUndefined();
   });
 });
