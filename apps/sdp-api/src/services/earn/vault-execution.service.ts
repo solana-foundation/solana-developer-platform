@@ -396,11 +396,9 @@ export async function sizeVaultPlans(
     const own: Record<string, Address[]> = {};
     for (const key of plan.lookupTables) {
       const addresses = all.get(key);
-      // v1 reads no tables, so an unread table leaves only a v0-sized route unanswered.
-      if (addresses === undefined) {
-        if (fitsV1(plan)) fits.set(mint, true);
-        continue route;
-      }
+      // Preparation reads a plan's tables before it can move to v1, so an unread table leaves
+      // the route unanswered at either version.
+      if (addresses === undefined) continue route;
       own[key] = addresses;
     }
     try {

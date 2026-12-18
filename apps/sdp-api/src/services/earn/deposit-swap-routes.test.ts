@@ -118,6 +118,29 @@ describe("deposit swap availability", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves a v1 wallet's route unanswered while its lookup table can't be read", async () => {
+    // Preparation reads the plan's tables before it can move to v1, so neither version is known.
+    vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue({
+      ...leg,
+      lookupTableAddresses: [usdg],
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [],
+          data: Buffer.alloc(1_300).toString("base64"),
+        },
+      ],
+    });
+    rpc.answer("getMultipleAccounts", { context: { slot: 1 }, value: [null] });
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = { ...vault("v1-unread-table"), allowedVersion: 1 as const };
+      expect(await checkDepositSwapRoutes(configured, check)).toEqual({
+        swapMints: [],
+        unavailable: [usdt],
+      });
+    });
+  });
+
   it("skips devnet, delayed settlement, unconfigured swaps and unsupported sources", async () => {
     const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
     const check = vault("ineligible");
