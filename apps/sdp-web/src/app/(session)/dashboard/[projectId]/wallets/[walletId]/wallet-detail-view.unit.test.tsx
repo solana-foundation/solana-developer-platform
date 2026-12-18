@@ -435,7 +435,7 @@ describe("Activity", () => {
 
     expect(screen.getAllByText(/xfr_/)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load older activity" })).toBeNull();
-    const ledgerLinks = screen.getAllByRole("link", { name: "Open in Transactions" });
+    const ledgerLinks = screen.getAllByRole("link", { name: "Open in Activity" });
     expect(ledgerLinks.map((link) => link.getAttribute("href"))).toEqual(
       ledgerLinks.map(
         () => `/dashboard/${SANDBOX_PROJECT.id}/activity?custodyWalletId=cwlt_one`
