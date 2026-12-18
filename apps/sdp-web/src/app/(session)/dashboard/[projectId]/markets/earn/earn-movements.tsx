@@ -421,7 +421,9 @@ function EarnActivityRowView({
           "text-secondary tabular-nums"
         )}
       >
-        <time dateTime={operation.createdAt}>{time}</time>
+        <time className="whitespace-normal" dateTime={operation.createdAt}>
+          {time}
+        </time>
       </TableCell>
     </TableRow>
   );

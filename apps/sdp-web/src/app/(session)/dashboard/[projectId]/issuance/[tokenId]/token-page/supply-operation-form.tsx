@@ -11,7 +11,7 @@ import {
   isValidSolanaAddressInput,
 } from "@/app/(session)/dashboard/[projectId]/issuance/[tokenId]/token-management-workspace.utils";
 import { TokenSignerSelect } from "@/app/(session)/dashboard/[projectId]/issuance/[tokenId]/token-signer-select";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TokenTabProps } from "./token-page.shared";
 
@@ -355,7 +355,7 @@ function SubmitLabel({
       mint ? "DashboardIssuance.management.mintTokens" : "DashboardIssuance.management.burnTokens"
     );
   }
-  const formatted = formatDecimalAmount(amount, locale);
+  const formatted = formatReviewDecimalAmount(amount, locale);
   return (
     <>
       {t(

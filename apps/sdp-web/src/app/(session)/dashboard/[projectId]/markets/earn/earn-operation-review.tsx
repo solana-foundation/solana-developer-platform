@@ -28,6 +28,7 @@ import {
   earnProviderLabel,
   formatAskedWithdrawal,
   formatBasisPoints,
+  formatFeeTokenQuantity,
   formatIntentAmount,
   formatProviderAmount,
   formatReviewAmount,
@@ -631,7 +632,7 @@ function EarnSettlement({ operation }: { operation: Operation }) {
     case "returned": {
       label = "DashboardEarn.core.returned";
       const shares = returnedShares(operation);
-      if (shares !== undefined) value = formatShareAmount(shares, locale, t);
+      if (shares !== undefined) value = formatShareAmount(shares, locale, t, "review");
       break;
     }
     case "earn.deposit":
@@ -641,7 +642,7 @@ function EarnSettlement({ operation }: { operation: Operation }) {
           ? "DashboardEarn.movementStatus.deposited"
           : "DashboardEarn.core.delivered";
       const amount = deliveredAmount(operation);
-      if (amount) value = formatReviewTokenQuantity(amount, locale);
+      if (amount) value = formatReviewTokenQuantity(amount, locale, "review");
       break;
     }
     default: {
@@ -816,7 +817,7 @@ function EarnEstimateFigure({
       <span className="block tabular-nums">{amount}</span>
       <span className="block text-meta text-secondary tabular-nums">
         {t("DashboardEarn.core.sharesForDeposit", {
-          amount: formatReviewTokenQuantity(deposit, locale),
+          amount: formatReviewTokenQuantity(deposit, locale, "review"),
         })}
       </span>
     </>
@@ -1053,14 +1054,14 @@ function requestedOperationAmount(
   t: ReturnType<typeof useTranslations>
 ): string {
   const input = operation.terms.inputAmount;
-  if (!input) return formatIntentAmount(operation.intent, locale, t);
+  if (!input) return formatIntentAmount(operation.intent, locale, t, "review");
   const { intent } = operation;
   if (
     intent.kind === "earn.withdraw" &&
     intent.amount.kind === "intermediate" &&
     intent.amount.mint === input.mint
   ) {
-    return formatAskedWithdrawal({ kind: "intermediate", ...input }, locale, t);
+    return formatAskedWithdrawal({ kind: "intermediate", ...input }, locale, t, "review");
   }
   return formatReviewAmount(input, shareMint, locale, t);
 }
@@ -1102,7 +1103,7 @@ function EarnNetworkFee({
   if (networkFee !== undefined && payer !== undefined) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
-        <span className="block tabular-nums">{formatReviewTokenQuantity(networkFee, locale)}</span>
+        <span className="block tabular-nums">{formatFeeTokenQuantity(networkFee, locale)}</span>
         <span className="block text-meta text-secondary">{t(payer)}</span>
       </DetailRow>
     );
@@ -1110,7 +1111,7 @@ function EarnNetworkFee({
   if (fees !== null && fees.length > 0) {
     return (
       <DetailRow label={t("DashboardEarn.core.fees")}>
-        {fees.map((fee) => formatReviewTokenQuantity(fee, locale)).join(", ")}
+        {fees.map((fee) => formatFeeTokenQuantity(fee, locale)).join(", ")}
       </DetailRow>
     );
   }

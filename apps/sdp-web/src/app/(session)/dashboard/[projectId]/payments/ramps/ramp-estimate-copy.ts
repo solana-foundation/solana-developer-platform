@@ -5,17 +5,23 @@ import type {
   PaymentRampEstimateFees,
   RampProviderEstimateResult,
 } from "@sdp/types/payments";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import {
+  formatDecimalAmount,
+  formatReviewDecimalAmount,
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
-/**
- * An estimate figure: two places at least so money reads as money, up to six
- * for dust.
- */
+/** An estimate amount (a quote, a fee) by the dashboard's review rule: quotes are compared and
+ * approved before money moves. */
 export function formatEstimateFigure(value: string, locale: string): string {
+  return formatReviewDecimalAmount(value, locale);
+}
+
+/** An exchange rate: two places at least, up to six, since a rate is not an amount. */
+export function formatEstimateRate(value: string, locale: string): string {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return value;
   return new Intl.NumberFormat(locale, {
@@ -52,7 +58,7 @@ export function estimateRateCopy(
 ): string {
   return t("DashboardPayments.ramps.rateLine", {
     asset: getCryptoRailAssetLabel(estimate.assetRail),
-    rate: formatEstimateFigure(estimate.exchangeRate, locale),
+    rate: formatEstimateRate(estimate.exchangeRate, locale),
     fiat: estimate.fiatCurrency,
   });
 }

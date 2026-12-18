@@ -2,11 +2,9 @@
 
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { cn } from "@sdp/ui/cn";
-import {
-  formatTokenAmount,
-  shortenAddress,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 
 export function AmountBalanceReadout({
   available,
@@ -32,7 +30,7 @@ export function AmountBalanceReadout({
   const trimmedAssetLabel = assetLabel.trim();
   const displayAssetLabel =
     WELL_KNOWN_TOKEN_BY_MINT.get(trimmedAssetLabel)?.symbol ?? shortenAddress(trimmedAssetLabel);
-  const displayAvailable = formatTokenAmount(available, locale);
+  const displayAvailable = formatListTokenAmount(available, locale);
   const fullReadout = `${available} ${assetLabel}`;
   const displayReadout = `${displayAvailable} ${displayAssetLabel}`;
 

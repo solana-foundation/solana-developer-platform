@@ -17,6 +17,7 @@ import {
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import {
   formatDecimalAmount,
+  formatExactDecimalAmount,
   saleFiatLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
@@ -306,7 +307,7 @@ function NetworkFee({ fee }: { fee: number | null | undefined }) {
   }
   return fee === 0
     ? t("DashboardPayments.transactionDetail.noneCharged")
-    : `${formatDecimalAmount(lamportsToSol(fee), locale)} SOL`;
+    : `${formatExactDecimalAmount(lamportsToSol(fee), locale)} SOL`;
 }
 
 /** The record's two columns: how it moved (direction, fee, source, memo) and between whom. */

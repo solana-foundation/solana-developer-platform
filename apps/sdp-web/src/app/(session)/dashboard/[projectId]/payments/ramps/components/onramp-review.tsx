@@ -6,7 +6,7 @@ import type { PaymentRampEstimate } from "@sdp/types/payments";
 import { Callout } from "@sdp/ui/callout";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { formatRampQuoteTimeRemaining } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type { OnrampWizard } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-onramp-wizard";
 import { useRampEstimate } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-ramp-estimate";
 import {
@@ -101,7 +101,7 @@ function EstimateRows({
         label={t("DashboardPayments.ramps.providerFee")}
         value={
           estimate
-            ? `${formatDecimalAmount(estimate.fees.total, locale)} ${estimate.fees.currency}`
+            ? `${formatReviewDecimalAmount(estimate.fees.total, locale)} ${estimate.fees.currency}`
             : "—"
         }
         aside={feeShare ? t("DashboardPayments.ramps.feeShare", { share: feeShare }) : undefined}

@@ -177,10 +177,9 @@ sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Net earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts keep every significant digit (`formatTickerAmount`), so a
-balance of 1.999999 beside a deposit of 2.00 shows the exact difference.
-Net earnings and the wallet breakdown keep the signed token amount at full
-precision, including `−0.000001 USDC`. While balances refresh, withhold
+Position amounts, Net earnings and the wallet breakdown are displayed amounts
+(see Amount precision): a signed change under a hundredth reads `<0.01`, never
+zero, and Net earnings keeps the exact figure in its hint. While balances refresh, withhold
 previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
@@ -623,9 +622,7 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
-Keep every significant digit in token and share amounts, including balances,
-reviews, Activity and confirmations. Only aggregate USD valuations and USD
-fields use cents. A withdrawal's token input sizes the redemption. Review
+A withdrawal's token input sizes the redemption. Review
 shows shares and estimated proceeds. Keep network fees, rent and queue
 discounts separate.
 
@@ -641,6 +638,22 @@ Keep loading, empty and error states at the ready layout footprint. Long names
 wrap or clamp inside child spans; amounts remain whole. In a `DetailRow`, use
 `fit="figure"` for amounts and `fit="wrap"` for names. Design-system `cn` joins
 classes without Tailwind merging, so conflicting parent classes are unsafe.
+
+### Amount precision
+
+Token and share amounts follow the two dashboard-wide rules in
+`src/lib/token-amount-format.ts`, as every other page does:
+
+- Display: two places, cut not rounded, `<0.01` for dust. Balances, holdings,
+  the strategy record, Activity, Needs action, hints, toasts and Customers.
+- Review: up to six significant digits, at least two places, cut. The review
+  dialog, the deposit and withdraw summaries and route cards, where a quote and
+  its minimum must not read alike (`0.999999` and `0.994999`). Pass `"review"`
+  (`AmountPrecision`), as `formatReviewAmount` does.
+
+Both cut, so a displayed figure always begins its review figure. Network fees
+keep every digit (`formatFeeTokenQuantity`), and an exchange rate passes its own
+precision. Aggregate USD valuations and USD fields use cents.
 
 ## Checks
 

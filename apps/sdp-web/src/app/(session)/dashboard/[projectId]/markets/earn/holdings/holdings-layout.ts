@@ -27,15 +27,17 @@ export const HOLDINGS_STRATEGY_COLUMNS = {
 
 /**
  * Activity's table: Movement, Amount, Status (its word and why), Wallet and Created, in the
- * design's order. Status is the widest: its reason reads on the row, never in a tooltip. A phone
- * keeps Movement and Amount, and the status word reads under the amount.
+ * design's order. Status's reason wraps to two lines on the row, never a tooltip, so it needs no
+ * more room than the timestamp, which wraps only where its column is too narrow for one line:
+ * content wider than its cell would widen the table's scroll area. A phone keeps Movement and
+ * Amount, and the status word reads under the amount.
  */
 export const HOLDINGS_MOVEMENT_COLUMNS = {
   movement: "w-[58%] @2xl:w-[26%]",
-  amount: "w-[42%] text-right @2xl:w-[15%]",
-  status: `${WIDE_ONLY} @2xl:w-[29%]`,
-  wallet: `${WIDE_ONLY} @2xl:w-[14%]`,
-  created: `${WIDE_ONLY} text-right @2xl:w-[16%]`,
+  amount: "w-[42%] text-right @2xl:w-[16%]",
+  status: `${WIDE_ONLY} @2xl:w-[20%]`,
+  wallet: `${WIDE_ONLY} @2xl:w-[16%]`,
+  created: `${WIDE_ONLY} text-right @2xl:w-[22%]`,
 } as const;
 
 /** Any holdings table's columns, as the route skeleton draws them. */
