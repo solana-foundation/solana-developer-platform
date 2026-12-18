@@ -127,7 +127,8 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   all read it as absent, and `request_redeem`'s Anchor `init` creates over it.
 - Every exit burns PRIME for wYLDS out of the stake vault first, so positions
   cap `withdrawableShares` at what that vault can redeem now, and a PRIME-sourced
-  par quote reports `HASTRA_STAKE_VAULT_SHORT` like the DEX quote does.
+  par quote reports `HASTRA_STAKE_VAULT_SHORT` like the DEX quote does. Every PRIME
+  quote and build asks `stakeVaultShortIssue` (`issues.ts`), so they can't drift.
 - `request_redeem` hardcodes the owner as request-account rent payer and rent
   recipient — the program has no payer knob. Sponsored par requests therefore
   charge the builder-controlled creates (idempotent ATAs, the transient redeem
