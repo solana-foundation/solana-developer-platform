@@ -27,11 +27,21 @@ const context = {
 
 const getTransactionParamsSchema = z.tuple([z.string(), z.unknown()]);
 
+/** The slot each test signature landed in: a body names the slot its history entry does. */
+const slotBySignature = new Map<string, number>();
+
+/** The history entry `index`, landed at slot `index`, as its body says. */
+function entry(index: number, confirmationStatus: Parameters<typeof signatureHistoryEntry>[1]) {
+  const history = signatureHistoryEntry(index, confirmationStatus);
+  slotBySignature.set(history.signature, index);
+  return history;
+}
+
 function solTransferReply(requestedSignature: string): ClusterRpcReply {
   return {
     result: parsedTransactionResult({
       signature: requestedSignature,
-      slot: 42,
+      slot: slotBySignature.get(requestedSignature) ?? 42,
       blockTime: 1700000000,
       accountKeys: [PAYER, WALLET_ADDRESS],
       instructions: [
@@ -72,11 +82,7 @@ describe("observed-transfers parsed-transaction cache", () => {
   it("serves repeat reads of immutable transaction bodies from cache", async () => {
     respondTransactions((_attempt, requestedSignature) => solTransferReply(requestedSignature));
 
-    const signatures = [
-      signatureHistoryEntry(100, "finalized"),
-      signatureHistoryEntry(101, "finalized"),
-      signatureHistoryEntry(102, "finalized"),
-    ];
+    const signatures = [entry(100, "finalized"), entry(101, "finalized"), entry(102, "finalized")];
     const first = await buildOn("sandbox", signatures);
     const second = await buildOn("sandbox", signatures);
 
@@ -92,7 +98,7 @@ describe("observed-transfers parsed-transaction cache", () => {
         : { result: null }
     );
 
-    const signatures = [signatureHistoryEntry(200, "finalized")];
+    const signatures = [entry(200, "finalized")];
     const devnetRows = await buildOn("sandbox", signatures);
     const mainnetRows = await buildOn("production", signatures);
 
@@ -104,29 +110,29 @@ describe("observed-transfers parsed-transaction cache", () => {
     expect(mainnetRows).toEqual([]);
   });
 
-  it("uses fresh signature-history slot and blockTime instead of cached RPC metadata", async () => {
+  it("uses the fresh signature-history blockTime instead of cached RPC metadata", async () => {
     respondTransactions((_attempt, requestedSignature) => solTransferReply(requestedSignature));
 
     const [first] = await buildOn("sandbox", [
-      { ...signatureHistoryEntry(300, "finalized"), slot: 777n, blockTime: 1800000000n },
+      { ...entry(300, "finalized"), blockTime: 1800000000n },
     ]);
 
-    expect(first?.slot).toBe(777);
+    expect(first?.slot).toBe(300);
     expect(first?.block_time).toBe(new Date(1800000000 * 1_000).toISOString());
 
     const [second] = await buildOn("sandbox", [
-      { ...signatureHistoryEntry(300, "finalized"), slot: 778n, blockTime: 1800000100n },
+      { ...entry(300, "finalized"), blockTime: 1800000100n },
     ]);
 
     expect(transactionReads()).toHaveLength(1);
-    expect(second?.slot).toBe(778);
+    expect(second?.slot).toBe(300);
     expect(second?.block_time).toBe(new Date(1800000100 * 1_000).toISOString());
   });
 
   it("coalesces concurrent fetches for the same signature", async () => {
     respondTransactions((_attempt, requestedSignature) => solTransferReply(requestedSignature));
 
-    const signatures = [signatureHistoryEntry(400, "finalized")];
+    const signatures = [entry(400, "finalized")];
     const [first, second] = await Promise.all([
       buildOn("sandbox", signatures),
       buildOn("sandbox", signatures),
@@ -140,16 +146,16 @@ describe("observed-transfers parsed-transaction cache", () => {
   it("does not cache confirmed-but-not-finalized results until the history reports finality", async () => {
     respondTransactions((_attempt, requestedSignature) => solTransferReply(requestedSignature));
 
-    await buildOn("sandbox", [signatureHistoryEntry(500, "confirmed")]);
-    const second = await buildOn("sandbox", [signatureHistoryEntry(500, "confirmed")]);
+    await buildOn("sandbox", [entry(500, "confirmed")]);
+    const second = await buildOn("sandbox", [entry(500, "confirmed")]);
     expect(transactionReads()).toHaveLength(2);
     expect(second).toHaveLength(1);
 
-    const third = await buildOn("sandbox", [signatureHistoryEntry(500, "finalized")]);
+    const third = await buildOn("sandbox", [entry(500, "finalized")]);
     expect(transactionReads()).toHaveLength(3);
     expect(third).toHaveLength(1);
 
-    const fourth = await buildOn("sandbox", [signatureHistoryEntry(500, "finalized")]);
+    const fourth = await buildOn("sandbox", [entry(500, "finalized")]);
     expect(transactionReads()).toHaveLength(3);
     expect(fourth).toEqual(third);
   });
@@ -159,7 +165,7 @@ describe("observed-transfers parsed-transaction cache", () => {
       attempt === 1 ? { result: null } : solTransferReply(requestedSignature)
     );
 
-    const signatures = [signatureHistoryEntry(600, "finalized")];
+    const signatures = [entry(600, "finalized")];
     const beforeIndexed = await buildOn("sandbox", signatures);
     const afterIndexed = await buildOn("sandbox", signatures);
 
@@ -176,7 +182,7 @@ describe("observed-transfers parsed-transaction cache", () => {
         : solTransferReply(requestedSignature)
     );
 
-    const signatures = [signatureHistoryEntry(700, "finalized")];
+    const signatures = [entry(700, "finalized")];
     const first = await buildOn("sandbox", signatures);
     const second = await buildOn("sandbox", signatures);
 
@@ -193,16 +199,14 @@ describe("observed-transfers parsed-transaction cache", () => {
 
     await buildOn(
       "sandbox",
-      Array.from({ length: last - first + 1 }, (_, offset) =>
-        signatureHistoryEntry(first + offset, "finalized")
-      )
+      Array.from({ length: last - first + 1 }, (_, offset) => entry(first + offset, "finalized"))
     );
     expect(transactionReads()).toHaveLength(PARSED_TRANSACTION_CACHE_MAX_ENTRIES + 1);
 
-    await buildOn("sandbox", [signatureHistoryEntry(first, "finalized")]);
+    await buildOn("sandbox", [entry(first, "finalized")]);
     expect(transactionReads()).toHaveLength(PARSED_TRANSACTION_CACHE_MAX_ENTRIES + 2);
 
-    await buildOn("sandbox", [signatureHistoryEntry(last, "finalized")]);
+    await buildOn("sandbox", [entry(last, "finalized")]);
     expect(transactionReads()).toHaveLength(PARSED_TRANSACTION_CACHE_MAX_ENTRIES + 2);
   });
 });
