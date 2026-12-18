@@ -13,6 +13,7 @@ import {
 } from "@/lib/keyset-cursor";
 import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -460,8 +461,14 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       paymentKinds: PAYMENT_TRANSACTION_KINDS,
       status: "succeeded",
       createdAtFrom: "2026-09-15T00:00:00.000Z",
-      cluster: "devnet",
     };
+
+    /** The summary as a sandbox request reads it: on devnet, in the request's cluster scope. */
+    function summarize(input: SummarizeUnifiedTransactionsInput) {
+      return inSandboxScope(() =>
+        createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(input)
+      );
+    }
 
     it("sums each token exactly over the succeeded rows in range", async () => {
       const rows = [
@@ -495,9 +502,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         });
       }
 
-      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
-        scope
-      );
+      const summary = await summarize(scope);
 
       // 10.1 + 0.2 is exactly 10.3: the database adds decimals, not floats.
       expect(summary.totals).toHaveLength(2);
@@ -531,9 +536,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         token: SOL,
       });
 
-      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
-        scope
-      );
+      const summary = await summarize(scope);
 
       expect(summary.totals).toEqual([{ token: SOL, amount: "3.5", transactionCount: 2 }]);
     });
@@ -556,9 +559,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         amount: "encrypted",
       });
 
-      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
-        scope
-      );
+      const summary = await summarize(scope);
 
       expect(summary).toEqual({
         totals: [{ token: USDC, amount: "5", transactionCount: 1 }],
@@ -588,13 +589,13 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       const filters = { ...scope, custodyWalletId: OTHER_CUSTODY_WALLET };
 
       const [summary, list] = await Promise.all([
-        repository.summarize(filters),
+        summarize(filters),
         repository.list({ ...filters, limit: 100 }),
       ]);
 
       expect(list.rows.map((row) => row.id)).toEqual(["xfr_sum_other_wallet"]);
       expect(summary.totals).toEqual([{ token: USDC, amount: "4", transactionCount: 1 }]);
-      const none = await repository.summarize({ ...scope, modules: ["earn"] });
+      const none = await summarize({ ...scope, modules: ["earn"] });
       expect(none).toEqual({ totals: [], transactionCount: 0, withoutAmountCount: 0 });
     });
   });

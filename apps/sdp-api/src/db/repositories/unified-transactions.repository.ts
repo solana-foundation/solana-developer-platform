@@ -6,7 +6,6 @@ import type {
   UnifiedTransactionStatus,
   UnifiedTransactionsTokenTotal,
 } from "@sdp/types/unified-transactions";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as RepositoryDbClient } from "@/db/client";
 
 /** Which rows of the ledger a read covers: what the caller may see, narrowed by its filters. */
@@ -39,8 +38,6 @@ export interface ListUnifiedTransactionsInput extends UnifiedTransactionsFilterI
 
 export interface SummarizeUnifiedTransactionsInput extends UnifiedTransactionsFilterInput {
   createdAtFrom: string;
-  /** The deployment's cluster: a well-known token stored by name counts under its mint here. */
-  cluster: SolanaCluster;
 }
 
 interface UnifiedTransactionsSummary {

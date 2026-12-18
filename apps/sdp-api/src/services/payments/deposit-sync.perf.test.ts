@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -191,17 +192,18 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
     // so the day holds all of them, about 12k payments: a far busier day than Home sees.
     const summary = await time("GET /v1/transactions/summary query (a day, tenant)", () =>
       tenant(() =>
-        createPostgresUnifiedTransactionsRepository(getDb(env)).summarize({
-          organizationId: ORG,
-          projectId: BUSY,
-          modules: ["payments"],
-          paymentKinds: ["pay", "deposit", "request_deposit"],
-          excludedRampProviders: [],
-          module: "payments",
-          status: "succeeded",
-          createdAtFrom: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-          cluster: "devnet",
-        })
+        inSandboxScope(() =>
+          createPostgresUnifiedTransactionsRepository(getDb(env)).summarize({
+            organizationId: ORG,
+            projectId: BUSY,
+            modules: ["payments"],
+            paymentKinds: ["pay", "deposit", "request_deposit"],
+            excludedRampProviders: [],
+            module: "payments",
+            status: "succeeded",
+            createdAtFrom: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+          })
+        )
       )
     );
     report(`PERF summary counted ${summary.result.transactionCount} transactions`);
