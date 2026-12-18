@@ -405,21 +405,45 @@ export async function sizeVaultPlans(
 }
 
 /**
- * v1 when every signer takes it (`allowed`) and the plan fits one v1
- * transaction: at most 64 accounts and 4,096 bytes, without lookup tables.
- * Anything else stays v0, where the plan's own lookup tables still apply.
- * Local sizing only; no RPC.
+ * Whether the plan fits one v1 transaction: at most 64 accounts and 4,096 bytes, without lookup
+ * tables. Local sizing only; no RPC.
+ */
+function vaultPlanFitsV1(plan: EarnVaultTransactionPlan, feePayer: Address): boolean {
+  const message = vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, {}, 1);
+  if (countMessageAccounts(message) > MAX_V1_TRANSACTION_ACCOUNTS) return false;
+  const transaction = compileTransaction(message);
+  return getTransactionSize(transaction) <= getTransactionSizeLimit(transaction);
+}
+
+/** {@link vaultPlanFits}, false where Kit refuses the v0 message for its account count. */
+function vaultPlanFitsV0(
+  plan: EarnVaultTransactionPlan,
+  feePayer: Address,
+  additionalTransactionBytes: number
+): boolean {
+  try {
+    return vaultPlanFits(plan, feePayer, {}, additionalTransactionBytes);
+  } catch (error) {
+    if (isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)) return false;
+    throw error;
+  }
+}
+
+/**
+ * v0 unless the plan can't fit it. v1 only when every signer takes it (`allowed`), the plan does
+ * not fit v0, and it fits v1. A plan with lookup tables can't be sized at v0 before its tables are
+ * read, so it starts at v0 and {@link simulateVaultPlan} moves it to v1 once the compressed v0
+ * still overflows. Local sizing only; no RPC.
  */
 function vaultTransactionVersion(
   plan: EarnVaultTransactionPlan,
   feePayer: Address,
-  allowed: SdpTransactionVersion
+  allowed: SdpTransactionVersion,
+  additionalTransactionBytes: number
 ): SdpTransactionVersion {
-  if (allowed === 0) return 0;
-  const message = vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, {}, 1);
-  if (countMessageAccounts(message) > MAX_V1_TRANSACTION_ACCOUNTS) return 0;
-  const transaction = compileTransaction(message);
-  return getTransactionSize(transaction) <= getTransactionSizeLimit(transaction) ? 1 : 0;
+  if (allowed === 0 || plan.lookupTables.length > 0) return 0;
+  if (vaultPlanFitsV0(plan, feePayer, additionalTransactionBytes)) return 0;
+  return vaultPlanFitsV1(plan, feePayer) ? 1 : 0;
 }
 
 /**
@@ -464,7 +488,7 @@ export function bindDirectDeposit(
     table === undefined ||
     plan.providerTransaction !== undefined ||
     plan.lookupTables.length > 0 ||
-    vaultTransactionVersion(full, feePayer, allowedVersion) === 1 ||
+    vaultTransactionVersion(full, feePayer, allowedVersion, allowance) === 1 ||
     vaultPlanFits(full, feePayer, {}, allowance)
   ) {
     return { plan: full, compact: false };
@@ -617,6 +641,62 @@ function failedSimulation(
 }
 
 /**
+ * Compile a vault simulation at `version`. A v0 plan its own tables still leave oversized, or past
+ * Kit's account limit, moves to v1 when `mayMoveToV1` (every signer takes v1 and the plan fits
+ * it), at no extra read: the tables are dropped and the blockhash kept.
+ */
+async function compileVaultSimulation(input: {
+  plan: EarnVaultTransactionPlan;
+  deadline: VaultPlanExecutionScope["deadline"];
+  feePayer: Address;
+  lifetime: BlockhashLifetime;
+  tables: AddressesByLookupTableAddress;
+  version: SdpTransactionVersion;
+  mayMoveToV1: boolean;
+  additionalTransactionBytes: number;
+}) {
+  const compile = (tables: AddressesByLookupTableAddress, version: SdpTransactionVersion) =>
+    input.deadline.run("Compiling the vault simulation", () =>
+      // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be simulated: we
+      // want the PROGRAM's verdict, not a signature check. v1 is simulated at the maximum limits;
+      // the compiled message carries what it measured.
+      partiallySignTransactionMessageWithSigners(
+        vaultTransactionMessage(
+          input.plan,
+          input.feePayer,
+          input.lifetime,
+          tables,
+          version,
+          version === 1 ? MAX_COMPUTE_BUDGET : undefined
+        )
+      )
+    );
+  const moveToV1 = async () => ({
+    transaction: await compile({}, 1),
+    version: 1 as const,
+    lookupTables: {},
+  });
+  let transaction: Awaited<ReturnType<typeof compile>>;
+  try {
+    transaction = await compile(input.tables, input.version);
+  } catch (error) {
+    if (
+      input.mayMoveToV1 &&
+      isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)
+    )
+      return moveToV1();
+    throw error;
+  }
+  if (
+    input.mayMoveToV1 &&
+    getTransactionSize(transaction) + input.additionalTransactionBytes >
+      getTransactionSizeLimit(transaction)
+  )
+    return moveToV1();
+  return { transaction, version: input.version, lookupTables: input.tables };
+}
+
+/**
  * Simulate before signing.
  *
  * Worth the extra round trip on this path specifically: the instructions were
@@ -722,9 +802,14 @@ export async function simulateVaultPlan(
   // before any read: a compact retry then costs the same round trips as a
   // plan that fit the first time.
   // A v1 route never reads lookup tables, so it is final-sized here too.
-  const version =
+  let version =
     input.swapProbe?.version ??
-    vaultTransactionVersion(input.plan, feePayer, input.allowedVersion ?? 0);
+    vaultTransactionVersion(
+      input.plan,
+      feePayer,
+      input.allowedVersion ?? 0,
+      additionalTransactionBytes
+    );
   if (version === 1 || input.plan.lookupTables.length === 0) {
     assertVaultTransactionFits(
       compileTransaction(
@@ -739,7 +824,7 @@ export async function simulateVaultPlan(
   // Lookup-table transport failures are infrastructure failures, not a
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
-  const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
+  const [readTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
     input.swapProbe?.lookupTables ??
       (version === 1 ? {} : resolveLookupTables(input.deadline, input.plan.lookupTables)),
     input.swapProbe ??
@@ -747,24 +832,25 @@ export async function simulateVaultPlan(
         getRecentBlockhash(rpc, "confirmed")
       ),
   ]);
-  // v1 is simulated at the maximum limits; the compiled message carries what it measured.
-  const message = vaultTransactionMessage(
-    input.plan,
+  const compiled = await compileVaultSimulation({
+    plan: input.plan,
+    deadline: input.deadline,
     feePayer,
-    { blockhash, lastValidBlockHeight },
-    lookupTables,
+    lifetime: { blockhash, lastValidBlockHeight },
+    tables: readTables,
     version,
-    version === 1 ? MAX_COMPUTE_BUDGET : undefined
-  );
-
-  // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be
-  // simulated: we want the PROGRAM's verdict, not a signature check.
-  const compiled = await input.deadline.run("Compiling the vault simulation", () =>
-    partiallySignTransactionMessageWithSigners(message)
-  );
+    mayMoveToV1:
+      version === 0 &&
+      input.swapProbe === undefined &&
+      (input.allowedVersion ?? 0) === 1 &&
+      vaultPlanFitsV1(input.plan, feePayer),
+    additionalTransactionBytes,
+  });
+  version = compiled.version;
+  const lookupTables = compiled.lookupTables;
   // A plan with lookup tables is sized here, once its tables have compressed it.
-  assertVaultTransactionFits(compiled, extraSigner, additionalTransactionBytes);
-  const wire = getBase64EncodedWireTransaction(compiled);
+  assertVaultTransactionFits(compiled.transaction, extraSigner, additionalTransactionBytes);
+  const wire = getBase64EncodedWireTransaction(compiled.transaction);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc
       .simulateTransaction(wire, {
@@ -784,7 +870,7 @@ export async function simulateVaultPlan(
   }
   if (input.sponsoredSwapPrograms) {
     assertSponsoredSwapPrograms({
-      transaction: compiled,
+      transaction: compiled.transaction,
       lookupTables,
       innerInstructions:
         "innerInstructions" in result.value ? result.value.innerInstructions : null,
