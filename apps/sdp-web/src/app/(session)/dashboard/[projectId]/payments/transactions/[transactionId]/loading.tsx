@@ -1,5 +1,5 @@
-import { PaymentTransactionDetailSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
+import { PaymentsTransactionsPageSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
 
-export default function TransactionDetailLoading() {
-  return <PaymentTransactionDetailSkeleton />;
+export default function LegacyTransactionsLoading() {
+  return <PaymentsTransactionsPageSkeleton />;
 }

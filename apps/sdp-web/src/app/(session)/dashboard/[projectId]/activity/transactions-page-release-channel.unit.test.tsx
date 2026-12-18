@@ -4,8 +4,9 @@ import {
 } from "@sdp/types/unified-transactions";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import TransactionsPage from "@/app/(session)/dashboard/[projectId]/payments/transactions/page";
-import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transaction-modules";
+import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
+import { TransactionsWorkspaceData } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
+import { readTransactionsWorkspaceOptions } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-options";
 import * as dashboardFlags from "@/flags/dashboard";
 import * as sdpApi from "@/lib/sdp-api";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
@@ -66,9 +67,9 @@ function emptyApiClient(): sdpApi.SdpApiClient {
 
 async function renderStablePage(searchParams: Record<string, string>): Promise<WorkspaceProps> {
   vi.spyOn(dashboardFlags, "getDashboardFlags").mockResolvedValue(dashboardFlagsAt("stable"));
-  // SAFETY: the page returns its workspace element, whose props include `WorkspaceProps`.
-  const element = (await TransactionsPage({
-    searchParams: Promise.resolve(searchParams),
+  // SAFETY: the loader returns its workspace element, whose props include `WorkspaceProps`.
+  const element = (await TransactionsWorkspaceData({
+    params: searchParams,
   })) as ReactElement<WorkspaceProps>;
   return element.props;
 }
@@ -103,5 +104,14 @@ describe("transactions page on the stable channel", () => {
       );
       expect(transactionsReads, module).toEqual(["/v1/transactions?limit=25"]);
     }
+  });
+});
+
+describe("Payments' Activity tab", () => {
+  it("offers Payments alone and leaves the list to the tab's own read", async () => {
+    vi.spyOn(dashboardFlags, "getDashboardFlags").mockResolvedValue(dashboardFlagsAt("stable"));
+    const { modules } = await readTransactionsWorkspaceOptions("payments");
+    expect(modules).toEqual(["payments"]);
+    expect(requestedPaths.filter((path) => path.startsWith("/v1/transactions"))).toEqual([]);
   });
 });

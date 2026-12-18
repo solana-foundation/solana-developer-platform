@@ -2,11 +2,15 @@
 
 import {
   UNIFIED_TRANSACTION_MODULES,
+  type UnifiedTransaction,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import useSWR, { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   dashboardDataResponse,
   sentDashboardRequests,
@@ -19,6 +23,7 @@ import { required } from "@/test/required";
 import { FreshSWRCache } from "@/test/swr";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import { enabledPaymentTransactionKinds } from "./transaction-modules";
+import type { TransactionsPageResult } from "./transactions-page.data";
 import type { TransactionFilters } from "./transactions-query";
 import { TransactionsWorkspace } from "./transactions-workspace";
 
@@ -140,7 +145,7 @@ describe("TransactionsWorkspace", () => {
       "?module=earn&kind=deposit"
     );
 
-    expect(screen.getByText("Earn · Deposit")).toBeDefined();
+    expect(screen.getByText("Earn deposit")).toBeDefined();
     act(() => fireEvent.click(screen.getByLabelText("Clear Type filter")));
     expect(window.location.search).toBe("");
     await expectListReads(["/api/dashboard/payments/transactions?limit=25"]);
@@ -153,5 +158,102 @@ describe("TransactionsWorkspace", () => {
       ...container.querySelectorAll('[data-filter-section="type"] [data-filter-option]'),
     ].map((option) => required(option.getAttribute("data-filter-option")).split(":")[0]);
     expect(new Set(types)).toEqual(new Set(["payments"]));
+  });
+});
+
+const ROW: UnifiedTransaction = {
+  id: "xfr_cached",
+  module: "payments",
+  kind: "pay",
+  moduleId: "xfr_cached",
+  moduleStatus: "confirmed",
+  status: "succeeded",
+  organizationId: "org_test",
+  projectId: "prj_test",
+  custodyWalletId: "cwlt_1",
+  custodyWalletLabel: "Treasury",
+  token: SOL_MINT,
+  amount: "12.5",
+  counterpartyId: null,
+  signature: "sig_cached",
+  createdAt: "2026-09-15T10:00:00.000Z",
+};
+
+/** Renders the workspace over an SWR cache that already holds `cached` for the first page. */
+function renderOverCache(cached: TransactionsPageResult, initialResult?: TransactionsPageResult) {
+  setWindowPathname(TRANSACTIONS_PATH);
+  const cache = new Map<string, State<unknown, unknown>>([
+    [unstable_serialize(paymentsQueryKeys.transactions({ query: "limit=25" })), { data: cached }],
+  ]);
+  return render(
+    <SWRConfig value={{ provider: () => cache }}>
+      <EnglishI18n>
+        <TransactionsWorkspace
+          initialFilters={{ cursors: [] }}
+          initialResult={initialResult}
+          issuedTokensByMint={{}}
+          wallets={[]}
+          counterparties={[]}
+          modules={UNIFIED_TRANSACTION_MODULES}
+          paymentKinds={enabledPaymentTransactionKinds({ ramps: true })}
+        />
+      </EnglishI18n>
+    </SWRConfig>
+  );
+}
+
+/** Home's Recent activity, reading the workspace's first-page key before it mounts. */
+function EarlierView() {
+  const { data } = useSWR(
+    paymentsQueryKeys.transactions({ query: "limit=25" }),
+    async (): Promise<TransactionsPageResult> => ({ transactions: [ROW], nextCursor: null })
+  );
+  return <p>{data === undefined ? "reading" : "read"}</p>;
+}
+
+describe("TransactionsWorkspace cached pages", () => {
+  // Home's Recent activity reads the same key just before; within SWR's dedupe window a read on
+  // mount would reuse that request, so the server's newer page must replace it.
+  it("shows the server's page over one an earlier view just read", async () => {
+    setWindowPathname(TRANSACTIONS_PATH);
+    const cache = new Map<string, State<unknown, unknown>>();
+    const tree = (children: ReactNode) => (
+      <SWRConfig value={{ provider: () => cache }}>
+        <EnglishI18n>{children}</EnglishI18n>
+      </SWRConfig>
+    );
+    const view = render(tree(<EarlierView />));
+    await screen.findByText("read");
+
+    view.rerender(
+      tree(
+        <TransactionsWorkspace
+          initialFilters={{ cursors: [] }}
+          initialResult={{ transactions: [], nextCursor: null }}
+          issuedTokensByMint={{}}
+          wallets={[]}
+          counterparties={[]}
+          modules={UNIFIED_TRANSACTION_MODULES}
+          paymentKinds={enabledPaymentTransactionKinds({ ramps: true })}
+        />
+      )
+    );
+
+    expect(await screen.findByText("No transactions found")).toBeDefined();
+    expect(screen.queryByText("Treasury")).toBeNull();
+    expect(sentDashboardRequests(fetchMock)).toEqual([]);
+  });
+
+  it("keeps the loaded rows with a warning when a refresh fails", async () => {
+    fetchMock = stubDashboardFetch(() =>
+      dashboardDataResponse(429, { error: { code: "RATE_LIMITED", message: "Slow down" } })
+    );
+    renderOverCache({ transactions: [ROW], nextCursor: null });
+
+    expect(
+      await screen.findByText("Couldn’t refresh activity. Showing the last rows loaded.")
+    ).toBeDefined();
+    expect(screen.queryByText("Unable to load transactions")).toBeNull();
+    expect(screen.getAllByText("Treasury").length).toBeGreaterThan(0);
   });
 });

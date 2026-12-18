@@ -1,155 +1,66 @@
 "use client";
 
+import type { PaymentTransactionKind } from "@sdp/types/unified-transactions";
 import {
-  type PaymentTransactionKind,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_STATUSES,
+  type UnifiedTransactionKind,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { FilterMenu, FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
-import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
-import { SearchInput } from "@sdp/ui/search-input";
-import { XIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import useSWR from "swr";
+import { FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
-import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
-import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
-import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
-import { TransactionContext } from "./transaction-filters-context";
-import {
-  fetchTransactionsPageFromDashboard,
-  type TransactionsPageResult,
-  transactionsApiQuery,
-} from "./transactions-page.data";
-import {
-  DEFAULT_TRANSACTION_PAGE_SIZE,
-  parseTransactionModule,
-  TRANSACTION_PAGE_SIZES,
-  type TransactionFilters,
-  toTransactionUrlUpdates,
-} from "./transactions-query";
-import { TransactionsResults } from "./transactions-results";
+import { kindMessageKey } from "./transaction-status";
+import { parseTransactionModule, type TransactionFilters } from "./transactions-query";
+import type {
+  TransactionCounterpartyOption,
+  TransactionWalletOption,
+} from "./transactions-workspace";
 
-export interface TransactionWalletOption {
-  id: string;
-  label: string | null;
-  publicKey: string;
-}
-
-export interface TransactionCounterpartyOption {
-  id: string;
-  name: string;
-}
-
-/** The two ends of the Date filter's range, as transaction query keys. */
 const DATE_BOUNDS = ["from", "to"] as const;
 
 /** "module:kind" for one kind, "module:" for every kind in a module. */
-function typeOptionValue(filters: Pick<TransactionFilters, "module" | "kind">) {
-  return filters.module === undefined ? undefined : `${filters.module}:${filters.kind ?? ""}`;
+function typeOptionValue(
+  filters: Pick<TransactionFilters, "module" | "kind">,
+  lockedModule: UnifiedTransactionModule | undefined
+) {
+  if (filters.module === undefined) return undefined;
+  // Within one module, the module alone is no choice: only its kinds narrow it.
+  if (lockedModule !== undefined && filters.kind === undefined) return undefined;
+  return `${filters.module}:${filters.kind ?? ""}`;
 }
 
-function TransactionSearch({
-  initialValue,
-  onCommit,
-}: {
-  initialValue: string;
-  onCommit: (value: string) => void;
-}) {
-  const t = useTranslations();
-  const [value, setValue] = useState(initialValue);
-  return (
-    <SearchInput
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => onCommit(value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        onCommit(value);
-      }}
-      clear={{
-        label: t("DashboardPayments.transactions.clearSearch"),
-        onClear: () => {
-          setValue("");
-          onCommit("");
-        },
-      }}
-      placeholder={t("DashboardPayments.transactions.searchIdOrSignature")}
-      aria-label={t("DashboardPayments.transactions.searchTransactions")}
-      className="min-w-0 flex-1 sm:w-56 sm:flex-none"
-    />
-  );
-}
-
-export function TransactionsWorkspace({
-  initialFilters,
-  initialResult,
+/**
+ * The ledger workspace's filter menu (state, type, wallet, token, contact, date) and the chips
+ * that show and clear each filter in use. One module's workspace offers that module's kinds only.
+ */
+export function useTransactionFilterSections({
+  filters,
+  update,
   issuedTokensByMint,
   wallets,
   counterparties,
+  counterpartyNames,
   modules,
   paymentKinds,
+  lockedModule,
 }: {
-  initialFilters: TransactionFilters;
-  initialResult: TransactionsPageResult;
+  filters: TransactionFilters;
+  update: (changes: Partial<TransactionFilters>) => void;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   wallets: readonly TransactionWalletOption[];
   counterparties: readonly TransactionCounterpartyOption[];
-  /** The modules the dashboard shows (`enabledTransactionModules`); the Type filter offers only these. */
+  counterpartyNames: ReadonlyMap<string, string>;
   modules: readonly UnifiedTransactionModule[];
-  /** The Payments kinds this deployment can record (`enabledPaymentTransactionKinds`). */
   paymentKinds: readonly PaymentTransactionKind[];
+  lockedModule: UnifiedTransactionModule | undefined;
 }) {
   const t = useTranslations();
   const cluster = useSolanaCluster();
-  const [filters, setFilters] = useState(initialFilters);
-  const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
-
-  const navigate = useCallback((next: TransactionFilters) => {
-    setFilters(next);
-    replaceDashboardSearchParams(toTransactionUrlUpdates(next));
-  }, []);
-  const update = useCallback(
-    (changes: Partial<TransactionFilters>) =>
-      navigate({ ...filters, ...changes, cursor: undefined, cursors: [] }),
-    [filters, navigate]
-  );
-
-  const apiQuery = transactionsApiQuery(filters);
-  const { data, error, isValidating } = useSWR<TransactionsPageResult, Error>(
-    paymentsQueryKeys.transactions({ query: apiQuery }),
-    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
-    {
-      fallbackData: apiQuery === initialQuery ? initialResult : undefined,
-      revalidateOnMount: false,
-      keepPreviousData: true,
-      revalidateOnFocus: false,
-    }
-  );
-
-  const commitSearch = (value: string) => {
-    const trimmed = value.trim();
-    if (trimmed.length >= 3) update({ search: trimmed });
-    else if (trimmed.length === 0) update({ search: undefined });
-  };
-  const contextValue = useMemo(
-    () => ({ filters, pending: isValidating, navigate, update }),
-    [filters, isValidating, navigate, update]
-  );
-
-  const counterpartyNames = useMemo(
-    () => new Map(counterparties.map((counterparty) => [counterparty.id, counterparty.name])),
-    [counterparties]
-  );
   const walletOptions = wallets.map((wallet) => ({
     value: wallet.id,
     label: wallet.label ?? shortenAddress(wallet.publicKey),
@@ -166,16 +77,24 @@ export function TransactionsWorkspace({
   ];
   const moduleLabel = (module: UnifiedTransactionModule) =>
     t(`DashboardPayments.transactions.modules.${module}` as MessageKey);
+  // A kind already named for its module ("Earn deposit") is not prefixed with it again.
+  const typeLabel = (
+    module: UnifiedTransactionModule,
+    kind: UnifiedTransactionKind<UnifiedTransactionModule>
+  ) => {
+    const kindLabel = t(kindMessageKey(module, kind));
+    return kindLabel.startsWith(moduleLabel(module))
+      ? kindLabel
+      : `${moduleLabel(module)} · ${kindLabel}`;
+  };
   const typeOptions = modules.flatMap((module) => [
-    { value: `${module}:`, label: moduleLabel(module) },
+    ...(lockedModule === undefined ? [{ value: `${module}:`, label: moduleLabel(module) }] : []),
     ...(module === "payments"
       ? paymentKinds
       : UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds
     ).map((kind) => ({
       value: `${module}:${kind}`,
-      label: `${moduleLabel(module)} · ${t(
-        `DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey
-      )}`,
+      label: lockedModule === undefined ? typeLabel(module, kind) : t(kindMessageKey(module, kind)),
     })),
   ]);
   const labelOf = (options: readonly { value: string; label: string }[], value?: string) =>
@@ -212,10 +131,10 @@ export function TransactionsWorkspace({
     {
       id: "type",
       label: t("DashboardPayments.transactions.filterType"),
-      value: labelOf(typeOptions, typeOptionValue(filters)),
+      value: labelOf(typeOptions, typeOptionValue(filters, lockedModule)),
       content: (
         <FilterMenuOptions
-          value={typeOptionValue(filters)}
+          value={typeOptionValue(filters, lockedModule)}
           anyLabel={anyLabel}
           options={typeOptions}
           onChange={(value) => {
@@ -325,62 +244,5 @@ export function TransactionsWorkspace({
           },
         ]
   );
-  const searchValue = filters.search === undefined ? "" : filters.search;
-
-  return (
-    <TransactionContext.Provider value={contextValue}>
-      <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5" aria-busy={isValidating}>
-        <ListToolbar
-          filters={
-            <FilterMenu
-              label={t("Shared.SharedComponents.filter")}
-              searchPlaceholder={t("Shared.SharedComponents.filterBy")}
-              sections={sections}
-            />
-          }
-        >
-          <RowsPerPageSelect
-            value={filters.pageSize ?? DEFAULT_TRANSACTION_PAGE_SIZE}
-            sizes={TRANSACTION_PAGE_SIZES}
-            onChange={(pageSize) => update({ pageSize })}
-          />
-          <TransactionSearch key={searchValue} initialValue={searchValue} onCommit={commitSearch} />
-        </ListToolbar>
-        {activeChips.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {activeChips.map((chip) => (
-              <span
-                key={chip.id}
-                className="inline-flex h-7 items-center gap-1.5 rounded-control bg-fill-subtle pr-1 pl-2.5 text-meta text-secondary"
-              >
-                {chip.label}: <span className="text-primary">{chip.value}</span>
-                <button
-                  type="button"
-                  aria-label={t("Shared.SharedComponents.clearFilter", { filter: chip.label })}
-                  onClick={chip.clear}
-                  className="rounded-control-inner p-0.5 text-tertiary hover:bg-fill hover:text-primary"
-                >
-                  <XIcon className="size-3.5" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {error !== undefined ? (
-          <ListEmptyState
-            message={t("DashboardPayments.transactions.loadFailed")}
-            description={error.message}
-          />
-        ) : data === undefined ? (
-          <TransactionsResultsSkeleton />
-        ) : (
-          <TransactionsResults
-            result={data}
-            issuedTokensByMint={issuedTokensByMint}
-            counterpartyNames={counterpartyNames}
-          />
-        )}
-      </DashboardWorkspaceOverviewPanel>
-    </TransactionContext.Provider>
-  );
+  return { sections, activeChips };
 }

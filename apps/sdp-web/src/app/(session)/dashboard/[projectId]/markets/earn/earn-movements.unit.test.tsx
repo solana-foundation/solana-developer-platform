@@ -478,6 +478,29 @@ describe("Activity rows", () => {
     expect(onReview).not.toHaveBeenCalled();
   });
 
+  it("opens an ended movement SDP recorded at its transaction's page, as every activity list does", () => {
+    feed.operations = [
+      deposit("recorded-deposit", "completed", {
+        resourceRef: { kind: "earn.movement", id: "em_recorded" },
+        createdAt: at(2),
+      }),
+    ];
+    const { onReview } = renderActivity();
+
+    const link = within(row("recorded-deposit")).getByRole("link");
+    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/activity/em_recorded");
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("offers every module's activity from its toolbar", () => {
+    feed.operations = [deposit("treasury-deposit", "completed", { createdAt: at(2) })];
+    renderActivity();
+
+    expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity"
+    );
+  });
+
   it("names a custody wallet by its label, else its address, and an owner wallet by its address", () => {
     feed.operations = [
       deposit("labelled", "completed", { createdAt: at(3) }),

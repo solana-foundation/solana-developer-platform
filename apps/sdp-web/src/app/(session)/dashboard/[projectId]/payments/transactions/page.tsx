@@ -1,63 +1,29 @@
-import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
-import { fetchCounterparties } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-page.data";
-import { fetchIssuedTokensByMintWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
-import { fetchPaymentsWallets } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { parseTransactionFilters } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-query";
-import { getDashboardFlags } from "@/flags/dashboard";
-import { createTimedTrace } from "@/lib/request-tracing";
-import { createSdpApiClient } from "@/lib/sdp-api";
-import { enabledPaymentTransactionKinds, enabledTransactionModules } from "./transaction-modules";
-import { fetchTransactionsPage } from "./transactions-page.data";
-import { TransactionsWorkspace } from "./transactions-workspace";
+import { ACTIVITY_HREF, paymentsActivityHref } from "@/lib/payments-routes";
+import { requestProjectHref } from "@/lib/sdp-api";
 
-interface TransactionsPageProps {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
+/** A search param's values: none, one, or each one repeated. */
+function queryValues(value: string | string[] | undefined): readonly string[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
 }
 
-// The filter menu offers, and the Contact column names, the first page of contacts at the
-// API's maximum page size; a contact beyond it still filters by id from a deep link.
-const CONTACT_OPTION_LIMIT = 100;
-
-export default async function TransactionsPage({ searchParams }: TransactionsPageProps) {
-  const { orgId } = await auth();
-  if (!orgId) redirect("/dashboard");
-
-  const [params, flags] = await Promise.all([searchParams, getDashboardFlags()]);
-  const modules = enabledTransactionModules(flags);
-  const filters = parseTransactionFilters(params, modules);
-  const trace = createTimedTrace("dashboard.payments.transactions.page");
-  const apiClient = await trace.step("create_sdp_api_client", () =>
-    createSdpApiClient(trace.childContext("dashboard.payments.transactions.api"))
-  );
-  const [result, issuedTokensByMint, wallets, counterparties] = await Promise.all([
-    trace.step("fetch_transactions_page", () => fetchTransactionsPage(apiClient, filters)),
-    trace.step("fetch_issued_tokens", () =>
-      fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
-    ),
-    trace.step("fetch_wallets", () => fetchPaymentsWallets(apiClient.request, { view: "summary" })),
-    trace.step("fetch_counterparties", () =>
-      fetchCounterparties(apiClient.request, { page: 1, pageSize: CONTACT_OPTION_LIMIT })
-    ),
-  ]);
-  trace.log({ ok: true, resultCount: result.transactions.length });
-
-  return (
-    <TransactionsWorkspace
-      initialFilters={filters}
-      modules={modules}
-      paymentKinds={enabledPaymentTransactionKinds(flags)}
-      initialResult={result}
-      issuedTokensByMint={issuedTokensByMint}
-      wallets={(wallets.data ?? []).map((wallet) => ({
-        id: wallet.id,
-        label: wallet.label,
-        publicKey: wallet.publicKey,
-      }))}
-      counterparties={counterparties.data.map((counterparty) => ({
-        id: counterparty.id,
-        name: counterparty.displayName,
-      }))}
-    />
-  );
+/** The Transactions list moved to Payments' Activity tab; its links, filters and all, land there. */
+export default async function LegacyTransactionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(await searchParams)) {
+    if (key === "tab") continue;
+    for (const entry of queryValues(value)) query.append(key, entry);
+  }
+  // A module other than Payments is All activity's, so its link opens Activity instead.
+  const module = query.get("module");
+  if (module !== null && module !== "payments") {
+    redirect(await requestProjectHref(`${ACTIVITY_HREF}?${query}`));
+  }
+  query.delete("module");
+  redirect(await requestProjectHref(paymentsActivityHref(Object.fromEntries(query))));
 }

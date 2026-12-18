@@ -239,7 +239,7 @@ describe("proxy request project", () => {
 
   it("keeps the project a browser call to the dashboard backend sent", async () => {
     const response = await runProxy(
-      dashboardRequest("/api/dashboard/home/activity", {
+      dashboardRequest("/api/dashboard/payments/transactions/summary", {
         method: "GET",
         headers: { "x-project-id": SANDBOX_PROJECT.id },
       })
@@ -265,7 +265,7 @@ describe("proxy request project", () => {
   });
 
   it("records nothing outside a project-scoped page", async () => {
-    for (const path of ["/dashboard", "/api/dashboard/home/activity"]) {
+    for (const path of ["/dashboard", "/api/dashboard/payments/transactions/summary"]) {
       const response = await runProxy(
         dashboardRequest(path, { method: "GET", headers: { "x-project-id": SANDBOX_PROJECT.id } })
       );

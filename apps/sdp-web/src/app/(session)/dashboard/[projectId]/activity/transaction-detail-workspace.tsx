@@ -8,6 +8,8 @@ import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { earnMovementStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   resolveTokenByMint,
   shortenAddress,
@@ -33,6 +35,8 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
+import { useEarnLinkedOperation } from "@/lib/earn-operations";
+import { earnStrategyHref } from "@/lib/earn-routes";
 import { explorerTxUrl } from "@/lib/explorer";
 import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
@@ -68,11 +72,15 @@ function isChainValue(value: string): boolean {
   return !value.includes(" ") && value.length > 20;
 }
 
-/** A payment's direction: the transfer's own when it has one, else read from its kind. */
-function paymentDirection(
+/**
+ * Which way the money moved for the wallet: a payment's transfer says so, else its kind does;
+ * an Earn deposit leaves the wallet for its strategy and a withdrawal comes back.
+ */
+function transactionDirection(
   transaction: UnifiedTransaction,
   transfer: PaymentTransferDetail | null
 ): "inbound" | "outbound" | null {
+  if (transaction.module === "earn") return transaction.kind === "deposit" ? "outbound" : "inbound";
   if (transaction.module !== "payments") return null;
   if (transfer?.direction === "inbound" || transfer?.direction === "outbound") {
     return transfer.direction;
@@ -160,14 +168,16 @@ function transactionParty(
   transaction: UnifiedTransaction,
   transfer: PaymentTransferDetail | null,
   direction: "inbound" | "outbound" | null,
-  counterpartyName: string | null
+  counterpartyName: string | null,
+  strategy: EarnMovementStrategy | undefined
 ): { contact: string | null; party: string | null } {
   const contact =
     transfer?.counterpartyDisplayName ??
     counterpartyName ??
     (transaction.counterpartyId ? shortenAddress(transaction.counterpartyId) : null);
   const counterAddress = direction === "inbound" ? transfer?.source : transfer?.destination;
-  const party = contact ?? (counterAddress ? shortenAddress(counterAddress) : null);
+  const party =
+    contact ?? strategy?.name ?? (counterAddress ? shortenAddress(counterAddress) : null);
   return { contact, party };
 }
 
@@ -175,7 +185,8 @@ function useTransactionSummary(
   transaction: UnifiedTransaction,
   transfer: PaymentTransferDetail | null,
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>,
-  counterpartyName: string | null
+  counterpartyName: string | null,
+  strategy: EarnMovementStrategy | undefined
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -188,8 +199,14 @@ function useTransactionSummary(
   // A sale moves crypto to the provider, but the contact gets fiat: name what they get.
   const saleFiat = transfer?.type === "offramp" ? saleFiatLabel(transfer, locale) : null;
   const amount = saleFiat ?? cryptoAmount;
-  const direction = paymentDirection(transaction, transfer);
-  const { contact, party } = transactionParty(transaction, transfer, direction, counterpartyName);
+  const direction = transactionDirection(transaction, transfer);
+  const { contact, party } = transactionParty(
+    transaction,
+    transfer,
+    direction,
+    counterpartyName,
+    strategy
+  );
   const titleKey =
     direction === "inbound"
       ? "DashboardPayments.transactionDetail.titleFrom"
@@ -305,30 +322,45 @@ function TransactionParties({
   transfer,
   direction,
   contact,
+  strategy,
 }: {
   transaction: UnifiedTransaction;
   transfer: PaymentTransferDetail | null;
   direction: "inbound" | "outbound" | null;
   contact: string | null;
+  strategy: EarnMovementStrategy | undefined;
 }) {
   const t = useTranslations();
+  const href = useProjectHref();
   const wallet = walletLabelOf(transaction);
   const memo = memoText(transfer);
   return (
     <RecordColumns>
       <RecordList>
+        {transaction.module === "payments" ? null : (
+          <RecordRow label={t("DashboardPayments.transactions.module")}>
+            {t(`DashboardPayments.transactions.modules.${transaction.module}` as MessageKey)}
+          </RecordRow>
+        )}
         {direction ? (
           <RecordRow label={t("DashboardPayments.transactionDetail.direction")}>
             {direction === "inbound"
               ? t("DashboardPayments.transactionDetail.inbound")
               : t("DashboardPayments.transactionDetail.outbound")}
           </RecordRow>
-        ) : (
-          <RecordRow label={t("DashboardPayments.transactions.module")}>
-            {t(`DashboardPayments.transactions.modules.${transaction.module}` as MessageKey)}
+        ) : null}
+        {strategy ? (
+          <RecordRow label={t("DashboardEarn.activity.strategy")}>
+            <Link
+              href={href(earnStrategyHref(strategy.id))}
+              className="text-primary underline decoration-border-strong underline-offset-4 hover:decoration-current"
+            >
+              {strategy.name}
+            </Link>
           </RecordRow>
-        )}
-        {transaction.module === "payments" ? (
+        ) : null}
+        {/* An inbound transfer's fee is the sender's, not the wallet's. */}
+        {transaction.module === "payments" && direction !== "inbound" ? (
           <RecordRow label={t("DashboardPayments.transactionDetail.networkFee")}>
             <NetworkFee fee={transfer?.fee} />
           </RecordRow>
@@ -481,6 +513,28 @@ export function TransactionDetailWorkspace({
   );
 }
 
+/** The strategy an Earn movement moved money in or out of. */
+interface EarnMovementStrategy {
+  id: string;
+  name: string;
+}
+
+/**
+ * An Earn row's strategy, read from the operation behind its movement and Earn's shelf. Any
+ * other row reads neither.
+ */
+function useEarnMovementStrategy(
+  transaction: UnifiedTransaction
+): EarnMovementStrategy | undefined {
+  const operation = useEarnLinkedOperation(
+    transaction.module === "earn" ? transaction.moduleId : null
+  );
+  const { strategies } = useEarnStrategies({ enabled: Boolean(operation) });
+  if (!operation) return undefined;
+  const strategy = earnMovementStrategy(operation, strategies, undefined);
+  return strategy === undefined ? undefined : { id: strategy.id, name: strategy.name };
+}
+
 function TransactionRecord({
   transaction: initialTransaction,
   transfer: initialTransfer,
@@ -508,11 +562,13 @@ function TransactionRecord({
         }
       : initialTransaction;
   usePendingPaymentRefresh(transaction, transfer?.type);
+  const strategy = useEarnMovementStrategy(transaction);
   const summary = useTransactionSummary(
     transaction,
     transfer,
     issuedTokensByMint,
-    counterpartyName
+    counterpartyName,
+    strategy
   );
   const updatedAt =
     transfer?.updatedAt && transfer.updatedAt !== transaction.createdAt ? transfer.updatedAt : null;
@@ -553,6 +609,7 @@ function TransactionRecord({
           transfer={transfer}
           direction={summary.direction}
           contact={summary.contact}
+          strategy={strategy}
         />
         {transfer?.fireblocks ? (
           <RecordSection title={t("DashboardPayments.onchainSend.fireblocks")}>

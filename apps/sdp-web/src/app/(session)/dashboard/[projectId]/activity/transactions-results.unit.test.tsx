@@ -7,12 +7,15 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
   dashboardDataResponse,
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { testEarnOperation } from "@/test/earn-operations";
+import { testEarnStrategy } from "@/test/earn-strategies";
 import { EnglishI18n } from "@/test/i18n";
 import { ISSUED_TOKEN, ISSUED_TOKEN_MINT } from "@/test/issued-tokens";
 import { stubMatchMedia } from "@/test/media-queries";
@@ -28,13 +31,14 @@ import { TransactionsWorkspace } from "./transactions-workspace";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-solana-cluster", () => ({ useSolanaCluster: () => "devnet" }));
 
-const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/payments/transactions";
+const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 
 const ISSUED_TOKENS: Record<string, PaymentsIssuedTokenSymbol> = {
   [ISSUED_TOKEN_MINT]: ISSUED_TOKEN,
 };
 
-const PAYMENT: UnifiedTransaction = {
+/** A payment row as the route sends it: a plain JSON object. */
+const PAYMENT_WIRE = {
   id: "xfr_pay",
   module: "payments",
   kind: "pay",
@@ -50,7 +54,8 @@ const PAYMENT: UnifiedTransaction = {
   counterpartyId: "cpty_test",
   signature: "sig_pay",
   createdAt: "2026-09-15T10:00:00.000Z",
-};
+} as const;
+const PAYMENT: UnifiedTransaction = PAYMENT_WIRE;
 
 const DVP_LEG: UnifiedTransaction = {
   id: "dvp_trade:fund:a",
@@ -69,6 +74,15 @@ const DVP_LEG: UnifiedTransaction = {
   signature: null,
   createdAt: "2026-09-14T10:00:00.000Z",
 };
+
+const EARN_LEGS: UnifiedTransaction[] = (["deposit", "withdraw"] as const).map((kind) => ({
+  ...DVP_LEG,
+  id: `earn_op:${kind}`,
+  module: "earn",
+  kind,
+  moduleId: `earn_op_${kind}`,
+  moduleStatus: "confirmed",
+}));
 
 function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
   return render(
@@ -90,13 +104,15 @@ function renderResults(result: TransactionsPageResult, filters: TransactionFilte
 
 function renderDetail(transaction: UnifiedTransaction) {
   return render(
-    <EnglishI18n>
-      <TransactionDetailWorkspace
-        transaction={transaction}
-        transfer={null}
-        issuedTokensByMint={ISSUED_TOKENS}
-      />
-    </EnglishI18n>
+    <FreshSWRCache>
+      <EnglishI18n>
+        <TransactionDetailWorkspace
+          transaction={transaction}
+          transfer={null}
+          issuedTokensByMint={ISSUED_TOKENS}
+        />
+      </EnglishI18n>
+    </FreshSWRCache>
   );
 }
 
@@ -123,6 +139,7 @@ afterEach(() => {
   cleanup();
   restoreWindowLocation();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("TransactionsResults", () => {
@@ -146,6 +163,13 @@ describe("TransactionsResults", () => {
       contact: "—",
       wallet: "—",
     });
+  });
+
+  it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
+    renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
+
+    expect(rowOf("Earn deposit")).toBeDefined();
+    expect(rowOf("Earn withdrawal")).toBeDefined();
   });
 
   it("opens a transaction's page from its row, by click or Enter", () => {
@@ -189,6 +213,80 @@ describe("TransactionsResults", () => {
       required(screen.getByText("View in Delivery vs Payments").closest("a")).getAttribute("href")
     ).toBe("/dashboard/prj_test_sandbox/markets/dvp/dvp_trade");
   });
+
+  it("names an Earn movement's strategy, its direction and the way to the strategy", async () => {
+    const operations = vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [
+        testEarnOperation({
+          resourceRef: { kind: "earn.movement", id: "earn_op:deposit" },
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "earn_strategy_test",
+            source: { walletId: "cwlt_test" },
+            amount: { mint: ISSUED_TOKEN_MINT, value: "40" },
+          },
+        }),
+      ],
+      nextCursor: null,
+    });
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ name: "Steakhouse USDC" })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    renderDetail({ ...DVP_LEG, ...EARN_LEGS[0], token: ISSUED_TOKEN_MINT, amount: "40" });
+
+    const strategy = await screen.findByRole("link", { name: "Steakhouse USDC" });
+    expect(strategy.getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_test"
+    );
+    expect(screen.getByText("Outbound")).toBeDefined();
+    expect(operations).toHaveBeenCalledWith({ movementId: "earn_op_deposit", limit: 1 });
+  });
+
+  it("reads nothing from Earn for another module's row", () => {
+    const operations = vi.spyOn(earnDashboardClient, "operations");
+    renderDetail(PAYMENT);
+    expect(operations).not.toHaveBeenCalled();
+  });
+
+  it("leaves the sender's fee off a deposit, and keeps a payment's own fee", () => {
+    renderDetail({ ...PAYMENT, kind: "deposit" });
+    expect(screen.queryByText("Network fee")).toBeNull();
+    cleanup();
+    renderDetail(PAYMENT);
+    expect(screen.getByText("Network fee")).toBeDefined();
+  });
+
+  it("says activity is updating instead of empty, then reads the first page again", async () => {
+    const fetchMock = stubDashboardFetch(() =>
+      dashboardDataResponse(200, {
+        transactions: [PAYMENT_WIRE],
+        nextCursor: null,
+        depositSync: { status: "current", syncedAt: "2026-12-15T10:00:00.000Z" },
+      })
+    );
+    renderResults(
+      {
+        transactions: [],
+        nextCursor: null,
+        depositSync: { status: "updating", syncedAt: null },
+      },
+      { cursors: [] }
+    );
+
+    expect(screen.getByText("Updating activity")).toBeDefined();
+    expect(screen.queryByText("No transactions found")).toBeNull();
+
+    await waitFor(() => expect(screen.getAllByText("Acme Treasury").length).toBeGreaterThan(0), {
+      timeout: 6_000,
+    });
+    expect(screen.queryByText("Updating activity")).toBeNull();
+    expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
+      "/api/dashboard/payments/transactions?limit=25",
+    ]);
+  }, 10_000);
 
   it("shows the empty state when nothing matches", () => {
     renderResults({ transactions: [], nextCursor: null }, { module: "earn", cursors: [] });
