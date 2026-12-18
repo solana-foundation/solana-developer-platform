@@ -179,6 +179,16 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         xfr_observed_internal: "internal_transfer",
         xfr_observed_in: "deposit",
       });
+      // The view's `kind` keeps what the previous API revision parses, so it still lists these
+      // rows while it serves, or after a rollback to it.
+      const previous = await getDb(env).queryMany<{ module_id: string; kind: string }>(
+        "SELECT module_id, kind FROM unified_transactions WHERE module_id LIKE 'xfr_observed_%' ORDER BY module_id"
+      );
+      expect(previous).toEqual([
+        { module_id: "xfr_observed_in", kind: "deposit" },
+        { module_id: "xfr_observed_internal", kind: "deposit" },
+        { module_id: "xfr_observed_out", kind: "pay" },
+      ]);
     });
 
     // The move is recorded once, by the receiving wallet; the sending wallet lists it by address,

@@ -33,7 +33,7 @@ import type {
   UnifiedTransactionsRepositoryDb,
 } from "./unified-transactions.repository";
 
-const UNIFIED_TRANSACTION_COLUMNS = `id, module, kind, module_id AS "moduleId", module_status AS "moduleStatus",
+const UNIFIED_TRANSACTION_COLUMNS = `id, module, ledger_kind AS kind, module_id AS "moduleId", module_status AS "moduleStatus",
   status AS "status", organization_id AS "organizationId", project_id AS "projectId",
   custody_wallet_id AS "custodyWalletId", custody_wallet_label AS "custodyWalletLabel", token, amount, counterparty_id AS "counterpartyId", signature,
   created_at AS "rawCreatedAt", sdp_format_timestamp(sdp_try_parse_timestamp(created_at)) AS "createdAt"`;
@@ -100,7 +100,9 @@ function permittedRowClauses(input: UnifiedTransactionsFilterInput): {
   const clauses = [`module IN (${buildInClause(input.modules.length)})`];
   const values: unknown[] = [...input.modules];
   if (input.modules.includes("payments")) {
-    clauses.push(`(module <> 'payments' OR kind IN (${buildInClause(input.paymentKinds.length)}))`);
+    clauses.push(
+      `(module <> 'payments' OR ledger_kind IN (${buildInClause(input.paymentKinds.length)}))`
+    );
     values.push(...input.paymentKinds);
   }
   if (input.excludedRampProviders.length > 0) {
@@ -128,7 +130,8 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
   }
   const equalFilters = [
     ["module", input.module],
-    ["kind", input.kind],
+    // `kind` is what the previous API revision parses; this one reads `ledger_kind` (0319).
+    ["ledger_kind", input.kind],
     ["status", input.status],
     ["counterparty_id", input.counterpartyId],
   ] as const;

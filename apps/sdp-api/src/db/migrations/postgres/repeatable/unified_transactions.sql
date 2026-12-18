@@ -15,12 +15,14 @@ SELECT
   unified.signature,
   unified.created_at,
   unified.module,
-  unified.status
+  unified.status,
+  unified.ledger_kind
 FROM (
 SELECT
   id,
   module_id,
   kind,
+  ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -47,7 +49,23 @@ FROM (
 SELECT
   pt.id,
   pt.id AS module_id,
-  CASE
+  CASE k.ledger_kind
+    WHEN 'external_send' THEN 'pay'
+    WHEN 'internal_transfer' THEN 'deposit'
+    ELSE k.ledger_kind
+  END AS kind,
+  k.ledger_kind,
+  pt.status AS module_status,
+  pt.organization_id,
+  pt.project_id,
+  pt.custody_wallet_id,
+  pt.token,
+  pt.amount,
+  pt.counterparty_id,
+  pt.signature,
+  pt.created_at
+FROM payment_transfers pt
+CROSS JOIN LATERAL (SELECT CASE
   WHEN pt.type = 'onramp' THEN 'onramp'
   WHEN pt.type = 'offramp' THEN 'offramp'
   WHEN pt.type = 'transfer_batch' THEN 'batch_pay'
@@ -61,23 +79,14 @@ SELECT
   WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
   WHEN pt.direction = 'inbound' THEN 'deposit'
   ELSE 'pay'
-END AS kind,
-  pt.status AS module_status,
-  pt.organization_id,
-  pt.project_id,
-  pt.custody_wallet_id,
-  pt.token,
-  pt.amount,
-  pt.counterparty_id,
-  pt.signature,
-  pt.created_at
-FROM payment_transfers pt
+END AS ledger_kind) k
 ) payments
 UNION ALL
 SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -133,6 +142,7 @@ SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -197,6 +207,7 @@ SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,

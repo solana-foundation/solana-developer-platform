@@ -121,7 +121,7 @@ async function seedOtherWallet(): Promise<{ id: string; walletId: string }> {
 async function recordedMovements(wallet: string = custodyWalletId) {
   return runWithSystemDatabaseIdentity("test:deposit-sync", () =>
     getDb(env).queryMany(
-      `SELECT pt.direction, u.kind, pt.amount, pt.source_address FROM payment_transfers pt
+      `SELECT pt.direction, u.ledger_kind AS kind, pt.amount, pt.source_address FROM payment_transfers pt
          JOIN unified_transactions u ON u.module = 'payments' AND u.module_id = pt.id
         WHERE pt.custody_wallet_id = ? AND pt.observed_at IS NOT NULL
         ORDER BY pt.instruction_index, pt.inner_instruction_index`,
