@@ -282,8 +282,7 @@ function tokenInstruction(
     programId,
     parsed: { type, info },
   });
-  const named = (meta: { address: Address } | undefined) =>
-    meta === undefined ? undefined : String(meta.address);
+  const named = (meta: { address: Address }) => String(meta.address);
   switch (tokenInstructionName(programId, instruction)) {
     case TokenInstruction[TokenInstruction.Transfer]: {
       const { accounts, data } = parseTransferInstruction(instruction);
