@@ -13,7 +13,6 @@ import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import useSWR from "swr";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
@@ -23,6 +22,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
+import { isUpdatingDeposits, useDepositSyncSWR } from "./deposit-sync-watch";
 import { TransactionContext } from "./transaction-filters-context";
 import {
   fetchTransactionsPageFromDashboard,
@@ -125,15 +125,21 @@ export function TransactionsWorkspace({
   );
 
   const apiQuery = transactionsApiQuery(filters);
-  const { data, error, isValidating } = useSWR<TransactionsPageResult, Error>(
+  const seed = apiQuery === initialQuery ? initialResult : undefined;
+  // The first page reads again while SDP is still recording deposits, so one that lands shows
+  // up and the notice clears when the update ends; a later page keeps its place.
+  const firstPage = filters.cursor === undefined;
+  const { data, error, isValidating } = useDepositSyncSWR<TransactionsPageResult>(
     paymentsQueryKeys.transactions({ query: apiQuery }),
-    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
+    () => fetchTransactionsPageFromDashboard(apiQuery),
+    0,
     {
-      fallbackData: apiQuery === initialQuery ? initialResult : undefined,
+      fallbackData: seed,
       revalidateOnMount: false,
       keepPreviousData: true,
       revalidateOnFocus: false,
-    }
+    },
+    firstPage
   );
 
   const commitSearch = (value: string) => {
@@ -378,6 +384,7 @@ export function TransactionsWorkspace({
             result={data}
             issuedTokensByMint={issuedTokensByMint}
             counterpartyNames={counterpartyNames}
+            updating={firstPage && isUpdatingDeposits(data)}
           />
         )}
       </DashboardWorkspaceOverviewPanel>

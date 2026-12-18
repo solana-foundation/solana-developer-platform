@@ -34,7 +34,8 @@ const ISSUED_TOKENS: Record<string, PaymentsIssuedTokenSymbol> = {
   [ISSUED_TOKEN_MINT]: ISSUED_TOKEN,
 };
 
-const PAYMENT: UnifiedTransaction = {
+/** A payment row as the route sends it: a plain JSON object. */
+const PAYMENT_WIRE = {
   id: "xfr_pay",
   module: "payments",
   kind: "pay",
@@ -50,7 +51,8 @@ const PAYMENT: UnifiedTransaction = {
   counterpartyId: "cpty_test",
   signature: "sig_pay",
   createdAt: "2026-09-15T10:00:00.000Z",
-};
+} as const;
+const PAYMENT: UnifiedTransaction = PAYMENT_WIRE;
 
 const DVP_LEG: UnifiedTransaction = {
   id: "dvp_trade:fund:a",
@@ -189,6 +191,35 @@ describe("TransactionsResults", () => {
       required(screen.getByText("View in Delivery vs Payments").closest("a")).getAttribute("href")
     ).toBe("/dashboard/prj_test_sandbox/markets/dvp/dvp_trade");
   });
+
+  it("says activity is updating instead of empty, then reads the first page again", async () => {
+    const fetchMock = stubDashboardFetch(() =>
+      dashboardDataResponse(200, {
+        transactions: [PAYMENT_WIRE],
+        nextCursor: null,
+        depositSync: { status: "current", syncedAt: "2026-12-15T10:00:00.000Z" },
+      })
+    );
+    renderResults(
+      {
+        transactions: [],
+        nextCursor: null,
+        depositSync: { status: "updating", syncedAt: null },
+      },
+      { cursors: [] }
+    );
+
+    expect(screen.getByText("Updating activity")).toBeDefined();
+    expect(screen.queryByText("No transactions found")).toBeNull();
+
+    await waitFor(() => expect(screen.getAllByText("Acme Treasury").length).toBeGreaterThan(0), {
+      timeout: 6_000,
+    });
+    expect(screen.queryByText("Updating activity")).toBeNull();
+    expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
+      "/api/dashboard/payments/transactions?limit=25",
+    ]);
+  }, 10_000);
 
   it("shows the empty state when nothing matches", () => {
     renderResults({ transactions: [], nextCursor: null }, { module: "earn", cursors: [] });

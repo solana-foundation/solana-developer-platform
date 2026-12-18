@@ -2,20 +2,26 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { type State, SWRConfig } from "swr";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
-import { resetDashboardNavigation } from "@/test/dashboard-navigation";
-import type { HomeActivityRow } from "./home-page.data";
+import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
+import { paymentsQueryKeys } from "./payments/payments-query-key";
+import type { TransactionsPageResult } from "./payments/transactions/transactions-page.data";
 
 const ISSUED_MINT = "Iss1edMintAddress1111111111111111111111111";
 const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
-const ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/payments/transactions";
+/** The cache entry Recent activity reads, as the Transactions page would for the same query. */
+const RECENT_TRANSACTIONS_KEY = unstable_serialize(
+  paymentsQueryKeys.transactions({ query: "limit=10" })
+);
 
 const mocks = vi.hoisted(() => {
   const swr: Record<string, State<unknown, unknown>> = {};
@@ -48,20 +54,45 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 
 const { HomeWorkspace } = await import("./home-workspace");
 
-function row(id: string, overrides: Partial<HomeActivityRow> = {}): HomeActivityRow {
-  return {
-    id,
-    createdAt: "2026-09-25T11:30:00.000Z",
-    type: "Transfer",
-    token: "USDC",
-    tokenMint: USDC_MINT,
-    amount: "12.5",
-    status: "completed",
-    address: ADDRESS,
-    explorer: { kind: "tx", value: `sig_${id}` },
-    sourceKind: "payments",
-    ...overrides,
-  };
+const PAYMENT: UnifiedTransaction = {
+  id: "xfr_pay",
+  module: "payments",
+  kind: "pay",
+  moduleId: "xfr_pay",
+  moduleStatus: "confirmed",
+  status: "succeeded",
+  organizationId: "org_h",
+  projectId: "prj_test_sandbox",
+  custodyWalletId: "cwlt_test",
+  custodyWalletLabel: "Treasury",
+  token: USDC_MINT,
+  amount: "12.5",
+  counterpartyId: "cpty_acme",
+  signature: "sig_pay",
+  createdAt: "2026-09-25T11:30:00.000Z",
+};
+
+const DVP_LEG: UnifiedTransaction = {
+  id: "dvp_trade:fund:a",
+  module: "dvp",
+  kind: "fund",
+  moduleId: "dvp_trade",
+  moduleStatus: "funded",
+  status: "pending",
+  organizationId: "org_h",
+  projectId: "prj_test_sandbox",
+  custodyWalletId: null,
+  custodyWalletLabel: null,
+  token: null,
+  amount: null,
+  counterpartyId: null,
+  signature: null,
+  createdAt: "2026-09-25T11:00:00.000Z",
+};
+
+/** Seeds the ledger read Recent activity makes. */
+function seedTransactions(state: State<TransactionsPageResult, unknown>) {
+  mocks.swr[RECENT_TRANSACTIONS_KEY] = state;
 }
 
 const BALANCES: CustodyWalletTokenBalance[] = [
@@ -95,6 +126,7 @@ function renderOverview(
     wallets: PaymentsDashboardWallet[];
     balances: CustodyWalletTokenBalance[];
     walletCount: number;
+    counterparties: { id: string; name: string }[];
   }> = {}
 ) {
   const cache = new Map(Object.entries(mocks.swr));
@@ -109,6 +141,7 @@ function renderOverview(
           balances={props.balances ?? BALANCES}
           walletCount={props.walletCount ?? 2}
           issuedTokens={ISSUED}
+          counterparties={props.counterparties}
           balancesReadAtMs={null}
         />
       </I18nProvider>
@@ -146,20 +179,26 @@ beforeEach(() => {
     canManageApiKeys: true,
   };
   mocks.swr = {
-    "dashboard-home-activity": {
-      data: {
-        activityRows: [],
-        todaysVolume: {
-          transferCount: 3,
-          amountByMint: { [USDC_MINT]: "1234.5" },
-          complete: true,
-          coversDay: true,
-        },
-        todaysVolumeError: null,
-      },
+    "dashboard-home-volume": {
+      data: volumeSummary({ [USDC_MINT]: "1234.5" }, 3),
     },
+    [RECENT_TRANSACTIONS_KEY]: { data: { transactions: [], nextCursor: null } },
   };
 });
+
+/** The ledger's summary of today, as `GET /v1/transactions/summary` answers it. */
+function volumeSummary(totals: Record<string, string>, transactionCount: number) {
+  return {
+    totals: Object.entries(totals).map(([token, amount]) => ({
+      token,
+      amount,
+      transactionCount: 1,
+    })),
+    transactionCount,
+    withoutAmountCount: 0,
+    depositSync: { status: "current", syncedAt: "2026-09-25T11:59:00.000Z" },
+  };
+}
 
 /** One SOL held with no price, as when the API has no price feed for it. */
 const UNPRICED_SOL: CustodyWalletTokenBalance = {
@@ -204,20 +243,14 @@ describe("Overview (HomeWorkspace)", () => {
     expect(actions.getByText("Issue an API key")).toBeTruthy();
 
     expect(section("quick-start")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "See all payments" })).toBeTruthy();
     expect(screen.getByText("No recent activity found yet.")).toBeTruthy();
-    expect(swrReadKeys()).toContain("dashboard-home-activity");
+    expect(swrReadKeys()).toContain("dashboard-home-volume");
+    expect(swrReadKeys()).toContain(RECENT_TRANSACTIONS_KEY);
   });
 
   it("reads one wallet and one token in the singular and a dash while volume is unknown", () => {
-    // A wallet missed its read: the list can say so, but a total over the rest would understate.
-    mocks.swr["dashboard-home-activity"] = {
-      data: {
-        activityRows: [],
-        todaysVolume: null,
-        todaysVolumeError: "Payments activity is unavailable right now.",
-      },
-    };
+    // The summary failed: a dash, never a measured $0.00.
+    mocks.swr["dashboard-home-volume"] = { error: new Error() };
     renderOverview({ walletCount: 1, balances: [at(BALANCES, 0)] });
     const balance = within(requireSection("balance"));
     expect(balance.getByText("wallet")).toBeTruthy();
@@ -340,34 +373,19 @@ describe("Overview (HomeWorkspace)", () => {
   });
 
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {
-    mocks.swr["dashboard-home-activity"] = {
-      data: {
-        activityRows: [],
-        todaysVolume: {
-          transferCount: 2,
-          amountByMint: { [SOL_MINT]: "0.5", [USDC_MINT]: "10" },
-          complete: true,
-          coversDay: true,
-        },
-        todaysVolumeError: null,
-      },
+    mocks.swr["dashboard-home-volume"] = {
+      data: volumeSummary({ [SOL_MINT]: "0.5", [USDC_MINT]: "10" }, 2),
     };
     renderOverview({ balances: [at(BALANCES, 0), UNPRICED_SOL] });
     const balance = within(requireSection("balance"));
     expect(balance.getByRole("link", { name: "2 payments today" })).toBeTruthy();
   });
 
-  it("marks today's volume as a floor when the read stopped short of midnight", () => {
-    mocks.swr["dashboard-home-activity"] = {
+  it("marks today's volume as a floor while deposits are still being read", () => {
+    mocks.swr["dashboard-home-volume"] = {
       data: {
-        activityRows: [],
-        todaysVolume: {
-          transferCount: 20,
-          amountByMint: { [USDC_MINT]: "20" },
-          complete: true,
-          coversDay: false,
-        },
-        todaysVolumeError: null,
+        ...volumeSummary({ [USDC_MINT]: "20" }, 20),
+        depositSync: { status: "updating", syncedAt: null },
       },
     };
     renderOverview();
@@ -388,7 +406,8 @@ describe("Overview (HomeWorkspace)", () => {
     );
     expect(section("activity")).toBeNull();
     // Neither the list nor the volume is on screen, so their read is never made.
-    expect(swrReadKeys()).not.toContain("dashboard-home-activity");
+    expect(swrReadKeys()).not.toContain("dashboard-home-volume");
+    expect(swrReadKeys()).not.toContain(RECENT_TRANSACTIONS_KEY);
     const actions = within(requireSection("actions"));
     expect(actions.queryByText("Create a wallet")).toBeNull();
     expect(actions.queryByText("Send a payment")).toBeNull();
@@ -433,84 +452,115 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview();
     expect(screen.queryByText("Send a payment")).toBeNull();
     expect(section("actions")).toBeNull();
-    expect(screen.getByRole("link", { name: "See all payments" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See all activity" })).toBeTruthy();
   });
 
-  it("lists recent activity with its status, amount, token and explorer link", () => {
-    mocks.swr["dashboard-home-activity"] = {
-      data: {
-        activityRows: [
-          row("pay_1"),
-          row("pay_2", {
-            amount: "—",
-            status: "failed",
-            address: "—",
-            explorer: null,
-            createdAt: "not-a-date",
-          }),
-          row("mint_1", {
-            sourceKind: "issuance",
-            type: "Deploy",
-            status: "failed",
-            token: "ACME",
-            tokenMint: ISSUED_MINT,
-            amount: "—",
-            explorer: { kind: "address", value: ADDRESS },
-          }),
-          row("pay_3", { tokenMint: null, explorer: null, token: "SOL" }),
-        ],
-        activityNotice: "Showing the latest 4.",
-      },
-    };
-    renderOverview();
+  it("lists the ledger's newest rows with status, kind, amount and contact", () => {
+    seedTransactions({ data: { transactions: [PAYMENT, DVP_LEG], nextCursor: "cursor_2" } });
+    renderOverview({ counterparties: [{ id: "cpty_acme", name: "Acme Treasury" }] });
 
     const activity = within(requireSection("activity"));
-    expect(activity.getByText("Showing the latest 4.")).toBeTruthy();
-    const rows = activity.getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(4);
-    expect(rows[0]?.textContent).toContain("Transfer completed");
-    expect(rows[0]?.textContent).toContain("12.50 USDC");
-    expect(within(at(rows, 0)).getByRole("link").getAttribute("href")).toContain("sig_pay_1");
-    expect(rows[1]?.textContent).toContain("Not sent");
-    expect(rows[1]?.textContent).toContain("None");
-    expect(rows[2]?.textContent).toContain("Deploy failed");
-    expect(rows[2]?.textContent).toContain("Not minted");
-    expect(within(at(rows, 2)).getByRole("link").getAttribute("href")).toContain(ADDRESS);
-    expect(within(at(rows, 3)).queryByRole("link")).toBeNull();
-    expect(rows[3]?.textContent).toContain("9xQeWv");
+    const rows = activity.getAllByRole("link").filter((element) => element.tagName === "TR");
+    expect(rows).toHaveLength(2);
+    const [status, kind, amount, contact, wallet] = within(at(rows, 0))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+    expect(status).toBe("Confirmed");
+    expect(kind).toContain("Pay");
+    expect(amount).toBe("12.50 USDC");
+    expect(contact).toBe("Acme Treasury");
+    expect(wallet).toBe("Treasury");
+    const other = within(at(rows, 1))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+    expect(other[0]).toBe("Pending");
+    expect(other[1]).toContain("Fund leg");
+    expect(other[2]).toBe("—");
+    expect(other[3]).toBe("—");
+    // Settled rows say nothing about updating.
+    expect(activity.queryByText("Updating activity")).toBeNull();
   });
 
-  it("drops issuance rows when Issuance is off", () => {
-    mocks.workspace.flags.issuance = false;
-    mocks.swr["dashboard-home-activity"] = {
-      data: { activityRows: [row("pay_1"), row("mint_1", { sourceKind: "issuance" })] },
-    };
+  it("opens each row's transaction page, by click or Enter", () => {
+    seedTransactions({ data: { transactions: [PAYMENT, DVP_LEG], nextCursor: null } });
     renderOverview();
-    expect(within(requireSection("activity")).getAllByRole("row")).toHaveLength(2);
+
+    const rows = within(requireSection("activity"))
+      .getAllByRole("link")
+      .filter((element) => element.tagName === "TR");
+    fireEvent.click(at(rows, 0));
+    expect(dashboardRouter.push).toHaveBeenLastCalledWith(`${TRANSACTIONS_PATH}/xfr_pay`);
+    fireEvent.keyDown(at(rows, 1), { key: "Enter" });
+    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+      `${TRANSACTIONS_PATH}/dvp_trade%3Afund%3Aa`
+    );
   });
 
-  it("shows the activity error over its notice, and a loading line before the first read", () => {
-    mocks.swr["dashboard-home-activity"] = { error: { error: "Ledger is down." } };
+  it("links See all activity to the Transactions page", () => {
+    renderOverview();
+    const seeAll = within(requireSection("activity")).getByRole("link", {
+      name: "See all activity",
+    });
+    expect(seeAll.getAttribute("href")).toBe(TRANSACTIONS_PATH);
+  });
+
+  it("says activity is updating while SDP records deposits, above the rows", () => {
+    seedTransactions({
+      data: {
+        transactions: [PAYMENT],
+        nextCursor: null,
+        depositSync: { status: "updating", syncedAt: null },
+      },
+    });
+    renderOverview();
+    const activity = within(requireSection("activity"));
+    expect(activity.getByRole("status").textContent).toBe("Updating activity");
+    expect(activity.getByRole("link", { name: /Pay/ }).tagName).toBe("TR");
+  });
+
+  it("never calls the list empty while deposits are still updating", () => {
+    seedTransactions({
+      data: {
+        transactions: [],
+        nextCursor: null,
+        depositSync: { status: "updating", syncedAt: "2026-09-25T11:59:00.000Z" },
+      },
+    });
+    renderOverview();
+    const activity = within(requireSection("activity"));
+    expect(activity.getByRole("status").textContent).toBe("Updating activity");
+    expect(activity.queryByText("No recent activity found yet.")).toBeNull();
+    expect(activity.queryByRole("table")).toBeNull();
+  });
+
+  it("shows the empty message once deposits are current", () => {
+    seedTransactions({
+      data: {
+        transactions: [],
+        nextCursor: null,
+        depositSync: { status: "current", syncedAt: "2026-09-25T11:59:00.000Z" },
+      },
+    });
+    renderOverview();
+    const activity = within(requireSection("activity"));
+    expect(activity.getByText("No recent activity found yet.")).toBeTruthy();
+    expect(activity.queryByText("Updating activity")).toBeNull();
+  });
+
+  it("shows a loading line before the first read, and the error once a read fails", () => {
+    seedTransactions({});
     const { unmount } = renderOverview();
-    expect(screen.getByText("Ledger is down.")).toBeTruthy();
+    expect(screen.getByText("Loading recent activity...")).toBeTruthy();
     unmount();
 
-    mocks.swr["dashboard-home-activity"] = { error: "fetch failed" };
+    seedTransactions({ error: new Error("Ledger is down.") });
     const second = renderOverview();
-    expect(screen.getByText("Activity is unavailable right now.")).toBeTruthy();
+    expect(screen.getByText("Ledger is down.")).toBeTruthy();
     second.unmount();
 
-    mocks.swr["dashboard-home-activity"] = {
-      data: { activityRows: [], activityError: "Partial outage.", activityNotice: "Hidden." },
-    };
-    const third = renderOverview();
-    expect(screen.getByText("Partial outage.")).toBeTruthy();
-    expect(screen.queryByText("Hidden.")).toBeNull();
-    third.unmount();
-
-    mocks.swr["dashboard-home-activity"] = {};
+    seedTransactions({ error: new Error("") });
     renderOverview();
-    expect(screen.getByText("Loading recent activity...")).toBeTruthy();
+    expect(screen.getByText("Activity is unavailable right now.")).toBeTruthy();
   });
 
   it("asks for a first wallet in the activity list while the wallet read is empty", () => {
@@ -519,6 +569,6 @@ describe("Overview (HomeWorkspace)", () => {
     expect(
       screen.getByText("Create your first wallet to start tracking balances and activity.")
     ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "See all payments" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "See all activity" })).toBeNull();
   });
 });
