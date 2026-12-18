@@ -886,6 +886,40 @@ describe("readObservedMovements: finalized bodies", () => {
     ).toEqual([undefined, undefined]);
   });
 
+  it("evicts a cached body the history disagrees with, so the retry reaches the RPC", async () => {
+    const entry = signatureHistoryEntry(122, "finalized");
+    const bodies = [
+      deposit(entry.signature, 121, transfer),
+      deposit(entry.signature, 122, transfer),
+    ];
+    rpc.respond("getTransaction", () => ({ result: bodies.shift() ?? null }));
+
+    // A read with no landing to check caches the slot-121 body.
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      readInboundAmountAt(entry.signature, 0, WALLET_ADDRESS)
+    );
+    const movements = await read(entry);
+
+    expect(movements?.map(({ row }) => [row.slot, row.amount])).toEqual([[122, "1"]]);
+    expect(rpc.requests.filter((request) => request.method === "getTransaction")).toHaveLength(2);
+  });
+
+  it("reads a payment's body at the slot its caller saw it land", async () => {
+    const entry = signatureHistoryEntry(123, "finalized");
+    const bodies = [
+      deposit(entry.signature, 122, transfer),
+      deposit(entry.signature, 123, transfer),
+    ];
+    rpc.respond("getTransaction", () => ({ result: bodies.shift() ?? null }));
+    const readAt = () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+        readInboundAmountAt(entry.signature, 0, WALLET_ADDRESS, { slot: 123n })
+      );
+
+    expect(await readAt()).toEqual({ kind: "unread" });
+    expect(await readAt()).toMatchObject({ kind: "moved", movement: { slot: 123 } });
+  });
+
   it("records SOL moved by transferWithSeed", async () => {
     const entry = signatureHistoryEntry(121, "finalized");
     const seeded: JsonRpcResult = {
