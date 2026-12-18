@@ -175,11 +175,14 @@ async function readPaymentMovement(
   matched: { feeUnstated: boolean; paidAmount: bigint }
 ): Promise<{ paidAmount: bigint | null; movement: PaymentMovement }> {
   // The finalized raw body already read, through the deposit sync's own builder; the parsed body
-  // is read only when the raw one holds an instruction the normalizer does not decode.
+  // is read only when the raw one holds an instruction the normalizer does not decode, and only
+  // a successful one at the raw body's slot is taken.
   const evidence = transactionEvidenceFromRaw(response);
   const read =
     evidence === null
-      ? await readInboundAmountAt(signature, instructionIndex, fields.recipient)
+      ? await readInboundAmountAt(signature, instructionIndex, fields.recipient, {
+          slot: response.slot,
+        })
       : await readInboundAmountIn(evidence, signature, instructionIndex, fields.recipient);
   switch (read.kind) {
     case "unread":

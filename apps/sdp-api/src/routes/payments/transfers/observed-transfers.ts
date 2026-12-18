@@ -463,6 +463,11 @@ interface ExpectedLanding {
   failed: boolean;
 }
 
+/** Where a signature-history entry says its transaction landed. */
+function expectedLanding(entry: SignatureHistoryEntry): ExpectedLanding {
+  return { slot: BigInt(entry.slot), failed: entry.err !== null };
+}
+
 /** Whether a body landed where the signature history says its transaction did. */
 function landedAsExpected(
   parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>,
@@ -473,6 +478,12 @@ function landedAsExpected(
   return parsedTransaction.slot === expected.slot && failed === expected.failed;
 }
 
+/**
+ * A transaction body, from the cache, a read already under way or the RPC. With `expected`, every
+ * caller checks the body it gets against where the history says the transaction landed: a cached
+ * body that disagrees is evicted and a shared read that disagrees is not reused, so the caller's
+ * own read reaches the RPC.
+ */
 async function fetchParsedTransaction(
   signature: Signature,
   isFinalized: boolean,
@@ -481,7 +492,8 @@ async function fetchParsedTransaction(
   const cacheKey = `${currentClusterScope().cluster} ${signature}`;
   const cached = readCachedParsedTransaction(cacheKey);
   if (cached) {
-    return cached;
+    if (landedAsExpected(cached, expected)) return cached;
+    parsedTransactionCache.delete(cacheKey);
   }
 
   // A finalized signature is read at finalized commitment, so its body is the rooted one; reads
@@ -490,7 +502,8 @@ async function fetchParsedTransaction(
   const inFlightKey = `${cacheKey} ${commitment}`;
   const inFlight = inFlightParsedTransactions.get(inFlightKey);
   if (inFlight) {
-    return inFlight;
+    const shared = await inFlight;
+    if (!shared || landedAsExpected(shared, expected)) return shared;
   }
 
   const pending = fetchParsedTransactionFromRpc(createClusterHistoryRpc(), signature, commitment)
@@ -511,7 +524,9 @@ async function fetchParsedTransaction(
       return parsedTransaction;
     })
     .finally(() => {
-      inFlightParsedTransactions.delete(inFlightKey);
+      if (inFlightParsedTransactions.get(inFlightKey) === pending) {
+        inFlightParsedTransactions.delete(inFlightKey);
+      }
     });
   inFlightParsedTransactions.set(inFlightKey, pending);
 
@@ -1206,7 +1221,12 @@ export async function buildObservedMovementsForSignatures(
       // The history entry was fetched fresh for this request, so its
       // confirmationStatus is the current finality signal for the body gate.
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
-      const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
+      // The landing keeps a body the history disagrees with out of the shared cache.
+      const parsedTransaction = await fetchParsedTransaction(
+        signatureInfo.signature,
+        isFinalized,
+        expectedLanding(signatureInfo)
+      );
       const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
       const fees = await readTransactionTransferFees(parsedTransaction, tokenAccounts, context);
       return buildObservedTransferRows(
@@ -1236,7 +1256,7 @@ export async function readObservedMovements(
   signatureInfo: SignatureHistoryEntry,
   context: ObservedTransferContext
 ): Promise<ObservedMovement[] | null> {
-  const expected = { slot: BigInt(signatureInfo.slot), failed: signatureInfo.err !== null };
+  const expected = expectedLanding(signatureInfo);
   const parsedTransaction = await fetchParsedTransaction(
     signatureInfo.signature,
     signatureInfo.confirmationStatus === "finalized",
@@ -1356,10 +1376,16 @@ function spendableFloor(
 export async function readInboundAmountAt(
   signature: Signature,
   instructionIndex: number,
-  owner: string
+  owner: string,
+  landed?: { slot: bigint }
 ): Promise<InboundAmountRead> {
-  const parsedTransaction = await fetchParsedTransaction(signature, true);
-  if (!parsedTransaction) return { kind: "unread" };
+  // A payment is a successful transaction; with the slot the caller read it at, a body from
+  // another slot or a failed one reads as unread, so a retry reaches the RPC.
+  const expected = landed === undefined ? undefined : { slot: landed.slot, failed: false };
+  const parsedTransaction = await fetchParsedTransaction(signature, true, expected);
+  if (!parsedTransaction || !landedAsExpected(parsedTransaction, expected)) {
+    return { kind: "unread" };
+  }
   return readInboundAmountIn(parsedTransaction, signature, instructionIndex, owner);
 }
 
