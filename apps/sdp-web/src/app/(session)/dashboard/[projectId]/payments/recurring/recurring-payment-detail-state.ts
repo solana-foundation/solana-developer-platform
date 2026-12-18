@@ -83,7 +83,7 @@ export function refreshIfOutcomeUnknown(cause: unknown, refresh: () => void): vo
  * someone approves it, and by the display rule once it runs.
  */
 export function formatScheduleAmount(
-  recurringPayment: { amount: string; status: string },
+  recurringPayment: { amount: string; status: PaymentRecurringPaymentStatus },
   locale: string,
   tokenLabel: string
 ): string {
