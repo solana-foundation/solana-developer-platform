@@ -5,7 +5,7 @@
 #     docker build -f apps/sdp-api/Dockerfile -t sdp-api .
 
 # Digest pinned so rebuilds don't float onto a new node:24-slim.
-FROM node:24-slim@sha256:8cabefbd444809cf0e319b5831c65da1ea202200ca552a5e75fd7938a6f86658 AS base
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 RUN corepack enable && corepack prepare pnpm@10.16.0 --activate
@@ -74,7 +74,7 @@ COPY packages/sdp-plume ./packages/sdp-plume
 WORKDIR /repo/apps/sdp-api
 RUN node scripts/build-node.mjs
 
-FROM node:24-slim@sha256:8cabefbd444809cf0e319b5831c65da1ea202200ca552a5e75fd7938a6f86658 AS runner
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
