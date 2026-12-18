@@ -26,7 +26,11 @@ import {
   stringifiedNumber,
   unixTimestamp,
 } from "@solana/kit";
-import { getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import {
+  getTransferSolInstruction,
+  getTransferSolWithSeedInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+} from "@solana-program/system";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
@@ -216,6 +220,34 @@ function solPayment(feePayer: Address): Case {
     parsed: {
       type: "transfer",
       info: { source: SENDER.address, destination: OWNER, lamports: 1_500_000_000n },
+    },
+  };
+  return {
+    raw: rawResponse(compiled, { pre: [], post: [] }),
+    parsed: parsedBody(compiled, [transfer], { pre: [], post: [] }),
+    paying: 0,
+  };
+}
+
+/** SOL from a seed-derived account the sender controls, as `transferWithSeed`. */
+function seededSolPayment(): Case {
+  const seededSource = syntheticAddress(908);
+  const compiled = compile(SENDER.address, [
+    getTransferSolWithSeedInstruction({
+      source: seededSource,
+      baseAccount: SENDER,
+      destination: OWNER,
+      amount: 2_000_000_000n,
+      fromSeed: "seed",
+      fromOwner: SYSTEM_PROGRAM_ADDRESS,
+    }),
+  ]);
+  const transfer = {
+    program: "system",
+    programId: SYSTEM_PROGRAM_ADDRESS,
+    parsed: {
+      type: "transferWithSeed",
+      info: { source: seededSource, destination: OWNER, lamports: 2_000_000_000n },
     },
   };
   return {
@@ -502,6 +534,16 @@ describe("raw transaction evidence", () => {
     const paidParsed = await readInboundAmountIn(parsed, SIGNATURE, paying, String(OWNER));
     expect(paidRaw.kind).toBe("moved");
     expect(paidRaw).toEqual(paidParsed);
+  });
+
+  it("records SOL moved by transferWithSeed as the parsed body does", async () => {
+    const { raw, parsed } = seededSolPayment();
+    const evidence = transactionEvidenceFromRaw(raw);
+    if (evidence === null) throw new Error("evidence expected");
+
+    const fromRaw = await observedMovementsIn(evidence, history, context);
+    expect(fromRaw.map(({ row }) => [row.direction, row.amount])).toEqual([["inbound", "2"]]);
+    expect(fromRaw).toEqual(await observedMovementsIn(parsed, history, context));
   });
 
   it("names the sender's fee only when the sender paid it", async () => {

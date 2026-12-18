@@ -23,6 +23,7 @@ import {
 import {
   identifySystemInstruction,
   parseTransferSolInstruction,
+  parseTransferSolWithSeedInstruction,
   SYSTEM_PROGRAM_ADDRESS,
   SystemInstruction,
 } from "@solana-program/system";
@@ -170,7 +171,10 @@ type ClientInstruction = {
   data: ReadonlyUint8Array;
 };
 
-/** A System transfer with its source, destination and lamports; other System instructions unread. */
+/**
+ * A System transfer, plain or from a seed-derived source, with its source, destination and
+ * lamports, as jsonParsed names them; other System instructions unread.
+ */
 function systemInstruction(instruction: ClientInstruction): TransactionEvidenceInstruction {
   const programId = String(SYSTEM_PROGRAM_ADDRESS);
   let kind: SystemInstruction | null = null;
@@ -179,13 +183,18 @@ function systemInstruction(instruction: ClientInstruction): TransactionEvidenceI
   } catch {
     kind = null;
   }
-  if (kind !== SystemInstruction.TransferSol) return { program: "system", programId };
-  const transfer = parseTransferSolInstruction(instruction);
+  if (kind !== SystemInstruction.TransferSol && kind !== SystemInstruction.TransferSolWithSeed) {
+    return { program: "system", programId };
+  }
+  const seeded = kind === SystemInstruction.TransferSolWithSeed;
+  const transfer = seeded
+    ? parseTransferSolWithSeedInstruction(instruction)
+    : parseTransferSolInstruction(instruction);
   return {
     program: "system",
     programId,
     parsed: {
-      type: "transfer",
+      type: seeded ? "transferWithSeed" : "transfer",
       info: {
         source: String(transfer.accounts.source.address),
         destination: String(transfer.accounts.destination.address),
