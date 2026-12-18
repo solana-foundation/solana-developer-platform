@@ -376,14 +376,19 @@ async function readSizingLookupTables(keys: ReadonlySet<string>, deadline: Vault
 
 /**
  * Size the candidate transactions without signing or simulating. Read shared
- * tables once, but compress each route with only the tables it would use.
+ * tables once, but compress each route with only the tables it would use. A
+ * route too large for v0 still fits where every signer takes v1 (`allowedVersion`)
+ * and it fits one v1 transaction, as preparation decides (`vaultTransactionVersion`).
  */
 export async function sizeVaultPlans(
   plans: ReadonlyMap<string, EarnVaultTransactionPlan>,
   feePayer: Address,
   additionalTransactionBytes: number,
-  deadline: VaultDeadline
+  deadline: VaultDeadline,
+  allowedVersion: SdpTransactionVersion = 0
 ): Promise<Map<string, boolean>> {
+  const fitsV1 = (plan: EarnVaultTransactionPlan) =>
+    allowedVersion === 1 && vaultPlanFitsV1(plan, feePayer);
   const tables = new Set([...plans.values()].flatMap((plan) => plan.lookupTables));
   const all = await readSizingLookupTables(tables, deadline);
   const fits = new Map<string, boolean>();
@@ -391,14 +396,21 @@ export async function sizeVaultPlans(
     const own: Record<string, Address[]> = {};
     for (const key of plan.lookupTables) {
       const addresses = all.get(key);
-      if (addresses === undefined) continue route;
+      // v1 reads no tables, so an unread table leaves only a v0-sized route unanswered.
+      if (addresses === undefined) {
+        if (fitsV1(plan)) fits.set(mint, true);
+        continue route;
+      }
       own[key] = addresses;
     }
     try {
-      fits.set(mint, vaultPlanFits(plan, feePayer, own, additionalTransactionBytes));
+      fits.set(
+        mint,
+        vaultPlanFits(plan, feePayer, own, additionalTransactionBytes) || fitsV1(plan)
+      );
     } catch (error) {
       if (!isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)) throw error;
-      fits.set(mint, false);
+      fits.set(mint, fitsV1(plan));
     }
   }
   return fits;

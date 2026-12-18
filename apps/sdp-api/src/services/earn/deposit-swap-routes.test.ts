@@ -90,6 +90,34 @@ describe("deposit swap availability", () => {
     });
   });
 
+  it("offers a route too large for v0 only to a wallet whose provider signs v1", async () => {
+    // 1,300 bytes of swap data: past v0's 1,232, well inside v1's 4,096.
+    const oversized: EarnSwapLeg = {
+      ...leg,
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [],
+          data: Buffer.alloc(1_300).toString("base64"),
+        },
+      ],
+    };
+    const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(oversized);
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = vault("v1-fallback");
+      expect(await checkDepositSwapRoutes(configured, { ...check, allowedVersion: 0 })).toEqual({
+        swapMints: [],
+        unavailable: [],
+      });
+      // Each version keeps its own cached answer, so the v1 wallet is sized again.
+      expect(await checkDepositSwapRoutes(configured, { ...check, allowedVersion: 1 })).toEqual({
+        swapMints: [usdt],
+        unavailable: [],
+      });
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("skips devnet, delayed settlement, unconfigured swaps and unsupported sources", async () => {
     const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
     const check = vault("ineligible");
