@@ -210,8 +210,40 @@ describe("decideEarnJurisdiction", () => {
     });
   });
 
-  it("an unreviewed provider refuses until reviewed or overridden", () => {
+  it("Plume refuses the jurisdictions on Nest's restriction page and admits others", () => {
     const route = { provider: "plume", providerReference: "x" } as const;
+    for (const countryCode of [
+      "US",
+      "PR",
+      "SG",
+      "CY",
+      "GE",
+      "UA",
+      "MH",
+      "LB",
+      "ET",
+      "AO",
+      "RU",
+      "VE",
+    ]) {
+      expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] }), countryCode).toEqual(
+        { available: false, reason: "jurisdiction_prohibited" }
+      );
+    }
+    for (const countryCode of ["AE", "GB", "DE", "CH", "HK", "BR"]) {
+      expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] }), countryCode).toEqual(
+        { available: true, override: false }
+      );
+    }
+    expect(decideEarnJurisdiction({ ...route, countryCode: "KP", overrides: ["plume"] })).toEqual({
+      available: false,
+      reason: "jurisdiction_sanctioned",
+    });
+  });
+
+  it("an unreviewed provider refuses until reviewed or overridden", () => {
+    const route = { provider: "upshift", providerReference: "x" } as const;
+    expect(EARN_PROVIDER_JURISDICTION_RULES.upshift).toBeNull();
     expect(decideEarnJurisdiction({ ...route, countryCode: "AE", overrides: [] })).toMatchObject({
       reason: "terms_unreviewed",
     });
@@ -219,7 +251,7 @@ describe("decideEarnJurisdiction", () => {
       decideEarnJurisdiction({
         ...route,
         countryCode: "AE",
-        overrides: ["plume"],
+        overrides: ["upshift"],
       })
     ).toMatchObject({ available: true, override: true });
   });
