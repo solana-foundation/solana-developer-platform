@@ -679,7 +679,7 @@ describe("value-moving authorization and replay conformance", () => {
     {
       file: "apps/sdp-api/src/services/earn/strategy-operations.service.ts",
       section: "async function readCustodyProposal(",
-      before: "await admitDeposit(env, scope, claim.operation)",
+      before: "await admitDeposit(env, scope, claim)",
       through: "await service.recordProposalBinding(scope, claim, binding)",
       after: "await proposer.propose({",
     },
