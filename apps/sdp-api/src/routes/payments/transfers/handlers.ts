@@ -43,9 +43,11 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-account.repository";
+import { OBSERVED_DEPOSIT_STATUS } from "@/db/repositories/observed-movement-insert";
 import {
   type CreatePaymentTransferInput,
   generatePaymentTransferId,
+  type RecordedMovement,
   type PaymentTransferDirection as TransferDirection,
   type PaymentTransferRow as TransferRow,
 } from "@/db/repositories/payments.repository";
@@ -131,6 +133,7 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
+import { createDepositSyncsRepository, requestDepositSync } from "@/services/payments/deposit-sync";
 import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
 import {
   isFireblocksTransfer,
@@ -154,7 +157,7 @@ import {
 } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import {
-  buildObservedTransfersForSignatures,
+  buildObservedMovementsForSignatures,
   dedupeSignatureHistory,
   MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS,
   resolveWalletTokenAccountAddresses,
@@ -1509,6 +1512,41 @@ function transferRowMatchesFilters(
   return true;
 }
 
+/**
+ * A read that can list deposits asks the deposit sync to record new ones (ADR 0015): one
+ * statement that marks the project's wallets, or the named one, and reads no chain. `list` is
+ * the plain list's filters; the live wallet read always asks.
+ */
+async function askForDeposits(
+  c: AppContext,
+  organizationId: string,
+  custodyWalletId: string | undefined,
+  list?: {
+    direction: TransferDirection | undefined;
+    types: ReadonlySet<TransferType>;
+    statuses: readonly TransferStatus[] | undefined;
+    provider: string | undefined;
+  }
+): Promise<void> {
+  // A list no recorded deposit can match has none to ask for: sends, other types of transfer,
+  // a provider's transfers, or statuses other than the `finalized` a deposit is recorded at. A
+  // counterparty filter can match one: a deposit names the contact at the sender's address.
+  if (
+    list !== undefined &&
+    (list.direction === "outbound" ||
+      !list.types.has("transfer") ||
+      list.provider !== undefined ||
+      (list.statuses !== undefined && !list.statuses.includes(OBSERVED_DEPOSIT_STATUS)))
+  ) {
+    return;
+  }
+  await requestDepositSync(createDepositSyncsRepository(c.env), {
+    organizationId,
+    projectId: requireProjectId(c),
+    custodyWalletId,
+  });
+}
+
 interface ObservedTransferTarget {
   sourceAddress: string;
   custodyWalletId: string;
@@ -1664,6 +1702,7 @@ export async function listTransfers(c: AppContext) {
     // Metered per tenant and actor, failing closed: this path fans out to the
     // billed RPC and must not run unmetered through a limiter outage.
     await enforceMeteredQuota(c, { name: "observed-transfers", actorMax: 30, orgMax: 120 });
+    await askForDeposits(c, auth.organizationId, observedTarget.custodyWalletId);
 
     const {
       sourceAddress,
@@ -1682,35 +1721,12 @@ export async function listTransfers(c: AppContext) {
     const historyLimit = Math.min(pageSize * 5, 200);
     const signatureSearchAddresses: Address[] = [ownerAddress];
 
-    // 2. Load the exact persisted ledger. Fetching the first N persisted rows
-    // is sufficient for page N after observed rows are merged: observations
-    // can only push persisted rows later in the combined ordering.
-    const persistedResultPromise = repo.listTransfers({
-      organizationId: auth.organizationId,
-      projectId: requireProjectId(c),
-      custodyWalletId: observedCustodyWalletId,
-      counterpartyId,
-      search,
-      token: tokenFilter,
-      direction,
-      statuses,
-      types: transferTypes,
-      provider,
-      createdAtFrom: from,
-      createdAtTo: to,
-      sortBy,
-      sortDirection,
-      limit: offset + pageSize,
-      offset: 0,
-    });
-
-    const [ownerSignatures, tokenAccountAddresses, persistedResult] = await Promise.all([
+    const [ownerSignatures, tokenAccountAddresses] = await Promise.all([
       getSignaturesForAddress(historyRpc, ownerAddress, {
         limit: historyLimit,
         commitment: "confirmed",
       }),
       resolveWalletTokenAccountAddresses(c, historyRpc, ownerAddress, resolvedWalletId),
-      persistedResultPromise,
     ]);
 
     for (const tokenAccountAddress of tokenAccountAddresses) {
@@ -1756,31 +1772,84 @@ export async function listTransfers(c: AppContext) {
     );
     const sigStrings = onChainSigs.map((s) => String(s.signature));
 
-    // 3. Look up every observed signature in our DB before synthesizing rows.
-    // A persisted exact row remains authoritative even when it falls outside
-    // the requested page or filters.
-    const persistedSignatureRows = await repo.listTransfersBySignatures({
-      signatures: sigStrings,
-      organizationId: auth.organizationId,
-      projectId: requireProjectId(c),
-    });
+    // 2. Read the exact persisted ledger and look up every observed signature in one snapshot,
+    // so a deposit the sync commits meanwhile is in both reads or neither: never hidden from
+    // the synthetic rows while missing from the page. Fetching the first N persisted rows is
+    // sufficient for page N after observed rows are merged: observations can only push
+    // persisted rows later in the combined ordering. A persisted exact row remains
+    // authoritative even when it falls outside the requested page or filters.
+    const { persistedResult, persistedSignatureRows } = await getDb(c.env).transaction(
+      async (tx) => {
+        await tx.queryMany("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        const snapshot = createPostgresPaymentsRepository(tx, getRequestTenantScope(c));
+        return {
+          persistedResult: await snapshot.listTransfers({
+            organizationId: auth.organizationId,
+            projectId: requireProjectId(c),
+            custodyWalletId: observedCustodyWalletId,
+            counterpartyId,
+            search,
+            token: tokenFilter,
+            direction,
+            statuses,
+            types: transferTypes,
+            provider,
+            createdAtFrom: from,
+            createdAtTo: to,
+            sortBy,
+            sortDirection,
+            limit: offset + pageSize,
+            offset: 0,
+          }),
+          persistedSignatureRows: await snapshot.listTransfersBySignatures({
+            signatures: sigStrings,
+            organizationId: auth.organizationId,
+            projectId: requireProjectId(c),
+          }),
+        };
+      }
+    );
+    // A movement into this address may be recorded through a twin wallet at the same address.
     const scopedPersistedSignatureRows = persistedSignatureRows.filter(
-      (row) => row.custody_wallet_id === observedCustodyWalletId
+      (row) =>
+        row.custody_wallet_id === observedCustodyWalletId ||
+        (row.recorded_movement !== null && row.destination_address === sourceAddress)
     );
 
-    const persistedSignatures = new Set(
+    // A transfer SDP made owns its whole transaction. A recorded movement (a deposit, or a
+    // payment request settled at its instruction) is one instruction of it, so the live read
+    // still shows the transaction's other movements, an outbound leg included.
+    const operationSignatures = new Set(
       scopedPersistedSignatureRows
+        .filter((row) => row.recorded_movement === null)
         .map((row) => row.signature)
         .filter((rowSignature): rowSignature is string => Boolean(rowSignature))
     );
-    const missingObservedSignatures = onChainSigs.filter(
-      (signatureInfo) => !persistedSignatures.has(String(signatureInfo.signature))
+    const recordedMovements = new Set(
+      scopedPersistedSignatureRows.flatMap((row) =>
+        row.recorded_movement === null || row.signature === null
+          ? []
+          : [recordedMovementKey(row.signature, row.recorded_movement)]
+      )
     );
-    const observedRows = await buildObservedTransfersForSignatures(missingObservedSignatures, {
+    const missingObservedSignatures = onChainSigs.filter(
+      (signatureInfo) => !operationSignatures.has(String(signatureInfo.signature))
+    );
+    const observedMovements = await buildObservedMovementsForSignatures(missingObservedSignatures, {
       organizationId: auth.organizationId,
       projectId: requireProjectId(c),
       walletIdsByAddress,
     });
+    const observedRows = observedMovements
+      .filter(
+        ({ row, position }) =>
+          !(
+            row.direction === "inbound" &&
+            row.signature !== null &&
+            recordedMovements.has(`${row.signature} ${position}`)
+          )
+      )
+      .map(({ row }) => row);
 
     // 4. Filter only synthetic observations; the repository already applied
     // the same filters to the authoritative exact ledger.
@@ -1806,6 +1875,12 @@ export async function listTransfers(c: AppContext) {
     total = persistedResult.total + filteredObservedRows.length;
     transferRows = merged.slice(offset, offset + pageSize);
   } else {
+    await askForDeposits(c, auth.organizationId, custodyWalletId, {
+      direction,
+      types: transferTypeSet,
+      statuses,
+      provider,
+    });
     // DB-only path: exact rows are filtered by the canonical SDP Wallet ID.
     const queryStartedAt = performance.now();
     const result = await repo.listTransfers({
@@ -1876,4 +1951,11 @@ export async function getTransfer(c: AppContext) {
 
   const refreshed = await refreshFireblocksTransfer(c.env, requestProposalLedger(c), row);
   return success(c, { transfer: mapTransferRow(refreshed) });
+}
+
+/** A recorded movement as `<signature> <position>`, the position as `flattenParsedInstructions` writes it. */
+function recordedMovementKey(signature: string, movement: RecordedMovement): string {
+  return movement.inner_instruction_index === null
+    ? `${signature} ${movement.instruction_index}`
+    : `${signature} ${movement.instruction_index}.${movement.inner_instruction_index}`;
 }

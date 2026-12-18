@@ -86,6 +86,7 @@
   "GET /v1/projects/:_/api-keys": "api_keys.read",
   "GET /v1/projects/:_/members": "members.read",
   "GET /v1/transactions": "transactions.read",
+  "GET /v1/transactions/summary": "transactions.read",
   "GET /v1/wallets": "wallets.read",
   "GET /v1/wallets/:_": "wallets.read",
   "GET /v1/wallets/balances/aggregate": "wallets.read",

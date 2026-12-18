@@ -167,7 +167,7 @@ To tie a single transfer to a saved counterparty account, pass `counterpartyAcco
    with a transfer ID. Retry the rest with their original keys.
 
 A new key can pay the same address twice, even with an identical request.
-Use the unique `signature` to match transfers across indexers.
+Use the transfer's `signature` to match transfers across indexers: within your project, only one SDP operation has it.
 
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">

@@ -152,6 +152,7 @@ exports[`route actions > pins each route's action 1`] = `
   "recurring.read GET /v1/payments/subscriptions/:subscriptionId",
   "recurring.read GET /v1/payments/subscriptions/:subscriptionId/collection-attempts",
   "transactions.read GET /v1/transactions",
+  "transactions.read GET /v1/transactions/summary",
   "transfer_batches.execute POST /v1/payments/transfer-batches/:batchId/retry",
   "transfer_batches.execute POST /v1/payments/transfer-batches/execute",
   "transfer_batches.read GET /v1/payments/transfer-batches",
