@@ -4,6 +4,7 @@ import {
   type PaymentTransactionKind,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_STATUSES,
+  type UnifiedTransactionKind,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -188,7 +189,10 @@ export function TransactionsWorkspace({
   const moduleLabel = (module: UnifiedTransactionModule) =>
     t(`DashboardPayments.transactions.modules.${module}` as MessageKey);
   // A kind already named for its module ("Earn deposit") is not prefixed with it again.
-  const typeLabel = (module: UnifiedTransactionModule, kind: string) => {
+  const typeLabel = (
+    module: UnifiedTransactionModule,
+    kind: UnifiedTransactionKind<UnifiedTransactionModule>
+  ) => {
     const kindLabel = t(`DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey);
     return kindLabel.startsWith(moduleLabel(module))
       ? kindLabel
