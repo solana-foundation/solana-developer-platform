@@ -523,6 +523,16 @@ describe("provider-availability.service", () => {
     ).toEqual(["ondo"]);
   });
 
+  it("parseClerkOrganizationTierMetadata grants the Earn API exemption only for a literal true", () => {
+    const exempt = (value: unknown) =>
+      parseClerkOrganizationTierMetadata({
+        id: "org_parse_test",
+        private_metadata: { sdp: { earnApiJurisdictionExempt: value } },
+      }).earnApiJurisdictionExempt;
+    expect(exempt(true)).toBe(true);
+    for (const value of ["true", 1, false, undefined, {}]) expect(exempt(value)).toBe(false);
+  });
+
   it("parseProviderOverridesFromClerkMetadata drops a stale rpc family and keeps the families it knows", () => {
     expect(
       parseProviderOverridesFromClerkMetadata({

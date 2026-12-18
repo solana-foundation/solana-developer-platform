@@ -29,6 +29,7 @@ import {
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
+import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import {
   isTerminalOperation,
   projectEarnOperation,
@@ -215,7 +216,12 @@ operations.post(
         c,
         record.operation.intent.strategyId
       );
-      await assertRecordedStrategyDepositAdmitted(c.env, record.scope, strategy);
+      await assertRecordedStrategyDepositAdmitted(
+        c.env,
+        record.scope,
+        strategy,
+        earnJurisdictionCredentialOf(getAuth(c))
+      );
     }
     return operationSuccess(
       c,

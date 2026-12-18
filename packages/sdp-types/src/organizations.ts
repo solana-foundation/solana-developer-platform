@@ -187,6 +187,13 @@ export interface OrganizationSettings {
    */
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
   /**
+   * Set from Clerk org `private_metadata.sdp.earnApiJurisdictionExempt` by the
+   * Clerk webhook sync: the organization's API keys skip the Earn jurisdiction
+   * gate (sanctioned and undeclared jurisdictions still refuse).
+   * See `organizationEntitlementsSchema`.
+   */
+  earnApiJurisdictionExempt?: true;
+  /**
    * Set from Clerk org `private_metadata.sdp.previewModules` by the Clerk webhook
    * sync: the `beta` modules a `stable` deployment serves this organization as a
    * private preview. The organization reads it in its own settings; no request writes it.

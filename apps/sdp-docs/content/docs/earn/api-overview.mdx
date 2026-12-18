@@ -63,6 +63,15 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "requiresKyb": null,
   "geographicallyRestricted": true,
   "termsUrl": "https://kamino.com/terms",
+  "jurisdictionRules": {
+    "basis": "provider_terms",
+    "prohibited": [
+      "AS", "BY", "CD", "CI", "CU", "GB", "GU", "IQ", "IR",
+      "KP", "LY", "ML", "MM", "MP", "NI", "PA", "PR", "RU",
+      "SD", "SO", "SY", "UA", "UM", "US", "VI", "YE", "ZW"
+    ],
+    "qualifiedOnly": []
+  },
   "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -79,6 +88,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
+| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements

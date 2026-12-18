@@ -1415,6 +1415,15 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "requiresKyb": null,
   "geographicallyRestricted": true,
   "termsUrl": "https://kamino.com/terms",
+  "jurisdictionRules": {
+    "basis": "provider_terms",
+    "prohibited": [
+      "AS", "BY", "CD", "CI", "CU", "GB", "GU", "IQ", "IR",
+      "KP", "LY", "ML", "MM", "MP", "NI", "PA", "PR", "RU",
+      "SD", "SO", "SY", "UA", "UM", "US", "VI", "YE", "ZW"
+    ],
+    "qualifiedOnly": []
+  },
   "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -1431,6 +1440,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
+| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements
@@ -1608,6 +1618,23 @@ On production, preparing or submitting a region-restricted deposit returns
 Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
 `jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
 Contact SDP for a review if needed. This check doesn't block withdrawals.
+
+### Screen your customers
+
+SDP checks your organization's declared jurisdiction, not your customers'.
+Each strategy's `jurisdictionRules` lists its screening rules as ISO 3166-1
+alpha-2 codes. Use them to screen the customers you deposit for. They describe
+the strategy, not your organization's access: `capabilities.deposit` and
+`depositUnavailableReason` say whether your organization can deposit.
+
+| Field | Meaning |
+| --- | --- |
+| `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
+| `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms, so only sanctioned countries are listed. |
+
+The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
+for the full terms.
 
 ## Minimum mainnet vault size
 
@@ -35545,6 +35572,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         ISO 8601 timestamp.
 
+      - **`jurisdictionRules`** · `object` · required
+
+        The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.
+
+        - **`basis`** · `string` · required · one of `provider_terms`, `provider_screens`, `unreviewed`
+
+          `provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.
+
+        - **`prohibited`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.
+
+        - **`qualifiedOnly`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.
+
       - **`rate`** · `object` · required
 
         - **`value`** · `string | null` · required
@@ -35710,6 +35753,39 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "feeSponsored": false,
         "createdAt": "2026-11-04T00:17:15.491Z",
         "updatedAt": "2026-11-06T17:52:10.042Z",
+        "jurisdictionRules": {
+          "basis": "provider_terms",
+          "prohibited": [
+            "AS",
+            "BY",
+            "CD",
+            "CI",
+            "CU",
+            "GB",
+            "GU",
+            "IQ",
+            "IR",
+            "KP",
+            "LY",
+            "ML",
+            "MM",
+            "MP",
+            "NI",
+            "PA",
+            "PR",
+            "RU",
+            "SD",
+            "SO",
+            "SY",
+            "UA",
+            "UM",
+            "US",
+            "VI",
+            "YE",
+            "ZW"
+          ],
+          "qualifiedOnly": []
+        },
         "rate": {
           "value": null,
           "measure": "apy",

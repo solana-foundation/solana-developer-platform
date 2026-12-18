@@ -21,6 +21,7 @@ import {
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
+import { earnJurisdictionRulesFor } from "@/routes/earn/handlers/jurisdictions";
 import {
   projectEarnOperation,
   projectEarnOperations,
@@ -398,6 +399,12 @@ describe("Earn core read contracts", () => {
     );
     expect(reasons.get("off-shelf-kamino-vault")).toBe("catalogue_only");
     expect(reasons.get("shelf-kamino-vault")).not.toBe("catalogue_only");
+    // Every row publishes the gate's rules, sandbox included.
+    for (const strategy of catalogue.strategies) {
+      expect(strategy.jurisdictionRules).toEqual(
+        earnJurisdictionRulesFor("kamino", strategy.providerReference)
+      );
+    }
   });
 
   it("retains provider defaults across metrics refresh despite unused stored participation", async () => {
