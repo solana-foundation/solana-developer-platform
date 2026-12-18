@@ -5,9 +5,10 @@ import { importPKCS8 } from "jose";
 import { z } from "zod";
 import { createApp } from "./app";
 import type { CredentialStore } from "./credentials/store";
+import { servesCustodyMode } from "./deployment";
 import type { AppEnv } from "./middleware";
 import type { FireblocksCredential, PrivyCredential } from "./provider-auth";
-import { inReleaseChannel, positiveInteger, readEnv } from "./utils";
+import { positiveInteger, readEnv } from "./utils";
 
 /** What an entry point decides: who may call, where it listens, and which credential store it holds. */
 export interface Runtime {
@@ -49,8 +50,8 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
     isReady: () => ready,
     caller: started.caller,
     credentials: {
-      fireblocks: inReleaseChannel("fireblocks", "managed") ? await fireblocksCredentials() : null,
-      privy: inReleaseChannel("privy", "managed") ? privyCredentials() : null,
+      fireblocks: servesCustodyMode("fireblocks", "managed") ? await fireblocksCredentials() : null,
+      privy: servesCustodyMode("privy", "managed") ? privyCredentials() : null,
     },
     credentialStore: started.credentialStore,
     providerTimeoutMs: env.SAFE_PROXY_PROVIDER_TIMEOUT_MS,
