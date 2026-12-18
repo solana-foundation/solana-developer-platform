@@ -1440,7 +1440,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
-| `jurisdictionRules` | Countries SDP refuses for production deposits, and countries open only to qualified investors. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
+| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements
@@ -1622,14 +1622,16 @@ Contact SDP for a review if needed. This check doesn't block withdrawals.
 ### Screen your customers
 
 SDP checks your organization's declared jurisdiction, not your customers'.
-Each strategy's `jurisdictionRules` lists the countries SDP applies to it,
-as ISO 3166-1 alpha-2 codes. Use them to screen the customers you deposit for.
+Each strategy's `jurisdictionRules` lists its screening rules as ISO 3166-1
+alpha-2 codes. Use them to screen the customers you deposit for. They describe
+the strategy, not your organization's access: `capabilities.deposit` and
+`depositUnavailableReason` say whether your organization can deposit.
 
 | Field | Meaning |
 | --- | --- |
 | `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
 | `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
-| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms and refuses production deposits. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms, so only sanctioned countries are listed. |
 
 The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
 for the full terms.
@@ -35569,11 +35571,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`jurisdictionRules`** · `object` · required
 
-        The jurisdiction rules SDP applies to production deposits into this strategy. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction.
+        The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.
 
         - **`basis`** · `string` · required · one of `provider_terms`, `provider_screens`, `unreviewed`
 
-          `provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms and refuses production deposits; only sanctioned countries are listed.
+          `provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.
 
         - **`prohibited`** · `string[]` · required · each min length 2 · each max length 2
 

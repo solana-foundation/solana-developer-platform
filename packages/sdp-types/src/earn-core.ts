@@ -27,12 +27,13 @@ export interface EarnDepositEligibilityOnboarding {
 }
 
 /**
- * The jurisdiction rules SDP applies to a strategy's production deposits, as
- * ISO 3166-1 alpha-2 lists, so a caller can screen its own customers.
+ * A strategy's jurisdiction screening rules, as ISO 3166-1 alpha-2 lists, so a
+ * caller can screen its own customers. They describe the strategy, not the
+ * caller's access: `capabilities.deposit` answers that.
  * `provider_terms`: read from the provider's and the strategy's terms.
  * `provider_screens`: the provider's own KYC/KYB decides; only sanctioned
- * countries are listed. `unreviewed`: SDP hasn't read the terms, so production
- * deposits are refused; only sanctioned countries are listed.
+ * countries are listed. `unreviewed`: SDP hasn't read the terms; only sanctioned
+ * countries are listed.
  */
 export interface EarnStrategyJurisdictionRules {
   basis: "provider_terms" | "provider_screens" | "unreviewed";

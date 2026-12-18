@@ -292,8 +292,9 @@ export const EARN_STRATEGY_JURISDICTION_RULES: Partial<
  * apply them to its own customers. `provider_terms`: SDP read the provider's
  * (and the route's) terms; `provider_screens`: the provider's own KYC/KYB
  * decides, and only the sanctioned floor is listed; `unreviewed`: nobody has
- * read the terms yet, so production deposits refuse and only the floor is
- * listed. `prohibited` always includes `SANCTIONED_JURISDICTIONS`.
+ * read the terms yet, and only the floor is listed. The rules describe the
+ * route, not one caller's verdict: an exempt API key or an override can be
+ * admitted to a country listed here. `prohibited` always includes `SANCTIONED_JURISDICTIONS`.
  */
 export type EarnJurisdictionRules = EarnStrategyJurisdictionRules;
 

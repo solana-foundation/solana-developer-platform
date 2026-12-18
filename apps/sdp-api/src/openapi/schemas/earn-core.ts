@@ -34,7 +34,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
             .object({
               basis: z.enum(["provider_terms", "provider_screens", "unreviewed"]).openapi({
                 description:
-                  "`provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms and refuses production deposits; only sanctioned countries are listed.",
+                  "`provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.",
               }),
               prohibited: z.array(z.string().length(2)).openapi({
                 description:
@@ -49,7 +49,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
             })
             .openapi({
               description:
-                "The jurisdiction rules SDP applies to production deposits into this strategy. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction.",
+                "The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.",
             }),
           rate: z.object({
             value: z.string().nullable().openapi({

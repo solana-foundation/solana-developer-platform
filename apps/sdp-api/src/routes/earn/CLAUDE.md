@@ -119,7 +119,13 @@ instead: SDP's jurisdiction check stops at the business, so its API keys
 deposit whatever it declared, while its dashboard sessions stay gated (route
 overrides still open routes there). Sanctioned and undeclared jurisdictions
 still refuse. Only a literal `true` grants it; the sync audits each change as
-`earn_api_jurisdiction_exemption_changed`.
+`earn_api_jurisdiction_exemption_changed`, unless the same sync also changes
+production access or preview modules: then the entry's event is
+`production_entitlement_changed` or `preview_modules_changed`, and the
+exemption change is in its `metadata.earnApiJurisdictionExempt`. Search audit
+entries by that key, not by event name, to find every grant and revocation.
+Discovery's `jurisdictionRules` still lists the route's barred countries for an
+exempt caller; its `capabilities.deposit` is the caller's own verdict.
 Every grant and revocation is recorded in the internal Earn route override
 register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
 gate and route overrides"), which also holds the operator procedure. Organization
