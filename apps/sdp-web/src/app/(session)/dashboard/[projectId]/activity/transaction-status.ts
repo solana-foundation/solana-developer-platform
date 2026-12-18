@@ -1,7 +1,12 @@
 "use client";
 
 import { PAYMENT_TRANSFER_STATUSES, type PaymentTransferStatus } from "@sdp/types/payments";
-import type { UnifiedTransaction, UnifiedTransactionStatus } from "@sdp/types/unified-transactions";
+import type {
+  UnifiedTransaction,
+  UnifiedTransactionKind,
+  UnifiedTransactionModule,
+  UnifiedTransactionStatus,
+} from "@sdp/types/unified-transactions";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { statusMessageKey } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { PAYMENT_STATUS_TONE } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
@@ -38,8 +43,22 @@ export function useTransactionStatus() {
         };
 }
 
+/**
+ * The catalog key that names one of a module's ledger kinds.
+ *
+ * @param module - The ledger module.
+ * @param kind - One of that module's kinds.
+ * @returns The kind's message key.
+ */
+export function kindMessageKey<Module extends UnifiedTransactionModule>(
+  module: Module,
+  kind: UnifiedTransactionKind<Module>
+): MessageKey {
+  // SAFETY: the English catalog names every kind of every module's contract
+  // (`transactions-copy.unit.test.ts` pins it), so the built key always exists.
+  return `DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey;
+}
+
 export function kindLabel(t: ReturnType<typeof useTranslations>, transaction: UnifiedTransaction) {
-  return t(
-    `DashboardPayments.transactions.kinds.${transaction.module}.${transaction.kind}` as MessageKey
-  );
+  return t(kindMessageKey(transaction.module, transaction.kind));
 }

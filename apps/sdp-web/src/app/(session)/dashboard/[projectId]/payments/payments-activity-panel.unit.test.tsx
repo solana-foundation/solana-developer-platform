@@ -26,7 +26,7 @@ function renderPanel() {
         <PaymentsActivityPanel
           options={{
             modules: ["payments"],
-            paymentKinds: ["pay", "deposit"],
+            paymentKinds: ["pay", "deposit", "batch_pay"],
             issuedTokensByMint: {},
             wallets: [],
             counterparties: [],
@@ -68,4 +68,28 @@ describe("PaymentsActivityPanel", () => {
       "/dashboard/prj_test_sandbox/activity"
     );
   });
+
+  it.each([
+    ["kind=batch_pay", "batch_pay"],
+    ["module=earn&kind=withdraw", null],
+  ])(
+    "keeps a Payments kind the link names and drops another module's (%s)",
+    async (query, kind) => {
+      const url = `${PAYMENTS_PATH}?tab=activity&${query}`;
+      setDashboardUrl(url, { projectId: "prj_test_sandbox" });
+      setWindowPathname(url);
+      const fetchMock = stubDashboardFetch(() =>
+        dashboardDataResponse(200, { transactions: [], nextCursor: null })
+      );
+      renderPanel();
+
+      await waitFor(() => expect(sentDashboardRequests(fetchMock)).not.toHaveLength(0));
+      const read = new URL(
+        sentDashboardRequests(fetchMock)[0]?.path ?? "",
+        "https://dashboard.test"
+      );
+      expect(read.searchParams.get("module")).toBe("payments");
+      expect(read.searchParams.get("kind")).toBe(kind);
+    }
+  );
 });

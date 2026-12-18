@@ -5,10 +5,8 @@ import {
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
-import {
-  readTransactionsWorkspaceOptions,
-  TransactionsWorkspaceData,
-} from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
+import { TransactionsWorkspaceData } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-data";
+import { readTransactionsWorkspaceOptions } from "@/app/(session)/dashboard/[projectId]/activity/transactions-workspace-options";
 import * as dashboardFlags from "@/flags/dashboard";
 import * as sdpApi from "@/lib/sdp-api";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";

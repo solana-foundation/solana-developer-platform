@@ -1,34 +1,28 @@
 "use client";
 
-import {
-  type PaymentTransactionKind,
-  UNIFIED_TRANSACTION_MODULE_CONTRACTS,
-  UNIFIED_TRANSACTION_STATUSES,
-  type UnifiedTransactionKind,
-  type UnifiedTransactionModule,
+import type {
+  PaymentTransactionKind,
+  UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
-import { FilterMenu, FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
+import { FilterMenu } from "@sdp/ui/filter-menu";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
-import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
 import { DashboardHeaderAction } from "@/components/dashboard-header";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { ACTIVITY_HREF, TRANSACTIONS_EXPORT_HREF } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { isUpdatingDeposits, useDepositSyncSWR } from "./deposit-sync-watch";
+import { useTransactionFilterSections } from "./transaction-filter-sections";
 import { TransactionContext } from "./transaction-filters-context";
 import {
   fetchTransactionsPageFromDashboard,
@@ -37,7 +31,6 @@ import {
 } from "./transactions-page.data";
 import {
   DEFAULT_TRANSACTION_PAGE_SIZE,
-  parseTransactionModule,
   serializeTransactionFilters,
   TRANSACTION_PAGE_SIZES,
   type TransactionFilters,
@@ -57,19 +50,6 @@ export interface TransactionCounterpartyOption {
 }
 
 /** The two ends of the Date filter's range, as transaction query keys. */
-const DATE_BOUNDS = ["from", "to"] as const;
-
-/** "module:kind" for one kind, "module:" for every kind in a module. */
-function typeOptionValue(
-  filters: Pick<TransactionFilters, "module" | "kind">,
-  lockedModule: UnifiedTransactionModule | undefined
-) {
-  if (filters.module === undefined) return undefined;
-  // Within one module, the module alone is no choice: only its kinds narrow it.
-  if (lockedModule !== undefined && filters.kind === undefined) return undefined;
-  return `${filters.module}:${filters.kind ?? ""}`;
-}
-
 function TransactionSearch({
   initialValue,
   onCommit,
@@ -156,7 +136,6 @@ export function TransactionsWorkspace({
   lockedModule?: UnifiedTransactionModule;
 }) {
   const t = useTranslations();
-  const cluster = useSolanaCluster();
   const projectHref = useProjectHref();
   const [filters, setFilters] = useState(initialFilters);
 
@@ -194,192 +173,17 @@ export function TransactionsWorkspace({
     () => new Map(counterparties.map((counterparty) => [counterparty.id, counterparty.name])),
     [counterparties]
   );
-  const walletOptions = wallets.map((wallet) => ({
-    value: wallet.id,
-    label: wallet.label ?? shortenAddress(wallet.publicKey),
-  }));
-  const tokenOptions = [
-    ...Object.values(WELL_KNOWN_TOKENS).flatMap((token) => {
-      const mint = token.mints[cluster as keyof typeof token.mints];
-      return mint ? [{ value: mint.address, label: token.symbol }] : [];
-    }),
-    ...Object.values(issuedTokensByMint).map((token) => ({
-      value: token.mintAddress,
-      label: token.symbol,
-    })),
-  ];
-  const moduleLabel = (module: UnifiedTransactionModule) =>
-    t(`DashboardPayments.transactions.modules.${module}` as MessageKey);
-  // A kind already named for its module ("Earn deposit") is not prefixed with it again.
-  const typeLabel = (
-    module: UnifiedTransactionModule,
-    kind: UnifiedTransactionKind<UnifiedTransactionModule>
-  ) => {
-    const kindLabel = t(`DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey);
-    return kindLabel.startsWith(moduleLabel(module))
-      ? kindLabel
-      : `${moduleLabel(module)} · ${kindLabel}`;
-  };
-  const typeOptions = modules.flatMap((module) => [
-    ...(lockedModule === undefined ? [{ value: `${module}:`, label: moduleLabel(module) }] : []),
-    ...(module === "payments"
-      ? paymentKinds
-      : UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds
-    ).map((kind) => ({
-      value: `${module}:${kind}`,
-      label:
-        lockedModule === undefined
-          ? typeLabel(module, kind)
-          : t(`DashboardPayments.transactions.kinds.${module}.${kind}` as MessageKey),
-    })),
-  ]);
-  const labelOf = (options: readonly { value: string; label: string }[], value?: string) =>
-    value === undefined
-      ? undefined
-      : (options.find((option) => option.value === value)?.label ?? shortenAddress(value));
-  const statusLabel = (status: string) =>
-    t(`DashboardPayments.transactions.statuses.${status}` as MessageKey);
-  const dateLabel =
-    filters.from === undefined && filters.to === undefined
-      ? undefined
-      : `${filters.from ?? "…"} – ${filters.to ?? "…"}`;
-  const anyLabel = t("Shared.SharedComponents.any");
-
-  const sections: FilterMenuSection[] = [
-    {
-      id: "state",
-      label: t("DashboardPayments.transactions.filterState"),
-      value: filters.status === undefined ? undefined : statusLabel(filters.status),
-      content: (
-        <FilterMenuOptions
-          value={filters.status}
-          anyLabel={anyLabel}
-          options={UNIFIED_TRANSACTION_STATUSES.map((status) => ({
-            value: status,
-            label: statusLabel(status),
-          }))}
-          onChange={(value) =>
-            update({ status: UNIFIED_TRANSACTION_STATUSES.find((status) => status === value) })
-          }
-        />
-      ),
-    },
-    {
-      id: "type",
-      label: t("DashboardPayments.transactions.filterType"),
-      value: labelOf(typeOptions, typeOptionValue(filters, lockedModule)),
-      content: (
-        <FilterMenuOptions
-          value={typeOptionValue(filters, lockedModule)}
-          anyLabel={anyLabel}
-          options={typeOptions}
-          onChange={(value) => {
-            const [module, kind] = (value ?? "").split(":");
-            update({ module: parseTransactionModule(module, modules), kind: kind || undefined });
-          }}
-        />
-      ),
-    },
-    {
-      id: "wallet",
-      label: t("DashboardPayments.transactions.filterWallet"),
-      value: labelOf(walletOptions, filters.custodyWalletId),
-      content: (
-        <FilterMenuOptions
-          value={filters.custodyWalletId}
-          anyLabel={anyLabel}
-          options={walletOptions}
-          onChange={(value) => update({ custodyWalletId: value })}
-        />
-      ),
-    },
-    {
-      id: "token",
-      label: t("DashboardPayments.transactions.filterToken"),
-      value: labelOf(tokenOptions, filters.token),
-      content: (
-        <FilterMenuOptions
-          value={filters.token}
-          anyLabel={anyLabel}
-          options={tokenOptions}
-          onChange={(value) => update({ token: value })}
-        />
-      ),
-    },
-    {
-      id: "contact",
-      label: t("DashboardPayments.transactions.filterContact"),
-      value:
-        filters.counterpartyId === undefined
-          ? undefined
-          : (counterpartyNames.get(filters.counterpartyId) ??
-            shortenAddress(filters.counterpartyId)),
-      content: (
-        <FilterMenuOptions
-          value={filters.counterpartyId}
-          anyLabel={anyLabel}
-          options={counterparties.map((counterparty) => ({
-            value: counterparty.id,
-            label: counterparty.name,
-          }))}
-          onChange={(value) => update({ counterpartyId: value })}
-        />
-      ),
-    },
-    {
-      id: "date",
-      label: t("DashboardPayments.transactions.filterDate"),
-      value: dateLabel,
-      content: (
-        // Native date fields rather than a calendar popover: a popover inside a menu fights
-        // the menu for focus. Keydowns stay here so typing a date does not trigger typeahead.
-        // biome-ignore lint/a11y/noStaticElementInteractions: Only stops keydown propagation to the menu.
-        <div className="grid gap-3 p-2" onKeyDown={(event) => event.stopPropagation()}>
-          {DATE_BOUNDS.map((bound) => (
-            <label key={bound} className="grid gap-1 text-meta text-secondary">
-              {t(
-                bound === "from"
-                  ? "DashboardPayments.transactions.fromDate"
-                  : "DashboardPayments.transactions.toDate"
-              )}
-              <input
-                type="date"
-                value={filters[bound] ?? ""}
-                onChange={(event) => update({ [bound]: event.currentTarget.value || undefined })}
-                className="h-9 border-b border-border-default bg-transparent text-body text-primary outline-none focus:border-primary dark:[color-scheme:dark]"
-              />
-            </label>
-          ))}
-        </div>
-      ),
-    },
-  ];
-
-  const activeChips = sections.flatMap((section) =>
-    section.value === undefined
-      ? []
-      : [
-          {
-            id: section.id,
-            label: section.label,
-            value: section.value,
-            clear: () =>
-              update(
-                section.id === "state"
-                  ? { status: undefined }
-                  : section.id === "type"
-                    ? { module: undefined, kind: undefined }
-                    : section.id === "wallet"
-                      ? { custodyWalletId: undefined }
-                      : section.id === "token"
-                        ? { token: undefined }
-                        : section.id === "contact"
-                          ? { counterpartyId: undefined }
-                          : { from: undefined, to: undefined }
-              ),
-          },
-        ]
-  );
+  const { sections, activeChips } = useTransactionFilterSections({
+    filters,
+    update,
+    issuedTokensByMint,
+    wallets,
+    counterparties,
+    counterpartyNames,
+    modules,
+    paymentKinds,
+    lockedModule,
+  });
   const searchValue = filters.search === undefined ? "" : filters.search;
 
   return (

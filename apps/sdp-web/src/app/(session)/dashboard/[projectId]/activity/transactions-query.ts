@@ -1,4 +1,5 @@
 import {
+  UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_STATUSES,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
@@ -68,7 +69,13 @@ export function parseTransactionFilters(
   };
   const cursors = rawCursors === undefined || rawCursors === "" ? [] : rawCursors.split(",");
   const module = parseTransactionModule(requested, modules);
-  if (module !== undefined) return { ...rest, module, kind, cursors };
+  if (module !== undefined) {
+    // Only the module's own kinds narrow it: another module's kind (a link from All) is dropped.
+    const ownKind = UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].kinds.some(
+      (candidate) => candidate === kind
+    );
+    return { ...rest, module, ...(ownKind ? { kind } : {}), cursors };
+  }
   // A kind belongs to its module (the API refuses one without it), so All never carries one.
   if (requested === undefined) return { ...rest, cursors };
   // The link named a module that is hidden or unknown: open All from its first page, since that
