@@ -244,6 +244,40 @@ describe("TransactionsWorkspace cached pages", () => {
     expect(sentDashboardRequests(fetchMock)).toEqual([]);
   });
 
+  it("shows the server's first page again on the way back from page 2, even when its read fails", async () => {
+    setWindowPathname(TRANSACTIONS_PATH);
+    fetchMock = stubDashboardFetch(({ path }) =>
+      path.includes("cursor=second")
+        ? dashboardDataResponse(200, {
+            transactions: [{ ...ROW, id: "xfr_second", custodyWalletLabel: "Second" }],
+            nextCursor: "third",
+          })
+        : dashboardDataResponse(429, { error: { code: "RATE_LIMITED", message: "Slow down" } })
+    );
+    render(
+      <FreshSWRCache>
+        <EnglishI18n>
+          <TransactionsWorkspace
+            initialFilters={{ cursors: [] }}
+            initialResult={{ transactions: [ROW], nextCursor: "second" }}
+            issuedTokensByMint={{}}
+            wallets={[]}
+            counterparties={[]}
+            modules={UNIFIED_TRANSACTION_MODULES}
+            paymentKinds={enabledPaymentTransactionKinds({ ramps: true })}
+          />
+        </EnglishI18n>
+      </FreshSWRCache>
+    );
+
+    fireEvent.click(screen.getByLabelText("Next page"));
+    await screen.findAllByText("Second");
+    fireEvent.click(screen.getByLabelText("Previous page"));
+
+    await waitFor(() => expect(screen.queryAllByText("Second")).toEqual([]));
+    expect(screen.getAllByText("Treasury").length).toBeGreaterThan(0);
+  });
+
   it("keeps the loaded rows with a warning when a refresh fails", async () => {
     fetchMock = stubDashboardFetch(() =>
       dashboardDataResponse(429, { error: { code: "RATE_LIMITED", message: "Slow down" } })

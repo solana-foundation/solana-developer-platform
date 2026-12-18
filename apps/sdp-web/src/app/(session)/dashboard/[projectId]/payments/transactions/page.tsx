@@ -8,7 +8,10 @@ function queryValues(value: string | string[] | undefined): readonly string[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** The Transactions list moved to Payments' Activity tab; its links, filters and all, land there. */
+/**
+ * The Transactions list listed every module unless its link named one, so its links land on
+ * All activity, filters and all; only a link scoped to Payments opens Payments' Activity tab.
+ */
 export default async function LegacyTransactionsPage({
   searchParams,
 }: {
@@ -19,9 +22,7 @@ export default async function LegacyTransactionsPage({
     if (key === "tab") continue;
     for (const entry of queryValues(value)) query.append(key, entry);
   }
-  // A module other than Payments is All activity's, so its link opens Activity instead.
-  const module = query.get("module");
-  if (module !== null && module !== "payments") {
+  if (query.get("module") !== "payments") {
     redirect(await requestProjectHref(`${ACTIVITY_HREF}?${query}`));
   }
   query.delete("module");

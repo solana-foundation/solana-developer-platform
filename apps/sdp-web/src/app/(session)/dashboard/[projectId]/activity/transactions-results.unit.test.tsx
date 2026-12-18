@@ -14,6 +14,7 @@ import {
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { DashboardHeaderHost } from "@/test/dashboard-page-title";
 import { testEarnOperation } from "@/test/earn-operations";
 import { testEarnStrategy } from "@/test/earn-strategies";
 import { EnglishI18n } from "@/test/i18n";
@@ -243,6 +244,68 @@ describe("TransactionsResults", () => {
     );
     expect(screen.getByText("Outbound")).toBeDefined();
     expect(operations).toHaveBeenCalledWith({ movementId: "earn_op_deposit", limit: 1 });
+  });
+
+  it("calls a withdrawal's shares redeemed while its payout is unobserved", async () => {
+    const shareMint = "ShareMint1111111111111111111111111111111111";
+    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [
+        testEarnOperation({
+          kind: "earn.withdraw",
+          resourceRef: { kind: "earn.movement", id: "earn_op_withdraw" },
+          intent: {
+            kind: "earn.withdraw",
+            positionId: "treasury-position",
+            amount: { kind: "all" },
+          },
+          result: {
+            positionId: "treasury-position",
+            strategyId: "earn_strategy_test",
+            source: { walletId: "cwlt_test" },
+            signature: "sig_withdraw",
+            settledAmount: null,
+            settlementOutcome: "delivered",
+          },
+        }),
+      ],
+      nextCursor: null,
+    });
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ name: "Test Vault", shareMint })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    // The ledger counts the shares when SDP could not observe the tokens that came back.
+    const withdrawal: UnifiedTransaction = {
+      ...DVP_LEG,
+      id: "earn_op:withdraw",
+      module: "earn",
+      kind: "withdraw",
+      moduleId: "earn_op_withdraw",
+      moduleStatus: "finalized",
+      status: "succeeded",
+      token: shareMint,
+      amount: "4",
+    };
+    render(
+      <FreshSWRCache>
+        <EnglishI18n>
+          <DashboardHeaderHost>
+            <TransactionDetailWorkspace
+              transaction={withdrawal}
+              transfer={null}
+              issuedTokensByMint={ISSUED_TOKENS}
+            />
+          </DashboardHeaderHost>
+        </EnglishI18n>
+      </FreshSWRCache>
+    );
+
+    await screen.findByRole("link", { name: "Test Vault" });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "4 shares redeemed in Test Vault"
+    );
   });
 
   it("reads nothing from Earn for another module's row", () => {

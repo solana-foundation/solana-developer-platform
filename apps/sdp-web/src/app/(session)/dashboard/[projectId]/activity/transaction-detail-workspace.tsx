@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { formatShareAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnMovementStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   resolveTokenByMint,
@@ -36,6 +37,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { useEarnLinkedOperation } from "@/lib/earn-operations";
+import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
 import { earnStrategyHref } from "@/lib/earn-routes";
 import { explorerTxUrl } from "@/lib/explorer";
 import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
@@ -141,13 +143,37 @@ function chainRow(label: string, value: string): ReactNode {
   );
 }
 
-/** What the page says about a transaction before its rows: title, state, amount, parties. */
+/**
+ * Whether an Earn withdrawal's row counts the vault shares it redeemed rather than a payout. The
+ * ledger falls back to the shares when SDP could not observe the tokens that came back, so the
+ * row's token is then the strategy's share mint.
+ */
+function redeemsUnobservedShares(
+  transaction: UnifiedTransaction,
+  receiptTokens: ReadonlyMap<string, string>,
+  strategy: EarnMovementStrategy | undefined
+): boolean {
+  if (transaction.module !== "earn" || transaction.kind !== "withdraw") return false;
+  const { token } = transaction;
+  return token !== null && (receiptTokens.has(token) || token === strategy?.shareMint);
+}
+
 /** The amount with its token's name, or null when the row carries no amount. */
 function transactionAmountLabel(
   transaction: UnifiedTransaction,
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>,
-  locale: string
+  locale: string,
+  t: Translate,
+  redeemedShares: boolean
 ): { amount: string | null; token: string | null } {
+  if (redeemedShares && transaction.amount !== null) {
+    return {
+      amount: t("DashboardPayments.transactionDetail.sharesRedeemed", {
+        shares: formatShareAmount(transaction.amount, locale, t),
+      }),
+      token: null,
+    };
+  }
   const token =
     transaction.token === null
       ? null
@@ -191,10 +217,14 @@ function useTransactionSummary(
   const t = useTranslations();
   const locale = useLocale();
   const ledgerStatus = useTransactionStatus()(transaction);
+  const receiptTokens = useEarnReceiptTokens();
+  const redeemedShares = redeemsUnobservedShares(transaction, receiptTokens, strategy);
   const { amount: cryptoAmount, token } = transactionAmountLabel(
     transaction,
     issuedTokensByMint,
-    locale
+    locale,
+    t,
+    redeemedShares
   );
   // A sale moves crypto to the provider, but the contact gets fiat: name what they get.
   const saleFiat = transfer?.type === "offramp" ? saleFiatLabel(transfer, locale) : null;
@@ -207,8 +237,10 @@ function useTransactionSummary(
     counterpartyName,
     strategy
   );
-  const titleKey =
-    direction === "inbound"
+  // Redeemed shares are not money received, so the title never says they came "from" the vault.
+  const titleKey = redeemedShares
+    ? "DashboardPayments.transactionDetail.titleIn"
+    : direction === "inbound"
       ? "DashboardPayments.transactionDetail.titleFrom"
       : "DashboardPayments.transactionDetail.titleTo";
   const title = amount && party ? t(titleKey, { amount, party }) : (amount ?? transaction.id);
@@ -517,6 +549,8 @@ export function TransactionDetailWorkspace({
 interface EarnMovementStrategy {
   id: string;
   name: string;
+  /** The vault's receipt token, when the strategy mints one. */
+  shareMint?: string;
 }
 
 /**
@@ -532,7 +566,9 @@ function useEarnMovementStrategy(
   const { strategies } = useEarnStrategies({ enabled: Boolean(operation) });
   if (!operation) return undefined;
   const strategy = earnMovementStrategy(operation, strategies, undefined);
-  return strategy === undefined ? undefined : { id: strategy.id, name: strategy.name };
+  return strategy === undefined
+    ? undefined
+    : { id: strategy.id, name: strategy.name, shareMint: strategy.shareMint };
 }
 
 function TransactionRecord({
