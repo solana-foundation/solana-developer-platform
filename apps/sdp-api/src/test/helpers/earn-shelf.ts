@@ -12,7 +12,7 @@ type WritableShelf = { [Cluster in SolanaCluster]: { [Provider in EarnProviderId
  */
 const PLACEHOLDER_REFERENCE = "test-earn-shelf-placeholder";
 
-const testShelf: WritableShelf = { devnet: {}, "mainnet-beta": {} };
+const testShelf: WritableShelf = { devnet: {}, mainnet: {} };
 let offeredProviders: readonly EarnProviderId[] = [];
 
 /**

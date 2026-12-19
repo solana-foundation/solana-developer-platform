@@ -10,7 +10,7 @@ import {
   resolveMarketsHeroState,
 } from "./markets-overview.data";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const UNKNOWN_MINT = "UnknownMint111111111111111111111111111111111";
 /** The allocation's witness when every wallet's shares have a position behind them. */
 const NOTHING_UNRECORDED: ReadonlySet<string> = new Set();

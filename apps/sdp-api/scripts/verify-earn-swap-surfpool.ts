@@ -35,7 +35,7 @@ import { buildWalletDepositTransaction } from "@/services/earn/vault-wallet.serv
 import type { Env } from "@/types/env";
 import { runPostgresMigrations } from "./lib/run-postgres-migrations.mjs";
 
-const MAINNET = "mainnet-beta";
+const MAINNET = "mainnet";
 const JUPITER_BUILD_URL = "https://api.jup.ag/swap/v2";
 // biome-ignore lint/security/noSecrets: Public Jupiter program address.
 const JUPITER_SWAP_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
@@ -249,7 +249,7 @@ async function verifyDeposit(env: Env, entry: (typeof cases)[number]) {
       label: entry.provider,
       exposureFigures: {
         provider: entry.provider,
-        host_cluster: "mainnet-beta",
+        host_cluster: "mainnet",
         environment: "production",
         figures_status: "awaiting_metrics",
         metrics_observed_at: null,

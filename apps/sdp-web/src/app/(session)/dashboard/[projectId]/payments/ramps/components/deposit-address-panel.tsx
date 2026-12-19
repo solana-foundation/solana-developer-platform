@@ -468,7 +468,7 @@ export function DepositAddressPanel({
   }
 
   const network =
-    cluster === "mainnet-beta"
+    cluster === "mainnet"
       ? t("DashboardPayments.depositAddress.networkMainnet")
       : t("DashboardPayments.depositAddress.networkDevnet");
   const lastDeposit = deposits?.[0]?.createdAt;

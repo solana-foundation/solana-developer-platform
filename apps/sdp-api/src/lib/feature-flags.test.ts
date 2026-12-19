@@ -125,7 +125,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
   };
   const mainnet = {
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
     provider: "kamino",
     movement: "earn.deposit",
   } as const;

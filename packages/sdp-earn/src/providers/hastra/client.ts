@@ -47,14 +47,14 @@ export class HastraEarnClient extends StubEarnClient implements EarnLiveMetricsP
     // browse-only mainnet mirror and cannot fund it.
     if (ctx.environment !== "production") return [];
 
-    const deployment = hastraDeployment("mainnet-beta");
+    const deployment = hastraDeployment("mainnet");
     if (!deployment) {
-      throw providerNotConfigured("Hastra PRIME has no verified mainnet-beta deployment");
+      throw providerNotConfigured("Hastra PRIME has no verified mainnet deployment");
     }
 
-    const depositMints = hastraDepositMints("mainnet-beta");
+    const depositMints = hastraDepositMints("mainnet");
     if (depositMints.length === 0) {
-      throw providerNotConfigured("Hastra PRIME has no admitted USDC mint on mainnet-beta");
+      throw providerNotConfigured("Hastra PRIME has no admitted USDC mint on mainnet");
     }
     const metrics = await readHastraPrimeMetrics(deployment.primeMint);
 
@@ -67,7 +67,7 @@ export class HastraEarnClient extends StubEarnClient implements EarnLiveMetricsP
         underlyingSource: "figure-democratized-prime-home-equity",
         depositMints: [...depositMints],
         shareMint: deployment.primeMint,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         apyType: "variable",
         currentApy: metrics.currentApy,
         // The conservative catalogue posture follows the default at-par route,
@@ -93,9 +93,9 @@ export class HastraEarnClient extends StubEarnClient implements EarnLiveMetricsP
   async listStrategyMetrics(ctx: EarnRuntimeContext): Promise<ProviderStrategyMetrics[]> {
     if (ctx.environment !== "production") return [];
 
-    const deployment = hastraDeployment("mainnet-beta");
+    const deployment = hastraDeployment("mainnet");
     if (!deployment) {
-      throw providerNotConfigured("Hastra PRIME has no verified mainnet-beta deployment");
+      throw providerNotConfigured("Hastra PRIME has no verified mainnet deployment");
     }
     const metrics = await readHastraPrimeMetrics(deployment.primeMint);
     return [

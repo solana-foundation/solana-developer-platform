@@ -2,8 +2,8 @@ import { SOL_MINT, tokenFilterAliases, WELL_KNOWN_TOKENS } from "@sdp/types/well
 import { describe, expect, it } from "vitest";
 
 const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
-const MAINNET_USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const JITO_MINT = WELL_KNOWN_TOKENS.JITOSOL.mints["mainnet-beta"].address;
+const MAINNET_USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const JITO_MINT = WELL_KNOWN_TOKENS.JITOSOL.mints["mainnet"].address;
 
 // A token list filter matches every form `payment_transfers.token` may hold for the asset:
 // the input, its catalogue key, its display symbol and each cluster's mint.

@@ -45,7 +45,7 @@ import type { SolanaCluster } from "./well-known-tokens";
  */
 export const WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS: Partial<Record<SolanaCluster, string>> = {
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "mainnet-beta": "F4wFSShcdmaHWGRRXhCHinNTt8spgdh26Wi8hbN2Rzbh",
+  mainnet: "F4wFSShcdmaHWGRRXhCHinNTt8spgdh26Wi8hbN2Rzbh",
 };
 
 /** One tokenized fund's Solana identity. */
@@ -84,7 +84,7 @@ export const WISDOMTREE_FUNDS: readonly WisdomTreeFund[] = [
     // biome-ignore lint/security/noSecrets: a public Solana mint address, not a credential
     mint: "Em46fxxwgY2RRoUbBMSbEjJwY62x3ESMNdhnsGpEKewm",
     decimals: 9,
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
   },
 ];
 

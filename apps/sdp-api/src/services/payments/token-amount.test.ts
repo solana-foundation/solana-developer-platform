@@ -96,7 +96,7 @@ describe("loadPaymentAmountConverter", () => {
   });
 
   it("reads a well-known mint the scope's cluster does not declare from the chain", async () => {
-    const usdsMainnetMint = address(WELL_KNOWN_TOKENS.USDS.mints["mainnet-beta"].address);
+    const usdsMainnetMint = address(WELL_KNOWN_TOKENS.USDS.mints["mainnet"].address);
     respondMintAccounts(rpc, {
       mints: new Map([[usdsMainnetMint, { tokenProgram: TOKEN_PROGRAM_ADDRESS, decimals: 9 }]]),
       clockUnixTimestamp: CLOCK_UNIX_TIMESTAMP,

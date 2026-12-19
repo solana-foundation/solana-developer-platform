@@ -128,9 +128,7 @@ describe("Earn RPC fallback", () => {
     const rpc = failoverIn("production");
 
     await expect(
-      rpc.run("Read vault", () =>
-        rpc.resolve({ ...runtime, environment: "production" }, "mainnet-beta")
-      )
+      rpc.run("Read vault", () => rpc.resolve({ ...runtime, environment: "production" }, "mainnet"))
     ).rejects.toMatchObject({
       code: "PROVIDER_NOT_CONFIGURED",
       message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL"),
@@ -176,7 +174,7 @@ describe("Earn RPC fallback", () => {
 
   it("never reads/builds on a fallback that reports the wrong cluster", async () => {
     genesisFor.mockImplementation(
-      (url) => GENESIS_HASH_BY_CLUSTER[url === primary ? "devnet" : "mainnet-beta"]
+      (url) => GENESIS_HASH_BY_CLUSTER[url === primary ? "devnet" : "mainnet"]
     );
     const rpc = failoverIn("sandbox");
     const read = vi.fn(async () => {

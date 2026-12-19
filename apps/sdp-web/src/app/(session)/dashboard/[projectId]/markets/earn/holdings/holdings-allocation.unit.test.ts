@@ -24,7 +24,7 @@ import {
 } from "./holdings-allocation";
 
 function requiredMint(symbol: WellKnownTokenSymbol): string {
-  const mint = wellKnownMint(symbol, "mainnet-beta");
+  const mint = wellKnownMint(symbol, "mainnet");
   if (!mint) throw new Error(`Missing mainnet mint for ${symbol}`);
   return mint;
 }
@@ -41,7 +41,7 @@ const mainnetUsdcVault = {
   depositMints: [USDC_MINT],
   provider: "kamino",
   providerReference: "vault-a",
-  hostCluster: "mainnet-beta" as const,
+  hostCluster: "mainnet" as const,
   status: "active" as const,
   fundable: true,
   capabilities: { deposit: true, withdraw: true },
@@ -801,7 +801,7 @@ describe("the project's shelf", () => {
         ]),
       ],
       positions: [],
-      shelf: holdingsShelfScope("mainnet-beta", [mainnetUsdcVault], false),
+      shelf: holdingsShelfScope("mainnet", [mainnetUsdcVault], false),
     });
 
     expect(summary.depositableCash).toBe("15");
@@ -818,7 +818,7 @@ describe("the project's shelf", () => {
       ],
       positions: [],
       shelf: holdingsShelfScope(
-        "mainnet-beta",
+        "mainnet",
         [{ ...mainnetUsdcVault, provider: "wisdomtree" }],
         false
       ),
@@ -848,7 +848,7 @@ describe("holdingsShelfScope", () => {
       provider: "veda",
       providerReference: "vault-b",
     };
-    expect(holdingsShelfScope("mainnet-beta", [mainnetUsdcVault, ousdVault], false)).toEqual({
+    expect(holdingsShelfScope("mainnet", [mainnetUsdcVault, ousdVault], false)).toEqual({
       strategyKeys: new Set([
         earnStrategyReferenceKey("kamino", "vault-a"),
         earnStrategyReferenceKey("veda", "vault-b"),
@@ -876,23 +876,21 @@ describe("holdingsShelfScope", () => {
   });
 
   it("withholds the funding mints from an unread or failed shelf", () => {
-    expect(holdingsShelfScope("mainnet-beta", undefined, false)).toEqual({
+    expect(holdingsShelfScope("mainnet", undefined, false)).toEqual({
       strategyKeys: undefined,
       depositMints: undefined,
     });
     // A failed read's rows are stale, so they scope nothing.
-    expect(holdingsShelfScope("mainnet-beta", [mainnetUsdcVault], true)).toEqual({
+    expect(holdingsShelfScope("mainnet", [mainnetUsdcVault], true)).toEqual({
       strategyKeys: undefined,
       depositMints: undefined,
     });
   });
 
   it("offers no funding mints when the shelf has no strategy open for deposits", () => {
-    expect(holdingsShelfScope("mainnet-beta", [], false).depositMints).toEqual(new Set());
+    expect(holdingsShelfScope("mainnet", [], false).depositMints).toEqual(new Set());
     const withdrawOnly = { ...mainnetUsdcVault, capabilities: { deposit: false, withdraw: true } };
-    expect(holdingsShelfScope("mainnet-beta", [withdrawOnly], false).depositMints).toEqual(
-      new Set()
-    );
+    expect(holdingsShelfScope("mainnet", [withdrawOnly], false).depositMints).toEqual(new Set());
   });
 });
 

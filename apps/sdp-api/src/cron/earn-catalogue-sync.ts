@@ -294,7 +294,7 @@ async function syncNonProductionEnvironment(
         environment,
         snapshots: [],
         observedAt: production.observedAt,
-        delistScope: "mainnet-beta",
+        delistScope: "mainnet",
         allowEmptyKeepSet: true,
       });
     } else {
@@ -317,7 +317,7 @@ async function syncNonProductionEnvironment(
     // exists to review. The literal names the shelf's identity; it is not a
     // copy of the fundability comparison (which stays solely in
     // isClusterFundableInEnvironment).
-    if (snapshot.hostCluster !== "mainnet-beta") {
+    if (snapshot.hostCluster !== "mainnet") {
       continue;
     }
     if (ownReferences.has(snapshot.providerReference)) {
@@ -352,7 +352,7 @@ async function syncNonProductionEnvironment(
     snapshots: mirrorRows,
     // The mirror carries production's snapshot, so it carries that read's stamp.
     observedAt: production.observedAt,
-    delistScope: "mainnet-beta",
+    delistScope: "mainnet",
     keepWithoutUpsert: collidedReferences,
     // Production answered reliably this pass, so an empty mainnet shelf is a
     // real all-gone delisting, not an unreadable one. The convergence asymmetry

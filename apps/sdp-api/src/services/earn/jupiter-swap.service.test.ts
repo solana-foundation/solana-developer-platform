@@ -28,9 +28,9 @@ import { createVaultDeadline } from "./vault-deadline";
  * upstream failure class. `fetch` is stubbed — no network.
  */
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
-const WYLDS = HASTRA_DEPLOYMENTS["mainnet-beta"]?.wYldsMint;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
+const WYLDS = HASTRA_DEPLOYMENTS["mainnet"]?.wYldsMint;
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const PAYER = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
@@ -770,7 +770,7 @@ describe("addSwapLegToVaultPlan", () => {
       data: "ZGVwb3NpdA==",
     };
     const plan = {
-      cluster: "mainnet-beta" as const,
+      cluster: "mainnet" as const,
       instructions: [providerInstruction],
       lookupTables: [
         "D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6",
@@ -803,7 +803,7 @@ describe("addSwapLegToVaultPlan", () => {
     fetchMock.mockResolvedValue(okResponse(buildResponse()));
     const leg = await fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
     const plan = {
-      cluster: "mainnet-beta" as const,
+      cluster: "mainnet" as const,
       instructions: [{ programAddress: JUPITER_PROGRAM, accounts: [], data: "ZXhpdA==" }],
       lookupTables: ["8gNiGmM7YtGz2CjNw1Cuja9BSTdBXDgFM9G5jTxeMLDF"],
       assetIdentity: { depositTokenMint: PYUSD, shareMint: USDC },
@@ -973,7 +973,7 @@ describe("composed Ondo compute budget", () => {
     const swap = { programAddress: JUPITER_PROGRAM, accounts: [], data: "AA==" };
     const price = { ...limit, data: Buffer.from([3, 0, 0, 0, 0, 0, 0, 0, 0]).toString("base64") };
     const plan = {
-      cluster: "mainnet-beta" as const,
+      cluster: "mainnet" as const,
       instructions: [swap, limit, price, swap],
       lookupTables: [],
       assetIdentity: { depositTokenMint: USDC, shareMint: PYUSD },
@@ -990,7 +990,7 @@ describe("composed Ondo compute budget", () => {
 
 describe("Ondo through the production swap port", () => {
   async function buildOndo(direction: "deposit" | "withdrawal", substituteDestination = false) {
-    const usdy = ONDO_DEPLOYMENTS["mainnet-beta"]?.usdyMint;
+    const usdy = ONDO_DEPLOYMENTS["mainnet"]?.usdyMint;
     if (!usdy) throw new Error("Ondo deployment required");
     const inputMint = direction === "deposit" ? USDC : usdy;
     const outputMint = direction === "deposit" ? usdy : USDC;
@@ -1061,7 +1061,7 @@ describe("Ondo through the production swap port", () => {
       const plan = await buildOndo(direction);
       expect(plan.assetIdentity).toEqual({
         depositTokenMint: USDC,
-        shareMint: ONDO_DEPLOYMENTS["mainnet-beta"]?.usdyMint,
+        shareMint: ONDO_DEPLOYMENTS["mainnet"]?.usdyMint,
       });
       expect(plan.accepted).toEqual(
         direction === "deposit"

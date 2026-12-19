@@ -1,5 +1,5 @@
 import { type ApiTestEnv, apiTestSupport } from "@sdp/api/test-support";
-import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
+import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
 import { z } from "zod";
 
 const { getDb } = apiTestSupport;
@@ -10,7 +10,7 @@ const { getDb } = apiTestSupport;
  */
 const testChainEnvSchema = z.object({
   SOLANA_RPC_URL: z.url().optional(),
-  KORA_SURFPOOL_CLUSTER: z.enum(SOLANA_CLUSTERS),
+  KORA_SURFPOOL_CLUSTER: solanaClusterSchema,
 });
 
 const testChainEnv = testChainEnvSchema.parse(process.env);

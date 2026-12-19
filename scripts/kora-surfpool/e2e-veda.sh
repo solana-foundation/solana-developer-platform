@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CLUSTER="${VEDA_SURFPOOL_CLUSTER:-devnet}"
 case "${CLUSTER}" in
   devnet) REMOTE_RPC_URL="${VEDA_SURFPOOL_DEVNET_RPC_URL:-${SURFPOOL_REMOTE_RPC_URL:-}}" ;;
-  mainnet-beta) REMOTE_RPC_URL="${VEDA_SURFPOOL_MAINNET_RPC_URL:-${SURFPOOL_REMOTE_RPC_URL:-}}" ;;
-  *) echo "VEDA_SURFPOOL_CLUSTER must be devnet or mainnet-beta." >&2; exit 1 ;;
+  mainnet) REMOTE_RPC_URL="${VEDA_SURFPOOL_MAINNET_RPC_URL:-${SURFPOOL_REMOTE_RPC_URL:-}}" ;;
+  *) echo "VEDA_SURFPOOL_CLUSTER must be devnet or mainnet." >&2; exit 1 ;;
 esac
 
 if [ -z "${REMOTE_RPC_URL}" ]; then

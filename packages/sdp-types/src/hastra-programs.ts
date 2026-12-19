@@ -44,7 +44,7 @@ export const HASTRA_DEPOSIT_TOKEN_SYMBOLS = [
  * mainnet mirror.
  */
 export const HASTRA_DEPLOYMENTS: Readonly<Record<SolanaCluster, HastraDeployment | null>> = {
-  "mainnet-beta": {
+  mainnet: {
     // biome-ignore lint/security/noSecrets: public on-chain program id, not a credential.
     vaultMintProgramAddress: "9WUyNREiPDMgwMh5Gt81Fd3JpiCKxpjZ5Dpq9Bo1RhMV",
     // biome-ignore lint/security/noSecrets: public on-chain program id, not a credential.

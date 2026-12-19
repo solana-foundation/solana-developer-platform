@@ -16,7 +16,7 @@ describe("savings strategy", () => {
       strategy({ id: "paused", status: "paused" }),
       strategy({ id: "veda-delayed", liquidityTerm: "delayed" }),
       strategy({ id: "eurc-instant", depositMints: ["eurc"] }),
-      strategy({ id: "mainnet", hostCluster: "mainnet-beta" }),
+      strategy({ id: "mainnet", hostCluster: "mainnet" }),
       strategy({ id: "kamino-usdc" }),
       strategy({ id: "steakhouse-usdc" }),
     ];
@@ -30,17 +30,17 @@ describe("savings strategy", () => {
       strategy({
         id: "mainnet-rwa",
         sourceKind: "rwa",
-        hostCluster: "mainnet-beta",
-        depositMints: [USDC_MINTS["mainnet-beta"]],
+        hostCluster: "mainnet",
+        depositMints: [USDC_MINTS["mainnet"]],
       }),
       strategy({
         id: "mainnet",
-        hostCluster: "mainnet-beta",
-        depositMints: [USDC_MINTS["mainnet-beta"]],
+        hostCluster: "mainnet",
+        depositMints: [USDC_MINTS["mainnet"]],
       }),
     ];
 
-    expect(pickSavingsStrategy(strategies, "mainnet-beta").id).toBe("mainnet");
+    expect(pickSavingsStrategy(strategies, "mainnet").id).toBe("mainnet");
   });
 
   it("refuses to fall back to an RWA or non-USDC strategy", () => {
@@ -71,7 +71,7 @@ describe("savings strategy", () => {
   it("rejects an explicitly pinned strategy from another cluster", () => {
     expect(() =>
       pickSavingsStrategy(
-        [strategy({ id: "mainnet", hostCluster: "mainnet-beta" })],
+        [strategy({ id: "mainnet", hostCluster: "mainnet" })],
         "devnet",
         "mainnet"
       )

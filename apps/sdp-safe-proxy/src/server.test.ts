@@ -127,7 +127,7 @@ it("on Cloud Run serving only mainnet, starts without any platform provider cred
 }, async (t) => {
   const child = startWithMockGoogle({
     PORT: "48793",
-    SAFE_PROXY_ALLOWED_CLUSTERS: "mainnet-beta",
+    SAFE_PROXY_ALLOWED_CLUSTERS: "mainnet",
     SDP_RELEASE_CHANNEL: EVERY_PROVIDER_CHANNEL,
     PRIVY_APP_ID: undefined,
     PRIVY_APP_SECRET: undefined,

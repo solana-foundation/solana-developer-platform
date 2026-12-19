@@ -10,7 +10,7 @@ const source = "11111111111111111111111111111111";
 const recipient = SOL_MINT;
 const config = {
   baseUrl: "http://127.0.0.1:8787",
-  network: "mainnet-beta",
+  network: "mainnet",
   custodyWalletId: "cwlt_live",
   rpcUrl: "https://rpc.example.test/",
   feePayer: recipient,

@@ -237,7 +237,7 @@ describe("reconcileSponsorshipBudgets", () => {
     );
     const getProviderConfiguration = vi
       .fn()
-      .mockRejectedValue(new Error("Kora is not configured for mainnet-beta"));
+      .mockRejectedValue(new Error("Kora is not configured for mainnet"));
 
     await expect(
       runInEnvironmentClusterScope("production", () =>

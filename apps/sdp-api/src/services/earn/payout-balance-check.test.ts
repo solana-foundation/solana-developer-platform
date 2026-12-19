@@ -10,7 +10,7 @@ import {
 
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const PAYER = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 const TOKEN_PROGRAM = SPL_TOKEN_PROGRAMS["spl-token"];
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 

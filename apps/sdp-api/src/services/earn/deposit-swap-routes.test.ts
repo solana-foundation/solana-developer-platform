@@ -10,10 +10,10 @@ import { checkDepositSwapRoutes } from "./deposit-swap-routes";
 import * as jupiter from "./jupiter-swap.service";
 import { createVaultDeadline } from "./vault-deadline";
 
-const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-const usdg = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
-const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
+const usdg = WELL_KNOWN_TOKENS.USDG.mints["mainnet"].address;
+const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
 const configured = { ...env, JUPITER_SWAP_API_KEY: "test" };
 const sponsored = {
   ...configured,
@@ -34,7 +34,7 @@ function vault(providerReference: string) {
   const buildVaultDeposit = vi
     .fn<EarnVaultDirectProvider["buildVaultDeposit"]>()
     .mockResolvedValue({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       assetIdentity: { depositTokenMint: usdc, shareMint: "shares" },
       instructions: [],
       lookupTables: [],
@@ -247,7 +247,7 @@ describe("deposit swap availability", () => {
     await runInClusterScope({ projectId: null, environment: "production" }, async () => {
       const large = vault("large");
       vi.mocked(large.client.buildVaultDeposit).mockResolvedValue({
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         assetIdentity: { depositTokenMint: usdc, shareMint: "shares" },
         instructions: [
           { programAddress: usdg, accounts: [], data: Buffer.alloc(1100).toString("base64") },

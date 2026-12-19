@@ -7,7 +7,7 @@ import { FreshSWRCache } from "@/test/swr";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { TokenMark } from "./token-mark";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({

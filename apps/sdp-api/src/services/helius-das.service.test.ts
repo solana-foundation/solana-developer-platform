@@ -20,7 +20,7 @@ const TEST_DAS_MINT = "DasC1usterMint11111111111111111111111111111";
 const TEST_LOOKALIKE_USDC_MINT = "FakeUsdcMint1111111111111111111111111111111";
 const HELIUS_DAS_URL_BY_CLUSTER = {
   devnet: "https://devnet.helius-das.sdp.test/?api-key=devnet",
-  "mainnet-beta": "https://mainnet.helius-das.sdp.test/?api-key=mainnet",
+  mainnet: "https://mainnet.helius-das.sdp.test/?api-key=mainnet",
 } as const satisfies Record<SolanaCluster, string>;
 
 function inScope<TResult>(
@@ -34,7 +34,7 @@ describe("helius-das service", () => {
   beforeEach(async () => {
     await flushWorkerRedis(env);
     vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", HELIUS_DAS_URL_BY_CLUSTER.devnet);
-    vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", HELIUS_DAS_URL_BY_CLUSTER["mainnet-beta"]);
+    vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", HELIUS_DAS_URL_BY_CLUSTER["mainnet"]);
   });
 
   afterEach(() => {
@@ -46,7 +46,7 @@ describe("helius-das service", () => {
   });
 
   it("prices USDC from Tokens and leaves a lookalike USDC mint unpriced", async () => {
-    const usdcMint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"];
+    const usdcMint = WELL_KNOWN_TOKENS.USDC.mints["mainnet"];
     const usdcBalance = {
       token: WELL_KNOWN_TOKENS.USDC.symbol,
       mint: usdcMint.address,
@@ -76,7 +76,7 @@ describe("helius-das service", () => {
   });
 
   it("omits USD value when a finite amount and price overflow", async () => {
-    const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
     const balance = {
       token: "USDC",
       mint,

@@ -19,7 +19,7 @@ export function testEarnOperation(changes: Partial<Operation> = {}): Operation {
       kind: "earn.deposit",
       strategyId: "strategy-kamino",
       source: { walletId: "wallet-1" },
-      amount: { mint: requiredWellKnownMint("USDC", "mainnet-beta"), value: "250" },
+      amount: { mint: requiredWellKnownMint("USDC", "mainnet"), value: "250" },
     },
     actionId: "action",
     version: 1,

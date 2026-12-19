@@ -21,24 +21,24 @@ import { BLANK_MANAGED_POOL_ENV } from "@/test/helpers/managed-pool-env";
  */
 const CLUSTER_RPC_URLS = {
   devnet: "https://devnet.cluster-rpc.sdp.test",
-  "mainnet-beta": "https://mainnet-beta.cluster-rpc.sdp.test",
+  mainnet: "https://mainnet-beta.cluster-rpc.sdp.test",
 } as const satisfies Record<SolanaCluster, string>;
 
 const SECOND_CLUSTER_RPC_URLS = {
   devnet: "https://devnet.second-cluster-rpc.sdp.test",
-  "mainnet-beta": "https://mainnet-beta.second-cluster-rpc.sdp.test",
+  mainnet: "https://mainnet-beta.second-cluster-rpc.sdp.test",
 } as const;
 
 /** Add independent test nodes for paths that corroborate chain evidence. */
 export function enableCorroboratingTestRpc() {
   vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", SECOND_CLUSTER_RPC_URLS.devnet);
-  vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", SECOND_CLUSTER_RPC_URLS["mainnet-beta"]);
+  vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", SECOND_CLUSTER_RPC_URLS["mainnet"]);
 }
 
 const MANAGED_POOL_ENV = {
   ...BLANK_MANAGED_POOL_ENV,
   SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL: CLUSTER_RPC_URLS.devnet,
-  SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL: CLUSTER_RPC_URLS["mainnet-beta"],
+  SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL: CLUSTER_RPC_URLS["mainnet"],
 } as const satisfies Required<ManagedRpcEnv>;
 
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -109,7 +109,7 @@ export function inSandboxScope<TResult>(operation: () => TResult): TResult {
 /** Each environment with the cluster its projects' chain reads and sends must land on. */
 export const ENVIRONMENT_CLUSTER_CASES = [
   { environment: "sandbox", cluster: "devnet" },
-  { environment: "production", cluster: "mainnet-beta" },
+  { environment: "production", cluster: "mainnet" },
 ] as const satisfies readonly { environment: SdpEnvironment; cluster: SolanaCluster }[];
 
 /**

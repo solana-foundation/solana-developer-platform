@@ -89,7 +89,7 @@ describe("the shipped Earn shelf", () => {
 describe("earnShelfPredicates", () => {
   const shelf: EarnShelf = {
     devnet: { kamino: ["devnet-vault"] },
-    "mainnet-beta": { veda: ["mainnet-vault"] },
+    mainnet: { veda: ["mainnet-vault"] },
   };
   const predicates = earnShelfPredicates(shelf);
 
@@ -103,7 +103,7 @@ describe("earnShelfPredicates", () => {
     ).toBe(true);
     expect(
       predicates.isOnEarnShelf({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         provider: "kamino",
         providerReference: "devnet-vault",
       })
@@ -142,7 +142,7 @@ describe("earnShelfPredicates", () => {
 
 describe("mainnet deposit TVL policy", () => {
   it.each([10_000_000, 10_000_000.01, 50_000_000])("admits reported USD TVL %s", (tvlUsd) => {
-    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(true);
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet", riskMetadata: { tvlUsd } })).toBe(true);
   });
 
   it("admits a stored 9999999.9999999999 figure by rounding to the floor as a number", () => {
@@ -152,7 +152,7 @@ describe("mainnet deposit TVL policy", () => {
     // row admission admits is never missing from a page.
     expect(
       hasEarnDepositTvl({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         riskMetadata: { tvlUsd: Number("9999999.9999999999") },
       })
     ).toBe(true);
@@ -172,9 +172,7 @@ describe("mainnet deposit TVL policy", () => {
     Number.POSITIVE_INFINITY,
     1e30,
   ])("refuses unknown, malformed or insufficient mainnet USD TVL %j", (tvlUsd) => {
-    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(
-      false
-    );
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet", riskMetadata: { tvlUsd } })).toBe(false);
   });
 
   it("exempts devnet test vaults, including when TVL is absent or small", () => {

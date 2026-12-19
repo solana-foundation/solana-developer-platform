@@ -298,7 +298,7 @@ export interface EarnSwapMintMetadata {
  * scale and classic-token owner come from the same pinned deployment registry
  * as the Hastra catalogue and execution package.
  */
-const HASTRA_MAINNET_DEPLOYMENT = HASTRA_DEPLOYMENTS["mainnet-beta"];
+const HASTRA_MAINNET_DEPLOYMENT = HASTRA_DEPLOYMENTS["mainnet"];
 
 const EARN_SWAP_MINT_METADATA_BY_MINT: ReadonlyMap<string, EarnSwapMintMetadata> = new Map([
   ...[...WELL_KNOWN_TOKEN_BY_MINT].map(

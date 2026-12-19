@@ -217,7 +217,7 @@ function shelves(overrides: Partial<ShelvesFixture> = {}): ShelvesFixture {
   const catalogueStrategies =
     "catalogueStrategies" in overrides ? overrides.catalogueStrategies : [strategy()];
   return {
-    catalogueCluster: "mainnet-beta",
+    catalogueCluster: "mainnet",
     catalogueStrategies,
     // Each shelf's last answer: the listed rows, unless a test drops a failed shelf's rows.
     lastReadStrategies: catalogueStrategies,
@@ -1112,7 +1112,7 @@ describe("EarnStrategyRecord", () => {
   it("links the provider's terms and promises no swap or payment date it cannot keep", () => {
     mocks.shelves = shelves({
       catalogueStrategies: [
-        strategy({ hostCluster: "mainnet-beta", liquidityTerm: "delayed", redemptionDelayDays: 7 }),
+        strategy({ hostCluster: "mainnet", liquidityTerm: "delayed", redemptionDelayDays: 7 }),
       ],
     });
     renderRecord();

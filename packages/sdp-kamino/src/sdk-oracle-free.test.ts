@@ -291,7 +291,7 @@ describe("oracle-free Kamino SDK execution", () => {
   });
 
   describe("withdrawal quotes against the pinned SDK's redemption instructions", () => {
-    const mainnet = { cluster: "mainnet-beta" as const, rpcUrl: "https://mainnet.example.invalid" };
+    const mainnet = { cluster: "mainnet" as const, rpcUrl: "https://mainnet.example.invalid" };
     const input = { shares: "4", vault: VAULT, slot: 123n };
 
     beforeEach(() => {

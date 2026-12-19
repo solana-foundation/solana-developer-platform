@@ -5,13 +5,26 @@ import type { SdpEnvironment } from "./api-keys";
  * parsers at a wire boundary) can be derived from the same declaration the type
  * comes from instead of restating the members.
  */
-export const SOLANA_CLUSTERS = ["devnet", "mainnet-beta"] as const;
+export const SOLANA_CLUSTERS = ["devnet", "mainnet"] as const;
 
 export type SolanaCluster = (typeof SOLANA_CLUSTERS)[number];
 
+/**
+ * Solana's former name for mainnet, which SDP used as its cluster id until December 2026. Callers
+ * and stored rows written before the rename may still send it, so a cluster read from outside the
+ * code goes through {@link parseSolanaCluster}, which reads it as `mainnet`.
+ */
+export const LEGACY_MAINNET_CLUSTER = "mainnet-beta";
+
+/** A cluster id from outside the code, with the legacy `mainnet-beta` read as `mainnet`. */
+export function parseSolanaCluster(value: unknown): SolanaCluster | null {
+  if (value === LEGACY_MAINNET_CLUSTER) return "mainnet";
+  return SOLANA_CLUSTERS.find((cluster) => cluster === value) ?? null;
+}
+
 export const SOLANA_CLUSTER_LABELS = {
   devnet: "Devnet",
-  "mainnet-beta": "Mainnet",
+  mainnet: "Mainnet",
 } as const satisfies Record<SolanaCluster, string>;
 
 export const SPL_TOKEN_PROGRAMS = {
@@ -55,7 +68,7 @@ export interface WellKnownToken {
   tokenProgram: TokenProgramKind;
   category: WellKnownTokenCategory;
   /** Mints by cluster; mainnet is always present, devnet only when the token is deployed there. */
-  mints: { "mainnet-beta": WellKnownTokenMint; devnet?: WellKnownTokenMint };
+  mints: { mainnet: WellKnownTokenMint; devnet?: WellKnownTokenMint };
 }
 
 /**
@@ -126,7 +139,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "native",
     mints: {
       devnet: { address: SOL_MINT, decimals: 9 },
-      "mainnet-beta": { address: SOL_MINT, decimals: 9 },
+      mainnet: { address: SOL_MINT, decimals: 9 },
     },
   },
   USDC: {
@@ -139,7 +152,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet USDC mint address constant, not a secret.
       devnet: { address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", decimals: 6 },
       // biome-ignore lint/security/noSecrets: Mainnet USDC mint address constant, not a secret.
-      "mainnet-beta": { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
+      mainnet: { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
     },
   },
   OUSD: {
@@ -151,7 +164,7 @@ export const WELL_KNOWN_TOKENS = {
     mints: {
       // Verified on mainnet: initialized Token-2022 mint, 6 decimals, OpenUSD metadata.
       // biome-ignore lint/security/noSecrets: Mainnet OUSD mint address, not a secret.
-      "mainnet-beta": { address: "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB", decimals: 6 },
+      mainnet: { address: "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB", decimals: 6 },
     },
   },
   USDT: {
@@ -162,7 +175,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "stablecoin",
     mints: {
       // biome-ignore lint/security/noSecrets: Mainnet USDT mint address constant, not a secret.
-      "mainnet-beta": { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 },
+      mainnet: { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 },
     },
   },
   USDG: {
@@ -175,7 +188,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet USDG mint address constant, not a secret.
       devnet: { address: "4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7", decimals: 6 },
       // biome-ignore lint/security/noSecrets: Mainnet USDG mint address constant, not a secret.
-      "mainnet-beta": { address: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", decimals: 6 },
+      mainnet: { address: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", decimals: 6 },
     },
   },
   PYUSD: {
@@ -188,7 +201,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet PYUSD mint address constant, not a secret.
       devnet: { address: "CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM", decimals: 6 },
       // biome-ignore lint/security/noSecrets: Mainnet PYUSD mint address constant, not a secret.
-      "mainnet-beta": { address: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6 },
+      mainnet: { address: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6 },
     },
   },
   USDS: {
@@ -203,7 +216,7 @@ export const WELL_KNOWN_TOKENS = {
       // supply — it is not USDS, so listing it would offer a token nobody can
       // actually hold and misscale any amount shown for it.
       // biome-ignore lint/security/noSecrets: Mainnet USDS mint address constant, not a secret.
-      "mainnet-beta": { address: "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", decimals: 6 },
+      mainnet: { address: "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", decimals: 6 },
     },
   },
   USDY: {
@@ -216,7 +229,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "stablecoin",
     mints: {
       // biome-ignore lint/security/noSecrets: Mainnet USDY mint address constant, not a secret.
-      "mainnet-beta": { address: "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6", decimals: 6 },
+      mainnet: { address: "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6", decimals: 6 },
     },
   },
   EURC: {
@@ -230,7 +243,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet EURC mint address constant, not a secret.
       devnet: { address: "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", decimals: 6 },
       // biome-ignore lint/security/noSecrets: Mainnet EURC mint address constant, not a secret.
-      "mainnet-beta": { address: "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", decimals: 6 },
+      mainnet: { address: "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", decimals: 6 },
     },
   },
   JITOSOL: {
@@ -243,7 +256,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet JitoSOL mint address constant, not a secret.
       devnet: { address: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", decimals: 9 },
       // biome-ignore lint/security/noSecrets: Mainnet JitoSOL mint address constant, not a secret.
-      "mainnet-beta": { address: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", decimals: 9 },
+      mainnet: { address: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", decimals: 9 },
     },
   },
   MSOL: {
@@ -256,7 +269,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet mSOL mint address constant, not a secret.
       devnet: { address: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", decimals: 9 },
       // biome-ignore lint/security/noSecrets: Mainnet mSOL mint address constant, not a secret.
-      "mainnet-beta": { address: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", decimals: 9 },
+      mainnet: { address: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", decimals: 9 },
     },
   },
   BSOL: {
@@ -269,7 +282,7 @@ export const WELL_KNOWN_TOKENS = {
       // biome-ignore lint/security/noSecrets: Devnet bSOL mint address constant, not a secret.
       devnet: { address: "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", decimals: 9 },
       // biome-ignore lint/security/noSecrets: Mainnet bSOL mint address constant, not a secret.
-      "mainnet-beta": { address: "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", decimals: 9 },
+      mainnet: { address: "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", decimals: 9 },
     },
   },
   INF: {
@@ -280,7 +293,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "staked-sol",
     mints: {
       // biome-ignore lint/security/noSecrets: Mainnet INF mint address constant, not a secret.
-      "mainnet-beta": { address: "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", decimals: 9 },
+      mainnet: { address: "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", decimals: 9 },
     },
   },
   CBBTC: {
@@ -291,7 +304,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "wrapped",
     mints: {
       // biome-ignore lint/security/noSecrets: Mainnet cbBTC mint address constant, not a secret.
-      "mainnet-beta": { address: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", decimals: 8 },
+      mainnet: { address: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", decimals: 8 },
     },
   },
   WBTC: {
@@ -302,7 +315,7 @@ export const WELL_KNOWN_TOKENS = {
     category: "wrapped",
     mints: {
       // biome-ignore lint/security/noSecrets: Mainnet WBTC mint address constant, not a secret.
-      "mainnet-beta": { address: "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", decimals: 8 },
+      mainnet: { address: "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", decimals: 8 },
     },
   },
 } as const satisfies Record<string, WellKnownToken>;
@@ -333,12 +346,12 @@ export const WELL_KNOWN_TOKEN_BY_MINT: ReadonlyMap<string, WellKnownTokenAtMint>
 
 export const CLUSTER_BY_SDP_ENVIRONMENT = {
   sandbox: "devnet",
-  production: "mainnet-beta",
+  production: "mainnet",
 } as const satisfies Record<SdpEnvironment, SolanaCluster>;
 
 export const SDP_ENVIRONMENT_BY_CLUSTER = {
   devnet: "sandbox",
-  "mainnet-beta": "production",
+  mainnet: "production",
 } as const satisfies Record<SolanaCluster, SdpEnvironment>;
 
 /**
@@ -358,8 +371,8 @@ export const SDP_ENVIRONMENT_BY_CLUSTER = {
  * Kamino program tables make.
  */
 export const GENESIS_HASH_BY_CLUSTER = {
-  // biome-ignore lint/security/noSecrets: Solana mainnet-beta's public genesis hash
-  "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  // biome-ignore lint/security/noSecrets: Solana mainnet's public genesis hash
+  mainnet: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
   // biome-ignore lint/security/noSecrets: Solana devnet's public genesis hash
   devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
 } as const satisfies Record<SolanaCluster, string>;

@@ -113,7 +113,7 @@ const boundedRpcs = new Map<string, SolanaRpc>();
 /** Each cluster's Kora upstream: the Solana RPC that cluster's Kora simulates against. */
 export const KORA_UPSTREAM_RPC_ENV_KEYS = {
   devnet: "KORA_DEVNET_RPC_URL",
-  "mainnet-beta": "KORA_MAINNET_RPC_URL",
+  mainnet: "KORA_MAINNET_RPC_URL",
 } as const satisfies Record<SolanaCluster, string>;
 
 /**

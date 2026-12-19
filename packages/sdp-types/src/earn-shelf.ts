@@ -94,7 +94,7 @@ export type EarnShelf = {
 };
 
 const EARN_SHELF = {
-  "mainnet-beta": {
+  mainnet: {
     // The V1 Kamino shelf (BD, 2026-08-25, PRO-1727): short on purpose, each
     // a recognizable curator. AUM is the 2026-08-31 census in
     // `docs/earn/kamino-catalogue-inventory.md`, order of magnitude only.
@@ -126,9 +126,9 @@ const EARN_SHELF = {
     veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
       // USDT: the original admitted Jupiter Lend market.
-      WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
+      WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address,
       // USDC: the admitted mainnet market with direct deposits and withdrawals.
-      WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
     ],
     // Ondo USDY (`WELL_KNOWN_TOKENS.USDY`) is off the shelf since 2026-11-27,
     // while new USDY exposure is paused; existing positions still exit.

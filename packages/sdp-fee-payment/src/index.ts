@@ -25,9 +25,9 @@ export const KORA_ENV_KEYS = {
     apiKey: "KORA_DEVNET_API_KEY",
     identityTokenAudience: "KORA_DEVNET_CLOUD_RUN_AUDIENCE",
   },
-  "mainnet-beta": {
+  mainnet: {
     serviceUrl: "KORA_MAINNET_URL",
-    upstreamRpcUrl: KORA_UPSTREAM_RPC_ENV_KEYS["mainnet-beta"],
+    upstreamRpcUrl: KORA_UPSTREAM_RPC_ENV_KEYS["mainnet"],
     apiKey: "KORA_MAINNET_API_KEY",
     identityTokenAudience: "KORA_MAINNET_CLOUD_RUN_AUDIENCE",
   },

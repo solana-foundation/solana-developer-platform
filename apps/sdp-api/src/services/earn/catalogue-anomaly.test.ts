@@ -17,7 +17,7 @@ const stored = (
   providerReference: string,
   currentApy: string | null,
   tvlUsd: number | null = null
-) => ({ providerReference, hostCluster: "mainnet-beta" as const, currentApy, tvlUsd });
+) => ({ providerReference, hostCluster: "mainnet" as const, currentApy, tvlUsd });
 
 describe("detectFigureAnomalies", () => {
   it("flags a 10x APY jump between passes with the ratio", () => {
@@ -29,7 +29,7 @@ describe("detectFigureAnomalies", () => {
     expect(anomalies).toEqual([
       {
         providerReference: "vault-a",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         metric: "apy",
         reason: "jump",
         previous: 0.05,
@@ -155,7 +155,7 @@ describe("detectFigureAnomalies", () => {
     expect(anomalies).toEqual([
       {
         providerReference: "big",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         metric: "tvl_usd",
         reason: "jump",
         previous: 10_000_000,
@@ -239,7 +239,7 @@ describe("reportFigureAnomalies", () => {
       provider: "kamino",
       environment: "production",
       provider_reference: "vault-a",
-      host_cluster: "mainnet-beta",
+      host_cluster: "mainnet",
       metric: "apy",
       reason: "jump",
       previous: 0.05,

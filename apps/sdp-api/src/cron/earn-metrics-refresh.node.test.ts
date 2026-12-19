@@ -157,7 +157,7 @@ describe("refreshEarnStrategyMetrics", () => {
       {
         id: "strategy-a",
         provider_reference: "vault-a",
-        host_cluster: "mainnet-beta",
+        host_cluster: "mainnet",
         status: "active",
         current_apy: "0.051",
         tvl_usd: 1_000_000,
@@ -176,7 +176,7 @@ describe("refreshEarnStrategyMetrics", () => {
       provider: "kamino",
       environment: "production",
       provider_reference: "vault-a",
-      host_cluster: "mainnet-beta",
+      host_cluster: "mainnet",
       metric: "apy",
       reason: "jump",
       previous: 0.051,
@@ -196,7 +196,7 @@ describe("refreshEarnStrategyMetrics", () => {
         {
           id: "strategy-a",
           provider_reference: "vault-a",
-          host_cluster: "mainnet-beta",
+          host_cluster: "mainnet",
           status: "active",
           current_apy: "0.05",
           tvl_usd: 20_000_000,

@@ -72,19 +72,19 @@ export interface PinnedToken2022MintState {
  * (`pnpm check:well-known-mints` covers the address, not these fields).
  */
 export const PINNED_TOKEN_2022_DEPOSIT_MINTS: Readonly<Record<string, PinnedToken2022MintState>> = {
-  // OpenUSD, mainnet-beta; observed with getAccountInfo(jsonParsed) on 2026-11-19.
+  // OpenUSD, mainnet; observed with getAccountInfo(jsonParsed) on 2026-11-19.
   ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB: {
     transferHookProgram: null,
     transferHookAuthority: "E7JdFMP5AqdndJKstZV2mHdekLwAQbNWRHMpoozyB3qw",
     permanentDelegate: "Aj2gxCSQ7A7eTnUL2VnyT3KQa79AcZi5x15rPRSnw6RA",
   },
-  // PYUSD, mainnet-beta
+  // PYUSD, mainnet
   "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": {
     transferHookProgram: null,
     transferHookAuthority: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk",
     permanentDelegate: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk",
   },
-  // USDG, mainnet-beta
+  // USDG, mainnet
   "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": {
     transferHookProgram: null,
     transferHookAuthority: "2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk",

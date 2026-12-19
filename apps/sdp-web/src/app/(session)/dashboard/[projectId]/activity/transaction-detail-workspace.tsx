@@ -506,7 +506,7 @@ function ProofSection({
         </RecordList>
         <RecordList>
           <RecordRow label={t("DashboardPayments.transactionDetail.network")}>
-            {cluster === "mainnet-beta"
+            {cluster === "mainnet"
               ? t("DashboardPayments.transactionDetail.mainnet")
               : t("DashboardPayments.transactionDetail.devnet")}
           </RecordRow>
