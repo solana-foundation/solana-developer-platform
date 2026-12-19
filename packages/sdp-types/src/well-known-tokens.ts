@@ -19,7 +19,7 @@ export const LEGACY_MAINNET_CLUSTER = "mainnet-beta";
 /** A cluster id from outside the code, with the legacy `mainnet-beta` read as `mainnet`. */
 export function parseSolanaCluster(value: unknown): SolanaCluster | null {
   if (value === LEGACY_MAINNET_CLUSTER) return "mainnet";
-  return (SOLANA_CLUSTERS as readonly unknown[]).includes(value) ? (value as SolanaCluster) : null;
+  return SOLANA_CLUSTERS.find((cluster) => cluster === value) ?? null;
 }
 
 export const SOLANA_CLUSTER_LABELS = {
