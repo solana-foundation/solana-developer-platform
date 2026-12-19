@@ -107,7 +107,7 @@ type AdmissionContext = {
   decoded: Transaction;
   amount: number;
   transactionDigest: string;
-  feePayer: string;
+  feePayer: Address;
   providerConfigFingerprint: string;
   recentBlockhash: string;
   lastValidBlockHeight: bigint;
@@ -480,7 +480,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
     if (this.network === "mainnet") {
       assertSponsorLamportTransfers({
         transaction: context.decoded,
-        sponsor: context.feePayer as Address,
+        sponsor: context.feePayer,
         movement: this.scope.movement,
       });
     }
@@ -562,7 +562,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: durableReplay,
         cancel: null,
         settlement: null,
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       };
     }
@@ -739,7 +739,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: null,
         cancel,
         settlement: this.settlementInput(context, attempt),
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       },
     });
@@ -766,7 +766,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
             replay: existing,
             cancel: null,
             settlement: null,
-            feePayer: context.feePayer as Address,
+            feePayer: context.feePayer,
             requested: context.decoded,
           },
         };

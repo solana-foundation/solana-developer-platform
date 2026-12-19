@@ -3,7 +3,7 @@ import {
   AccountRole,
   type Address,
   address,
-  type Blockhash,
+  blockhash,
   compileTransaction,
   createNoopSigner,
   type Instruction,
@@ -48,7 +48,7 @@ function versioned(version: 0 | 1, ...instructions: Instruction[]) {
     buildTransactionMessage({
       feePayer: SPONSOR,
       lifetime: {
-        blockhash: "11111111111111111111111111111111" as Blockhash,
+        blockhash: blockhash("11111111111111111111111111111111"),
         lastValidBlockHeight: 1n,
       },
       instructions,

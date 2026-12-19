@@ -212,7 +212,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       expect(isEarnVaultSponsorshipEnabled(env, { ...scope, movement })).toBe(false);
       expect(
         isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, movement })
-      ).toBe((movements as readonly string[]).includes(movement));
+      ).toBe(new Set<string>(movements).has(movement));
     }
     expect(
       isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, swapLeg: true })

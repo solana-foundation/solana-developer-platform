@@ -6,10 +6,12 @@ import {
   type ReadonlyUint8Array,
   type Transaction,
 } from "@solana/kit";
-
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
-const SYSTEM_TRANSFER = 2;
-const SYSTEM_TRANSFER_WITH_SEED = 11;
+import {
+  getTransferSolInstructionDataDecoder,
+  identifySystemInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+  SystemInstruction,
+} from "@solana-program/system";
 
 /**
  * The movements whose builders prefund owner rent from the sponsor: a Veda first deposit's
@@ -32,36 +34,57 @@ function refuse(reason: string): never {
   throw new FeePaymentError(`Sponsored transaction refused: ${reason}`, "PROVIDER_REJECTED");
 }
 
-function readU32(data: ReadonlyUint8Array, offset: number): number {
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(offset, true);
-}
-
-function readU64(data: ReadonlyUint8Array, offset: number): bigint {
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true);
-}
-
 interface CompiledInstruction {
   program: number;
   accounts: readonly number[];
   data: ReadonlyUint8Array;
 }
 
-/** Legacy and v0 messages list instructions whole; v1 splits headers from payloads. */
+/**
+ * Legacy and v0 messages list instructions whole; v1 splits headers from payloads. Kit's
+ * `getInstructionsFromCompiledTransactionMessage` would also resolve lookup-table accounts,
+ * which the waist has not loaded; a sponsor transfer names only static accounts (its source
+ * signs), so indices stay unresolved here.
+ */
 function compiledInstructions(
   message: ReturnType<ReturnType<typeof getCompiledTransactionMessageDecoder>["decode"]>
 ): CompiledInstruction[] {
   if (message.version === 1) {
-    return message.instructionHeaders.map((header, index) => ({
-      program: header.programAccountIndex,
-      accounts: message.instructionPayloads[index]?.instructionAccountIndices ?? [],
-      data: message.instructionPayloads[index]?.instructionData ?? new Uint8Array(),
-    }));
+    const { instructionHeaders, instructionPayloads } = message;
+    if (instructionHeaders.length !== instructionPayloads.length)
+      refuse("instruction headers and payloads do not match");
+    return instructionHeaders.map((header, index) => {
+      const payload = instructionPayloads[index];
+      if (payload === undefined) refuse("an instruction has no payload");
+      return {
+        program: header.programAccountIndex,
+        accounts: payload.instructionAccountIndices,
+        data: payload.instructionData,
+      };
+    });
   }
   return message.instructions.map((instruction) => ({
     program: instruction.programAddressIndex,
     accounts: instruction.accountIndices ?? [],
     data: instruction.data ?? new Uint8Array(),
   }));
+}
+
+/** A System instruction the decoder cannot name is refused, not skipped. */
+function systemInstruction(data: ReadonlyUint8Array): SystemInstruction {
+  try {
+    return identifySystemInstruction({ data });
+  } catch {
+    refuse("unrecognized System instruction naming the sponsor");
+  }
+}
+
+function transferLamports(data: ReadonlyUint8Array): bigint {
+  try {
+    return getTransferSolInstructionDataDecoder().decode(data).amount;
+  } catch {
+    refuse("malformed transfer from the sponsor");
+  }
 }
 
 /**
@@ -81,20 +104,18 @@ export function assertSponsorLamportTransfers(params: {
   const signerCount = message.header.numSignerAccounts;
   let transfers = 0;
   for (const instruction of compiledInstructions(message)) {
-    if (accounts[instruction.program] !== SYSTEM_PROGRAM) continue;
+    if (accounts[instruction.program] !== SYSTEM_PROGRAM_ADDRESS) continue;
     const indices = instruction.accounts;
     const named = indices.map((index) => accounts[index]);
     if (!named.includes(params.sponsor)) continue;
-    const data = instruction.data;
-    if (data.length < 4) continue;
-    const kind = readU32(data, 0);
-    if (kind === SYSTEM_TRANSFER_WITH_SEED) refuse("the sponsor cannot fund a seeded transfer");
-    if (kind !== SYSTEM_TRANSFER || named[0] !== params.sponsor) continue;
+    const kind = systemInstruction(instruction.data);
+    if (kind === SystemInstruction.TransferSolWithSeed)
+      refuse("the sponsor cannot fund a seeded transfer");
+    if (kind !== SystemInstruction.TransferSol || named[0] !== params.sponsor) continue;
     transfers += 1;
     if (transfers > 1) refuse("more than one transfer from the sponsor");
     if (!PREFUND_MOVEMENTS.has(params.movement))
       refuse(`${params.movement} cannot carry a transfer from the sponsor`);
-    if (data.length !== 12) refuse("malformed transfer from the sponsor");
     const destinationIndex = indices[1];
     if (
       destinationIndex === undefined ||
@@ -102,7 +123,7 @@ export function assertSponsorLamportTransfers(params: {
       accounts[destinationIndex] === params.sponsor
     )
       refuse("a transfer from the sponsor must go to a signer of the transaction");
-    if (readU64(data, 4) > SPONSOR_PREFUND_MAX_LAMPORTS)
+    if (transferLamports(instruction.data) > SPONSOR_PREFUND_MAX_LAMPORTS)
       refuse("transfer from the sponsor exceeds the prefund cap");
   }
 }
