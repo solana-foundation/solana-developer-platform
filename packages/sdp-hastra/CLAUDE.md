@@ -49,8 +49,9 @@ on deposit, DEX and par builds (`PROGRAM_MISMATCH`); positions read their ATAs
 (`POSITION_UNREADABLE`) and the poll its request PDA (`REQUEST_UNREADABLE`) in
 their own request after the state; cancel reads the PDA and the owner's wYLDS
 (`REQUEST_UNREADABLE`) beside the state read. Every account is still checked in
-the original order, and the par build's reuse proof (confirmed PDA, finalized
-PDA, history) is sent only after the state checks pass, one step at a time.
+the original order, and the par build's reuse proof (finalized PDA, history,
+and the recent-block window only when history exists) is sent only after the
+state checks pass, one step at a time.
 Rent-exempt minimums come from `getMinimumBalanceForRentExemption` where the
 build uses them, kept 10 minutes per (cluster, endpoint digest, size) and never
 on failure. `resetHastraReadCaches()` is the test seam for both memories.
@@ -116,12 +117,21 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   The fresh account's close refunds its current `rentPayer`. A historical
   share-account funder never receives rent paid for a new transient account.
   See `docs/earn/hastra-prime-inventory.md`.
-- `RedemptionRequest` has no cycle nonce. Before reusing its owner-derived PDA,
-  prove it absent at both confirmed and finalized state, find the latest
-  successful close through an authenticated vault-mint lifecycle event, and
-  wait more than 200 finalized block heights so every ordinary
-  recent-blockhash action from the prior cycle is expired. Ignore arbitrary or
+- `RedemptionRequest` has no cycle nonce (still true of Hastra's main after
+  v0.0.7). Before reusing its owner-derived PDA, prove it absent at finalized
+  state (one read: Alpenglow finalizes in about a slot), then refuse while an
+  authenticated vault-mint close sits in the 201 most recent finalized produced
+  blocks, so every ordinary recent-blockhash action from the prior cycle has
+  expired. `getBlocks` lists those blocks; the history scan stops at the oldest
+  one's slot, so old or spammed history costs nothing. Ignore arbitrary or
   failed mentions of the PDA. Operator completions must not use durable nonces.
+- Anyone can send lamports to the request PDA. A system-owned, empty account
+  there is not a request (`openRequestAccount`): admission, cancel and the poll
+  all read it as absent, and `request_redeem`'s Anchor `init` creates over it.
+- Every exit burns PRIME for wYLDS out of the stake vault first, so positions
+  cap `withdrawableShares` at what that vault can redeem now, and a PRIME-sourced
+  par quote reports `HASTRA_STAKE_VAULT_SHORT` like the DEX quote does. Every PRIME
+  quote and build asks `stakeVaultShortIssue` (`issues.ts`), so they can't drift.
 - `request_redeem` hardcodes the owner as request-account rent payer and rent
   recipient — the program has no payer knob. Sponsored par requests therefore
   charge the builder-controlled creates (idempotent ATAs, the transient redeem

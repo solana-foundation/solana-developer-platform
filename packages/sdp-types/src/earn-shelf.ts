@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { EarnStrategyRiskMetadata } from "./earn";
+import { HASTRA_DEPLOYMENTS } from "./hastra-programs";
 import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
 import { VEDA_DEPLOYMENTS, VEDA_MAINNET_VAULTS } from "./veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -93,6 +94,9 @@ export type EarnShelf = {
   };
 };
 
+const mainnetHastra = HASTRA_DEPLOYMENTS["mainnet-beta"];
+if (!mainnetHastra) throw new Error("Hastra PRIME is on the shelf but has no mainnet deployment");
+
 const EARN_SHELF = {
   "mainnet-beta": {
     // The V1 Kamino shelf (BD, 2026-08-25, PRO-1727): short on purpose, each
@@ -130,6 +134,11 @@ const EARN_SHELF = {
       // USDC: the admitted mainnet market with direct deposits and withdrawals.
       WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
     ],
+    // Hastra PRIME (Figure Democratized Prime): on 2026-12-18 after STRIDE
+    // (2026-12-08), the jurisdiction rule and a Mainnet-fork run of deposit,
+    // par request, operator completion and cancel (`verify:earn-hastra:surfpool`).
+    // Par redemption is its only exit while the Jupiter DEX exit stays off.
+    hastra: [mainnetHastra.primeMint],
     // Ondo USDY (`WELL_KNOWN_TOKENS.USDY`) is off the shelf since 2026-11-27,
     // while new USDY exposure is paused; existing positions still exit.
   },
