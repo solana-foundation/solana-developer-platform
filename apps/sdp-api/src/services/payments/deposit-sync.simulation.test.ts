@@ -4,7 +4,7 @@
  * stolen leases, bodies the node does not have yet, failed transactions, identical transfers in
  * one transaction, a token account whose history repeats the owner's, and SDP operations that
  * claim a transaction before or after its deposit was recorded. Once the faults stop, the
- * recorded deposits must be exactly the inbound movements no operation owns, each once, and
+ * recorded movements must be exactly the movements, in or out, no operation owns, each once, and
  * every scan must have read through its newest signature.
  */
 
@@ -67,8 +67,9 @@ function movement(
     row: observedRow({
       walletId,
       signature,
-      sourceAddress: SENDER,
-      destinationAddress: WALLET_ADDRESS,
+      // A send leaves the wallet for the outside sender's address.
+      sourceAddress: direction === "inbound" ? SENDER : WALLET_ADDRESS,
+      destinationAddress: direction === "inbound" ? WALLET_ADDRESS : SENDER,
       token: USDC,
       amount: "5",
       direction,
@@ -77,8 +78,8 @@ function movement(
 }
 
 interface Expected {
-  /** Every inbound movement a successful transaction made, as `signature position`. */
-  inbound: Set<string>;
+  /** Every movement a successful transaction made, in or out, as `signature position`. */
+  recorded: Set<string>;
   owned: Set<string>;
 }
 
@@ -100,8 +101,8 @@ function grow(next: () => number, count: number, expected: Expected): void {
     if (roll > 0.8) movements.push(movement(signature, "0", "outbound"));
     chain.movements.set(signature, movements);
     if (!failed) {
-      for (const { row, position } of movements) {
-        if (row.direction === "inbound") expected.inbound.add(`${signature} ${position}`);
+      for (const { position } of movements) {
+        expected.recorded.add(`${signature} ${position}`);
       }
     }
     if (next() < 0.05) chain.missingOnce.add(signature);
@@ -256,10 +257,10 @@ beforeEach(async () => {
 describe("deposit sync simulation", () => {
   installClusterRpcStub();
   it.each(Array.from({ length: SEEDS }, (_, seed) => seed + 1))(
-    "seed %i: records each unowned inbound movement exactly once through faults",
+    "seed %i: records each unowned movement exactly once through faults",
     async (seed) => {
       const next = random(seed);
-      const expected: Expected = { inbound: new Set(), owned: new Set() };
+      const expected: Expected = { recorded: new Set(), owned: new Set() };
       // The first sync reads the newest 200 per address, so the opening history stays under it.
       grow(next, Math.floor(next() * 150), expected);
       chain.missingOnce.clear();
@@ -286,7 +287,7 @@ describe("deposit sync simulation", () => {
         if (caughtUp) break;
       }
 
-      const want = [...expected.inbound]
+      const want = [...expected.recorded]
         .filter((key) => !expected.owned.has(key.split(" ")[0] ?? ""))
         .sort();
       const got = await recorded();
@@ -303,7 +304,7 @@ describe("deposit sync simulation", () => {
   );
 
   it("reads each transaction body once per sync, though two addresses list it", async () => {
-    const expected: Expected = { inbound: new Set(), owned: new Set() };
+    const expected: Expected = { recorded: new Set(), owned: new Set() };
     chain.tokenAccounts = [TOKEN_ACCOUNT];
     const next = random(99);
     grow(next, 80, expected);

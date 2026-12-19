@@ -112,7 +112,7 @@ export interface RecordedMovement {
  * A payment's movement, recorded as the deposit sync records it (`ObservedMovementRecord`): its
  * sender, block time and network fee as the chain shows them.
  */
-export type RecordObservedInboundInput = Omit<ObservedMovementRecord, "id">;
+export type RecordObservedInboundInput = Omit<ObservedMovementRecord, "id" | "direction">;
 
 export interface CreatePaymentTransferInput {
   /** Server-generated transfer id reserved before an external provider call. */

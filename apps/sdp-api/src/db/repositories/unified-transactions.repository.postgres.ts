@@ -1,7 +1,6 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
 import {
-  PAYMENT_DEPOSIT_KINDS,
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
   type UnifiedTransactionsTokenTotal,
@@ -28,14 +27,13 @@ import {
   type TimestampCursorOrder,
 } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
-import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
 import type {
   UnifiedTransactionsFilterInput,
   UnifiedTransactionsRepository,
   UnifiedTransactionsRepositoryDb,
 } from "./unified-transactions.repository";
 
-const UNIFIED_TRANSACTION_COLUMNS = `id, module, kind, module_id AS "moduleId", module_status AS "moduleStatus",
+const UNIFIED_TRANSACTION_COLUMNS = `id, module, ledger_kind AS kind, module_id AS "moduleId", module_status AS "moduleStatus",
   status AS "status", organization_id AS "organizationId", project_id AS "projectId",
   custody_wallet_id AS "custodyWalletId", custody_wallet_label AS "custodyWalletLabel", token, amount, counterparty_id AS "counterpartyId", signature,
   created_at AS "rawCreatedAt", sdp_format_timestamp(sdp_try_parse_timestamp(created_at)) AS "createdAt"`;
@@ -102,7 +100,9 @@ function permittedRowClauses(input: UnifiedTransactionsFilterInput): {
   const clauses = [`module IN (${buildInClause(input.modules.length)})`];
   const values: unknown[] = [...input.modules];
   if (input.modules.includes("payments")) {
-    clauses.push(`(module <> 'payments' OR kind IN (${buildInClause(input.paymentKinds.length)}))`);
+    clauses.push(
+      `(module <> 'payments' OR ledger_kind IN (${buildInClause(input.paymentKinds.length)}))`
+    );
     values.push(...input.paymentKinds);
   }
   if (input.excludedRampProviders.length > 0) {
@@ -130,7 +130,8 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
   }
   const equalFilters = [
     ["module", input.module],
-    ["kind", input.kind],
+    // `kind` is what the previous API revision parses; this one reads `ledger_kind` (0319).
+    ["ledger_kind", input.kind],
     ["status", input.status],
     ["counterparty_id", input.counterpartyId],
   ] as const;
@@ -141,11 +142,17 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
     }
   }
   if (input.custodyWalletId !== undefined) {
-    // A deposit may have been recorded through a twin wallet at the same address.
+    // A Payments row names the wallet by address too: a movement recorded through a twin
+    // wallet at the same address, a move from another of the project's wallets (recorded by the
+    // receiving one), or a payment SDP sent into this wallet from another.
     clauses.push(`(custody_wallet_id = ?
-      OR (module = 'payments' AND kind IN (${buildInClause(PAYMENT_DEPOSIT_KINDS.length)})
-          AND custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})))`);
-    values.push(input.custodyWalletId, ...PAYMENT_DEPOSIT_KINDS, input.custodyWalletId);
+      OR (module = 'payments' AND EXISTS (
+            SELECT 1 FROM payment_transfers pt
+              JOIN custody_wallets me ON me.id = ?
+               AND me.organization_id = pt.organization_id AND me.project_id = pt.project_id
+             WHERE pt.id = unified_transactions.module_id
+               AND me.public_key IN (pt.source_address, pt.destination_address))))`);
+    values.push(input.custodyWalletId, input.custodyWalletId);
   }
   if (input.token !== undefined) {
     const aliases = tokenFilterAliases(input.token);

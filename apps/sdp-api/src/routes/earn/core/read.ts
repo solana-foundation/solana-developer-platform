@@ -15,6 +15,7 @@ import type {
   EarnCoreStrategy,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
+  EarnStrategyJurisdictionRules,
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -30,6 +31,10 @@ import { badRequest, internalError, notFound } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
+import {
+  earnJurisdictionRulesFor,
+  SANCTIONED_JURISDICTIONS,
+} from "@/routes/earn/handlers/jurisdictions";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import {
   decodeVaultPositionCursor,
@@ -57,6 +62,7 @@ import {
   resolveEarnExecutionClient,
 } from "@/services/earn/execution-registry";
 import {
+  earnJurisdictionCredentialOf,
   earnJurisdictionVerdict,
   loadEarnJurisdictionFacts,
 } from "@/services/earn/jurisdiction-gate";
@@ -97,6 +103,20 @@ function depositUnavailableReason(
   return undefined;
 }
 
+/**
+ * The rules the deposit gate applies to a row, published to every caller
+ * whatever its own verdict: an exempt organization's API key screens its
+ * customers against them itself.
+ */
+function jurisdictionRulesOf(row: {
+  provider: string;
+  provider_reference: string;
+}): EarnStrategyJurisdictionRules {
+  return isEarnProviderId(row.provider)
+    ? earnJurisdictionRulesFor(row.provider, row.provider_reference)
+    : { basis: "unreviewed", prohibited: [...SANCTIONED_JURISDICTIONS].sort(), qualifiedOnly: [] };
+}
+
 /** The one source a positions read discovers holdings for, when it names one. */
 function discoverySourceOf(
   query: Pick<z.output<typeof earnPositionsQuerySchema>, "walletId" | "ownerAddress">
@@ -125,13 +145,17 @@ export async function readEarnDiscovery(
     environment === "production"
       ? await loadEarnJurisdictionFacts(getDb(c.env), getAuth(c).organizationId)
       : null;
+  // An API key of a vetted business sees what its deposits admit; a dashboard session stays gated.
+  const credential = earnJurisdictionCredentialOf(getAuth(c));
   const regionAvailable = (row: (typeof rows)[number]) =>
     jurisdiction === null ||
     !isEarnProviderId(row.provider) ||
-    earnJurisdictionVerdict(jurisdiction, environment, {
-      provider: row.provider,
-      providerReference: row.provider_reference,
-    }).available;
+    earnJurisdictionVerdict(
+      jurisdiction,
+      environment,
+      { provider: row.provider, providerReference: row.provider_reference },
+      credential
+    ).available;
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -159,6 +183,7 @@ export async function readEarnDiscovery(
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
+        jurisdictionRules: jurisdictionRulesOf(row),
         rate: {
           value: row.current_apy,
           measure: "apy",

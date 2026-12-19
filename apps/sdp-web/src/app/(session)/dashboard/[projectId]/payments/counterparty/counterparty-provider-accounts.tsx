@@ -10,10 +10,10 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
-import { formatDisplayAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { useTranslations } from "@/i18n/provider";
 import { getRampProviderLabel } from "@/lib/ramps";
+import { formatExactAmount } from "@/lib/token-amount-format";
 
 const PROVIDER_ACCOUNT_STATUS_TONE: ReadonlyMap<string, StatusTone> = new Map([
   ["active", "positive"],
@@ -77,7 +77,7 @@ function FundingWalletBalance({ account }: { account: CounterpartyProviderAccoun
         </span>
       ) : (
         <span className="tabular-nums">
-          {formatDisplayAmount(balance.amount, balance.currency)}
+          {formatExactAmount(balance.amount, undefined, balance.currency)}
         </span>
       )}
       {account.providerAccountReference === undefined ? null : (

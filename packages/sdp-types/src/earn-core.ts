@@ -1,3 +1,4 @@
+import type { CountryCode } from "./countries";
 import type {
   EarnStrategy,
   EarnVaultPosition,
@@ -25,8 +26,27 @@ export interface EarnDepositEligibilityOnboarding {
   url: string;
 }
 
+/**
+ * A strategy's jurisdiction screening rules, as ISO 3166-1 alpha-2 lists, so a
+ * caller can screen its own customers. They describe the strategy, not the
+ * caller's access: `capabilities.deposit` answers that.
+ * `provider_terms`: read from the provider's and the strategy's terms.
+ * `provider_screens`: the provider's own KYC/KYB decides; only sanctioned
+ * countries are listed. `unreviewed`: SDP hasn't read the terms; only sanctioned
+ * countries are listed.
+ */
+export interface EarnStrategyJurisdictionRules {
+  basis: "provider_terms" | "provider_screens" | "unreviewed";
+  /** Where an owner may not be located, resident or organized; always includes sanctioned countries. */
+  prohibited: CountryCode[];
+  /** Open only to qualified, professional or accredited investors. */
+  qualifiedOnly: CountryCode[];
+}
+
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
+  /** Discovery only. */
+  jurisdictionRules?: EarnStrategyJurisdictionRules;
   /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
   composition?: EarnCachedVaultComposition;
   rate: {

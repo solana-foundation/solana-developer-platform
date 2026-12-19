@@ -90,7 +90,7 @@ describe("earnDepositOutcome", () => {
 
   const depositing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.depositing", { amount: "250 USDC" }),
+    title: t("DashboardEarn.outcome.depositing", { amount: "250.00 USDC" }),
     note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
   } as const;
   const confirmed = (amount: string): EarnSectionOutcome => ({
@@ -147,7 +147,7 @@ describe("earnDepositOutcome", () => {
       operation: deposit({ terms: SWAP_TERMS }),
       expected: {
         tone: "pending",
-        title: t("DashboardEarn.outcome.swapping", { amount: "251 PYUSD" }),
+        title: t("DashboardEarn.outcome.swapping", { amount: "251.00 PYUSD" }),
         note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
       },
     },
@@ -175,7 +175,7 @@ describe("earnDepositOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("249.9 USDC"),
+      expected: confirmed("249.90 USDC"),
     },
     {
       name: "landed with a settled amount but no delivery does not claim the requested amount",
@@ -214,7 +214,7 @@ describe("earnDepositOutcome", () => {
         tone: "landed",
         title: t("DashboardEarn.outcome.depositConfirmed"),
         note: t("DashboardEarn.outcome.swapConfirmedNote", {
-          amount: "249.9 USDC",
+          amount: "249.90 USDC",
           strategy: "Prime USDC",
         }),
       },
@@ -373,7 +373,7 @@ describe("earnWithdrawOutcome", () => {
   } as const;
   const withdrawing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.withdrawing", { amount: "25 USDC" }),
+    title: t("DashboardEarn.outcome.withdrawing", { amount: "25.00 USDC" }),
     note: t("DashboardEarn.outcome.withdrawingNote", { wallet: "Treasury" }),
   } as const;
   const requesting = {
@@ -445,7 +445,7 @@ describe("earnWithdrawOutcome", () => {
       expected: {
         ...withdrawing,
         title: t("DashboardEarn.outcome.withdrawing", {
-          amount: `3 ${t("DashboardEarn.core.shareUnit")}`,
+          amount: `3.00 ${t("DashboardEarn.core.shareUnit")}`,
         }),
       },
     },
@@ -460,7 +460,7 @@ describe("earnWithdrawOutcome", () => {
       expected: {
         ...withdrawing,
         title: t("DashboardEarn.outcome.withdrawing", {
-          amount: `5 ${t("DashboardEarn.parRedemption.intermediateUnit")}`,
+          amount: `5.00 ${t("DashboardEarn.parRedemption.intermediateUnit")}`,
         }),
       },
     },
@@ -506,7 +506,7 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
     {
       name: "a payout withdrawal names what the swap delivered, not the deposit token",
@@ -538,7 +538,7 @@ describe("earnWithdrawOutcome", () => {
         },
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
     {
       name: "a payout withdrawal whose swap delivery is unknown claims no amount",
@@ -594,7 +594,7 @@ describe("earnWithdrawOutcome", () => {
         },
         REDEEM
       ),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
     {
       name: "landed with no amount anywhere reports an unavailable amount",
@@ -664,14 +664,14 @@ describe("earnWithdrawOutcome", () => {
       expected: requested(`${setAside} ${paymentCanStart(AFTER_A_DAY)}`),
     },
     {
-      name: "delayed requests name the exact shares held separately from the token requested",
+      name: "delayed requests name the shares held separately from the token requested",
       operation: withdrawal(
         { ...routed(ORDER, ESTIMATE), inputAmount: { mint: "shares", value: "24.000000001" } },
         { status: "settling" }
       ),
       expected: requested(
         t("DashboardEarn.outcome.requestedNote", {
-          amount: `24.000000001 ${t("DashboardEarn.core.shareUnit")}`,
+          amount: `24.00 ${t("DashboardEarn.core.shareUnit")}`,
         })
       ),
     },
@@ -696,7 +696,7 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
     // Recovery.
     {
@@ -728,7 +728,7 @@ describe("earnWithdrawOutcome", () => {
       expected: { tone: "landed", ...sharesReturned },
     },
     {
-      name: "an escrow recovery names only the exact returned shares",
+      name: "an escrow recovery names only the returned shares, cut to two places",
       operation: withdrawal(
         routed(RECOVERY),
         {
@@ -744,7 +744,7 @@ describe("earnWithdrawOutcome", () => {
         tone: "landed",
         title: t("DashboardEarn.outcome.sharesReturned"),
         note: t("DashboardEarn.outcome.sharesReturnedAmount", {
-          amount: `24.987654321 ${t("DashboardEarn.core.shareUnit")}`,
+          amount: `24.98 ${t("DashboardEarn.core.shareUnit")}`,
           wallet: "Treasury",
         }),
       },

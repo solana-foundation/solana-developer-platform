@@ -1415,6 +1415,15 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "requiresKyb": null,
   "geographicallyRestricted": true,
   "termsUrl": "https://kamino.com/terms",
+  "jurisdictionRules": {
+    "basis": "provider_terms",
+    "prohibited": [
+      "AS", "BY", "CD", "CI", "CU", "GB", "GU", "IQ", "IR",
+      "KP", "LY", "ML", "MM", "MP", "NI", "PA", "PR", "RU",
+      "SD", "SO", "SY", "UA", "UM", "US", "VI", "YE", "ZW"
+    ],
+    "qualifiedOnly": []
+  },
   "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -1431,6 +1440,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
+| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements
@@ -1609,6 +1619,23 @@ Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
 `jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
 Contact SDP for a review if needed. This check doesn't block withdrawals.
 
+### Screen your customers
+
+SDP checks your organization's declared jurisdiction, not your customers'.
+Each strategy's `jurisdictionRules` lists its screening rules as ISO 3166-1
+alpha-2 codes. Use them to screen the customers you deposit for. They describe
+the strategy, not your organization's access: `capabilities.deposit` and
+`depositUnavailableReason` say whether your organization can deposit.
+
+| Field | Meaning |
+| --- | --- |
+| `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
+| `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms, so only sanctioned countries are listed. |
+
+The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
+for the full terms.
+
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
@@ -1731,7 +1758,9 @@ or the provider refuses it.
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you set `feePayer`, retry without it.
+to `transaction_too_large`. If you set `feePayer`, retry without it. For
+`source.walletId`, when the wallet's custody provider signs v1 transactions,
+SDP builds one v1 transaction instead when the deposit fits v1.
 
 If the wallet paying fees is a program the transaction invokes, preparation
 returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
@@ -2177,7 +2206,7 @@ If SDP can't swap the payout, preparation returns `400` with `details.reason`
 | `details.cause` | Why |
 | --- | --- |
 | `no_route` | No supported swap route pays this withdrawal in that token. |
-| `too_large` | The withdrawal and its swap don't fit in one transaction. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction, including as v1 where the custody wallet's provider signs v1. |
 | `delayed_route` | The route pays out later, so it can't swap. |
 | `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
 | `short_payout` | The vault would pay less than the swap needs. |
@@ -2223,7 +2252,9 @@ lists each reason. If SDP can't check the preferred route, it returns
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you set `feePayer`, retry without it.
+is signed. If you set `feePayer`, retry without it. For a position held by a
+custody wallet whose provider signs v1 transactions, SDP builds one v1
+transaction instead when the withdrawal fits v1.
 
 If the fee payer is a program the transaction invokes, preparation returns
 `400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
@@ -16028,11 +16059,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transactions
 Source: https://platform.solana.com/docs/reference/api/payments/list-unified-transactions
 
-> Lists project transactions, newest first.
+> Lists project transactions you may read, newest first.
 
 `GET /v1/transactions`
 
-You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
+`deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -16047,6 +16078,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 - **`status`** · `string` · one of `pending`, `succeeded`, `failed`, `canceled`
 
 - **`custodyWalletId`** · `string` · max length 128
+
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
 
 - **`counterpartyId`** · `string` · max length 128
 
@@ -16110,7 +16143,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`module`** · `string` · required · always `payments`
 
-        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+        - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
         - **`moduleStatus`** · `string` · required · one of `pending`, `processing`, `confirmed`, `finalized`, `failed`, `awaiting_payment`, `settling`, `completed`, `canceled`, `expired`
 
@@ -16348,11 +16381,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Summarize transactions
 Source: https://platform.solana.com/docs/reference/api/payments/summarize-unified-transactions
 
-> Totals each token's amount over at most 31 days, over the rows GET /v1/transactions lists with these filters.
+> Totals each token over at most 31 days, over the rows GET /v1/transactions lists with these filters, succeeded by default.
 
 `GET /v1/transactions/summary`
 
-Counts `succeeded` transactions by default. Each total names its token's mint.
+Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -16369,6 +16402,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
   Which transactions to count. Defaults to `succeeded`: the ones that moved value.
 
 - **`custodyWalletId`** · `string` · max length 128
+
+  A custody wallet ID. Also matches a Payments row that names the wallet's address as its sender or recipient, such as a move into it from another of the project's wallets.
 
 - **`counterpartyId`** · `string` · max length 128
 
@@ -16634,9 +16669,9 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17184,9 +17219,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       Transfer type.
 
-    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+    - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
     - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17654,9 +17689,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18546,9 +18581,9 @@ Create an outbound transfer batch.
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -19211,9 +19246,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -20065,9 +20100,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -22913,9 +22948,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Transfer type.
 
-      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
+      - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `external_send`, `internal_transfer`, `onramp`, `offramp`
 
-        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send. `external_send` is a send from a project wallet that SDP did not sign, to an address outside the project. `internal_transfer` is a move between two of the project's wallets that SDP did not sign, one row for the move.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -35546,6 +35581,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         ISO 8601 timestamp.
 
+      - **`jurisdictionRules`** · `object` · required
+
+        The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.
+
+        - **`basis`** · `string` · required · one of `provider_terms`, `provider_screens`, `unreviewed`
+
+          `provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.
+
+        - **`prohibited`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.
+
+        - **`qualifiedOnly`** · `string[]` · required · each min length 2 · each max length 2
+
+          ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.
+
       - **`rate`** · `object` · required
 
         - **`value`** · `string | null` · required
@@ -35711,6 +35762,39 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "feeSponsored": false,
         "createdAt": "2026-11-04T00:17:15.491Z",
         "updatedAt": "2026-11-06T17:52:10.042Z",
+        "jurisdictionRules": {
+          "basis": "provider_terms",
+          "prohibited": [
+            "AS",
+            "BY",
+            "CD",
+            "CI",
+            "CU",
+            "GB",
+            "GU",
+            "IQ",
+            "IR",
+            "KP",
+            "LY",
+            "ML",
+            "MM",
+            "MP",
+            "NI",
+            "PA",
+            "PR",
+            "RU",
+            "SD",
+            "SO",
+            "SY",
+            "UA",
+            "UM",
+            "US",
+            "VI",
+            "YE",
+            "ZW"
+          ],
+          "qualifiedOnly": []
+        },
         "rate": {
           "value": null,
           "measure": "apy",
@@ -42964,7 +43048,7 @@ Source: https://platform.solana.com/docs/payments/accept-indexing
 
 > List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, and deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address. Filter by direction, status, token, wallet, counterparty and date.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address, and sends from your wallets that SDP did not sign. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -43025,9 +43109,18 @@ SDP records a SOL or token transfer into one of your wallets that it did not sen
 - A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
 - A wallet's first read covers the last 24 hours, and at least the newest 200 transactions, of its address and of each of its token accounts. Older history is not imported. A token account the wallet opens later is read from its start.
 
+## Recorded sends
+
+The same read records what left a wallet in a transaction SDP did not sign, such as a send from another app that holds the wallet's key. The token rule, `finalized` status, contact matching and replacement by an SDP operation work as they do for deposits.
+
+- A send to an address outside your project is an outbound `transfer` with `kind: external_send`. `counterpartyId` is set when exactly one of your counterparties holds the recipient's address.
+- A move between two of your project's wallets is one row with `kind: internal_transfer`, whichever wallet SDP reads first. It is recorded inbound under the receiving wallet, or outbound under the sending wallet when it went into a token account of the receiving wallet that is not its associated one. Listing either wallet with `custodyWalletId` on `GET /v1/transactions` returns it.
+- A summary leaves out `external_send` and `internal_transfer` rows unless you pass that `kind`: neither is a payment made through SDP, and a move between your wallets is not volume.
+- An `external_send` records the amount that left the wallet. An `internal_transfer` recorded inbound records what the receiving wallet can spend, as a deposit does, so a Token-2022 transfer fee is left out, or the amount is missing when SDP can't determine the fee. One recorded outbound records the amount that left.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded: sends SDP did not make, and deposits it has not recorded yet.
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.

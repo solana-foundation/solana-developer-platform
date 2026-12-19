@@ -17,6 +17,7 @@ import { domAnimation, LazyMotion, m } from "motion/react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  formatDisplayAmount,
   formatLamportsAsSol,
   formatTokenAmount,
   shortenAddress,
@@ -33,8 +34,9 @@ import type {
 } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-batch-send-wizard";
 import { MAX_BATCH_RECIPIENTS } from "@/app/(session)/dashboard/[projectId]/payments/ramps/schema";
 import { walletComboboxOptions } from "@/app/(session)/dashboard/[projectId]/payments/ramps/wallet-options";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
 import { explorerTxUrl } from "@/lib/explorer";
+import { formatListTokenAmount, formatReviewTokenAmount } from "@/lib/token-amount-format";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { AmountBalanceReadout } from "./amount-balance-readout";
 import { BulkImportDialog } from "./bulk-import-dialog";
@@ -543,6 +545,7 @@ function ContactsPicker({ wizard }: { wizard: BatchSendWizard }) {
 /** The batch's count and total against the wallet's balance, once there are rows to count. */
 function BatchTotals({ wizard }: { wizard: BatchSendWizard }) {
   const t = useTranslations();
+  const locale = useLocale();
   const {
     recipients,
     displayAsset,
@@ -566,12 +569,12 @@ function BatchTotals({ wizard }: { wizard: BatchSendWizard }) {
       </span>
       <span className={cn("font-medium", exceedsBalance ? "text-error" : "text-primary")}>
         {t("DashboardPayments.batchSend.totalAmount", {
-          total: formatTokenAmount(totalAmount),
+          total: formatListTokenAmount(totalAmount, locale),
           asset: displayAsset,
         })}
         {availableAmount !== null
           ? t("DashboardPayments.batchSend.totalOfAmount", {
-              available: formatTokenAmount(availableAmount),
+              available: formatDisplayAmount(String(availableAmount), undefined, locale),
               asset: displayAsset,
             })
           : ""}
@@ -689,6 +692,7 @@ function RentMinimumNotes({ wizard }: { wizard: BatchSendWizard }) {
 /** The review's recipients, each with the rent minimum it misses, if any. */
 function ReviewRecipientList({ wizard }: { wizard: BatchSendWizard }) {
   const t = useTranslations();
+  const locale = useLocale();
   const { recipients, displayAsset, belowRentMinimum } = wizard;
   return (
     <div className="flex flex-col gap-0.5">
@@ -701,7 +705,7 @@ function ReviewRecipientList({ wizard }: { wizard: BatchSendWizard }) {
             trailing={
               <span className="flex shrink-0 flex-col items-end">
                 <span className="text-sm font-medium text-primary">
-                  {formatTokenAmount(recipient.amount)} {displayAsset}
+                  {formatReviewTokenAmount(recipient.amount, locale)} {displayAsset}
                 </span>
                 {minimumAmount === undefined ? null : (
                   <span className="text-xs text-error">
@@ -729,6 +733,7 @@ function ReviewRecipientList({ wizard }: { wizard: BatchSendWizard }) {
 
 function BatchReviewView({ wizard }: { wizard: BatchSendWizard }) {
   const t = useTranslations();
+  const locale = useLocale();
   const { recipients, displayAsset, totalAmount, estimate, estimateError } = wizard;
   if (displayAsset === null) {
     return null;
@@ -747,7 +752,7 @@ function BatchReviewView({ wizard }: { wizard: BatchSendWizard }) {
         <div className="space-y-0.5 text-center">
           <p className="text-3xl font-semibold tracking-tight text-primary">
             {t("DashboardPayments.batchSend.reviewSummary", {
-              total: formatTokenAmount(totalAmount),
+              total: formatReviewTokenAmount(totalAmount, locale),
               asset: displayAsset,
               recipients: pluralRecipients(recipients.length, t),
             })}
@@ -818,6 +823,7 @@ function BatchReviewView({ wizard }: { wizard: BatchSendWizard }) {
 
 function BatchResultView({ wizard }: { wizard: BatchSendWizard }) {
   const t = useTranslations();
+  const locale = useLocale();
   const cluster = useSolanaCluster();
   const { batchResult, recipients, displayAsset } = wizard;
   const nameByAccount = useMemo(
@@ -889,7 +895,7 @@ function BatchResultView({ wizard }: { wizard: BatchSendWizard }) {
             >
               {name ? <p className="truncate text-sm font-medium text-primary">{name}</p> : null}
               <p className="truncate font-mono text-xs text-tertiary">
-                {formatTokenAmount(recipient.amount)} {displayAsset} ·{" "}
+                {formatListTokenAmount(recipient.amount, locale)} {displayAsset} ·{" "}
                 {shortenAddress(recipient.destination)}
               </p>
               {recipient.error ? (

@@ -8,7 +8,7 @@ import { RotateCcwIcon, SendIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatExactDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type {
   OfframpFinalStepWizard,
   OfframpFooterAction,
@@ -49,7 +49,7 @@ export function SendDepositDialog({
   const providerLabel = provider
     ? getRampProviderLabel(provider)
     : t("DashboardPayments.ramps.phase.providerFallback");
-  const amount = `${formatDecimalAmount(depositTarget.amount, locale)} ${token}`;
+  const amount = `${formatExactDecimalAmount(depositTarget.amount, locale)} ${token}`;
   return (
     <Modal
       isOpen={open}

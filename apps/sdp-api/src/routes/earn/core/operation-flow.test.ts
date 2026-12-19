@@ -3776,7 +3776,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
     expect(mocks.withdrawBuild).toHaveBeenCalledWith(
       env,
-      expect.objectContaining({ positionId, ownerAddress: owner })
+      expect.objectContaining({ positionId, ownerAddress: owner, allowedTransactionVersion: 0 })
     );
     expect(mocks.withdrawBuild.mock.calls[0]?.[1]).not.toHaveProperty("custodyWalletId");
     const unsignedSubmission = await request(
@@ -4075,6 +4075,8 @@ describe("Earn core operation HTTP flow", () => {
         custodyWalletId: walletId,
         ownerAddress: owner,
         shares: "10",
+        // Privy signs v1, so a build too large for v0 may fall back to it.
+        allowedTransactionVersion: 1,
       })
     );
     expect(mocks.sign).not.toHaveBeenCalled();

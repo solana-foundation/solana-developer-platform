@@ -39,6 +39,12 @@ export const foundAddressScanSchema = z.object({
   first: z.boolean(),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 export type FoundAddressScan = z.infer<typeof foundAddressScanSchema>;
 
@@ -51,8 +57,20 @@ export const readingAddressScanSchema = z.object({
   first: z.boolean(),
   read: z.number().int().nonnegative(),
   checkedAt: z.string().nullable(),
+  /**
+   * A signature the interval reads past before the first sync's cap can end it: the checkpoint
+   * of a scan backfilled for sends (`withSendsBackfill`), so the unread history above it is read
+   * whole and the checkpoint itself again. Null once passed, and for any other interval.
+   */
+  floor: z.string().nullable().default(null),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 export type ReadingAddressScan = z.infer<typeof readingAddressScanSchema>;
 
@@ -63,6 +81,12 @@ export const currentAddressScanSchema = z.object({
   checkedAt: z.string(),
   account: z.enum(DEPOSIT_SCAN_ACCOUNT_STATUSES).default("open"),
   closedAt: z.string().nullable().default(null),
+  /**
+   * Whether what this state has read through recorded sends too (ADR 0015). Only a revision that
+   * records sends writes it, and an older one drops it on its next write, so an address it read
+   * past is read again below its checkpoint.
+   */
+  sends: z.boolean().default(false),
 });
 
 export const addressScanSchema = z.discriminatedUnion("stage", [
@@ -95,12 +119,20 @@ export interface ClaimedWalletSync {
   syncedAt: Date | null;
 }
 
-/** One deposit to record: an inbound movement into a custody wallet, by instruction. */
-/** A deposit the sync found, recorded under its claim's project and wallet. */
+/** The wallet that reads an address of the project (`receivingWallets`). */
+export interface ReceivingWallet {
+  custodyWalletId: string;
+  walletId: string;
+}
+
+/**
+ * A movement the sync found, in or out, recorded under its claim's project and wallet, or under
+ * the `receiver`'s for a move into another wallet of the project: that wallet's inbound row.
+ */
 export type ObservedDepositInput = Omit<
   ObservedMovementRecord,
   "organizationId" | "projectId" | "custodyWalletId" | "walletId"
->;
+> & { receiver?: ReceivingWallet };
 
 /** How fresh a project's recorded deposits are, for the readers that asked for them. */
 export interface DepositSyncState {
@@ -275,7 +307,12 @@ export interface WalletDepositSyncsRepository {
    */
   recordableMints(claim: ClaimedWalletSync, mints: readonly string[]): Promise<Set<string>>;
   /**
-   * Record a page of deposits and the scan position after it in one transaction, only while the
+   * The project's other active wallets, by address, each with the custody wallet that reads it
+   * (`FIRST_OF_ADDRESS_SQL`): a move into one is recorded as its inbound row.
+   */
+  receivingWallets(claim: ClaimedWalletSync): Promise<Map<string, ReceivingWallet>>;
+  /**
+   * Record a page of movements and the scan position after it in one transaction, only while the
    * lease is still this worker's. Movements whose transaction an SDP operation in the project
    * already owns are left out. Returns false when the lease was lost.
    */
@@ -290,7 +327,7 @@ export interface WalletDepositSyncsRepository {
    */
   release(params: { claim: ClaimedWalletSync; outcome: SyncReleaseOutcome }): Promise<void>;
   /**
-   * Delete the address's recorded deposits whose transaction an SDP operation recorded since,
+   * Delete the address's recorded movements whose transaction an SDP operation recorded since,
    * so the operation is the one row for it. Covers every deposit recorded since a week before
    * the address's last finished sync, however long ago that was. Returns how many were deleted.
    */
@@ -398,7 +435,7 @@ async function recordableMints(
   return recordable;
 }
 
-/** Movements one deposit insert writes: 15,000 parameters, well under the 65,535 limit. */
+/** Movements one insert writes: 16,000 parameters, well under the 65,535 limit. */
 export const DEPOSIT_INSERT_BATCH = 1_000;
 
 /** Longest a failing wallet waits before its next try. */
@@ -632,6 +669,32 @@ export function createPostgresWalletDepositSyncsRepository(
       return recordableMints(db, claim, mints);
     },
 
+    async receivingWallets(claim) {
+      const rows = await db.queryMany(
+        `SELECT cw.public_key, cw.id AS custody_wallet_id, cw.wallet_id
+           FROM custody_wallets cw
+          WHERE cw.organization_id = ? AND cw.project_id = ? AND cw.status = 'active'
+            AND cw.public_key IS NOT NULL AND cw.public_key <> ? AND cw.wallet_id IS NOT NULL
+            AND ${FIRST_OF_ADDRESS_SQL}`,
+        [claim.organizationId, claim.projectId, claim.address]
+      );
+      return new Map(
+        z
+          .array(
+            z.object({
+              public_key: z.string(),
+              custody_wallet_id: z.string(),
+              wallet_id: z.string(),
+            })
+          )
+          .parse(rows)
+          .map((row) => [
+            row.public_key,
+            { custodyWalletId: row.custody_wallet_id, walletId: row.wallet_id },
+          ])
+      );
+    },
+
     async commitPage({ claim, deposits, scan }) {
       return db.transaction(async (tx) => {
         const held = await tx.queryOne(
@@ -704,8 +767,8 @@ export function createPostgresWalletDepositSyncsRepository(
       return db.execute(
         `DELETE FROM payment_transfers pt
           WHERE pt.organization_id = ? AND pt.project_id = ?
-            -- Recorded through this wallet or a twin at its address.
-            AND (pt.custody_wallet_id = ? OR pt.destination_address = ?)
+            -- Recorded through this wallet or a twin at its address, in or out.
+            AND (pt.custody_wallet_id = ? OR pt.destination_address = ? OR pt.source_address = ?)
             AND pt.observed_at IS NOT NULL
             AND pt.observed_at > COALESCE(
                   (SELECT s.synced_at FROM wallet_deposit_syncs s
@@ -726,6 +789,7 @@ export function createPostgresWalletDepositSyncsRepository(
           claim.projectId,
           claim.custodyWalletId,
           claim.address,
+          claim.address,
           ...rowKey(claim),
           claim.organizationId,
           claim.environment,
@@ -737,6 +801,7 @@ export function createPostgresWalletDepositSyncsRepository(
   };
 }
 
+/** Records a page's movements. */
 async function insertDeposits(
   tx: DatabaseExecutor,
   claim: ClaimedWalletSync,
@@ -753,17 +818,18 @@ async function insertDeposits(
     claim,
     deposits.map((deposit) => deposit.token)
   );
-  const recorded = deposits
-    .filter((deposit) => !owned.has(deposit.signature) && mints.has(deposit.token))
-    .map((deposit) => ({
-      ...deposit,
-      organizationId: claim.organizationId,
-      projectId: claim.projectId,
-      custodyWalletId: claim.custodyWalletId,
-      walletId: claim.walletId,
-    }));
+  const kept = deposits.filter(
+    (deposit) => !owned.has(deposit.signature) && mints.has(deposit.token)
+  );
+  const recorded = kept.map(({ receiver, ...deposit }) => ({
+    ...deposit,
+    organizationId: claim.organizationId,
+    projectId: claim.projectId,
+    custodyWalletId: receiver?.custodyWalletId ?? claim.custodyWalletId,
+    walletId: receiver?.walletId ?? claim.walletId,
+  }));
   // A statement per batch, all in the page's transaction: a page's transactions can hold any
-  // number of movements, and one statement binds at most 65,535 parameters (15 a movement).
+  // number of movements, and one statement binds at most 65,535 parameters (16 a movement).
   for (let start = 0; start < recorded.length; start += DEPOSIT_INSERT_BATCH) {
     const insert = observedMovementsInsert(recorded.slice(start, start + DEPOSIT_INSERT_BATCH), {
       unlessOwned: false,

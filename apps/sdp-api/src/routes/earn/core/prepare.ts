@@ -71,7 +71,7 @@ import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
-import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
+import { custodyProviderMaxTransactionVersion } from "@/services/custody/transaction-version";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { requireEarnSwapMintMetadata } from "@/services/earn/jupiter-swap.service";
 import { earnRuntime } from "@/services/earn/runtime";
@@ -362,10 +362,11 @@ async function strategySigning(
   allowedTransactionVersion: SdpTransactionVersion;
 }> {
   // The caller's own wallets sign v0: no request can yet say they take v1. A custody wallet signs
-  // through its provider, so SDP knows; the sponsor signs either.
+  // through its provider, so SDP knows; the sponsor signs either. Earn still builds v0 wherever it
+  // fits, and v1 only for a transaction too large for v0.
   if (source.wallet === null) return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
   const custodyWalletId = source.wallet.id;
-  const allowedTransactionVersion = custodyProviderTransactionVersion(source.wallet.provider);
+  const allowedTransactionVersion = custodyProviderMaxTransactionVersion(source.wallet.provider);
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,

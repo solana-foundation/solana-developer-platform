@@ -30,6 +30,27 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
     earnStrategiesResponse.shape.data.extend({
       strategies: z.array(
         strategySchema.extend({
+          jurisdictionRules: z
+            .object({
+              basis: z.enum(["provider_terms", "provider_screens", "unreviewed"]).openapi({
+                description:
+                  "`provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.",
+              }),
+              prohibited: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.",
+                example: ["CU", "IR", "KP", "SY", "US"],
+              }),
+              qualifiedOnly: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.",
+                example: [],
+              }),
+            })
+            .openapi({
+              description:
+                "The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.",
+            }),
           rate: z.object({
             value: z.string().nullable().openapi({
               description:

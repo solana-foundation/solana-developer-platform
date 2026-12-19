@@ -1525,7 +1525,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/transactions",
-            "description": "Lists project transactions, newest first. You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer."
+            "description": "Lists project transactions you may read, newest first. `deposit`, `external_send` and `internal_transfer` rows come from wallet history; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer."
           }
         },
         {
@@ -1534,7 +1534,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/transactions/summary",
-            "description": "Totals each token's amount over at most 31 days, over the rows `GET /v1/transactions` lists with these filters. Counts `succeeded` transactions by default. Each total names its token's mint."
+            "description": "Totals each token over at most 31 days, over the rows `GET /v1/transactions` lists with these filters, `succeeded` by default. Leaves out `external_send` and `internal_transfer` unless `kind` names one. Totals name their mint."
           }
         }
       ]

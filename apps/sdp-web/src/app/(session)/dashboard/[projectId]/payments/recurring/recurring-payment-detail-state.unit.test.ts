@@ -2,6 +2,7 @@ import type { PaymentRecurringPaymentStatus } from "@sdp/types/payments";
 import { describe, expect, it, vi } from "vitest";
 import { IdempotencyOutcomeUnknownError } from "@/lib/idempotency";
 import {
+  formatScheduleAmount,
   getRecurringPaymentDetailState,
   recurringPaymentReadFailureOutcome,
   refreshIfOutcomeUnknown,
@@ -137,5 +138,13 @@ describe("recurringPaymentReadFailureOutcome", () => {
     ["a failed request", null],
   ])("keeps the error boundary for %s", (_case, status) => {
     expect(recurringPaymentReadFailureOutcome(status)).toBe("failed");
+  });
+});
+
+describe("formatScheduleAmount", () => {
+  it("states the amount by the review rule while a money action is offered, else by the display rule", () => {
+    expect(formatScheduleAmount("0.000123", "en-US", "USDC", true)).toBe("0.000123 USDC");
+    expect(formatScheduleAmount("0.000123", "en-US", "USDC", false)).toBe("<0.01 USDC");
+    expect(formatScheduleAmount("25", "en-US", "USDC", false)).toBe("25.00 USDC");
   });
 });

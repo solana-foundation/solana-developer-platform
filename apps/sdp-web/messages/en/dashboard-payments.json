@@ -1226,7 +1226,7 @@
       "clearWallet": "Clear wallet filter",
       "clearToken": "Clear token filter",
       "loadFailed": "Unable to load transactions",
-      "refreshFailed": "Couldn’t refresh activity. Showing the last rows loaded.",
+      "refreshFailed": "Couldn’t refresh activity. It may be out of date.",
       "module": "Module",
       "noTransactionsFound": "No transactions found",
       "updatingActivity": "Updating activity",
@@ -1245,6 +1245,8 @@
           "recurring_pay": "Recurring pay",
           "deposit": "Deposit",
           "request_deposit": "Request deposit",
+          "external_send": "External send",
+          "internal_transfer": "Internal transfer",
           "onramp": "Onramp",
           "offramp": "Offramp"
         },

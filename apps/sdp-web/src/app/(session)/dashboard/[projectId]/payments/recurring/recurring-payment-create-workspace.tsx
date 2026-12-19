@@ -1,6 +1,5 @@
 "use client";
 
-import { isDecimalString } from "@sdp/solana/amount";
 import {
   PAYMENT_RECURRING_PAYMENT_SCHEDULE_PRESETS,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
@@ -17,7 +16,6 @@ import { z } from "zod";
 import { NewSolanaAddressForm } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/new-solana-address-form";
 import {
   formatCurrencyAmount,
-  formatTokenAmount,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { ContactCombobox } from "@/app/(session)/dashboard/[projectId]/payments/ramps/components/contact-combobox";
@@ -28,6 +26,7 @@ import {
 import { RampWizardShell } from "@/app/(session)/dashboard/[projectId]/payments/ramps/components/ramp-wizard-shell";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatCalendarDate } from "@/lib/date-format";
+import { formatListTokenAmount, formatReviewTokenAmount } from "@/lib/token-amount-format";
 import { accountAddress, parsePeriodHours } from "./recurring-payments-shared";
 import {
   amountErrorMessage,
@@ -38,14 +37,9 @@ import {
   useRecurringPaymentCreate,
 } from "./use-recurring-payment-create";
 
-/** The figure as the review shows it: grouped, with at least two decimals ("2,400.00"). */
+/** The figure as the review shows it, by the dashboard's review rule ("2,400.00"). */
 function formatReviewAmount(amount: string, locale: string): string {
-  const trimmed = amount.trim();
-  if (!isDecimalString(trimmed)) {
-    return trimmed;
-  }
-  const [whole, fraction = ""] = trimmed.split(".");
-  return formatTokenAmount(`${whole}.${fraction.padEnd(2, "0")}`, locale);
+  return formatReviewTokenAmount(amount.trim(), locale);
 }
 
 /** The step's question, 18px under the stepper; the fields follow 32px below. */
@@ -249,7 +243,7 @@ function ScheduleAmountFields({ form }: StepProps) {
       ) : selectedAssetBalance ? (
         <FieldHint tone={exceedsBalance ? "error" : "neutral"}>
           {t("DashboardPayments.payForm.available", {
-            amount: formatTokenAmount(selectedAssetBalance.uiAmount, locale),
+            amount: formatListTokenAmount(selectedAssetBalance.uiAmount, locale),
             asset: assetLabel,
           })}
         </FieldHint>
