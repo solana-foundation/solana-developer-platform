@@ -13,7 +13,7 @@ Embedded Yield guide. Link the guide only when the release channel publishes
 Earn. The key notice checks for an active project key with Earn Execute access.
 The server renders the requested tab. The holdings
 workspace starts its RPC-backed reads on Strategies and Activity.
-The Strategies summary carries the stablecoins available to deposit. The
+The Strategies summary totals balances in supported stablecoins. The
 deposit section's From lists Create a wallet to custody managers, and Import
 wallets from Fireblocks only where that connection page opens: the record page
 passes its own gate (`custodyConnectionPageOpens`, `src/lib`) as
@@ -52,7 +52,7 @@ longer lists is withdraw only, listed under No longer offered and left out of In
 strategies, est. APY, net earnings and the overview's held rows
 (`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
 leaves it, and Active positions keeps its loading rows so an off-shelf holding
-never shows there first. Stablecoins to deposit uses the same funding mints
+never shows there first. The supported stablecoin total uses the same funding mints
 as the deposit picker for the project's own shelf. A strategy takes its
 deposit mint and can accept funding swaps on mainnet if deposits settle
 atomically. The total appears after discovery. A position's status is its
@@ -159,7 +159,8 @@ skeleton, so the not-found and failed views set an invisible one as theirs.
 
 The header offers Withdraw (Redeem for a par intermediate) where the project
 holds the strategy and Deposit while it takes deposits, else the reason it takes
-none with its (i), which also keeps the phone's action row. A member who cannot
+none with its (i) when the band already describes a position or withdrawal.
+Otherwise the band alone names the restriction. A member who cannot
 write sees no actions and no recovery. Each verb opens its section in place
 under the state band (`EarnDepositSection`, `EarnWithdrawSection`, split by
 `earn-section-preload.ts`, preloaded once the record is idle) and closes it
@@ -200,7 +201,11 @@ is held until positions read. Rows open nothing, since Activity lists the same
 movements. In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
 cluster, and Terms links the provider's terms only where discovery verified
-them (`termsUrl`). Timing answers live in Questions. Veda's
+them (`termsUrl`). Open to deposits and Active position need no explanation. Keep the reason
+for a closed strategy and pending withdrawal amounts. Questions uses the deposit
+picker’s funding mints only where deposits are open. Describe a Jupiter swap
+conditionally because only the form knows the wallet and verified routes.
+Timing answers live in Questions. Veda's
 `redemptionDelayDays` is a share lock after a deposit, so its copy entry words
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label

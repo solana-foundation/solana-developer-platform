@@ -39,7 +39,7 @@ import {
 } from "./credential-actions";
 import { DeactivateConnectionDialog } from "./deactivate-connection-dialog";
 import { DeactivateCredentialsDialog } from "./deactivate-credentials-dialog";
-import { useSelectedProjectName } from "./use-selected-project-name";
+import { useEnvironmentLabel } from "./use-environment-label";
 import { resolveCompletionOutcome } from "./verification-outcome";
 import { VerificationOutcomeCallout } from "./verification-outcome-callout";
 
@@ -280,7 +280,7 @@ function ConnectionDetails({
           </span>
         </RecordLine>
         {projectName ? (
-          <RecordLine label={t("DashboardCustody.project")}>{projectName}</RecordLine>
+          <RecordLine label={t("DashboardCustody.environment")}>{projectName}</RecordLine>
         ) : null}
         {listItem ? (
           <RecordLine label={t("DashboardCustody.created")}>
@@ -438,7 +438,7 @@ export function ConnectionDetailView({
 }) {
   const t = useTranslations();
   const router = useRouter();
-  const projectName = useSelectedProjectName();
+  const projectName = useEnvironmentLabel();
   // One dialog at a time by construction: opening any of them closes the rest,
   // which is what a modal surface means anyway.
   const [openDialog, setOpenDialog] = useState<DialogName>(null);

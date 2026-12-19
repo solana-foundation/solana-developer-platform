@@ -280,6 +280,16 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     }
   });
 
+  it("distinguishes wallet scope from signing grants and key limits from organization rules", () => {
+    const key = testApiKey({ grants: ["transfers.read"], walletScope: "all", allowedIps: null });
+    serveKey(key, noWrite, key);
+    renderKey(key);
+    switchTab("?tab=configuration");
+
+    expect(within(walletsSection()).getByText(/If this key has signing permissions/)).toBeTruthy();
+    expect(screen.getByText("No additional IP restrictions on this key")).toBeTruthy();
+  });
+
   it("saves Selected wallets with none picked once the last wallet is unticked", async () => {
     const restricted = testApiKey({ walletScope: "selected", walletIds: [TREASURY.id] });
     const fetchMock = serveKey(

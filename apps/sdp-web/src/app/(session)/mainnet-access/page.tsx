@@ -1,3 +1,4 @@
+import type { MainnetAccess } from "@sdp/types/mainnet-access";
 import { DEFAULT_SDP_SANDBOX_WEB_URL } from "@sdp/types/site";
 import { Button } from "@sdp/ui/button";
 import { ArrowUpRightIcon } from "lucide-react";
@@ -36,7 +37,7 @@ export default async function MainnetAccessPage() {
     redirect("/dashboard");
   }
   // Awaited here, not placed as an async element, so the page renders as one resolved tree.
-  const section = await MainnetAccessSection({ canRequestAccess: canRequest });
+  const section = await MainnetAccessSection({ canRequestAccess: canRequest, snapshot: loaded });
 
   return (
     <main className="flex min-h-dvh flex-col bg-surface px-4 pb-10 sm:px-6">
@@ -54,11 +55,13 @@ export default async function MainnetAccessPage() {
               ? t("Shared.mainnetAccessLock.title", { organization: loaded.organizationName })
               : t("Shared.mainnetAccess.title")}
           </h1>
-          <p className="text-body text-secondary">
-            {t(lockBodyKey(lockStateOf(loaded, canRequest), linkSandbox), {
-              organization: loaded.ok ? loaded.organizationName : "",
-            })}
-          </p>
+          {loaded.ok ? (
+            <p className="text-body text-secondary">
+              {t(lockBodyKey(lockStateOf(loaded.access, canRequest), linkSandbox), {
+                organization: loaded.organizationName,
+              })}
+            </p>
+          ) : null}
           {linkSandbox ? (
             <div>
               <Button asChild variant="outline" size="sm">
@@ -82,12 +85,9 @@ type LockState = "request" | "askAdmin" | "pending" | "unavailable";
  * What the organization can do next: an admin requests mainnet, anyone else asks an admin, the
  * request waits on SDP, or the deployment takes no request yet.
  */
-function lockStateOf(
-  loaded: Awaited<ReturnType<typeof loadMainnetAccess>>,
-  canRequest: boolean
-): LockState {
-  if (!loaded.ok || !loaded.access.available) return "unavailable";
-  if (loaded.access.state === "pending") return "pending";
+function lockStateOf(access: MainnetAccess, canRequest: boolean): LockState {
+  if (access.state === "pending") return "pending";
+  if (!access.available) return "unavailable";
   return canRequest ? "request" : "askAdmin";
 }
 

@@ -172,7 +172,7 @@ describe("Earn Embed", () => {
 
     expect(write).toHaveBeenCalledWith(
       "Core (strategyId: strategy-core)\nhttps://docs.example.test/docs/guides/embedded-yield\n" +
-        "In this project’s API Keys, create a key with Earn Execute access."
+        "In API Keys, create a key with Earn Execute access."
     );
     expect(screen.getByRole("link", { name: "Read the full docs" }).getAttribute("href")).toBe(
       "https://docs.example.test/docs/guides/embedded-yield"
@@ -195,7 +195,7 @@ describe("Earn Embed", () => {
     expect(screen.getByRole("link", { name: "Open the example app" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Copy message" }));
     expect(write).toHaveBeenCalledWith(
-      "Growth (strategyId: strategy-growth)\nIn this project’s API Keys, create a key with Earn Execute access."
+      "Growth (strategyId: strategy-growth)\nIn API Keys, create a key with Earn Execute access."
     );
   });
 
@@ -223,7 +223,7 @@ describe("Earn Embed", () => {
     renderEmbed(null, false);
     expect(screen.queryByRole("link", { name: "Create an API key" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Invite your developer to SDP" })).toBeNull();
-    expect(screen.getByText(/Holds the SDP API key with Earn Execute access/)).toBeTruthy();
+    expect(screen.getByText(/Your backend uses an API key with Earn Execute access/)).toBeTruthy();
     expect(
       screen.getByText(
         "Connects the customer’s wallet, shows the terms and asks the wallet to sign."

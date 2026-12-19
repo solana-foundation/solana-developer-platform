@@ -1538,7 +1538,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
   });
 
-  it("counts a Mainnet swap source in stablecoins to deposit", () => {
+  it("counts a Mainnet swap source in supported stablecoins", () => {
     mocks.environment = "production";
     mocks.walletBalances = [
       {
@@ -1559,7 +1559,7 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+    expect(screen.getByText("supported stablecoins").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
   });
@@ -1579,10 +1579,14 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+    expect(screen.getByText("supported stablecoins").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
-    expect(screen.getByLabelText("USD stablecoins you can deposit into a strategy.")).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        "Wallet balances in stablecoins supported by these strategies. Deposit options depend on the wallet and available swap routes."
+      )
+    ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
@@ -1668,7 +1672,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
     expect(screen.getByRole("heading", { name: "In strategies" })).toBeTruthy();
     expect(screen.getByText("est. APY")).toBeTruthy();
-    expect(screen.getByText("stablecoins to deposit")).toBeTruthy();
+    expect(screen.getByText("supported stablecoins")).toBeTruthy();
     expect(screen.getByText("net earnings")).toBeTruthy();
   });
 
@@ -2573,7 +2577,7 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   });
 
   it("judges the deposits hint by the project's own shelf, never the mainnet preview", () => {
-    const closed = /No provider takes deposits here yet/;
+    const closed = /Deposits are unavailable for the listed strategies/;
     renderWithAccess(everyProvider);
     expect(screen.queryByLabelText(closed)).toBeNull();
     expect(screen.getByLabelText(/Rates are provider-reported and can change/)).toBeTruthy();
