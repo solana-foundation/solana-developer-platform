@@ -739,7 +739,7 @@
       "answerTimingUnknown": "{provider} n'a pas publié à quel moment il verse un retrait.",
       "answerTimingSchedule": "La liquidité indique combien {provider} s'engage à verser à chaque échéance.",
       "questionStablecoins": "Quels stablecoins puis-je déposer ?",
-      "answerStablecoins": "Uniquement {tokens}, depuis un wallet custody qui le détient.",
+      "answerStablecoins": "Déposez {token} directement.",
       "questionShares": "Qu'est-ce que je récupère en échange d'un dépôt ?",
       "answerShares": "Des parts dans la stratégie, sous forme de share token. La valeur d'une part évolue avec les rendements de la stratégie, si bien que les parts que vous détenez et leur valeur sont deux nombres différents.",
       "answerSharesUnpublished": "Des parts dans la stratégie. {provider} n'a pas encore publié son share token. La valeur d'une part évolue avec les rendements de la stratégie, si bien que les parts que vous détenez et leur valeur sont deux nombres différents.",
@@ -751,7 +751,8 @@
       "loadFailedTitle": "Impossible de lire cette stratégie",
       "loadFailedBody": "La liste des stratégies n'a pas pu être lue pour le moment. Aucune modification n'a été apportée.",
       "retry": "Réessayer",
-      "backToEarn": "Retour à Earn"
+      "backToEarn": "Retour à Earn",
+      "answerStablecoinsSwap": "Déposez {token} directement. Si vous voyez « Pay with », vous pouvez choisir un autre stablecoin depuis votre wallet. Jupiter le convertit en {token} dans la même transaction."
     },
     "earn": {
       "tabs": {
@@ -1680,7 +1681,8 @@
       "payoutMinimumHelp": "Le swap verse au moins ce montant ; sinon, le retrait échoue et rien n'est déplacé.",
       "payoutSwap": "Swap",
       "payoutSwapRoute": "{input} vers {to}, dans la même transaction",
-      "payoutSwapRouteHelp": "Tout {from} au-dessus du montant d'entrée du swap reste dans le wallet."
+      "payoutSwapRouteHelp": "Tout {from} au-dessus du montant d'entrée du swap reste dans le wallet.",
+      "strategyProvider": "{provider} gère cette stratégie."
     },
     "refreshHoldings": "Actualiser les positions, soldes et activités",
     "activity": {

@@ -732,7 +732,7 @@
       "answerTimingUnknown": "{provider} não publicou quando paga um saque.",
       "answerTimingSchedule": "A liquidez mostra quanto {provider} se compromete a pagar em cada prazo.",
       "questionStablecoins": "Quais stablecoins posso depositar?",
-      "answerStablecoins": "Apenas {tokens}, de uma Wallet de custódia que detenha esses Tokens.",
+      "answerStablecoins": "Deposite {token} diretamente.",
       "questionShares": "O que recebo de volta por um depósito?",
       "answerShares": "Cotas da estratégia, no formato do Share token dela. O valor de uma cota acompanha os retornos da estratégia, então as cotas que você detém e o valor delas são dois números.",
       "answerSharesUnpublished": "Cotas da estratégia. {provider} ainda não publicou o Share token dela. O valor de uma cota acompanha os retornos da estratégia, então as cotas que você detém e o valor delas são dois números.",
@@ -744,7 +744,8 @@
       "loadFailedTitle": "Não foi possível ler esta estratégia",
       "loadFailedBody": "A lista de estratégias não pôde ser lida agora. Nada foi alterado.",
       "retry": "Tentar novamente",
-      "backToEarn": "Voltar a Earn"
+      "backToEarn": "Voltar a Earn",
+      "answerStablecoinsSwap": "Deposite {token} diretamente. Se você vir “Pay with”, pode escolher outra stablecoin da sua Wallet. A Jupiter faz o swap dela para {token} na mesma transação."
     },
     "earn": {
       "tabs": {
@@ -1673,7 +1674,8 @@
       "payoutMinimumHelp": "O swap paga pelo menos esse valor; caso contrário, a retirada falha e nada é movido.",
       "payoutSwap": "Swap",
       "payoutSwapRoute": "{input} para {to}, na mesma transação",
-      "payoutSwapRouteHelp": "Qualquer {from} acima do input do swap permanece na Wallet."
+      "payoutSwapRouteHelp": "Qualquer {from} acima do input do swap permanece na Wallet.",
+      "strategyProvider": "{provider} opera esta estratégia."
     },
     "refreshHoldings": "Atualizar posições, saldos e atividade",
     "activity": {

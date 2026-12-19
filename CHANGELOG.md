@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.93.0](https://github.com/solana-foundation/solana-developer-platform/compare/v0.92.0...v0.93.0) (2026-12-19)
+
+### Features
+
+* **earn:** offer Hastra PRIME on mainnet, with request-PDA and liquidity fixes ([#3327](https://github.com/solana-foundation/solana-developer-platform/pull/3327)) ([9c1754a](https://github.com/solana-foundation/solana-developer-platform/commit/9c1754a59701af49e8a32bd8ee8c048536b6ccd9))
+* **earn:** review Plume's jurisdiction rule from Nest's restriction list ([#3322](https://github.com/solana-foundation/solana-developer-platform/pull/3322)) ([5b39d0f](https://github.com/solana-foundation/solana-developer-platform/commit/5b39d0f24aa0d2f15b55493914dd0b90cb458b8c))
+* **earn:** fall back to v1 when a strategy transaction can't fit v0 ([#3323](https://github.com/solana-foundation/solana-developer-platform/pull/3323)) ([9f262dd](https://github.com/solana-foundation/solana-developer-platform/commit/9f262dd5233f4fc27abf99c8b176f4fbb09a54df))
+* **payments:** record sends signed outside SDP and read the wallet page from the ledger ([#3319](https://github.com/solana-foundation/solana-developer-platform/pull/3319)) ([5c17567](https://github.com/solana-foundation/solana-developer-platform/commit/5c175678c00ee20638053dbc18fc263d9c2701d7))
+* **earn:** add an entitlement to relax API geofencing ([#3318](https://github.com/solana-foundation/solana-developer-platform/pull/3318)) ([3861345](https://github.com/solana-foundation/solana-developer-platform/commit/386134539775877724a146fc417e710f2c07853c))
+
+### Bug Fixes
+
+* **web:** align Earn and dashboard guidance with available actions ([#3335](https://github.com/solana-foundation/solana-developer-platform/pull/3335)) ([4b13d37](https://github.com/solana-foundation/solana-developer-platform/commit/4b13d37f041a790b7b88015055ae517c81a907e3))
+* **web:** remove redundant dashboard copy and simplify Earn deposits ([#3333](https://github.com/solana-foundation/solana-developer-platform/pull/3333)) ([96ee090](https://github.com/solana-foundation/solana-developer-platform/commit/96ee090fc926955f296ced4887838940d66b3102))
+* **web:** one amount rule for display, one for review screens ([#3320](https://github.com/solana-foundation/solana-developer-platform/pull/3320)) ([2b83ee8](https://github.com/solana-foundation/solana-developer-platform/commit/2b83ee8bbc008fe76fc7f8b2f623457931bd35fa))
+* **web:** fix the five Activity review findings, with a queued payout's movement on its operation ([#3321](https://github.com/solana-foundation/solana-developer-platform/pull/3321)) ([36219d4](https://github.com/solana-foundation/solana-developer-platform/commit/36219d48c179257436ad6d457afc66fb93ab1323))
+
+### Maintenance
+
+* **web:** expect two-place share amounts in Activity results ([#3329](https://github.com/solana-foundation/solana-developer-platform/pull/3329)) ([2c7ef86](https://github.com/solana-foundation/solana-developer-platform/commit/2c7ef8676d645c16a053734b1ef65b8b3145ef1f))
+
 ## [0.92.0](https://github.com/solana-foundation/solana-developer-platform/compare/v0.91.1...v0.92.0) (2026-12-18)
 
 ### Features
