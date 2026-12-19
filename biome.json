@@ -487,6 +487,17 @@
         "**/packages/sdp-ui/**/*.tsx"
       ],
       "plugins": ["./.biome-plugins/one-design.grit"]
+    },
+    {
+      "includes": ["**/packages/sdp-types/src/decimal-canonical.ts"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "off",
+            "noUnusedFunctionParameters": "off"
+          }
+        }
+      }
     }
   ],
   "files": {

@@ -44,6 +44,11 @@
       "import": "./src/countries.ts",
       "default": "./src/countries.ts"
     },
+    "./decimal-canonical": {
+      "types": "./src/decimal-canonical.ts",
+      "import": "./src/decimal-canonical.ts",
+      "default": "./src/decimal-canonical.ts"
+    },
     "./custody": {
       "types": "./src/custody.ts",
       "import": "./src/custody.ts",

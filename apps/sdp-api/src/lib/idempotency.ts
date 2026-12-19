@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { normalizeDecimalString } from "@sdp/types/idempotency";
+import { normalizeDecimalString } from "@sdp/types/decimal-canonical";
 import { z } from "zod";
 import { conflict } from "@/lib/errors";
 

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
+import { normalizeDecimalString } from "./decimal-canonical";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
-import { normalizeDecimalString } from "./idempotency";
 
 /** A tab advertises the optional response fields its operation reader accepts. */
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";

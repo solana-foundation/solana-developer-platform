@@ -1,3 +1,4 @@
+import { normalizeDecimalString } from "@sdp/types/decimal-canonical";
 import { canonicalJson } from "@sdp/types/idempotency";
 import { describe, expect, it } from "vitest";
 import { canonicalDecimalAmount, canonicalizeAmounts } from "./idempotency";
@@ -20,6 +21,26 @@ describe("canonicalDecimalAmount", () => {
     expect(canonicalDecimalAmount("")).toBe("");
     expect(canonicalDecimalAmount("-1.0")).toBe("-1.0");
     expect(canonicalDecimalAmount("1e3")).toBe("1e3");
+  });
+});
+
+describe("normalizeDecimalString", () => {
+  // Machine-checked for every string (docs/verification/decimal-canonical-form.md);
+  // these examples pin the extraction from idempotency.ts against the original
+  // split(".") implementation.
+  it("spells one text per amount: leading integer zeroes and trailing fraction zeroes go", () => {
+    expect(normalizeDecimalString("1.0")).toBe("1");
+    expect(normalizeDecimalString("01.50")).toBe("1.5");
+    expect(normalizeDecimalString("00.010")).toBe("0.01");
+    expect(normalizeDecimalString(".5")).toBe("0.5");
+    expect(normalizeDecimalString("")).toBe("0");
+    expect(normalizeDecimalString("1.")).toBe("1");
+  });
+
+  it("keeps a leading zero no digit follows, and reads only the first two dot-separated parts", () => {
+    expect(normalizeDecimalString("0")).toBe("0");
+    expect(normalizeDecimalString("0x")).toBe("0x");
+    expect(normalizeDecimalString("1.2.3")).toBe("1.2");
   });
 });
 
