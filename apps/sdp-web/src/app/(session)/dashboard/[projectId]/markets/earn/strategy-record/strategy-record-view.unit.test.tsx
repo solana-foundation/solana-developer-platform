@@ -878,6 +878,12 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     expect(headerActions().queryByRole("button", { name: "Deposit" })).toBeNull();
+    // Keep the phone's action row at its loading height without showing a second status.
+    expect(
+      screen
+        .getByTestId("header-actions")
+        .querySelector('.invisible[aria-hidden="true"] .animate-pulse')
+    ).not.toBeNull();
     expect(band().textContent).toBe("Not taking deposits");
     expect(screen.getAllByText("Not taking deposits")).toHaveLength(1);
     expect(screen.queryByText("Which stablecoins can I use?")).toBeNull();

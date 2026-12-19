@@ -723,7 +723,7 @@ function StrategyRecordBody({
     // way out; a phone gives them a row of their own, so the route's block holds it meanwhile.
     if (!ready || (!canDeposit && holdingsLoading)) return <HeaderActionSkeleton />;
     // Without a position the band already explains why deposits are closed.
-    if (state.kind === "closed" && exits.length === 0) return undefined;
+    if (state.kind === "closed" && exits.length === 0) return NO_ACTIONS_SPACE;
     return (
       <StrategyRecordActions
         canDeposit={canDeposit}
