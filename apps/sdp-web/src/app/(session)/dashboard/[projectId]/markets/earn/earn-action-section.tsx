@@ -20,18 +20,16 @@ import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
 const MEASURE = "max-w-[32em]";
 
 /**
- * The design's inline action section (`move-panel`): a deposit or withdrawal drawn on the page it
- * acts on, never in a dialog. The title; the fields, with what they come to beside them from a
- * 42rem container (stacked under them below it); then whatever the step reports, the terms the
- * action agrees to, the actions and a closing note. Once SDP accepts the work the section closes
- * and a toast follows it (`use-earn-submission-handoff.ts`).
+ * Inline deposit or withdrawal. The summary sits beside the fields from 42rem up
+ * and stacks below them on narrower screens. Once SDP accepts the submission,
+ * the section closes and a toast tracks progress (`use-earn-submission-handoff.ts`).
  *
  * @param props.kind - What the section moves, for tests and tooling.
  * @param props.headingRef - The heading, which takes focus when the section opens.
  * @param props.fields - The left column: what the action takes.
  * @param props.summary - The right column's rows (`DetailRow`s), what the fields come to.
  * @param props.slot - Between the columns and the actions: status, route choices, errors.
- * @param props.terms - The line the action agrees to, right above its button.
+ * @param props.terms - Provider attribution or withdrawal terms above the action.
  * @param props.actions - The buttons: the action first, then Cancel.
  * @param props.note - A closing line under the buttons.
  * @param props.framed - Rules above and below, where the section sits inside another block; a

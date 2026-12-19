@@ -11,9 +11,6 @@ export const earnQueryKeys = {
     walletId: string,
     swapMints?: string
   ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
-  /** The country an organization gave SDP, which a deposit's consent line names. */
-  depositConsentCountry: (organizationId: string) =>
-    ["dashboard-earn-deposit-consent-country", organizationId] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",

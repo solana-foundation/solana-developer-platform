@@ -35,7 +35,7 @@ export function CustodyConnectionsSigningLine({
   const t = useTranslations();
   const project = useSelectedProjectName();
   if (total === 0) {
-    return <>{t("DashboardCustody.connectionsEmptyInProject", { project })}</>;
+    return null;
   }
   if (!summary.complete) {
     return <>{t("DashboardCustody.connectionCountInProject", { count: total, project })}</>;

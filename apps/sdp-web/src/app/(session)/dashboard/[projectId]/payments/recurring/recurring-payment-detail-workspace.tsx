@@ -987,7 +987,6 @@ export function RecurringPaymentDetailWorkspace({
               attempts={collectionAttempts}
               error={collectionAttemptsError}
               tokenLabelForMint={tokenLabelForMint}
-              pendingActivation={status === "pending_activation"}
             />
           </RecordBlock>
 

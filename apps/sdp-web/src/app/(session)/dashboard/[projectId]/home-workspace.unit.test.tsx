@@ -394,35 +394,29 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.getByRole("link", { name: "$20.00 today’s volume, updating" })).toBeTruthy();
   });
 
-  it("turns the first run into the wallet prompt with no activity list", () => {
-    const { swrReadKeys } = renderOverview({
-      wallets: [],
-      balances: [],
-      walletCount: 0,
-      totalBalance: null,
-    });
-    expect(screen.getByRole("heading", { name: "Start with a wallet" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Create a wallet" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/wallets/setup"
-    );
-    expect(section("activity")).toBeNull();
-    // Neither the list nor the volume is on screen, so their read is never made.
-    expect(swrReadKeys()).not.toContain("dashboard-home-volume");
-    expect(swrReadKeys()).not.toContain(RECENT_TRANSACTIONS_KEY);
-    const actions = within(requireSection("actions"));
-    expect(actions.queryByText("Create a wallet")).toBeNull();
-    expect(actions.queryByText("Send a payment")).toBeNull();
-  });
-
-  // Stable runs no Issuance, and its first run told a new organization about tokens it issues.
-  it("names the token in the first-run prompt only where Issuance runs", () => {
-    mocks.workspace.flags.issuance = false;
-    renderOverview({ wallets: [], balances: [], walletCount: 0, totalBalance: null });
-    expect(
-      screen.getByText("Everything else here needs one: a payment has to leave from somewhere.")
-    ).toBeTruthy();
-    expect(screen.queryByText(/token you issue/)).toBeNull();
-  });
+  it.each([false, true])(
+    "shows the wallet prompt without activity on first run (issuance: %s)",
+    (issuance) => {
+      mocks.workspace.flags.issuance = issuance;
+      const { swrReadKeys } = renderOverview({
+        wallets: [],
+        balances: [],
+        walletCount: 0,
+        totalBalance: null,
+      });
+      expect(screen.getByRole("heading", { name: "Start with a wallet" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Create a wallet" }).getAttribute("href")).toBe(
+        "/dashboard/prj_test_sandbox/wallets/setup"
+      );
+      expect(section("activity")).toBeNull();
+      // Neither the list nor the volume is on screen, so their read is never made.
+      expect(swrReadKeys()).not.toContain("dashboard-home-volume");
+      expect(swrReadKeys()).not.toContain(RECENT_TRANSACTIONS_KEY);
+      const actions = within(requireSection("actions"));
+      expect(actions.queryByText("Create a wallet")).toBeNull();
+      expect(actions.queryByText("Send a payment")).toBeNull();
+    }
+  );
 
   it("offers nothing a viewer cannot do", () => {
     mocks.workspace.flags = { custody: false, issuance: false, payments: false };

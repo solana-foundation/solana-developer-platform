@@ -588,12 +588,7 @@ function EarnActivityEmpty({
       />
     );
   }
-  return (
-    <ListEmptyState
-      description={t("DashboardEarn.core.noOperationsDescription")}
-      message={t("DashboardEarn.core.noOperationsTitle")}
-    />
-  );
+  return <ListEmptyState message={t("DashboardEarn.core.noOperationsTitle")} />;
 }
 
 /**

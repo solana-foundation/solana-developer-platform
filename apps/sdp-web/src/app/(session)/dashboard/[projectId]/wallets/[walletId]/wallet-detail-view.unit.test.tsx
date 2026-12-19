@@ -209,6 +209,18 @@ describe("Overview", () => {
     }
   );
 
+  it("shows the empty token and activity states on a new wallet", async () => {
+    serveLedger(page([]));
+    await renderView(wallet, "overview", null, { releaseChannel: "beta", balances: [] });
+
+    expect(await screen.findByText("No tokens yet")).toBeTruthy();
+    expect(await screen.findByText("No activity yet")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "View all activity" }));
+    expect(await screen.findByRole("link", { name: "Open in Activity" })).toBeTruthy();
+    expect(await screen.findByText("No activity yet")).toBeTruthy();
+  });
+
   it("does not treat missing native balance data as zero SOL", async () => {
     serveLedger(page([]));
     await renderView(wallet, "overview", null);
@@ -341,7 +353,7 @@ describe("Overview", () => {
     );
 
     expect(
-      await screen.findByText("Payments can sign with this wallet. It signs through Treasury app.")
+      await screen.findByText("This wallet can sign payments. It signs through Treasury app.")
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Treasury app" }).getAttribute("href")).toBe(
       "/dashboard/prj/integrations/privy/c"
