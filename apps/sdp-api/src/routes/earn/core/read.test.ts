@@ -476,10 +476,13 @@ describe("Earn core read contracts", () => {
     // The Strategies tab's mainnet preview: the mainnet shelf, never fundable from sandbox.
     const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
-    // The legacy id is no longer accepted.
+    // The legacy id is no longer accepted, and responses name mainnet `mainnet`.
     expect((await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(
       400
     );
+    const named = await getAsDashboard("discovery?provider=kamino&cluster=mainnet");
+    const body: { data: EarnDiscoveryResponse } = await named.json();
+    expect(body.data.strategies.map(({ hostCluster }) => hostCluster)).toEqual(["mainnet"]);
   });
 
   it("rounds a stored boundary TVL figure for listing exactly as admission does", async () => {
