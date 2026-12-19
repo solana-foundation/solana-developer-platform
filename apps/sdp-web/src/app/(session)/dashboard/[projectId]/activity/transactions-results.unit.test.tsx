@@ -304,7 +304,7 @@ describe("TransactionsResults", () => {
 
     await screen.findByRole("link", { name: "Test Vault" });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "4 shares redeemed in Test Vault"
+      "4.00 shares redeemed in Test Vault"
     );
   });
 
@@ -365,7 +365,7 @@ describe("TransactionsResults", () => {
     );
 
     await screen.findByRole("link", { name: "Test Vault" });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("4 shares in Test Vault");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("4.00 shares in Test Vault");
   });
 
   it("reads nothing from Earn for another module's row", () => {
