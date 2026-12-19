@@ -343,7 +343,7 @@ function ActivityList({
 }: {
   rows: readonly Parameters<typeof ActivityRow>[0][] | null;
   /** The design's empty state: what would show here, and the one way on from it. */
-  empty: { title: string; description: string; actionLabel: string };
+  empty: { title: string; description?: string; actionLabel: string };
   unavailable: string;
   /** The Payments page's Activity tab, switched to in place. */
   viewAll: { href: string; label: string };
@@ -572,7 +572,6 @@ async function Activity({ apiClientPromise }: { apiClientPromise: ApiClientPromi
             }
             empty={{
               title: t("DashboardPayments.commandCenter.noBatchesTitle"),
-              description: t("DashboardPayments.commandCenter.noBatchesDescription"),
               actionLabel: t("DashboardPayments.commandCenter.openTransactions"),
             }}
             unavailable={unavailable}

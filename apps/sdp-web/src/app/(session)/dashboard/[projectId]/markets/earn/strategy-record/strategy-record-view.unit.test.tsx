@@ -14,7 +14,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
 import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
-import * as depositConsent from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-deposit-consent";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   DashboardPageTitleContext,
@@ -331,15 +330,10 @@ beforeEach(() => {
     testEarnOperationsFeed({ operations: mocks.operations, ended: mocks.ended, ...mocks.feed })
   );
   // The sections open in place over reads of their own, answered here: the wallets a deposit
-  // pays from, its consent line, and the review's observation of what a section prepared. A
+  // pays from and the review's observation of what a section prepared. A
   // preparation never answers, so nothing past it runs.
   stubResizeObserver();
   stubFundingWallets(testFundingWallet("wallet-1", "Treasury", [testTokenBalance(USDC, "500")]));
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
   vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((operationId, initial) => {
     if (operationId !== undefined) mocks.observed.add(operationId);
     return {

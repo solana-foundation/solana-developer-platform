@@ -385,7 +385,6 @@
     "connectionsDescription": "Custody connections your project set up from stored provider credentials.",
     "addConnection": "Add connection",
     "connectionsEmpty": "No connections yet",
-    "connectionsEmptyDescription": "Connect a custody provider with your own credentials to see it listed here.",
     "connectionStatusPending": "Pending",
     "connectionStatusChecking": "Checking",
     "connectionStatusActive": "Active",

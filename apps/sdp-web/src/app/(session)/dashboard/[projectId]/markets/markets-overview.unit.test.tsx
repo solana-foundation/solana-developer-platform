@@ -550,12 +550,12 @@ describe("MarketsOverview", () => {
     expect(overviewState(container)).toBe("failed");
   });
 
-  it("says nothing is at work yet, and offers a custody manager a wallet to fund", () => {
+  it("shows the empty balance and offers a custody manager a wallet to fund", () => {
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("zero");
-    expect(screen.getByRole("heading", { name: "Nothing at work yet" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No stablecoin balance" })).not.toBeNull();
     expect(screen.getByRole("link", { name: "Fund a wallet" }).getAttribute("href")).toBe(
       `${PROJECT}/wallets`
     );
@@ -568,7 +568,7 @@ describe("MarketsOverview", () => {
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     renderOverview();
-    expect(screen.getByRole("heading", { name: "Nothing at work yet" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No stablecoin balance" })).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Fund a wallet" })).toBeNull();
   });
 
@@ -590,13 +590,12 @@ describe("MarketsOverview", () => {
         });
       },
     ],
-  ])("explains unavailable trading outside the actions without DvP (%s)", (state, arrange) => {
+  ])("omits trading actions and notices without DvP (%s)", (state, arrange) => {
     mocks.flags = { ...dashboardFlagsAt("stable"), earn: true, markets: true };
     arrange();
     const { container } = renderOverview();
     expect(overviewState(container)).toBe(state);
-    const notice = screen.getByText("Trading is unavailable in this environment.");
-    expect(notice.closest('[data-markets-section="tiles"]')).toBeNull();
+    expect(screen.queryByText(/Trading is unavailable/)).toBeNull();
     expect(screen.queryByText("New trade")).toBeNull();
     expect(container.querySelector('a[href*="/markets/dvp"]')).toBeNull();
   });

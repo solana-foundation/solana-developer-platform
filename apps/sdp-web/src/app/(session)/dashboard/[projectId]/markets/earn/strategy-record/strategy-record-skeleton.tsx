@@ -9,7 +9,7 @@ const DETAIL_COLUMNS = [
   ["transaction", "source", "curator", "liquidity", "terms"],
   ["deployed", "share-token", "fees", "audit"],
 ] as const;
-const QUESTION_IDS = ["timing", "stablecoins", "shares", "empty"] as const;
+const QUESTION_IDS = ["timing", "stablecoins", "shares"] as const;
 
 /** The state band while it reads: its glyph, the state and the line under it, at its height. */
 export function StrategyRecordBandSkeleton() {

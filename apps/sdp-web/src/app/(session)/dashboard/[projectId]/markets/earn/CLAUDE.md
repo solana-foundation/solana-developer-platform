@@ -123,7 +123,7 @@ two share every SWR key and its "In strategies" is Strategies' figure from the
 same read: never give it a read or a sum of its own. It reads the shared feed
 for Needs action and Recent activity; the settlement refresh comes with
 `useHoldingsSummary`. Each recent movement opens its Activity row and each held
-strategy its record. "Nothing at work yet" shows only once the feed has nothing
+strategy its record. "No stablecoin balance" shows only once the feed has nothing
 on the move, and the failure panel replaces the hero only when a first positions
 or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
@@ -297,9 +297,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   amount across balance refreshes and failed or inconclusive route checks.
   Swap Review waits for a verified route for the selected token. A refusal
   removes the route. Failed checks retry with backoff while the form is open.
-- The consent line (`useEarnDepositConsent`) names Clerk's organization and
-  the country its mainnet access request recorded, read once per organization.
-  It holds Deposit while it reads and falls back to general words.
+- Attribute the strategy to its provider on deposit entry and review. Eligibility
+  comes from discovery and the wallet checks below.
 - `useEarnDepositEligibility` checks the selected custody wallet before Review
   when discovery declares an eligibility gate. A confirmed freeze applies to
   that wallet and fund. Offer Check again and issuer contact guidance, keeping

@@ -27,7 +27,6 @@
       "pending": "not done yet"
     },
     "custodyTitle": "Create a wallet",
-    "custodyDoneDescription": "This project has a wallet.",
     "custodyDoneMeta": "Created",
     "custodySkippedDescription": "Skipped {when}. You can create one anytime.",
     "custodySkippedMeta": "Skipped · {when}",
@@ -39,7 +38,7 @@
     "firstCallTitle": "Make your first API call",
     "firstCallNeedsKeyDescription": "Start with an API key to sign your requests.",
     "firstCallNeedsKeyMeta": "Needs a key",
-    "firstCallWaitingDescription": "Sign a request with one of your keys and it lands here.",
+    "firstCallWaitingDescription": "Use your API key to send a request.",
     "firstCallWaitingMeta": "Waiting for a call",
     "firstCallDoneDescription": "A key last signed a request {when}.",
     "firstCallDoneMeta": "Received · {when}",
@@ -95,10 +94,6 @@
     "requestAccess": "Request access",
     "emailPlaceholder": "jane@acme.com",
     "forgotPasswordTitle": "Forgot your password?"
-  },
-  "allowlist": {
-    "comingSoon": "Coming soon",
-    "description": "Allowlist management will be available in a future update."
   },
   "organizationAccess": {
     "title": "API key access",
@@ -466,7 +461,6 @@
     "language": "Language",
     "theme": "Theme",
     "chooseLanguage": "Choose language",
-    "moreLanguagesHint": "Additional languages will appear here as they become available.",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "expandSectionMenu": "Expand {section} menu",
@@ -653,8 +647,6 @@
     "newDesign": {
       "totalBalance": "Total balance",
       "firstRunTitle": "Start with a wallet",
-      "firstRunBody": "Everything else here needs one. A token you issue has to be held somewhere, and a payment has to leave from somewhere.",
-      "firstRunBodyPayments": "Everything else here needs one: a payment has to leave from somewhere.",
       "quickActionWalletsBody": "Hold and send tokens.",
       "quickActionApiKeysBody": "Call the API from your own systems."
     }
@@ -783,7 +775,6 @@
       "newPasswordHint": "A few unrelated words work well. Saving signs you out on your other devices.",
       "passwordSaved": "Password saved. Your other devices are signed out.",
       "sessionsTitle": "Sessions",
-      "sessionsDescription": "Where you are signed in.",
       "sessionsFailed": "Your sessions didn’t load.",
       "thisDevice": "This device",
       "unknownDevice": "Unknown device",

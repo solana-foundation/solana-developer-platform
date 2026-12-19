@@ -21,7 +21,6 @@ import {
   EarnWithdrawalRecoveryModal,
 } from "./earn-operation-review";
 import { earnQueryKeys } from "./earn-query-key";
-import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
   withdraw: vi.fn(),
@@ -145,12 +144,6 @@ beforeEach(() => {
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
   sessionStorage.clear();
   resetIdempotencyKeyStoresForTests();
-  // The consent line's organization and country, as Clerk and SDP answer them.
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
 });
 afterEach(() => {
   cleanup();
@@ -159,6 +152,16 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("attributes a prepared deposit only when the provider is known", () => {
+    const prepared = operation({});
+    const view = render(<EarnOperationReview operation={prepared} provider="hastra" canAct />);
+    expect(screen.getByText("strategyProvider")).toBeDefined();
+    view.rerender(<EarnOperationReview operation={prepared} provider="hastra" canAct={false} />);
+    expect(screen.queryByText("strategyProvider")).toBeNull();
+    view.rerender(<EarnOperationReview operation={prepared} canAct />);
+    expect(screen.queryByText("strategyProvider")).toBeNull();
+  });
+
   it("keeps quote details hidden on a reopened withdrawal", () => {
     const withdrawal = operation({
       kind: "earn.withdraw",
@@ -978,8 +981,7 @@ describe("Earn operation review", () => {
     expect(screen.getByText("requested")).toBeDefined();
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
-    // Nothing is about to be deposited, so the consent line has nothing to govern.
-    expect(screen.queryByText("consent")).toBeNull();
+    expect(screen.queryByText("strategyProvider")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "close" }));
     expect(onDone).toHaveBeenCalledOnce();
     view.rerender(

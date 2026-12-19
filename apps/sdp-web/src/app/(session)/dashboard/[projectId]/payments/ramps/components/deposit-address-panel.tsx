@@ -452,7 +452,6 @@ export function DepositAddressPanel({
     return (
       <ListEmptyState
         message={t("DashboardPayments.depositAddress.noWalletTitle")}
-        description={t("DashboardPayments.depositAddress.noWalletDescription")}
         action={
           canManageCustody ? (
             <Button asChild>

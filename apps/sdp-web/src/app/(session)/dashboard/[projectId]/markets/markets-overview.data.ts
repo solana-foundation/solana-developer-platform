@@ -26,7 +26,7 @@ const RECENT_MOVEMENT_LIMIT = 5;
  * - `loading` until the positions, funding wallets and shelf have each read once;
  * - `failed` when the positions or wallets could not be read even once, so there is no figure;
  * - `zero` with nothing in strategies, no stablecoin to put there and nothing on the move
- *   ("Nothing at work yet");
+ *   ("No stablecoin balance");
  * - `ready` otherwise, including a funded project with nothing deposited ($0.00 in strategies).
  */
 export type MarketsHeroState = "loading" | "failed" | "zero" | "ready";

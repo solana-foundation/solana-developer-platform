@@ -112,23 +112,16 @@ function strategyQuestions(
       ],
     });
   }
-  questions.push(
-    {
-      id: "shares",
-      question: t("DashboardMarkets.strategyRecord.questionShares"),
-      answer: [
-        strategy.shareMint
-          ? t("DashboardMarkets.strategyRecord.answerShares")
-          : t("DashboardMarkets.strategyRecord.answerSharesUnpublished", { provider }),
-        ...(copy.depositTiming ? [t(copy.depositTiming)] : []),
-      ],
-    },
-    {
-      id: "empty",
-      question: t("DashboardMarkets.strategyRecord.questionEmpty"),
-      answer: [t("DashboardMarkets.strategyRecord.answerEmpty")],
-    }
-  );
+  questions.push({
+    id: "shares",
+    question: t("DashboardMarkets.strategyRecord.questionShares"),
+    answer: [
+      strategy.shareMint
+        ? t("DashboardMarkets.strategyRecord.answerShares")
+        : t("DashboardMarkets.strategyRecord.answerSharesUnpublished", { provider }),
+      ...(copy.depositTiming ? [t(copy.depositTiming)] : []),
+    ],
+  });
   return questions;
 }
 
