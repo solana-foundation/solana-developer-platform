@@ -29,6 +29,7 @@ import {
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
 import { success } from "@/lib/response";
+import { wireCluster } from "@/lib/wire-cluster";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
 import {
@@ -211,7 +212,14 @@ export async function readEarnDiscovery(
 export async function listEarnDiscovery(c: AppContext) {
   const schema =
     getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
-  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
+  const discovery = await readEarnDiscovery(c, parseQuery(c, schema));
+  return success(c, {
+    ...discovery,
+    strategies: discovery.strategies.map((strategy) => ({
+      ...strategy,
+      hostCluster: wireCluster(strategy.hostCluster),
+    })),
+  });
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
