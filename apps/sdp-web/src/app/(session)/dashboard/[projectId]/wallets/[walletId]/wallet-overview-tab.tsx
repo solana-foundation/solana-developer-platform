@@ -68,16 +68,6 @@ const RECENT_ACTIVITY = 5;
 // Advisory buffer only. Actual network fees and rent depend on the approved instructions.
 const LOW_FEE_BALANCE_LAMPORTS = 10_000_000n;
 
-/** A part with nothing in it yet: what is missing and when it appears. */
-export function EmptyNote({ title, children }: { title: string; children: string }) {
-  return (
-    <div className="flex flex-col gap-1 py-2">
-      <p className="text-body font-medium text-primary">{title}</p>
-      <p className="max-w-[40em] text-body text-secondary">{children}</p>
-    </div>
-  );
-}
-
 function PartSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="flex flex-col gap-3" aria-hidden="true">
@@ -330,9 +320,7 @@ function TokensTable({
   if (error) return <p className="text-body text-tertiary">{error}</p>;
   if (balances.length === 0) {
     return (
-      <EmptyNote title={t("DashboardCustody.walletNoTokensTitle")}>
-        {t("DashboardCustody.walletNoTokensBody")}
-      </EmptyNote>
+      <p className="py-2 text-body text-tertiary">{t("DashboardCustody.walletNoTokensTitle")}</p>
     );
   }
   return (

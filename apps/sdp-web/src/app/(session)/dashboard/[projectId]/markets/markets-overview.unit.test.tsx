@@ -555,7 +555,7 @@ describe("MarketsOverview", () => {
     mocks.feed = feed({ operations: [] });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("zero");
-    expect(screen.getByRole("heading", { name: "No stablecoin balance" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No USD stablecoin balance" })).not.toBeNull();
     expect(screen.getByRole("link", { name: "Fund a wallet" }).getAttribute("href")).toBe(
       `${PROJECT}/wallets`
     );
@@ -568,7 +568,7 @@ describe("MarketsOverview", () => {
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     renderOverview();
-    expect(screen.getByRole("heading", { name: "No stablecoin balance" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No USD stablecoin balance" })).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Fund a wallet" })).toBeNull();
   });
 

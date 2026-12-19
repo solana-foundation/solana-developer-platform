@@ -123,7 +123,7 @@ two share every SWR key and its "In strategies" is Strategies' figure from the
 same read: never give it a read or a sum of its own. It reads the shared feed
 for Needs action and Recent activity; the settlement refresh comes with
 `useHoldingsSummary`. Each recent movement opens its Activity row and each held
-strategy its record. "No stablecoin balance" shows only once the feed has nothing
+strategy its record. "No USD stablecoin balance" shows only once the feed has nothing
 on the move, and the failure panel replaces the hero only when a first positions
 or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
