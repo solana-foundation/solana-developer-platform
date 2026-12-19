@@ -38,6 +38,7 @@ import {
   SponsorResponseUnusableError,
 } from "@/services/sponsorship-integrity";
 import type { Env } from "@/types/env";
+import { assertSponsorLamportTransfers } from "./sponsor-lamport-transfers";
 import type {
   OwnedSignedSubmission,
   OwnedSubmissionLifecycle,
@@ -476,6 +477,13 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
     const durableReplay = this.resolveDurableReplay(context, durableReservation);
     if (durableReplay) return durableReplay;
     assertSponsorshipAdmitted(this.scope, admissionFacts);
+    if (this.network === "mainnet") {
+      assertSponsorLamportTransfers({
+        transaction: context.decoded,
+        sponsor: context.feePayer as Address,
+        movement: this.scope.movement,
+      });
+    }
     const attempt =
       durableReservation?.status === "released"
         ? durableReservation.attempt + 1

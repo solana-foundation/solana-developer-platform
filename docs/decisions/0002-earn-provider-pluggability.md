@@ -840,7 +840,7 @@ So the exit now closes the account and returns the rent to whoever paid it:
 
 `isEarnVaultSponsorshipEnabled` requires `EARN_VAULT_FEE_SPONSORSHIP_ENABLED`
 and a Kora endpoint for the movement's cluster. On mainnet this covers direct
-Kamino custody deposits and withdrawals. Three additional flags default to off.
+Kamino custody deposits and withdrawals. Six additional flags default to off.
 
 - `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED` includes direct custody deposits and
   withdrawals for every admitted Jupiter Lend market.
@@ -848,6 +848,21 @@ Kamino custody deposits and withdrawals. Three additional flags default to off.
   Jupiter Lend when the Jupiter Lend flag is on.
 - `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` covers funding swaps into Kamino.
   Leave it off to keep Kamino swaps wallet-paid while rolling out Jupiter Lend.
+- `EARN_HASTRA_SPONSORSHIP_ENABLED` covers Hastra PRIME deposits and par
+  redemption requests and cancellations.
+- `EARN_PLUME_SPONSORSHIP_ENABLED` covers Plume deposits and redemptions. The
+  owner still pays LayerZero's native bridge fee on a redemption.
+- `EARN_VEDA_SPONSORSHIP_ENABLED` covers Veda deposits, direct withdrawals and
+  queued requests and cancellations.
+
+None of the last three covers a swap leg. A Veda first deposit, a Veda queue
+request and a Hastra par request charge the owner rent inside the provider's
+program, so the build prepends a System transfer of exactly that rent from the
+sponsor to the owner. Mainnet Kora permits fee-payer transfers for this. Before
+it signs, the sponsor waist (`services/sponsor-lamport-transfers.ts`) refuses
+any mainnet transaction with more than one such transfer, a transfer on another
+movement, one to an account that does not sign, or one above 1,500,000
+lamports.
 
 The sponsor pays the network fee and eligible account rent. Trading fees stay
 in the swap. SDP requests only approved Jupiter venues and checks the programs

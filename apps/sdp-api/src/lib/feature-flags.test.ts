@@ -183,6 +183,42 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     }
   );
 
+  it.each([
+    [
+      "hastra",
+      "EARN_HASTRA_SPONSORSHIP_ENABLED",
+      ["earn.deposit", "earn.queued_withdraw_request", "earn.queued_withdraw_cancel"],
+    ],
+    ["plume", "EARN_PLUME_SPONSORSHIP_ENABLED", ["earn.deposit", "earn.withdraw"]],
+    [
+      "veda",
+      "EARN_VEDA_SPONSORSHIP_ENABLED",
+      [
+        "earn.deposit",
+        "earn.withdraw",
+        "earn.queued_withdraw_request",
+        "earn.queued_withdraw_cancel",
+      ],
+    ],
+  ] as const)("sponsors %s on mainnet only behind %s", (provider, flag, movements) => {
+    const all = [
+      "earn.deposit",
+      "earn.withdraw",
+      "earn.queued_withdraw_request",
+      "earn.queued_withdraw_cancel",
+    ] as const;
+    const scope = { ...mainnet, provider } as const;
+    for (const movement of all) {
+      expect(isEarnVaultSponsorshipEnabled(env, { ...scope, movement })).toBe(false);
+      expect(
+        isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, movement })
+      ).toBe((movements as readonly string[]).includes(movement));
+    }
+    expect(
+      isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, swapLeg: true })
+    ).toBe(false);
+  });
+
   it("keeps the cluster, provider, movement and master limits with all opt-ins", () => {
     const flags = {
       ...env,
