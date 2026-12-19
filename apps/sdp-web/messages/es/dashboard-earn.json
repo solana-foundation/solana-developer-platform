@@ -739,7 +739,7 @@
       "answerTimingUnknown": "{provider} no ha publicado cuándo paga un retiro.",
       "answerTimingSchedule": "La liquidez muestra cuánto se compromete {provider} a pagar para cada fecha límite.",
       "questionStablecoins": "¿Qué stablecoins puedo depositar?",
-      "answerStablecoins": "Solo {tokens}, desde una Wallet de custodia que los tenga.",
+      "answerStablecoins": "Deposita {token} directamente.",
       "questionShares": "¿Qué recibo a cambio de un depósito?",
       "answerShares": "Shares en la estrategia, a través de su share token. Cuánto vale cada share se mueve con los rendimientos de la estrategia, así que los shares que tienes y su valor son dos números.",
       "answerSharesUnpublished": "Shares en la estrategia. {provider} aún no ha publicado su share token. Cuánto vale cada share se mueve con los rendimientos de la estrategia, así que los shares que tienes y su valor son dos números.",
@@ -751,7 +751,8 @@
       "loadFailedTitle": "No se pudo leer esta estrategia",
       "loadFailedBody": "No se pudo leer la lista de estrategias en este momento. No se cambió nada.",
       "retry": "Intentar de nuevo",
-      "backToEarn": "Volver a Earn"
+      "backToEarn": "Volver a Earn",
+      "answerStablecoinsSwap": "Deposita {token} directamente. Si ves “Pay with”, puedes elegir otra stablecoin de tu Wallet. Jupiter la convierte a {token} en la misma transacción."
     },
     "earn": {
       "tabs": {
@@ -1680,7 +1681,8 @@
       "payoutMinimumHelp": "El swap paga al menos esta cantidad, o el retiro falla y no se mueve nada.",
       "payoutSwap": "Swap",
       "payoutSwapRoute": "{input} a {to}, en la misma transacción",
-      "payoutSwapRouteHelp": "Todo {from} que supere el insumo del swap se queda en la Wallet."
+      "payoutSwapRouteHelp": "Todo {from} que supere el insumo del swap se queda en la Wallet.",
+      "strategyProvider": "{provider} administra esta estrategia."
     },
     "refreshHoldings": "Actualizar posiciones, saldos y actividad",
     "activity": {
