@@ -897,6 +897,34 @@ describe("Hastra par redemption", () => {
     expect(rpcCalls().some(({ method }) => method === "getTransaction")).toBe(false);
   });
 
+  it("counts produced blocks, not slots, when skipped slots precede the tip", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
+    });
+    const input = { providerReference: DEPLOYMENT.primeMint, owner: OWNER, shares: "1600" };
+    // Every other slot skipped: the 201 recent blocks span slots 1000-1400. A close at
+    // 1100 is only 151 produced blocks back, though tip - 200 slots (1200) is past it.
+    const blocks = Array.from(
+      { length: HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1 },
+      (_, i) => 1_000 + 2 * i
+    );
+    stubRpc(fixture.accounts, { latestSlot: 1_100, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+      /closed too recently/
+    );
+    // The oldest produced block still counts; the slot before it is outside the window.
+    stubRpc(fixture.accounts, { latestSlot: 1_000, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+      /closed too recently/
+    );
+    stubRpc(fixture.accounts, { latestSlot: 999, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
+      expectedRequest: { shares: "1600", intermediateAmount: "2000" },
+    });
+  });
+
   it("fails closed when the recent-block window cannot be read", async () => {
     const fixture = fixtureState();
     fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
