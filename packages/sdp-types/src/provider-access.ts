@@ -470,6 +470,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Participation verified 2026-12-01: Nest's Terms and Conditions (modified
     // 2026-03-20) §2 bar US and Singapore residents, and Nest's FAQ
     // (docs.nest.credit/support/faq) defers KYC to each vault's eligibility.
+    // Rechecked 2026-12-18: Nest's Geographic Restrictions page lists the full
+    // set of barred jurisdictions, which the deposit gate enforces
+    // (`EARN_PROVIDER_JURISDICTION_RULES.plume` in sdp-api).
     participation: {
       requiresKyc: null,
       requiresKyb: null,
