@@ -722,10 +722,16 @@ function StrategyRecordBody({
     // The actions show with the record, and closed to deposits they wait on the holdings for a
     // way out; a phone gives them a row of their own, so the route's block holds it meanwhile.
     if (!ready || (!canDeposit && holdingsLoading)) return <HeaderActionSkeleton />;
+    // Without a position the band already explains why deposits are closed.
+    if (state.kind === "closed" && exits.length === 0) return undefined;
     return (
       <StrategyRecordActions
         canDeposit={canDeposit}
-        closedReason={canDeposit ? undefined : recordClosedReason(availability, strategy, t)}
+        closedReason={
+          canDeposit || state.kind === "closed"
+            ? undefined
+            : recordClosedReason(availability, strategy, t)
+        }
         depositMoving={depositMoving}
         exits={exits}
         onToggle={toggle}
@@ -748,6 +754,7 @@ function StrategyRecordBody({
     ready,
     sectionOpen,
     sectionPending,
+    state.kind,
     strategy,
     t,
     toggle,
@@ -813,7 +820,7 @@ function StrategyRecordBody({
             strategy={strategy}
           />
           <div className="flex flex-col gap-4">
-            <StrategyRecordQuestions asset={asset} strategy={strategy} />
+            <StrategyRecordQuestions canDeposit={canDeposit} strategy={strategy} />
             {onOwnShelf ? (
               <Link
                 className="inline-flex w-fit items-center gap-1 rounded-sm text-body font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-strong"
@@ -1079,50 +1086,29 @@ const BAND_TONES = {
 /** The band's state word and the line under it. */
 function bandCopy(
   state: StrategyRecordState,
-  holdings: StrategyRecordHoldings,
   strategy: HoldingsStrategy,
-  symbol: string | undefined,
   locale: string,
   t: Translate
 ): { word: string; body: string | undefined } {
   switch (state.kind) {
     case "withdrawing": {
-      const word = t("DashboardMarkets.strategyRecord.stateWithdrawing");
+      const word =
+        state.count === 1
+          ? t("DashboardMarkets.strategyRecord.stateWithdrawing")
+          : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count });
       if (state.amount) {
         const amount = formatRecordAmounts([state.amount], locale);
         return {
           word,
-          body:
-            state.count === 1
-              ? t("DashboardMarkets.strategyRecord.stateWithdrawingAmount", { amount })
-              : t("DashboardMarkets.strategyRecord.stateWithdrawingAmountRequests", {
-                  amount,
-                  count: state.count,
-                }),
+          body: t("DashboardMarkets.strategyRecord.stateWithdrawingAmount", { amount }),
         };
       }
-      return {
-        word,
-        body:
-          state.count === 1
-            ? t("DashboardMarkets.strategyRecord.stateWithdrawingOne")
-            : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count }),
-      };
+      return { word, body: undefined };
     }
     case "active":
-      return {
-        word: t("DashboardMarkets.strategyRecord.stateActive"),
-        body: t("DashboardMarkets.strategyRecord.stateActiveBody"),
-      };
-    case "open": {
-      const word = t("DashboardMarkets.strategyRecord.stateOpen");
-      if (holdings.kind === "none" && holdings.withdrewAll) {
-        return { word, body: t("DashboardMarkets.strategyRecord.stateReopenBody") };
-      }
-      // Deposit offers the strategy's own token only, so the band promises no swap.
-      if (symbol === undefined) return { word, body: undefined };
-      return { word, body: t("DashboardMarkets.strategyRecord.stateOpenBody", { symbol }) };
-    }
+      return { word: t("DashboardMarkets.strategyRecord.stateActive"), body: undefined };
+    case "open":
+      return { word: t("DashboardMarkets.strategyRecord.stateOpen"), body: undefined };
     case "closed":
       return {
         word: earnDepositAvailabilityLabel(
@@ -1131,12 +1117,15 @@ function bandCopy(
           strategy,
           t
         ),
-        body: earnDepositAvailabilityLabel(
-          state.availability,
-          EARN_DEPOSIT_AVAILABILITY_HINTS,
-          strategy,
-          t
-        ),
+        body:
+          state.availability === "strategy_unavailable"
+            ? undefined
+            : earnDepositAvailabilityLabel(
+                state.availability,
+                EARN_DEPOSIT_AVAILABILITY_HINTS,
+                strategy,
+                t
+              ),
       };
     default: {
       const exhaustive: never = state;
@@ -1165,14 +1154,7 @@ function StrategyRecordBand({
   if (state.kind !== "withdrawing" && (holdings.kind === "loading" || feedPending)) {
     return <StrategyRecordBandSkeleton />;
   }
-  const { word, body } = bandCopy(
-    state,
-    holdings,
-    strategy,
-    earnStrategyAsset(strategy)?.symbol,
-    locale,
-    t
-  );
+  const { word, body } = bandCopy(state, strategy, locale, t);
   return (
     <StateBand state={word} tone={BAND_TONES[state.kind]}>
       {body}

@@ -269,7 +269,7 @@ describe("credentials section", () => {
       })
     );
 
-    expect(html).toContain("1 other connections across 1 projects");
+    expect(html).toContain("Other connections (1) · Environments (1)");
   });
 
   it("distinguishes a forbidden read from a failed one", () => {

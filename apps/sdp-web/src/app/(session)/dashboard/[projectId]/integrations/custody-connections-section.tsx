@@ -11,16 +11,16 @@ import type {
   ConnectionsProjectSummary,
 } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connections.data";
 import { ConnectionsList } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connections-list";
-import { useSelectedProjectName } from "@/app/(session)/dashboard/[projectId]/wallets/connections/use-selected-project-name";
+import { useEnvironmentLabel } from "@/app/(session)/dashboard/[projectId]/wallets/connections/use-environment-label";
 import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { RecordBlock } from "@/components/refresh-record";
 import { useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 
 /**
- * "2 of 4 connections can sign in Acme Payments", under the provider's state.
+ * "2 of 4 connections can sign in Sandbox", under the provider's state.
  *
- * A client component only because the project's display name lives in the
+ * A client component only because the selected environment lives in the
  * workspace the shell resolved; the counts come from the server read. A summary
  * that could not see every connection cannot say how many sign, so it gives the
  * count alone.
@@ -33,7 +33,7 @@ export function CustodyConnectionsSigningLine({
   summary: ConnectionsProjectSummary;
 }) {
   const t = useTranslations();
-  const project = useSelectedProjectName();
+  const project = useEnvironmentLabel();
   if (total === 0) {
     return null;
   }
@@ -87,7 +87,7 @@ export function CustodyConnectionsSection({
 }) {
   const t = useTranslations();
   const href = useProjectHref();
-  const projectName = useSelectedProjectName();
+  const projectName = useEnvironmentLabel();
 
   // A summary that could not see every connection does not support the banner:
   // it is a statement about all of them, and silence beats a false alarm.
