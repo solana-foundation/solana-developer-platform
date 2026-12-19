@@ -10,9 +10,9 @@ export const SOLANA_CLUSTERS = ["devnet", "mainnet"] as const;
 export type SolanaCluster = (typeof SOLANA_CLUSTERS)[number];
 
 /**
- * Solana's former name for mainnet, which SDP used as its cluster id until December 2026. Callers
- * and stored rows written before the rename may still send it, so a cluster read from outside the
- * code goes through {@link parseSolanaCluster}, which reads it as `mainnet`.
+ * Solana's former name for mainnet, which SDP used as its cluster id until December 2026. Only
+ * Safe Proxy still reads it, as `mainnet` (its `SAFE_PROXY_ALLOWED_CLUSTERS`, set in sdp-infra, and
+ * requests from an API revision older than the rename). Remove it once sdp-infra says `mainnet`.
  */
 export const LEGACY_MAINNET_CLUSTER = "mainnet-beta";
 

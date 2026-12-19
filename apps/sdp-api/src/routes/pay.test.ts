@@ -221,8 +221,7 @@ describe("Public payment request routes", () => {
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toMatchObject({
         status: "awaiting_payment",
-        // The legacy id for one release, while a dashboard built before the rename is served.
-        network: cluster === "mainnet" ? "mainnet-beta" : cluster,
+        network: cluster,
       });
       expect(rpc.calls).toEqual([]);
     }
