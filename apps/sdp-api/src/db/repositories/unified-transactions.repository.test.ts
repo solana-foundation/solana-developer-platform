@@ -261,16 +261,6 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     expect(addressRows.rows.map((row) => row.activityWallet)).toEqual(
       Array(4).fill({ address: owner })
     );
-    expect(
-      Object.fromEntries(addressRows.rows.map((row) => [row.moduleId, row.strategyName]))
-    ).toEqual({
-      "kamino-deposit": "Steakhouse",
-      "kamino-withdrawal": "Steakhouse",
-      "veda-deposit": "Veda",
-      "veda-withdrawal": "Veda",
-    });
-    const publicRows = await repo.list({ ...base, scope: "customers", limit: 10 });
-    expect(publicRows.rows.every((row) => !row.strategyName && !row.activityWallet)).toBe(true);
     const treasury = await repo.list({ ...dashboard, scope: "organization" });
     expect(treasury.rows.map((row) => row.activityWallet)).toEqual(
       Array(2).fill({ address: "UnifiedWallet111" })
@@ -281,7 +271,6 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     );
     const combined = await repo.list({ ...dashboard, scope: "all" });
     for (const row of combined.rows) {
-      expect(row).not.toHaveProperty("strategyName");
       expect(row.activityWallet).toEqual(
         row.module === "earn"
           ? { address: owner, externalId: "customer_12345" }

@@ -294,6 +294,7 @@ export function TransactionsWorkspace({
               </p>
             ) : null}
             <TransactionsResults
+              showModule={lockedModule === undefined}
               result={data}
               issuedTokensByMint={issuedTokensByMint}
               counterpartyNames={counterpartyNames}

@@ -36,9 +36,11 @@ export function TransactionsResults({
   result,
   issuedTokensByMint,
   counterpartyNames,
+  showModule,
   updating = false,
 }: {
   result: TransactionsPageResult;
+  showModule: boolean;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   counterpartyNames: ReadonlyMap<string, string>;
   /** SDP is still recording deposits, so the page may grow: never a final empty state. */
@@ -66,6 +68,7 @@ export function TransactionsResults({
         </p>
       ) : null}
       <TransactionsTable
+        showModule={showModule}
         scope={filters.scope}
         transactions={result.transactions}
         issuedTokensByMint={issuedTokensByMint}
@@ -82,17 +85,55 @@ export function TransactionsResults({
   );
 }
 
+/** Global Activity separates the module from the movement. Other lists keep their contact. */
+function activityLabels(
+  t: ReturnType<typeof useTranslations>,
+  transaction: UnifiedTransaction,
+  showModule: boolean,
+  counterpartyNames: ReadonlyMap<string, string>,
+  wallet: string | null
+) {
+  if (showModule) {
+    const movement =
+      transaction.module === "earn"
+        ? t(
+            transaction.kind === "deposit"
+              ? "DashboardEarn.activity.deposit"
+              : "DashboardEarn.activity.withdrawal"
+          )
+        : kindLabel(t, transaction);
+    return {
+      movement,
+      detail: t(`DashboardPayments.transactions.modules.${transaction.module}`),
+      mobileParty: wallet,
+    };
+  }
+  const { counterpartyId } = transaction;
+  const contact =
+    counterpartyId === null
+      ? null
+      : (counterpartyNames.get(counterpartyId) ?? shortenAddress(counterpartyId));
+  return {
+    movement: kindLabel(t, transaction),
+    detail: contact,
+    mobileParty: contact ?? (transaction.module === "earn" ? wallet : null),
+  };
+}
+
 /**
  * Transactions as the ledger lists them, one row each, every row opening its transaction page.
  * The Transactions page and Home's Recent activity draw the same rows.
  */
 export function TransactionsTable({
   scope,
+  showModule = false,
   transactions,
   issuedTokensByMint,
   receiptTokenMints,
   counterpartyNames,
 }: {
+  /** Global Activity distinguishes movements with the same name across modules. */
+  showModule?: boolean;
   scope?: import("@sdp/types/unified-transactions").ActivityScope;
   transactions: readonly UnifiedTransaction[];
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
@@ -106,7 +147,6 @@ export function TransactionsTable({
   const href = useProjectHref();
   const statusOf = useTransactionStatus();
   const router = useRouter();
-  const customerView = scope === "customers";
   const open = (transaction: UnifiedTransaction) =>
     router.push(href(scopedHref(transactionHref(transaction.id), scope ?? "organization")));
   return (
@@ -118,14 +158,16 @@ export function TransactionsTable({
               {t("DashboardPayments.transactions.status")}
             </TableHead>
             <TableHead className={PAYMENTS_TABLE_HEAD}>
-              {t("DashboardPayments.transactions.type")}
+              {showModule
+                ? t("DashboardEarn.activity.movement")
+                : t("DashboardPayments.transactions.type")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "text-right")}>
               {t("DashboardPayments.transactions.amount")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
-              {customerView
-                ? t("DashboardEarn.activity.strategy")
+              {showModule
+                ? t("DashboardPayments.transactions.type")
                 : t("DashboardPayments.transactions.contact")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
@@ -144,16 +186,14 @@ export function TransactionsTable({
                 ? null
                 : resolveTokenByMint(transaction.token, issuedTokensByMint);
             const token = resolved?.tokenName ?? null;
-            const contact =
-              transaction.counterpartyId === null
-                ? null
-                : (counterpartyNames.get(transaction.counterpartyId) ??
-                  shortenAddress(transaction.counterpartyId));
             const wallet = walletLabelOf(transaction);
-            const detail = customerView ? transaction.strategyName : contact;
-            const mobileParty = customerView
-              ? wallet
-              : (contact ?? (transaction.module === "earn" ? wallet : null));
+            const { movement, detail, mobileParty } = activityLabels(
+              t,
+              transaction,
+              showModule,
+              counterpartyNames,
+              wallet
+            );
             return (
               <TableRow
                 key={`${transaction.module}:${transaction.id}`}
@@ -179,9 +219,9 @@ export function TransactionsTable({
                     "whitespace-normal text-secondary md:whitespace-nowrap"
                   )}
                 >
-                  {kindLabel(t, transaction)}
-                  {/* Keep both strategy and wallet visible when their columns collapse. */}
-                  {customerView && detail ? (
+                  {movement}
+                  {/* Keep both module and wallet visible when their columns collapse. */}
+                  {showModule && detail ? (
                     <span className="block wrap-anywhere text-meta text-secondary md:hidden">
                       {detail}
                     </span>

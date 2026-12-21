@@ -1013,6 +1013,41 @@ describe("Earn customer balances", () => {
     return { operation, entry, receipt };
   }
 
+  it("shows the same embedded deposit and withdrawal in Earn and global Activity", async () => {
+    const { receipt } = await externalWithdrawal();
+    clusterRpc.answer("getTransaction", receipt);
+    await observe();
+    for (const scope of ["organization", "customers", "all"]) {
+      const earn = await dashboard(`operations?status=movement&scope=${scope}`);
+      const global = await dashboard(`transactions?module=earn&scope=${scope}`);
+      expect(earn.status).toBe(200);
+      expect(global.status).toBe(200);
+      const { operations } = (await earn.json()).data;
+      const { transactions } = (await global.json()).data;
+      if (scope === "organization") {
+        expect(operations).toEqual([]);
+        expect(transactions).toEqual([]);
+        continue;
+      }
+      expect(operations).toHaveLength(2);
+      expect(transactions).toHaveLength(2);
+      for (const kind of ["deposit", "withdraw"]) {
+        const operation = operations.find((op: Operation) => op.kind === `earn.${kind}`);
+        expect(operation).toMatchObject({
+          status: "completed",
+          result: { signature: expect.any(String) },
+        });
+        expect(transactions).toContainEqual(
+          expect.objectContaining({
+            kind,
+            signature: operation.result.signature,
+            activityWallet: { address: owner },
+          })
+        );
+      }
+    }
+  });
+
   it("records an instant owner withdrawal once after finalized debit and payout", async () => {
     const { operation, entry, receipt } = await externalWithdrawal();
     const db = getDb(env);

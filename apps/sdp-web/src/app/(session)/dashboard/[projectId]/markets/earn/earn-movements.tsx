@@ -320,7 +320,15 @@ function EarnActivityRowOpener({
   const href = useProjectHref();
   const { operation } = row;
   const identity = (
-    <EarnRowIdentity asset={row.asset} detail={row.name ?? "—"} name={row.direction} />
+    <EarnRowIdentity
+      asset={row.asset}
+      detail={
+        <span className="@3xl:hidden" title={row.name}>
+          {row.name ?? "—"}
+        </span>
+      }
+      name={row.direction}
+    />
   );
   const movement = [row.direction, row.name].filter(Boolean).join(", ");
   const className = cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left");
@@ -411,7 +419,10 @@ function EarnActivityRowView({
           <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
           {row.owner && (
             <span
-              className="block wrap-anywhere text-meta text-secondary @2xl:hidden"
+              className={cn(
+                "block wrap-anywhere text-meta text-secondary @2xl:hidden",
+                row.asset && "pl-9"
+              )}
               title={row.owner}
             >
               {row.wallet}
@@ -449,6 +460,16 @@ function EarnActivityRowView({
             {row.reason}
           </span>
         ) : null}
+      </TableCell>
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.strategy,
+          "truncate text-secondary"
+        )}
+        title={row.name}
+      >
+        {row.name ?? "—"}
       </TableCell>
       <TableCell
         className={cn(
@@ -508,6 +529,9 @@ function EarnActivityTable({
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_MOVEMENT_COLUMNS.status)}>
               {t("DashboardEarn.activity.status")}
+            </TableHead>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_MOVEMENT_COLUMNS.strategy)}>
+              {t("DashboardEarn.activity.strategy")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_MOVEMENT_COLUMNS.wallet)}>
               {t("DashboardEarn.activity.wallet")}

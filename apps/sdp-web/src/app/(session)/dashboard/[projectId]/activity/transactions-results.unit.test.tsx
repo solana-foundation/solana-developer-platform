@@ -85,11 +85,16 @@ const EARN_LEGS: UnifiedTransaction[] = (["deposit", "withdraw"] as const).map((
   moduleStatus: "confirmed",
 }));
 
-function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
+function renderResults(
+  result: TransactionsPageResult,
+  filters: TransactionFilters,
+  lockedModule?: "payments"
+) {
   return render(
     <FreshSWRCache>
       <EnglishI18n>
         <TransactionsWorkspace
+          lockedModule={lockedModule}
           initialFilters={filters}
           initialResult={result}
           issuedTokensByMint={ISSUED_TOKENS}
@@ -122,12 +127,12 @@ function rowOf(kind: string): HTMLTableRowElement {
   return required(screen.getByText(kind).closest("tr"));
 }
 
-/** The status, amount, contact and wallet cells of the row whose type reads `kind`. */
+/** The status, amount, detail and wallet cells of the row whose type reads `kind`. */
 function rowCells(kind: string) {
-  const [status, , amount, contact, wallet] = within(rowOf(kind))
+  const [status, , amount, detail, wallet] = within(rowOf(kind))
     .getAllByRole("cell")
     .map((cell) => cell.textContent);
-  return { status, amount, contact, wallet };
+  return { status, amount, detail, wallet };
 }
 
 beforeEach(() => {
@@ -145,12 +150,17 @@ afterEach(() => {
 
 describe("TransactionsResults", () => {
   it("shows a payment by its own status, with its token, contact and wallet named", () => {
-    renderResults({ transactions: [PAYMENT], nextCursor: null }, { cursors: [] });
+    renderResults(
+      { transactions: [PAYMENT], nextCursor: null },
+      { module: "payments", cursors: [] },
+      "payments"
+    );
+    expect(screen.getByRole("columnheader", { name: "Contact" })).toBeDefined();
 
     expect(rowCells("Pay")).toEqual({
       status: "Confirmed",
       amount: "12.50 ACME",
-      contact: "Acme Treasury",
+      detail: "Acme Treasury",
       wallet: "Treasury",
     });
   });
@@ -161,7 +171,7 @@ describe("TransactionsResults", () => {
     expect(rowCells("Fund leg")).toEqual({
       status: "Pending",
       amount: "—",
-      contact: "—",
+      detail: "Delivery vs Payments",
       wallet: "—",
     });
   });
@@ -181,61 +191,49 @@ describe("TransactionsResults", () => {
       { scope: "all", cursors: [] }
     );
     expect(rowCells("Pay").wallet).toBe("Treasury");
-    expect(rowCells("Earn deposit")).toMatchObject({ wallet: "customer_12345", contact: "—" });
-    expect(rowCells("Earn withdrawal").wallet).toBe("9WzDXw…AWWM");
-    expect(within(rowOf("Earn withdrawal")).getByTitle(address)).toBeDefined();
+    expect(rowCells("Deposit")).toMatchObject({ wallet: "customer_12345", detail: "Earn" });
+    expect(rowCells("Withdrawal").wallet).toBe("9WzDXw…AWWM");
+    expect(within(rowOf("Withdrawal")).getByTitle(address)).toBeDefined();
     cleanup();
     renderDetail({ ...PAYMENT, custodyWalletLabel: "  ", activityWallet: { address } });
     expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();
   });
 
-  it("shows strategy and owner together for customer deposits and withdrawals on desktop and mobile", () => {
-    const activityWallet = { address: "owner", externalId: "customer_12345" };
-    renderResults(
-      {
-        transactions: [
-          { ...EARN_LEGS[0], activityWallet, strategyName: "Steakhouse" },
-          { ...EARN_LEGS[1], activityWallet, strategyName: "Veda" },
-        ],
-        nextCursor: null,
-      },
-      { scope: "customers", cursors: [] }
-    );
-    expect(screen.getByRole("columnheader", { name: "Strategy" })).toBeDefined();
-    expect(screen.queryByRole("columnheader", { name: "Contact" })).toBeNull();
-    for (const [kind, name] of [
-      ["Earn deposit", "Steakhouse"],
-      ["Earn withdrawal", "Veda"],
-    ]) {
-      const [, mobile, , strategy, wallet] = within(rowOf(kind)).getAllByRole("cell");
-      expect(strategy.textContent).toBe(name);
-      expect(strategy.title).toBe(name);
-      expect(wallet.textContent).toBe("customer_12345");
-      expect(mobile.textContent).toContain(name);
-      expect(mobile.textContent).toContain("customer_12345");
+  it.each(["organization", "customers", "all"] as const)(
+    "shows Movement and module Type in global %s activity",
+    (scope) => {
+      const activityWallet = { address: "owner", externalId: "customer_12345" };
+      const rows = EARN_LEGS.map((leg) =>
+        scope === "organization"
+          ? { ...leg, custodyWalletLabel: "Treasury" }
+          : { ...leg, activityWallet }
+      );
+      renderResults(
+        {
+          transactions: scope === "customers" ? rows : [...rows, PAYMENT],
+          nextCursor: null,
+        },
+        { scope, cursors: [] }
+      );
+      expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+        "Status",
+        "Movement",
+        "Amount",
+        "Type",
+        "Wallet",
+        "Created",
+      ]);
+      expect(screen.queryByText("Acme Treasury")).toBeNull();
+      if (scope !== "customers") expect(rowCells("Pay").detail).toBe("Payments");
+      for (const kind of ["Deposit", "Withdrawal"]) {
+        const [, mobile, , type, wallet] = within(rowOf(kind)).getAllByRole("cell");
+        expect(type.textContent).toBe("Earn");
+        expect(wallet.textContent).toBe(scope === "organization" ? "Treasury" : "customer_12345");
+        expect(mobile.textContent).toContain("Earn");
+        expect(mobile.textContent).toContain(wallet.textContent);
+      }
     }
-  });
-
-  it.each(["organization", "all"] as const)("keeps Contact for %s even on Earn rows", (scope) => {
-    renderResults(
-      {
-        transactions: [{ ...EARN_LEGS[0], strategyName: "Steakhouse" }, PAYMENT],
-        nextCursor: null,
-      },
-      { scope, cursors: [] }
-    );
-    expect(screen.getByRole("columnheader", { name: "Contact" })).toBeDefined();
-    expect(screen.queryByRole("columnheader", { name: "Strategy" })).toBeNull();
-    expect(rowCells("Earn deposit").contact).toBe("—");
-    expect(screen.queryByText("Steakhouse")).toBeNull();
-  });
-
-  it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
-    renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
-
-    expect(rowOf("Earn deposit")).toBeDefined();
-    expect(rowOf("Earn withdrawal")).toBeDefined();
-  });
+  );
 
   it("opens a transaction's page from its row, by click or Enter", () => {
     renderResults({ transactions: [PAYMENT, DVP_LEG], nextCursor: null }, { cursors: [] });
@@ -470,7 +468,7 @@ describe("TransactionsResults", () => {
     expect(screen.getByText("Updating activity")).toBeDefined();
     expect(screen.queryByText("No transactions found")).toBeNull();
 
-    await waitFor(() => expect(screen.getAllByText("Acme Treasury").length).toBeGreaterThan(0), {
+    await waitFor(() => expect(rowCells("Pay").detail).toBe("Payments"), {
       timeout: 6_000,
     });
     expect(screen.queryByText("Updating activity")).toBeNull();
