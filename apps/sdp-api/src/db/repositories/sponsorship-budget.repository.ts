@@ -184,7 +184,9 @@ export class SponsorshipBudgetRepository {
        WHERE network = ?`,
       [network]
     );
-    return { active: Number(row?.active ?? 0), redisUnsettled: Number(row?.redis_unsettled ?? 0) };
+    if (row === null || row === undefined)
+      throw new Error("Open sponsorship reservation count returned no row");
+    return { active: Number(row.active), redisUnsettled: Number(row.redis_unsettled) };
   }
 
   async listPolicies(network?: SponsorshipNetwork): Promise<SponsorshipBudgetPolicy[]> {

@@ -1,6 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { Address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import * as executionMode from "@/services/custody/execution-mode";
@@ -30,7 +30,7 @@ const MAINNET_KORA = {
   KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
 };
 
-const OWNER = "CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM";
+const OWNER = address("CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM");
 
 function scope(env: Partial<Env> = {}) {
   return {

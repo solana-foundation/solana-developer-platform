@@ -28,7 +28,7 @@ import {
   findEarnProviderId,
 } from "@sdp/types/provider-access";
 import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
-import { getBase64Encoder, isAddress } from "@solana/kit";
+import { address, getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -371,7 +371,7 @@ async function strategySigning(
     movement,
     provider,
     swapLeg,
-    owner: source.ownerAddress,
+    owner: address(source.ownerAddress),
     ...preparationContext(actor),
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),

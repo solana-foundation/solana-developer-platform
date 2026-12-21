@@ -92,7 +92,7 @@ export interface ResolveVaultSponsorshipInput {
   provider: EarnProviderId | undefined;
   swapLeg?: boolean;
   /** The custody wallet's address: the only account a prefund may pay. */
-  owner: string;
+  owner: Address;
   organizationId: string;
   projectId: string;
   /** Custody wallet id, used as the sponsorship quota actor. */
@@ -166,7 +166,7 @@ export async function resolveVaultSponsorship(
     }),
     input.movement,
     { custodyWalletId: input.walletId },
-    input.provider !== undefined && PREFUND_PROVIDERS.has(input.provider) && isAddress(input.owner)
+    input.provider !== undefined && PREFUND_PROVIDERS.has(input.provider)
       ? { provider: input.provider, owner: input.owner }
       : null
   );
