@@ -24,7 +24,7 @@ import {
   type SdpModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
-import { DEFAULT_SDP_API_URL } from "@sdp/types/site";
+import { DEFAULT_SDP_API_URL, DEFAULT_SDP_DOCS_URL } from "@sdp/types/site";
 import type { OpenAPIObject } from "openapi3-ts/oas30";
 import { z } from "zod";
 import {
@@ -326,7 +326,11 @@ function createDocument({
       title: "Solana Developer Platform API",
       version: "0.1.0",
       description: publicOnly
-        ? "Public OpenAPI spec generated from supported API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract."
+        ? [
+            "Public OpenAPI spec generated from supported API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract.",
+            "The edge can reject requests before the API runs. A 403, 404 or 429 can arrive without JSON or X-Request-ID. Report X-Cloud-Trace-Id when available. For 429, honor Retry-After first. Without it, pause callers sharing the IP and use X-SDP-Edge-Backoff-Seconds if present. Both edge headers can appear on any response.",
+            `See [Rate limits](${DEFAULT_SDP_DOCS_URL}/reference/conventions/rate-limits).`,
+          ].join("\n\n")
         : "Production-only OpenAPI spec generated from API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract.",
     },
     tags: publicOnly ? PUBLIC_OPENAPI_TAGS : OPENAPI_TAGS,
