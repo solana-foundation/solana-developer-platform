@@ -25,14 +25,7 @@ import { apiTestSupport } from "@sdp/api/test-support";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
-import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
-import {
-  SDP_ENVIRONMENT_BY_CLUSTER,
-  SOL_MINT,
-  VEDA_DEVNET_USDC_SHARE_MINT,
-  WELL_KNOWN_TOKENS,
-  wellKnownMint,
-} from "@sdp/types/well-known-tokens";
+import { SDP_ENVIRONMENT_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
   address,
@@ -48,7 +41,11 @@ import {
 } from "@solana/kit";
 import { beforeAll, describe, expect, it } from "vitest";
 import { KORA_CONFIGURED, RUN_INTEGRATION_TESTS } from "#/helpers/integration";
-import { requireKoraEndpoint } from "#/helpers/kora";
+import {
+  DEVNET_KORA_DEPOSIT_TOKENS,
+  DEVNET_KORA_TOKENS,
+  requireKoraEndpoint,
+} from "#/helpers/kora";
 import { env } from "#env-impl";
 
 const {
@@ -108,16 +105,8 @@ describe.skipIf(!ENABLED)("Earn vault sponsorship against live Kora", () => {
     ]);
     // sdp-infra#532 rolls the image and policy together. The outgoing
     // f0377c0 revision serves four mints. Remove this branch after cutover.
-    const legacy = version === "2.2.0-beta.8";
-    const expectedTokens = [
-      SOL_MINT,
-      ...EARN_DEPOSIT_TOKEN_SYMBOLS.flatMap((symbol) => {
-        const mint = wellKnownMint(symbol, CLUSTER);
-        return mint === undefined ? [] : [mint];
-      }),
-      ...(legacy ? [] : [VEDA_DEVNET_USDC_SHARE_MINT]),
-    ];
-
+    const expectedTokens =
+      version === "2.2.0-beta.8" ? DEVNET_KORA_DEPOSIT_TOKENS : DEVNET_KORA_TOKENS;
     expect(tokens, `Kora ${version}`).toEqual(expectedTokens);
   });
 

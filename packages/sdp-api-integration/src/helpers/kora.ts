@@ -1,7 +1,19 @@
 import { apiTestSupport } from "@sdp/api/test-support";
+import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
+import { SOL_MINT, VEDA_DEVNET_USDC_SHARE_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { env, testChainCluster } from "#env-impl";
 
 const { KORA_ENV_KEYS } = apiTestSupport;
+
+/** The shim and devnet Kora both serve wrapped SOL first for fee payment. */
+export const DEVNET_KORA_DEPOSIT_TOKENS = [
+  SOL_MINT,
+  ...EARN_DEPOSIT_TOKEN_SYMBOLS.flatMap((symbol) => {
+    const mint = wellKnownMint(symbol, "devnet");
+    return mint === undefined ? [] : [mint];
+  }),
+];
+export const DEVNET_KORA_TOKENS = [...DEVNET_KORA_DEPOSIT_TOKENS, VEDA_DEVNET_USDC_SHARE_MINT];
 
 /** The run's cluster's Kora env keys: the harness sponsors on `KORA_SURFPOOL_CLUSTER`'s cluster. */
 const koraEnvKeys = KORA_ENV_KEYS[testChainCluster];

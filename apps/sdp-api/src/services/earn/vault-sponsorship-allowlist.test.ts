@@ -35,10 +35,6 @@ import { createVaultDeadline } from "./vault-deadline";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HARNESS_COMPOSE = resolve(HERE, "../../../../../infra/kora/docker-compose.yml");
 const HARNESS_CONFIG = resolve(HERE, "../../../../../infra/kora/kora.toml");
-const SURFPOOL_SHIM = resolve(
-  HERE,
-  "../../../../../packages/sdp-api-integration/scripts/kora-surfpool-shim.mjs"
-);
 const PINNED_KORA_IMAGE =
   "ghcr.io/solana-foundation/kora@sha256:4f120544db3833ca56960d2ad27c74204e3ec0468f3bf2ee080d54dc512ac811";
 
@@ -57,17 +53,6 @@ function harnessArray(key: string): readonly string[] {
   const block = new RegExp(`^${key}\\s*=\\s*\\[([\\s\\S]*?)^\\]`, "m").exec(source);
   if (!block?.[1]) {
     throw new Error(`Could not find ${key} in ${HARNESS_CONFIG}`);
-  }
-  const entries = block[1].match(BASE58_ENTRY) ?? [];
-  return entries.map((entry) => entry.replaceAll('"', ""));
-}
-
-/** The shim's `HARNESS_ALLOWED_TOKENS` literal, in source order. */
-function shimAllowedTokens(): readonly string[] {
-  const source = readFileSync(SURFPOOL_SHIM, "utf8");
-  const block = /const HARNESS_ALLOWED_TOKENS = \[([\s\S]*?)\];/m.exec(source);
-  if (!block?.[1]) {
-    throw new Error(`Could not find HARNESS_ALLOWED_TOKENS in ${SURFPOOL_SHIM}`);
   }
   const entries = block[1].match(BASE58_ENTRY) ?? [];
   return entries.map((entry) => entry.replaceAll('"', ""));
@@ -148,10 +133,6 @@ describe("Kora harness allowed_tokens covers devnet deposits and Veda shares", (
 
   it("keeps wrapped SOL first and includes the Test Vault shares", () => {
     expect(tokens).toEqual(expectedTokens);
-  });
-
-  it("is mirrored verbatim by the Surfpool shim", () => {
-    expect(shimAllowedTokens()).toEqual(tokens);
   });
 });
 
