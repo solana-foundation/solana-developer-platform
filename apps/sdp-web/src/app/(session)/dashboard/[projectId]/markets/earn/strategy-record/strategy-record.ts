@@ -44,7 +44,7 @@ import {
  * already shares with Strategies. No "use client" directive: nothing here renders.
  *
  * Every figure is a `RecordFigure`, so the view states why one is missing in words (refreshing,
- * Could not read, Not published yet) and never draws a missing figure as a zero or a dash.
+ * Could not read, Not published) and never draws a missing figure as a zero or a dash.
  */
 
 /** A figure the record states, or why it states none. */
@@ -763,7 +763,7 @@ export interface StrategyRecordFacts {
 /**
  * The facts the strategy's catalogue row and composition snapshot state, each named missing
  * rather than invented: a provider that publishes no curator, deposits figure, snapshot or share
- * token reads Not published yet.
+ * token reads Not published.
  *
  * @param strategy - The record's strategy.
  * @returns Its facts.

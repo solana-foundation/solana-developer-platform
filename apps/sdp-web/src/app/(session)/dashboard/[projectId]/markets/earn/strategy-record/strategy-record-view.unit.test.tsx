@@ -642,9 +642,9 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     for (const label of ["Curator", "Total deposits", "Deployed", "Share token", "Fees", "Audit"]) {
-      expect(detail(label).textContent).toBe("Not published yet");
+      expect(detail(label).textContent).toBe("Not published");
     }
-    expect(screen.getAllByText("Not published yet").length).toBeGreaterThan(6);
+    expect(screen.getAllByText("Not published").length).toBeGreaterThan(6);
     const body = document.querySelector("[data-strategy-record-body]")?.textContent ?? "";
     expect(body).not.toContain("—");
     expect(body).not.toMatch(/\b0(\.0+)?%/);
@@ -923,7 +923,7 @@ describe("EarnStrategyRecord", () => {
 
     expect(screen.getByText("1.99")).toBeTruthy();
     expect(detail("Deposited").textContent).toBe("2.00 USDC");
-    expect(detail("Net earnings").textContent).toBe("Updating");
+    expect(detail("Est. earnings").textContent).toBe("Updating");
     expect(screen.queryByText("Net change")).toBeNull();
     expect(screen.queryByRole("status", { name: "Updating balance…" })).toBeNull();
 
@@ -931,7 +931,7 @@ describe("EarnStrategyRecord", () => {
       balances: { ...balances, positionSummary: positionSummary(holding) },
     });
     view.rerender(recordElement());
-    expect(detail("Net earnings").textContent).toBe("Updating");
+    expect(detail("Est. earnings").textContent).toBe("Updating");
     expect(screen.getByRole("button", { name: /30 seconds/ })).toBeTruthy();
 
     const settled = { ...holding, tokenValue: "2.000001", earned: "0.000001" };
@@ -939,18 +939,18 @@ describe("EarnStrategyRecord", () => {
       balances: { positions: [position(settled)], positionSummary: positionSummary(settled) },
     });
     view.rerender(recordElement());
-    expect(detail("Net earnings").textContent).toBe("+<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("+<0.01 USDC");
     expect(screen.queryByText("Updating")).toBeNull();
     expect(screen.queryByRole("button", { name: /30 seconds/ })).toBeNull();
   });
 
-  it("keeps a sub-cent change signed under Net earnings, as <0.01", () => {
+  it("keeps a sub-cent change signed under Est. earnings, as <0.01", () => {
     const holding = { tokenValue: "1.999999", costBasis: "2", earned: "-0.000001" };
     mocks.summary = summary({
       balances: { positions: [position(holding)], positionSummary: positionSummary(holding) },
     });
     renderRecord();
-    expect(detail("Net earnings").textContent).toBe("−<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("−<0.01 USDC");
     expect(screen.getByRole("button", { name: /Fees, rounding/ })).toBeTruthy();
   });
 
@@ -972,9 +972,9 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText(/^−<0\.01 USDC net earnings since /)).toBeDefined();
-    expect(screen.getByText("+3.92 USDC net earnings.")).toBeDefined();
-    expect(detail("Net earnings").textContent).toBe("+3.92 USDC");
+    expect(screen.getByText(/^−<0\.01 USDC est\. earnings since /)).toBeDefined();
+    expect(screen.getByText("+3.92 USDC est. earnings.")).toBeDefined();
+    expect(detail("Est. earnings").textContent).toBe("+3.92 USDC");
   });
 
   it("holds the band while the feed reads again, then says a provider's settlement in words", () => {

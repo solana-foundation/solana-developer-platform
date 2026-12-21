@@ -326,7 +326,7 @@ describe("MarketsOverview", () => {
       "Gauntlet USDCKamino · 5.0% APY250.00 USDC",
     ]);
     expect(hero.textContent).toContain("$500.00available");
-    expect(hero.textContent).toContain("+$12.34net earnings");
+    expect(hero.textContent).toContain("+$12.34est. earnings");
   });
 
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {
@@ -341,19 +341,19 @@ describe("MarketsOverview", () => {
     expect(heroSection().textContent).toContain("—");
     expect(heroSection().textContent).not.toContain("$750.00");
     expect(heroSection().textContent).not.toContain("$12.34");
-    expect(heroSection().textContent).toContain("—net earnings");
+    expect(heroSection().textContent).toContain("—est. earnings");
   });
 
   it.each([
     ["-0.000001", "≈$0.00", "−$0.000001"],
     ["0.001", "≈$0.00", "+$0.001"],
     ["-2.25", "−$2.25", "−$2.25"],
-  ])("shows %s under net earnings with its exact signed hint", (earnedUsd, display, exact) => {
+  ])("shows %s under est. earnings with its exact signed hint", (earnedUsd, display, exact) => {
     mocks.summary = summary({ earnedUsd });
     renderOverview();
     const hero = within(heroSection());
     expect(hero.getByText(display)).toBeDefined();
-    expect(hero.getByText("net earnings")).toBeDefined();
+    expect(hero.getByText("est. earnings")).toBeDefined();
     expect(hero.getByRole("button", { name: (text) => text.includes(exact) })).toBeDefined();
   });
 
