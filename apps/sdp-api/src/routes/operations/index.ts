@@ -176,14 +176,17 @@ operations.get(
     const wallets = await listReadableEarnWallets(c, actor.auth, actor.projectId);
     if (query.walletId !== undefined && !wallets.some((wallet) => wallet.id === query.walletId))
       throw notFound("Wallet");
+    const walletHistory = "includeLegacy" in query && query.includeLegacy;
     const page = await createOperationsService(c.env).list(actor, {
       ...filters,
+      // Exclude unsigned preparations before merging and paging wallet history.
+      status: walletHistory ? "movement" : query.status,
       operationIds,
       allowedWalletIds: wallets.map((wallet) => wallet.id),
     });
     // Only the dashboard detail opts in. The public operations contract
     // stays strict and never receives synthetic operations.
-    if ("includeLegacy" in query && query.includeLegacy && query.ownerAddress) {
+    if (walletHistory && query.ownerAddress) {
       const limit = query.limit ?? 50;
       const cursor = query.cursor ? decodeKeysetCursor(query.cursor) : null;
       const legacy = await listLegacyCustomerMovements(

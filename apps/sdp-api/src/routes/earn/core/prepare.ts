@@ -31,6 +31,7 @@ import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
 import { address, getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
+import { conflictsWithCustomerReference } from "@/db/repositories/earn-customer-references.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -44,6 +45,7 @@ import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
 import {
   type AppError,
   badRequest,
+  conflict,
   internalError,
   notFound,
   partnerDepositLimitExceeded,
@@ -954,6 +956,19 @@ export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
   const resolved = getAuthorized<AuthorizedEarnDeposit>(c);
   const claim = requireIdempotencyClaim(c);
   const service = createOperationsService(c.env);
+  if (
+    resolved.externalId !== undefined &&
+    (await conflictsWithCustomerReference(
+      getDb(c.env),
+      resolved.actor,
+      resolved.source.ownerAddress,
+      resolved.externalId
+    ))
+  ) {
+    const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
+    if (answer !== null) return answerFromRecord(c, answer);
+    throw conflict("This wallet already has a different externalId");
+  }
   if (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent)) {
     // A same-key row may have landed after the replay step looked.
     const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);

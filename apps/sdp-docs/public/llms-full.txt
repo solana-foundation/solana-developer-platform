@@ -36684,6 +36684,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 `application/json` · required
 
+- **`externalId`** · `string` · min length 1 · max length 128 · pattern `^[A-Za-z0-9_-]+$`
+
+  Optional customer reference for an ownerAddress, such as customer_12345. Use an opaque ID without personal information. The first reference binds this wallet in this project and environment. Omit it or repeat it on later deposits.
+
 - **`strategyId`** · `string` · required · min length 1 · max length 256
 
   Use a strategy ID from Earn discovery.
@@ -36723,10 +36727,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`feePayer`** · `string` · min length 1 · max length 256
 
   Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
-
-- **`externalId`** · `string` · min length 1 · max length 128 · pattern `^[A-Za-z0-9_-]+$`
-
-  Optional customer reference for an ownerAddress, such as customer_12345. Use an opaque ID without personal information. The first reference binds this wallet in this project and environment. Omit it or repeat it on later deposits.
 
 ## Responses
 

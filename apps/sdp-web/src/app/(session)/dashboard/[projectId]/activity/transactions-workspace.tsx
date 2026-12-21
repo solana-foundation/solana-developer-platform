@@ -123,17 +123,24 @@ function useTransactionsPage(
       fallbackData: apiQuery === initialQuery ? initialResult : undefined,
       // A page the server read is shown as read; one it did not is read here.
       revalidateOnMount: initialResult === undefined,
-      keepPreviousData: false,
+      keepPreviousData: true,
       revalidateOnFocus: false,
     },
     firstPage
   );
+  // Keep the pager mounted while navigating within a scope. A second query
+  // can start before the new scope answers, so track the last page with its
+  // own rows, not the last requested scope.
+  const scope = filters.scope ?? "organization";
+  const ownRows = cached() || (seeded && page.data === initialResult);
+  const [rowsScope, setRowsScope] = useState(scope);
+  if (ownRows && rowsScope !== scope) setRowsScope(scope);
   return {
-    data: page.data,
+    data: rowsScope === scope ? page.data : undefined,
     error: page.error,
     isValidating: page.isValidating,
     firstPage,
-    ownRows: seeded || cached(),
+    ownRows,
   };
 }
 

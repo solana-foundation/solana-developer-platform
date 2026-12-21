@@ -289,6 +289,27 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     ).toBe(true);
     expect((await read(PROJECT)).history.references).toEqual({ [owner]: "customer_12345" });
     expect((await read("other")).history.references).toEqual({});
+    // A later settlement is measurable even when the original acquisition
+    // is unknown. Count the position once across multiple deposits.
+    await db.execute("UPDATE earn_positions SET cost_basis_known = false WHERE id = 'veda'");
+    await db.execute(
+      `INSERT INTO earn_movements
+       SELECT (jsonb_populate_record(NULL::earn_movements, to_jsonb(m) || jsonb_build_object(
+         'id','veda-next','request_id','veda-next','signature','sig-veda-next',
+         'created_at','2026-09-15 11:00:00'))).*
+       FROM earn_movements m WHERE id = 'veda-deposit'`
+    );
+    expect((await read(PROJECT)).history.positions).toMatchObject([
+      { id: "kamino", firstActivity: CREATED_AT, lastActivity: "2026-09-15T11:00:00.000Z" },
+      {
+        id: "veda",
+        deposits: "4",
+        withdrawals: "1.999998",
+        earned: null,
+        firstActivity: CREATED_AT,
+        lastActivity: "2026-09-15T11:00:00.000Z",
+      },
+    ]);
     await db.execute("DELETE FROM earn_movements WHERE id='kamino-deposit'");
     expect((await read(PROJECT)).history.positions.map((p) => p.id)).toEqual(["veda"]);
   });

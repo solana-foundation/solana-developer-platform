@@ -1814,12 +1814,28 @@ describe("Earn customer balances", () => {
     ]);
     expect((await deposit("first", "other")).status).toBe(422);
     expect((await deposit("second", body.externalId)).status).toBe(202);
+    mocks.build.mockClear();
     expect((await deposit("third", "other")).status).toBe(409);
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(await getDb(env).queryMany("SELECT id FROM earn_wallet_transactions")).toHaveLength(2);
     expect((await request("earn/deposit", "POST", depositBody("10"), "fourth")).status).toBe(202);
     expect(
       await getDb(env).queryMany("SELECT owner_address,external_id FROM earn_customer_references")
     ).toEqual([{ owner_address: owner, external_id: body.externalId }]);
     expect(await getDb(env).queryMany("SELECT id FROM operations")).toHaveLength(3);
+  });
+
+  it("pages wallet movements past newer unsigned preparations without hiding them from API owners", async () => {
+    const { operation } = await externalDeposit(false);
+    await observe();
+    expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
+    const path = `operations?ownerAddress=${owner}&limit=1`;
+    expect(await (await dashboard(`${path}&includeLegacy=true`)).json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], legacyMovements: [], nextCursor: null },
+    });
+    expect(await (await request(path)).json()).toMatchObject({
+      data: { operations: [{ status: "prepared" }], nextCursor: expect.any(String) },
+    });
   });
 
   it("counts the whole prepared route once, even unsigned, only in this project's Customers summary", async () => {
@@ -2017,7 +2033,7 @@ describe("Earn customer balances", () => {
       await refresh();
       expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
       expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
-      // Simulate a handoff before 0320. Old archived watches start with no observation flag.
+      // Simulate a handoff before migration 0321. Old archived watches start with no observation flag.
       const db = getDb(env);
       if (!observed) {
         await db.execute(
@@ -2041,6 +2057,20 @@ describe("Earn customer balances", () => {
         owner,
         providerReferences: [VAULT],
       });
+      // A withdrawal records the payout, never the outside deposit that funded it.
+      await db.execute(
+        `INSERT INTO earn_movements
+           (id,organization_id,project_id,environment,provider,execution_model,direction,position_id,
+            status,confirmed_at,settled_at,denomination,amount_requested,amount_settled,
+            token_amount_settled,owner_address,vault_address,signature,signed_transaction,
+            last_valid_block_height,request_id,idempotency_fingerprint,created_at,updated_at)
+         SELECT 'external-exit', organization_id, project_id, environment, provider, kind,
+            'withdrawal',id,'finalized',sdp_iso_now(),sdp_iso_now(),share_mint,'100','100',
+            '105.25',owner_address,vault_address,'exit-signature','AQ==','100','exit','exit',
+            '2020-01-01 00:00:00',sdp_iso_now()
+         FROM earn_positions WHERE id = ?`,
+        [position.id]
+      );
       await db.execute("UPDATE earn_positions SET closed_at=sdp_iso_now() WHERE id=?", [
         position.id,
       ]);
@@ -2051,7 +2081,17 @@ describe("Earn customer balances", () => {
             walletCount: 0,
             customerHistory: {
               references: { [owner]: "legacy_owner" },
-              positions: [{ id: position.id, ownerAddress: owner, earned: null, pending: false }],
+              positions: [
+                {
+                  id: position.id,
+                  ownerAddress: owner,
+                  deposits: null,
+                  withdrawals: "105.25",
+                  earned: null,
+                  pending: false,
+                  firstActivity: "2020-01-01T00:00:00.000Z",
+                },
+              ],
             },
           },
         },

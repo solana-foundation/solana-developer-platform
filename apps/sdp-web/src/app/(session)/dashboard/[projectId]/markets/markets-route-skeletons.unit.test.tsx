@@ -112,6 +112,7 @@ describe("Earn tab skeletons", () => {
     const html = renderToStaticMarkup(<EarnMovementsPageSkeleton />);
 
     expect(html).toContain('data-loading-layout="earn-movements"');
+    expect(html).toContain("data-loading-activity-scope");
     expect(html).toContain('data-earn-loading="movements"');
     expect(html).toContain(HOLDINGS_MOVEMENTS_BODY);
     // Filter and search hold their places, so the table does not drop when the list loads.

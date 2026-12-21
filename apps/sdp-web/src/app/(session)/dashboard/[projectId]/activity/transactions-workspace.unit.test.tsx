@@ -64,7 +64,9 @@ let fetchMock: Mock<typeof fetch>;
 function renderWorkspace(
   filters: TransactionFilters,
   modules: readonly UnifiedTransactionModule[],
-  query = ""
+  query = "",
+  initialResult: TransactionsPageResult = { transactions: [], nextCursor: null },
+  lockedModule?: UnifiedTransactionModule
 ) {
   setWindowPathname(`${TRANSACTIONS_PATH}${query}`);
   return render(
@@ -72,7 +74,8 @@ function renderWorkspace(
       <EnglishI18n>
         <TransactionsWorkspace
           initialFilters={filters}
-          initialResult={{ transactions: [], nextCursor: null }}
+          initialResult={initialResult}
+          lockedModule={lockedModule}
           issuedTokensByMint={{}}
           wallets={[{ id: "cwlt_1", label: "Treasury", publicKey: "Pub111" }]}
           counterparties={[{ id: "cpty_42", name: "Acme Treasury" }]}
@@ -105,6 +108,68 @@ afterEach(() => {
 });
 
 describe("TransactionsWorkspace", () => {
+  it.each([undefined, "payments"] as const)(
+    "keeps rows and pager focus during navigation within one scope (locked module %s)",
+    async (lockedModule) => {
+      const nextPage = Promise.withResolvers<Response>();
+      const filtered = Promise.withResolvers<Response>();
+      fetchMock = stubDashboardFetch(({ path }) =>
+        path.includes("cursor=second") ? nextPage.promise : filtered.promise
+      );
+      renderWorkspace(
+        { cursors: [], module: lockedModule },
+        UNIFIED_TRANSACTION_MODULES,
+        "",
+        { transactions: [ROW], nextCursor: "second" },
+        lockedModule
+      );
+      const next = screen.getByLabelText("Next page");
+      next.focus();
+      fireEvent.click(next);
+      expect(document.activeElement).toBe(next);
+      expect(screen.getAllByText("Treasury").length).toBeGreaterThan(0);
+      nextPage.resolve(
+        dashboardDataResponse(200, {
+          transactions: [{ ...ROW, custodyWalletLabel: "Second" }],
+          nextCursor: "third",
+        })
+      );
+      await screen.findAllByText("Second");
+      expect(document.activeElement).toBe(next);
+
+      const search = screen.getByRole("searchbox", { name: "Search transactions" });
+      fireEvent.change(search, { target: { value: "abc" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      expect(screen.getAllByText("Second").length).toBeGreaterThan(0);
+      filtered.resolve(dashboardDataResponse(200, { transactions: [], nextCursor: null }));
+      await screen.findByText("No transactions found");
+    }
+  );
+
+  it("hides old rows through successive queries in a new scope until its own rows arrive", async () => {
+    const customers = Promise.withResolvers<void>();
+    fetchMock = stubDashboardFetch(async () => {
+      await customers.promise;
+      return dashboardDataResponse(200, { transactions: [], nextCursor: null });
+    });
+    renderWorkspace({ cursors: [] }, UNIFIED_TRANSACTION_MODULES, "", {
+      transactions: [ROW],
+      nextCursor: null,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Customers" }));
+    expect(screen.queryByText("Treasury")).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "Search transactions" });
+    fireEvent.change(search, { target: { value: "abc" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.queryByText("Treasury")).toBeNull();
+    await expectListReads([
+      "/api/dashboard/payments/transactions?limit=25&scope=customers",
+      "/api/dashboard/payments/transactions?limit=25&scope=customers&search=abc",
+    ]);
+    customers.resolve();
+    await screen.findByText("No transactions found");
+  });
+
   it("changes owner before reading a new page and keeps the search", async () => {
     renderWorkspace(
       { cursor: "b", cursors: ["a"], search: "abc" },

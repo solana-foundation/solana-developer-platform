@@ -21,7 +21,7 @@ import { CustomerDetail } from "./customer-detail";
 import { customerFigures, useCustomerStats } from "./customer-summary";
 import { type CustomerDollarTotal, customerPortfolio } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
-import { CustomersByWallet } from "./earn-customers-wallets";
+import { CustomersByWallet, useCustomerWalletList } from "./earn-customers-wallets";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
 import { formatUsd } from "./earn-format";
 import { EarnSummary } from "./earn-page-blocks";
@@ -172,12 +172,12 @@ function CustomersPortfolio({
   integrationHref,
 }: CustomersPortfolioProps) {
   const t = useTranslations();
-  const [walletJump, setWalletJump] = useState<{ strategyId: string; version: number }>();
   const walletHeading = useRef<HTMLSpanElement>(null);
   const filter = useDashboardSearchParam("customers");
   const address = useDashboardSearchParam("customer");
   const view = filter === "closed" || filter === "all" ? filter : "active";
   const portfolio = useMemo(() => summary && customerPortfolio(summary, view), [summary, view]);
+  const wallets = useCustomerWalletList(portfolio?.wallets ?? [], portfolio?.strategies ?? []);
 
   if (!summary || !portfolio) {
     return (
@@ -203,7 +203,7 @@ function CustomersPortfolio({
       ]}
       onChange={(next) => {
         onToggle(null);
-        setWalletJump(undefined);
+        wallets.showAll();
         replaceDashboardSearchParams({ customers: next === "active" ? null : next });
       }}
     />
@@ -231,7 +231,7 @@ function CustomersPortfolio({
         definitions={strategies}
         detailsLoading={detailsLoading}
         onShowAll={(strategyId) => {
-          setWalletJump((current) => ({ strategyId, version: (current?.version ?? 0) + 1 }));
+          wallets.showAll(strategyId);
           walletHeading.current?.focus();
         }}
         onToggle={onToggle}
@@ -245,12 +245,7 @@ function CustomersPortfolio({
           </span>
         }
       >
-        <CustomersByWallet
-          defaultStrategyId={walletJump?.strategyId}
-          key={view + walletJump?.version}
-          strategies={portfolio.strategies}
-          wallets={portfolio.wallets}
-        />
+        <CustomersByWallet list={wallets} />
       </RecordBlock>
     </>
   );

@@ -54,7 +54,10 @@ export async function customerHistory(
       providerReference: row.vault_address,
       tokenMint: row.token_mint,
       label: row.display_label,
-      deposits: ledger?.unvaluedDepositCount === 0 ? ledger.finalizedDeposits : null,
+      deposits:
+        ledger?.unvaluedDepositCount === 0 && (row.cost_basis_known || row.has_deposit)
+          ? ledger.finalizedDeposits
+          : null,
       withdrawals: ledger?.unvaluedWithdrawalCount === 0 ? ledger.finalizedWithdrawals : null,
       earned: earnedFigures(reconciled, closed ? "0" : hydratedHoldingTokenValue(value)).earned,
       pending:

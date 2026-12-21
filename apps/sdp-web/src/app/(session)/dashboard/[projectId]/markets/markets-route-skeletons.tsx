@@ -4,6 +4,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { Fragment, type ReactNode } from "react";
+import { ActivityScopeSkeleton } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope-skeleton";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -234,7 +235,10 @@ export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
       <TabRowReadStampHold />
-      <EarnMovementsSkeleton />
+      <div className="flex min-w-0 flex-col gap-5">
+        <ActivityScopeSkeleton />
+        <EarnMovementsSkeleton />
+      </div>
     </DashboardWorkspaceOverviewPanel>
   );
 }

@@ -9,6 +9,7 @@ import { compareEarnHistory, type LegacyEarnMovement } from "@sdp/types/operatio
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
+import { StatusText } from "@sdp/ui/status-text";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
@@ -26,12 +27,17 @@ import { CustomerReference, type ReferenceState } from "./customer-reference";
 import { customerFigures, useCustomerStats, walletHoldings } from "./customer-summary";
 import { buildCustomersPortfolio, type CustomerHolding } from "./earn-customers-data";
 import { tokenSymbol } from "./earn-format";
-import { deliveredAmount, formatMovementTickerAmount } from "./earn-movement-status";
+import {
+  deliveredAmount,
+  earnMovementStatus,
+  formatMovementTickerAmount,
+  isEarnMovement,
+} from "./earn-movement-status";
 import { EarnSummary } from "./earn-page-blocks";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 
-function movementStatus(
+function legacyMovementStatus(
   status: LegacyEarnMovement["status"],
   t: ReturnType<typeof useTranslations>
 ) {
@@ -70,7 +76,9 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
   );
   const pagination = useCursorPagination(page, data?.nextCursor ?? null, setPage);
   const rows = data
-    ? [...data.operations, ...(data.legacyMovements ?? [])].sort(compareEarnHistory)
+    ? [...data.operations.filter(isEarnMovement), ...(data.legacyMovements ?? [])].sort(
+        compareEarnHistory
+      )
     : undefined;
   return (
     <RecordBlock title={t("DashboardMarkets.customers.history")}>
@@ -86,7 +94,7 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
         {rows?.map((op) => {
           if ("direction" in op) {
             const strategy = records.find((record) => record.id === op.positionId)?.label;
-            const status = movementStatus(op.status, t);
+            const status = legacyMovementStatus(op.status, t);
             return (
               <div key={op.id} className="grid gap-2 py-3 text-body sm:grid-cols-3">
                 <div>
@@ -120,6 +128,7 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
           const movement =
             op.resourceRef?.kind === "earn.movement" ? op.resourceRef.id : op.result?.movementId;
           const amount = deliveredAmount(op);
+          const status = earnMovementStatus(op);
           const positionId =
             op.result?.positionId ??
             (op.intent.kind === "earn.withdraw" ? op.intent.positionId : undefined);
@@ -146,7 +155,9 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
                 <p className="break-all text-meta text-secondary">{op.id}</p>
               </div>
               <div>
-                {t(`DashboardEarn.core.status.${op.status}`)}
+                <StatusText tone={status.tone}>
+                  {t(`DashboardEarn.movementStatus.${status.word}`)}
+                </StatusText>
                 <p className="text-meta text-secondary">
                   {formatDateTime(locale, zone, op.createdAt)}
                 </p>

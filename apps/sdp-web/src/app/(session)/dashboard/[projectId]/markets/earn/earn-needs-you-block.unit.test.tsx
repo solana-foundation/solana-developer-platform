@@ -305,7 +305,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(links).toHaveLength(6);
     // Activity lists every movement, with no Needs action filter, so the link counts nothing.
     expect(links.at(-1)?.textContent).toBe("Show all activity");
-    expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements`);
+    expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements&scope=organization`);
   });
 
   it("waits for the wallet list to name a wallet, and names none once it failed", () => {

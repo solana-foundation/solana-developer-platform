@@ -451,6 +451,46 @@ describe("Earn Customers", () => {
     expect(walletTable().getAllByRole("row")).toHaveLength(26);
   });
 
+  it("restores the wallet search, strategy and page on browser Back and Back to customers", async () => {
+    window.history.replaceState(null, "", "/?tab=customers&customers=all");
+    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [],
+      nextCursor: null,
+    });
+    const wallets = Array.from({ length: 26 }, (_, index) => ({
+      address: `TargetWallet${index}`,
+      value: String(index + 1),
+    }));
+    renderDashboard(
+      snapshot([
+        {
+          ref: "core",
+          label: "Core USDC",
+          wallets: [...wallets, { address: "OtherWallet", value: "50" }],
+        },
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: "TargetPlus", value: "50" }] },
+      ])
+    );
+    expandStrategy("Core USDC");
+    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Target" } });
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    const wallet = () => walletTable().getByRole("button", { name: "TargetWallet0" });
+    const expectList = async () => {
+      expect(await screen.findByRole("searchbox")).toHaveProperty("value", "Target");
+      expect(window.location.search).toBe("?tab=customers&customers=all");
+      expect(walletTable().getAllByRole("row")).toHaveLength(2);
+      expect(wallet()).toBeDefined();
+    };
+    fireEvent.click(wallet());
+    expect(window.location.search).toBe("?tab=customers&customers=all&customer=TargetWallet0");
+    window.history.back();
+    await expectList();
+    fireEvent.click(wallet());
+    fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
+    await expectList();
+  });
+
   it.each([
     {
       env: "sandbox",
@@ -667,6 +707,48 @@ function customerOperations(): Operation[] {
     };
   });
 }
+
+it("shows Activity outcomes beside legacy movements and omits unsigned preparations", async () => {
+  const [recovered, returned, expired, unsigned] = customerOperations();
+  if (!recovered.result || !returned.result) throw new Error("missing withdrawal results");
+  recovered.result.settlementOutcome = "recovered";
+  returned.status = "cancelled";
+  returned.result.settlementOutcome = "cancelled";
+  expired.status = "failed";
+  expired.error = { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" };
+  expired.result = null;
+  unsigned.status = "prepared";
+  unsigned.resourceRef = null;
+  unsigned.result = null;
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [recovered, returned, expired, unsigned],
+    legacyMovements: [
+      {
+        id: "legacy-withdrawal",
+        createdAt: "2026-09-02T12:30:00.000Z",
+        positionId: "Steakhouse",
+        mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        direction: "withdrawal",
+        status: "finalized",
+        settled: "3",
+      },
+    ],
+    nextCursor: null,
+  });
+  renderDashboard(closedSnapshot());
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  fireEvent.click(walletTable().getByRole("button", { name: SHARED_ADDRESS }));
+  expect(await screen.findByText("Recovered")).toBeDefined();
+  expect(screen.getByText("Shares returned")).toBeDefined();
+  expect(screen.getByText("Expired")).toBeDefined();
+  expect(screen.queryByText(unsigned.id)).toBeNull();
+  expect(screen.getAllByText(/^(op_\d|legacy-withdrawal)$/).map((row) => row.textContent)).toEqual([
+    recovered.id,
+    "legacy-withdrawal",
+    returned.id,
+    expired.id,
+  ]);
+});
 
 it("keeps a fully exited customer and pages its owner-specific operations", async () => {
   const operations = vi

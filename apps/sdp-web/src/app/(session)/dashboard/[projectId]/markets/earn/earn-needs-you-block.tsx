@@ -222,7 +222,7 @@ export function EarnNeedsYouBlock({
       more={{
         // Activity has no Needs action filter, so the link names where it goes, not a count.
         label: t("DashboardEarn.needsYou.showAll"),
-        href: href(earnTabHref("movements")),
+        href: href(earnTabHref("movements", { scope: "organization" })),
       }}
       rows={rows}
     />
