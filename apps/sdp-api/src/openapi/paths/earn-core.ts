@@ -51,7 +51,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists Earn strategies, their rates and whether they accept deposits. Check `fundable` and `capabilities.deposit` before [choosing a strategy](/docs/earn/strategies).",
+      "Lists Earn strategies, their rates and whether they accept deposits. Check `fundable` and `capabilities.deposit` before [choosing a strategy](/docs/earn/strategies). On mainnet, strategies below the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) are left out, except Veda vaults, which report no TVL.",
     request: {
       query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
     },
@@ -130,7 +130,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       summary: direction === "deposit" ? "Prepare a deposit" : "Prepare a withdrawal",
       description:
         direction === "deposit"
-          ? "Prepares a deposit. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
+          ? "Prepares a deposit. On mainnet, the strategy must meet the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size), which Veda vaults skip. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
           : "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({

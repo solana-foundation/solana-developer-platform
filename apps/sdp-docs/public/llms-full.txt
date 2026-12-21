@@ -1651,7 +1651,8 @@ keep the previous figure until it expires.
 | Every five minutes for providers with metrics refresh | 15 minutes |
 | Hourly catalogue update, including sandbox mainnet previews | 2 hours |
 
-Default discovery omits strategies without a qualifying figure. SDP checks
+For strategies subject to the TVL check, default discovery omits those without a
+qualifying figure. SDP checks
 at preparation, submission and before broadcasting or requesting provider
 execution. A refusal at preparation
 or submission returns `400 BAD_REQUEST` with `details.reason` set to
@@ -35354,7 +35355,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Check `fundable` and `capabilities.deposit` before [choosing a strategy](/docs/earn/strategies).
+Check `fundable` and `capabilities.deposit` before [choosing a strategy](/docs/earn/strategies). On mainnet, strategies below the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) are left out, except Veda vaults, which report no TVL.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36614,7 +36615,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
+On mainnet, the strategy must meet the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size), which Veda vaults skip. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

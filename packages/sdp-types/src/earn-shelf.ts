@@ -95,9 +95,10 @@ export function hasEarnDepositTvl(strategy: {
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
  * - Mainnet discovery and new deposits additionally require a reported USD
- *   TVL of at least $10M (`hasEarnDepositTvl`); devnet and the providers in
- *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure,
- *   and those in `EARN_TVL_FIGURE_EXEMPT_PROVIDERS` from the whole TVL check.
+ *   TVL of at least $10M (`hasEarnDepositTvl`). The providers in
+ *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure;
+ *   devnet and the providers in `EARN_TVL_FIGURE_EXEMPT_PROVIDERS` skip the whole
+ *   TVL check.
  * - A vault can read as catalogue-only without leaving this list: a mainnet
  *   TVL figure that is missing, invalid or below the floor refuses new
  *   deposits while the row stays indexed. Before editing the list, check why
