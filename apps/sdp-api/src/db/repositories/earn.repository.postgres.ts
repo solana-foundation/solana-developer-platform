@@ -8,7 +8,11 @@ import {
   type EarnStrategySourceKind,
   type EarnStrategyStatus,
 } from "@sdp/types/earn";
-import { EARN_MIN_DEPOSIT_TVL_USD, EARN_TVL_FLOOR_EXEMPT_PROVIDERS } from "@sdp/types/earn-shelf";
+import {
+  EARN_MIN_DEPOSIT_TVL_USD,
+  EARN_TVL_FIGURE_EXEMPT_PROVIDERS,
+  EARN_TVL_FLOOR_EXEMPT_PROVIDERS,
+} from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
@@ -801,7 +805,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // catalogue one otherwise, and a row with no stamp never matches.
         const freshness = input.figureFreshness;
         const environmentCluster = CLUSTER_BY_SDP_ENVIRONMENT[input.environment];
-        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR (
+        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet'
+          OR earn_strategies.provider = ANY(?) OR (
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision
               BETWEEN CASE WHEN earn_strategies.provider = ANY(?) THEN 0 ELSE ? END AND ?
@@ -815,6 +820,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           END))`);
         bindings.push(
           environmentCluster,
+          [...EARN_TVL_FIGURE_EXEMPT_PROVIDERS],
           [...EARN_TVL_FLOOR_EXEMPT_PROVIDERS],
           EARN_MIN_DEPOSIT_TVL_USD,
           Number.MAX_SAFE_INTEGER,

@@ -20,6 +20,18 @@ const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX
  */
 export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plume"];
 
+/**
+ * Providers whose mainnet strategies skip the TVL check entirely: no figure, freshness or floor.
+ * The strategy must still be on the shelf, and every other deposit check still applies.
+ * - `veda`: its catalogue reports no USD TVL and its PRIME vaults launch small (2026-12-21).
+ */
+export const EARN_TVL_FIGURE_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["veda"];
+
+/** Whether a mainnet strategy of this provider skips the TVL figure, freshness and floor. */
+export function isEarnTvlFigureExempt(provider: string): boolean {
+  return EARN_TVL_FIGURE_EXEMPT_PROVIDERS.some((exempt) => exempt === provider);
+}
+
 const exemptDepositTvlSchema = z.number().min(0).max(Number.MAX_SAFE_INTEGER);
 
 // A figure the floor can compare against, before the floor is applied: a
@@ -46,7 +58,7 @@ export function hasEarnDepositTvl(strategy: {
   provider: string;
   riskMetadata: EarnStrategyRiskMetadata;
 }): boolean {
-  if (strategy.hostCluster === "devnet") return true;
+  if (strategy.hostCluster === "devnet" || isEarnTvlFigureExempt(strategy.provider)) return true;
   const schema = EARN_TVL_FLOOR_EXEMPT_PROVIDERS.some((provider) => provider === strategy.provider)
     ? exemptDepositTvlSchema
     : depositTvlSchema;
@@ -83,8 +95,10 @@ export function hasEarnDepositTvl(strategy: {
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
  * - Mainnet discovery and new deposits additionally require a reported USD
- *   TVL of at least $10M (`hasEarnDepositTvl`); devnet and the providers in
- *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure.
+ *   TVL of at least $10M (`hasEarnDepositTvl`). The providers in
+ *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure;
+ *   devnet and the providers in `EARN_TVL_FIGURE_EXEMPT_PROVIDERS` skip the whole
+ *   TVL check.
  * - A vault can read as catalogue-only without leaving this list: a mainnet
  *   TVL figure that is missing, invalid or below the floor refuses new
  *   deposits while the row stays indexed. Before editing the list, check why
