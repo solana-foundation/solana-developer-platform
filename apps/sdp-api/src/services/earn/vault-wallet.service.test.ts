@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
@@ -38,7 +38,6 @@ import {
   createPostgresEarnMovementsRepository,
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
-import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
@@ -598,44 +597,23 @@ beforeEach(async () => {
 
 describe("buildWalletDepositTransaction", () => {
   it("returns the same refusal for an issuer freeze and a frozen destination at build", async () => {
-    const db = getDb(env);
-    const repo = createPostgresEarnOnboardingRepository(db);
-    const scope = {
-      organizationId: ORG,
-      projectId: PROJECT,
-      environment: "sandbox",
-      provider: "wisdomtree",
-      counterpartyId: "cp_fund",
-    } as const;
-    await db.execute(
-      `INSERT INTO counterparties (id, organization_id, project_id, entity_type, display_name, status)
-       VALUES (?, ?, ?, 'business', 'Example', 'active')`,
-      [scope.counterpartyId, ORG, PROJECT]
-    );
-    const moderatorGuid = crypto.randomUUID();
-    const organizationGuid = crypto.randomUUID();
-    await repo.claim(scope, { moderatorGuid, entityType: "business" });
-    await repo.link(scope, { moderatorGuid, organizationGuid, personGuid: null });
-    await repo.claimWallet(scope, ownerAddress);
-    await repo.linkWallet(scope, ownerAddress);
-
-    const client = new WisdomTreeEarnClient();
-    const reason = client.depositEligibilityCustomerScope.ineligibleReason;
+    const provider = "wisdomtree";
+    const reason = EARN_DEPOSIT_INELIGIBLE_MESSAGE;
     const checkDepositEligibility = vi
       .fn()
       .mockResolvedValueOnce({ eligible: false, reason, restriction: "fund_frozen" })
       .mockResolvedValueOnce({ eligible: true });
     resolveVaultDirectClient.mockReturnValue({
-      ...client,
+      provider,
       checkDepositEligibility,
       buildVaultDeposit,
     });
-    const input = depositInput({ provider: scope.provider });
+    const input = depositInput({ provider });
     const refusal = {
       statusCode: 409,
       code: "CONFLICT",
       message: reason,
-      details: { provider: scope.provider, owner: ownerAddress, reason: "deposit_ineligible" },
+      details: { provider, owner: ownerAddress, reason: "deposit_ineligible" },
     };
     await expect(buildDepositRow(input)).rejects.toMatchObject(refusal);
     expect(buildVaultDeposit).not.toHaveBeenCalled();
@@ -648,7 +626,6 @@ describe("buildWalletDepositTransaction", () => {
       phase: "before_build",
       providerReference: VAULT,
       owner: ownerAddress,
-      customer: { moderatorReference: moderatorGuid, customerReference: organizationGuid },
     });
     expect(buildVaultDeposit).toHaveBeenCalledOnce();
     expect(simulateVaultPlan).not.toHaveBeenCalled();

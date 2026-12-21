@@ -1,8 +1,12 @@
 import { badRequest } from "@sdp/earn/errors";
 import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
-import { getWisdomTreeOnReceiptWallet } from "@sdp/earn/providers/wisdomtree/connect";
+import {
+  getWisdomTreeOnReceiptWallet,
+  wisdomTreeDepositIneligible,
+} from "@sdp/earn/providers/wisdomtree/connect";
 import type {
   EarnDepositEligibilityInput,
+  EarnDepositEligibilityProvider,
   EarnProvenRpcResolver,
   EarnProviderSettlementCandidate,
   EarnProviderSettlementInput,
@@ -69,9 +73,9 @@ export function toEarnVaultTransactionPlan(
 }
 
 /**
- * WisdomTree as an EXECUTING provider: the catalogue + eligibility client plus
- * the vault-direct capability, money in, money OUT through a provider-managed
- * redemption order, and position reads.
+ * WisdomTree as an EXECUTING provider: the catalogue client plus the on-chain
+ * deposit-eligibility check and the vault-direct capability, money in, money OUT
+ * through a provider-managed redemption order, and position reads.
  *
  * Lives here rather than in `@sdp/earn` so the hourly catalogue cron never
  * loads `@solana/kit`. The arrow points inward: this package depends on
@@ -79,8 +83,18 @@ export function toEarnVaultTransactionPlan(
  */
 export class WisdomTreeVaultDirectClient
   extends WisdomTreeEarnClient
-  implements EarnVaultProviderOrderWithdrawProvider, EarnProviderSettlementProvider
+  implements
+    EarnDepositEligibilityProvider,
+    EarnVaultProviderOrderWithdrawProvider,
+    EarnProviderSettlementProvider
 {
+  // The dashboard links to Connect's homepage. Confirm the direct KYB URL
+  // and how WisdomTree assigns the business before offering the fund.
+  readonly depositEligibilityOnboarding = {
+    label: "WisdomTree Connect",
+    url: "https://www.wisdomtreeconnect.com",
+  } as const;
+
   /** The redemption transaction transfers shares; WisdomTree pays USDC later. */
   readonly vaultWithdrawalSettlement = EARN_PROVIDER_DESCRIPTORS.wisdomtree.withdrawalSettlement;
 
@@ -107,28 +121,30 @@ export class WisdomTreeVaultDirectClient
     return { cluster, rpcUrl };
   }
 
-  /** Connect approval alone cannot prove that the issuer can deliver shares on Solana. */
-  override async checkDepositEligibility(
+  /**
+   * WisdomTree's whole deposit gate: the wallet must hold the issuer's on-chain
+   * credential and be able to receive the fund. It needs no Connect login and
+   * no SDP customer link, so any wallet WisdomTree verified can pass.
+   */
+  async checkDepositEligibility(
     ctx: EarnRuntimeContext,
     input: EarnDepositEligibilityInput
   ): Promise<EarnDepositEligibility> {
+    // A fund dropped from the registry is a refusal, which ends a queued
+    // deposit. As an error the worker would retry it like an outage.
+    if (!wisdomTreeFundByMint(input.providerReference)) return wisdomTreeDepositIneligible();
     return this.withRuntime(
       ctx,
       "Checking WisdomTree wallet eligibility",
       async (runtime, assertActive) => {
-        // The Connect read shares the chain reads' workflow budget, so a hung
-        // issuer API is the same retryable outage as a hung RPC.
-        const verdict = await super.checkDepositEligibility(ctx, input);
-        if (!verdict.eligible) return verdict;
-        const fund = this.fundFor(input.providerReference, runtime.cluster);
-        const onChain = await readWisdomTreeOnChainEligibility(
+        const verdict = await readWisdomTreeOnChainEligibility(
           this.createReader(runtime.rpcUrl),
-          fund,
+          this.fundFor(input.providerReference, runtime.cluster),
           input.owner,
           input.phase
         );
         assertActive();
-        return onChain;
+        return verdict;
       }
     );
   }

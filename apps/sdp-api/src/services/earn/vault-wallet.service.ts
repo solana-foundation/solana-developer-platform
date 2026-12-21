@@ -464,19 +464,14 @@ export async function buildWalletDepositTransaction(
   // Provider-side KYC/eligibility for the END-USER wallet, before the build.
   // This is the B2B2C path's whole point of failure for regulated funds: the
   // partner's user signs, but only an issuer-verified wallet can RECEIVE the
-  // settlement. A refusal deliberately stays generic and non-enumerating;
-  // wallet registration, approval and product entitlement must not be
-  // distinguishable through this admission boundary.
-  await assertVaultDepositEligible(
-    client,
-    runtime,
-    {
-      phase: "before_build",
-      providerReference: input.providerReference,
-      owner: input.ownerAddress,
-    },
-    { organizationId: input.organizationId, projectId: input.projectId, database: env }
-  );
+  // settlement. A refusal deliberately stays generic and non-enumerating: a
+  // missing credential and a freeze must not be distinguishable through this
+  // admission boundary.
+  await assertVaultDepositEligible(client, runtime, {
+    phase: "before_build",
+    providerReference: input.providerReference,
+    owner: input.ownerAddress,
+  });
 
   const fetchSwap = async (narrow: boolean) => {
     if (!input.swap) return undefined;
@@ -573,11 +568,7 @@ export async function buildWalletDepositTransaction(
         vaultProviderErrorCode(error) === "COMPLIANCE_APPROVAL_REQUIRED" &&
         supportsDepositEligibility(client)
       ) {
-        throw depositIneligible(
-          client.provider,
-          input.ownerAddress,
-          client.depositEligibilityCustomerScope?.ineligibleReason
-        );
+        throw depositIneligible(client.provider, input.ownerAddress);
       }
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
