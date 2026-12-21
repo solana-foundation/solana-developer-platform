@@ -1713,6 +1713,73 @@ describe("Earn customer balances", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
 
+  const saveReference = (reference: string, auth = tenant) =>
+    app.request(
+      "/v1/earn/customer-reference",
+      {
+        method: "PUT",
+        headers: {
+          ...clerkHeaders(auth.token, auth.project.id),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ownerAddress: owner, reference }),
+      },
+      requestEnv
+    );
+
+  it("audits one dashboard claim and enforces the same ID on later deposits", async () => {
+    expect((await saveReference("label")).status).toBe(404);
+    await externalDeposit(false);
+    await observe();
+    const other = await seedEarnAuthzTenant(env, "reference_other", { environment: "sandbox" });
+    expect((await saveReference("label", other)).status).toBe(404);
+    expect((await saveReference("person@example.org")).status).toBe(400);
+    const added = await saveReference("customer_1");
+    expect(added.status, await added.clone().text()).toBe(200);
+    expect((await saveReference("stale")).status).toBe(409);
+    const bind = (externalId: string, key: string) =>
+      request("earn/deposit", "POST", { ...depositBody("10"), externalId }, key);
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE organization_members SET role = 'viewer' WHERE organization_id=? AND user_id=?",
+      [tenant.org.id, tenant.user.id]
+    );
+    expect((await saveReference("no_access")).status).toBe(403);
+    await db.execute(
+      "UPDATE organization_members SET role = 'admin' WHERE organization_id=? AND user_id=?",
+      [tenant.org.id, tenant.user.id]
+    );
+    expect((await bind("customer_1", "repeat")).status).toBe(202);
+    expect((await bind("api_1", "conflict")).status).toBe(409);
+    const history = (await (await dashboard()).json()).data.summary.customerHistory;
+    expect(history.references[owner]).toBe("customer_1");
+    const ledger = await (await dashboard("transactions?scope=customers&module=earn")).json();
+    expect(ledger.data.transactions[0].activityWallet.externalId).toBe("customer_1");
+    const rows = await (await dashboard("operations?scope=customers&status=movement")).json();
+    expect(Object.values(rows.data.ownerWallets)).toEqual([
+      { address: owner, externalId: "customer_1" },
+    ]);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT action FROM audit_logs WHERE resource_type='earn_customer_reference' AND resource_id=? ORDER BY ledger_sequence",
+        [owner]
+      )
+    ).toEqual([{ action: "create" }]);
+  });
+
+  it("prevents the dashboard from replacing a deposit ID", async () => {
+    await externalDeposit(false);
+    await observe();
+    expect(
+      (await request("earn/deposit", "POST", { ...depositBody("10"), externalId: "api_1" }, "bind"))
+        .status
+    ).toBe(202);
+    expect((await saveReference("replacement")).status).toBe(409);
+    expect((await (await dashboard()).json()).data.summary.customerHistory.references[owner]).toBe(
+      "api_1"
+    );
+  });
+
   it("binds an optional opaque reference without changing the operation or accepting reassignment", async () => {
     const body = { ...depositBody("10"), externalId: "customer_12345" };
     const deposit = (key: string, externalId: string) =>

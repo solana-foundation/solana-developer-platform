@@ -232,7 +232,7 @@ export function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope)
 }
 
 /** Only older movements without a direct or queued operation. Preserve the
- * same text keyset as /operations for a single chronological detail page. */
+ * same UTC millisecond keyset as /operations for a single chronological detail page. */
 export function listLegacyCustomerMovements(
   db: DatabaseExecutor,
   scope: OperationScope,
@@ -241,7 +241,7 @@ export function listLegacyCustomerMovements(
   before: { createdAt: string; id: string } | null
 ) {
   return db.queryMany<LegacyEarnMovement>(
-    `SELECT m.id,m.created_at AS "createdAt",m.position_id AS "positionId",m.direction,m.status,
+    `SELECT m.id,sdp_format_timestamp(sdp_parse_timestamp(m.created_at)) AS "createdAt",m.position_id AS "positionId",m.direction,m.status,
  p.token_mint AS mint, CASE WHEN m.status='finalized' THEN
    CASE WHEN m.direction='withdrawal' THEN m.token_amount_settled
      WHEN m.provider <> 'kamino' OR m.deposit_receipt_observed_at IS NOT NULL THEN m.amount_settled END END AS settled
@@ -255,8 +255,8 @@ export function listLegacyCustomerMovements(
    AND NOT EXISTS (SELECT 1 FROM operation_attempts a
      WHERE a.id IN (m.request_id,r.client_request_id) AND a.organization_id=m.organization_id
        AND a.project_id=m.project_id AND a.environment=m.environment)
-   ${before ? "AND (m.created_at,m.id) < (?,?)" : ""}
- ORDER BY m.created_at DESC,m.id DESC LIMIT ?`,
+   ${before ? "AND (date_trunc('milliseconds',sdp_parse_timestamp(m.created_at)),m.id) < (sdp_parse_timestamp(?),?)" : ""}
+ ORDER BY date_trunc('milliseconds',sdp_parse_timestamp(m.created_at)) DESC,m.id DESC LIMIT ?`,
     [
       scope.organizationId,
       scope.projectId,
@@ -279,7 +279,7 @@ export async function operationOwnerWallets(
     `
    SELECT o.id, o.source ->> 'ownerAddress' AS address, ref.external_id
    FROM operations o LEFT JOIN earn_customer_references ref
-     ON ref.organization_id=o.organization_id AND ref.project_id=o.project_id
+     ON ref.status='active' AND ref.organization_id=o.organization_id AND ref.project_id=o.project_id
      AND ref.environment=o.environment AND ref.owner_address=o.source ->> 'ownerAddress'
    WHERE o.organization_id=? AND o.project_id=? AND o.environment=? AND o.id=ANY(?::text[])
      AND o.source ->> 'walletId' IS NULL AND o.source ->> 'ownerAddress' IS NOT NULL`,
@@ -287,5 +287,43 @@ export async function operationOwnerWallets(
   );
   return Object.fromEntries(
     rows.map((row) => [row.id, { address: row.address, externalId: row.external_id ?? undefined }])
+  );
+}
+
+/** Only wallets with observed holdings or settled owner deposits can be labelled. */
+export async function hasEarnCustomer(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  address: string
+) {
+  const tenant = [scope.organizationId, scope.projectId, scope.environment, address];
+  return Boolean(
+    await db.queryOne(
+      `SELECT 1 FROM earn_customer_routes
+      WHERE organization_id=? AND project_id=? AND environment=? AND owner_address=?
+        AND (observed_holding OR status='active')
+    UNION ALL
+    SELECT 1 FROM earn_positions p JOIN earn_movements m
+      ON m.position_id=p.id AND m.organization_id=p.organization_id AND m.project_id=p.project_id
+      AND m.environment=p.environment AND m.owner_address=p.owner_address
+      WHERE p.organization_id=? AND p.project_id=? AND p.environment=? AND p.owner_address=?
+        AND p.kind='vault_direct' AND p.custody_wallet_id IS NULL AND m.custody_wallet_id IS NULL
+        AND m.direction='deposit' AND m.status='finalized' LIMIT 1`,
+      [...tenant, ...tenant]
+    )
+  );
+}
+
+/** The same primary key serializes dashboard and deposit claims, including archived IDs. */
+export async function claimCustomerReference(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  input: { ownerAddress: string; reference: string }
+) {
+  return db.queryOne(
+    `INSERT INTO earn_customer_references
+      (organization_id, project_id, environment, owner_address, external_id)
+      VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING owner_address`,
+    [scope.organizationId, scope.projectId, scope.environment, input.ownerAddress, input.reference]
   );
 }

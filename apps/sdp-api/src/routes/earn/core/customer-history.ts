@@ -71,7 +71,7 @@ export async function customerHistory(
   const refs = addresses.size
     ? await db.queryMany<{ owner_address: string; external_id: string }>(
         `SELECT owner_address, external_id FROM earn_customer_references
-    WHERE organization_id = ? AND project_id = ? AND environment = ? AND owner_address = ANY(?::text[])`,
+    WHERE status = 'active' AND organization_id = ? AND project_id = ? AND environment = ? AND owner_address = ANY(?::text[])`,
         [scope.organizationId, scope.projectId, scope.environment, [...addresses]]
       )
     : [];

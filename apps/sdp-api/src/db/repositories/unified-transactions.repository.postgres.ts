@@ -61,7 +61,7 @@ const ACTIVITY_WALLET = `CASE WHEN custody_wallet_id IS NOT NULL THEN (
   ) WHEN module = 'earn' THEN (
     SELECT jsonb_strip_nulls(jsonb_build_object('address', ${EARN_OWNER}, 'externalId', ref.external_id))
     ${EARN_SOURCE}
-    LEFT JOIN earn_customer_references ref ON ref.organization_id = m.organization_id
+    LEFT JOIN earn_customer_references ref ON ref.status = 'active' AND ref.organization_id = m.organization_id
       AND ref.project_id = m.project_id AND ref.environment = m.environment
       AND ref.owner_address = ${EARN_OWNER}
     WHERE ${EARN_MATCH} AND ${EARN_CUSTODY} IS NULL AND ${EARN_OWNER} <> ''

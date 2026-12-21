@@ -149,9 +149,15 @@ export const customerLedgerSchema = z.object({
   lastActivity: z.string().nullable(),
 });
 export type CustomerLedger = z.infer<typeof customerLedgerSchema>;
+export const customerReferenceSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/);
 export const customerHistorySchema = z.object({
   positions: z.array(customerLedgerSchema),
   references: z.record(z.string(), z.string()),
+  /** Original integration IDs when the dashboard uses a different reference. */
 });
 
 /** Summary values retain their units and unknown discovered acquisition dates. */

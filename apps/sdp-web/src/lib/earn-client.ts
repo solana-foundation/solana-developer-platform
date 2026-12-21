@@ -5,18 +5,16 @@ import type {
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
-  legacyEarnMovementSchema,
+  dashboardOperationsPageSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationIntent,
   type OperationStatusFilter,
   operationResponseSchema,
-  operationsPageSchema,
   type RefreshOperation,
   type SubmitOperation,
 } from "@sdp/types/operations";
-import { activityWalletSchema } from "@sdp/types/unified-transactions";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
@@ -225,17 +223,12 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      const page = operationsPageSchema
-        .extend({
-          ownerWallets: z.record(z.string(), activityWalletSchema).optional(),
-          legacyMovements: z.array(legacyEarnMovementSchema).optional(),
+      const page = dashboardOperationsPageSchema.parse(
+        await read(queryPath("/v1/operations", query), {
+          signal,
+          headers: OPERATION_READ_HEADERS,
         })
-        .parse(
-          await read(queryPath("/v1/operations", query), {
-            signal,
-            headers: OPERATION_READ_HEADERS,
-          })
-        );
+      );
       // Keep display metadata outside the strict operation wire format.
       const { ownerWallets, ...result } = page;
       if (!ownerWallets) return result;

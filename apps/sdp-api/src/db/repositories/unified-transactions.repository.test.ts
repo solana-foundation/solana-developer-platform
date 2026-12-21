@@ -243,7 +243,12 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         new Map(),
         Date.parse("2026-09-16T00:00:00Z")
       );
+    await db.execute("UPDATE earn_movements SET created_at = ? WHERE id = ?", [
+      "2026-09-15 10:00:00",
+      "veda-deposit",
+    ]);
     const first = await listLegacyCustomerMovements(db, tenant, owner, 2, null);
+    expect(first[1].createdAt).toBe(CREATED_AT);
     const second = await listLegacyCustomerMovements(db, tenant, owner, 2, first[1]);
     expect([...first, ...second].map((row) => row.settled)).toEqual(["1.999998", "2", "3", "3"]);
     expect(
@@ -266,7 +271,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       Array(2).fill({ address: "UnifiedWallet111" })
     );
     await db.execute(
-      "INSERT INTO earn_customer_references VALUES (?, ?, 'sandbox', ?, 'customer_12345')",
+      "INSERT INTO earn_customer_references (organization_id, project_id, environment, owner_address, external_id) VALUES (?, ?, 'sandbox', ?, 'customer_12345')",
       [TEST_ORG.id, PROJECT, owner]
     );
     const combined = await repo.list({ ...dashboard, scope: "all" });

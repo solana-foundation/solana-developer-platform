@@ -189,22 +189,18 @@ function answer(path: string): Response {
     .sort(compareOperationsNewestFirst);
   const start = Number(query.get("cursor") ?? 0);
   const end = start + Number(query.get("limit") ?? matching.length);
-  return Response.json({
-    data: {
-      operations: matching.slice(start, end),
-      ...(matching.some((op) => op.id === "external")
-        ? {
-            ownerWallets: {
-              external: {
-                address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-                externalId: "customer_12345",
-              },
-            },
-          }
-        : {}),
-      nextCursor: end < matching.length ? String(end) : null,
+  const data = {
+    operations: matching.slice(start, end),
+    nextCursor: end < matching.length ? String(end) : null,
+  };
+  if (!data.operations.some((op) => op.id === "external")) return Response.json({ data });
+  const ownerWallets = {
+    external: {
+      address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+      externalId: "customer_12345",
     },
-  });
+  };
+  return Response.json({ data: { ...data, ownerWallets } });
 }
 
 /** Completed deposits into the reserve, newer than every treasury row: they fill a page. */

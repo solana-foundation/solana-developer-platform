@@ -11,6 +11,7 @@ import { validateBody, validateParams } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
 import { operationReplayBody } from "@/routes/operations/response";
 import type { Env } from "@/types/env";
+import { authorizeReference, updateCustomerReference } from "./core/customer-reference";
 import { getEarnDepositEligibility } from "./core/deposit-eligibility";
 import { getEarnPosition } from "./core/position-detail";
 import {
@@ -22,7 +23,11 @@ import {
 } from "./core/prepare";
 import { listEarnDiscovery, listEarnPositions } from "./core/read";
 import { earnPositionParamsSchema } from "./core/read-schemas";
-import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
+import {
+  prepareEarnDepositSchema,
+  prepareEarnWithdrawalSchema,
+  updateCustomerReferenceSchema,
+} from "./core/schemas";
 import { isEarnExitOrRead } from "./exits";
 
 export const earnRoutes = new Hono<{ Bindings: Env }>();
@@ -56,6 +61,14 @@ earn.get(
   validateParams(earnPositionParamsSchema),
   meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
   getEarnPosition
+);
+earn.put(
+  "/customer-reference",
+  requireAction("earn.manage"),
+  validateBody(updateCustomerReferenceSchema),
+  authorize(authorizeReference),
+  idempotent({ key: "accepted", serverErrors: "store" }),
+  updateCustomerReference
 );
 earn.post(
   "/deposit",

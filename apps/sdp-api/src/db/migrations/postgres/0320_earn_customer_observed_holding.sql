@@ -11,6 +11,7 @@ CREATE TABLE earn_customer_references (
   project_id TEXT NOT NULL,
   environment TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
   owner_address TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
   external_id TEXT NOT NULL CHECK (external_id ~ '^[A-Za-z0-9_-]{1,128}$'),
   PRIMARY KEY (organization_id, project_id, environment, owner_address)
 );

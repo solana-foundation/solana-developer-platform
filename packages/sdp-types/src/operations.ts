@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
-import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "./earn";
+import {
+  EARN_MOVEMENT_STATUSES,
+  EARN_SWAP_MAX_SLIPPAGE_BPS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+} from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
+import { parseStoredTimestamp } from "./timestamps";
+import { activityWalletSchema } from "./unified-transactions";
 
 /** A tab advertises the optional response fields its operation reader accepts. */
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
@@ -611,18 +617,25 @@ export const legacyEarnMovementSchema = z.object({
   createdAt: z.string(),
   positionId: z.string().nullable(),
   direction: z.enum(["deposit", "withdrawal"]),
-  status: z.enum(["requested", "submitted", "confirmed", "finalized", "failed"]),
+  status: z.enum(EARN_MOVEMENT_STATUSES.vault_direct),
   mint: z.string().nullable(),
   settled: z.string().nullable(),
 });
 export type LegacyEarnMovement = z.infer<typeof legacyEarnMovementSchema>;
 
+export const dashboardOperationsPageSchema = operationsPageSchema.extend({
+  ownerWallets: z.record(z.string(), activityWalletSchema).optional(),
+  legacyMovements: z.array(legacyEarnMovementSchema).optional(),
+});
+
 export function compareEarnHistory(
   a: { id: string; createdAt: string },
   b: { id: string; createdAt: string }
 ) {
-  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
-  return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+  const difference = parseStoredTimestamp(b.createdAt) - parseStoredTimestamp(a.createdAt);
+  if (difference) return difference;
+  if (a.id === b.id) return 0;
+  return a.id > b.id ? -1 : 1;
 }
 
 export type Operation = z.infer<typeof operationSchema>;

@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
+import * as dashboard from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
@@ -21,11 +22,14 @@ import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const ambient = vi.hoisted(() => ({ environment: "sandbox" as SdpEnvironment }));
+const ambient = vi.hoisted(() => ({ role: "member", environment: "sandbox" as SdpEnvironment }));
 // The real module's other exports stay, so a token mark's optional workspace read finds none.
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
-  useDashboardWorkspace: () => ({ sdpEnvironment: ambient.environment }),
+  useDashboardWorkspace: () => ({
+    sdpEnvironment: ambient.environment,
+    dashboardAccess: { role: ambient.role },
+  }),
 }));
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
@@ -156,6 +160,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   stubMatchMedia();
   stubResizeObserver();
+  ambient.role = "member";
   ambient.environment = "sandbox";
   tabRow = document.createElement("div");
   document.body.append(tabRow);
@@ -195,7 +200,11 @@ function renderDashboard(summary: EarnCorePositionSummary | undefined, error?: E
 }
 
 function reading(label: string): string | undefined {
-  return screen.getByText(label).closest("dt")?.nextElementSibling?.textContent ?? undefined;
+  const heading = screen.getByText(label);
+  return (
+    (heading.tagName === "H2" ? heading.nextElementSibling : heading.previousElementSibling)
+      ?.textContent ?? undefined
+  );
 }
 
 function walletTable() {
@@ -223,6 +232,8 @@ describe("Earn Customers", () => {
     ).toBeTruthy();
     expect(reading("Open positions")).toBe("2");
     expect(reading("Wallet holdings")).toBe("$13.04");
+    expect(reading("est. APY")).toBe("—");
+    expect(reading("Est. earnings")).toBe("—");
     expect(
       screen.getByRole("button", { name: "Includes funds deposited outside SDP." })
     ).toBeTruthy();
@@ -668,16 +679,17 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
   expect(walletTable().getByText("customer_12345")).toBeDefined();
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
-  expect(screen.getByText("4.999998 USDC")).toBeDefined();
-  expect(screen.getByText("-0.000002 USDC")).toBeDefined();
+  expect(reading("est. APY")).toBe("—");
+  expect(screen.getByText("$4.999998")).toBeDefined();
+  expect(screen.getByText("−$0.000002")).toBeDefined();
   expect(screen.getByText(/customer_12345/)).toBeDefined();
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Older" }).hasAttribute("disabled")).toBe(false)
+    expect(screen.getByRole("button", { name: /next page/i }).hasAttribute("disabled")).toBe(false)
   );
   expect(screen.getAllByRole("link", { name: "Withdrawal" })).toHaveLength(2);
   expect(screen.getAllByRole("link", { name: "Deposit" })).toHaveLength(2);
   expect(screen.getByText("1.999998 USDC")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Older" }));
+  fireEvent.click(screen.getByRole("button", { name: /next page/i }));
   await waitFor(() =>
     expect(operations).toHaveBeenCalledWith({
       ownerAddress: SHARED_ADDRESS,
@@ -712,7 +724,8 @@ it("keeps currencies separate and never assumes a missing payout or basis is zer
   if (!summary.customerHistory) throw new Error("missing history");
   const second = summary.customerHistory.positions[1];
   second.tokenMint = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
-  second.earned = null;
+  second.earned = "2";
+  second.pending = true;
   second.withdrawals = null;
   vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
     operations: [],
@@ -721,9 +734,9 @@ it("keeps currencies separate and never assumes a missing payout or basis is zer
   renderDashboard(summary);
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
-  expect(screen.getByText("3.00 USDC, 2.00 SOL")).toBeDefined();
-  expect(screen.getByText("3.00 USDC, — SOL")).toBeDefined();
-  expect(screen.getByText("0.00 USDC, — SOL")).toBeDefined();
+  expect(screen.getByText("$3.00, 2.00 SOL")).toBeDefined();
+  expect(screen.getByText("$3.00, — SOL")).toBeDefined();
+  expect(screen.getByText("$0.00, — SOL")).toBeDefined();
 });
 
 it("withholds old earnings when another position re-enters the same strategy, and includes older ledger records", async () => {
@@ -754,6 +767,150 @@ it("withholds old earnings when another position re-enters the same strategy, an
   renderDashboard(live);
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
   expect(await screen.findByText("legacy-deposit")).toBeDefined();
-  expect(screen.getByText("— USDC")).toBeDefined();
-  expect(screen.queryByText("-0.000002 USDC")).toBeNull();
+  expect(reading("Est. earnings")).toBe("—");
+  expect(screen.queryByText("−$0.000002")).toBeNull();
+  expect(screen.getByText("$5.00")).toBeDefined();
+  expect(screen.getByText("$4.999998")).toBeDefined();
+});
+
+function unassignedSnapshot() {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  summary.customerHistory.references = {};
+  return summary;
+}
+
+it.each(["viewer", "admin"] as const)(
+  "hides Add reference for %s when assigned or unauthorized",
+  (role) => {
+    ambient.role = role;
+    const summary = closedSnapshot();
+    if (!summary.customerHistory) throw new Error("missing history");
+    if (role === "viewer") summary.customerHistory.references = {};
+    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [],
+      nextCursor: null,
+    });
+    renderDashboard(summary);
+    fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+    fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+    if (role === "admin") expect(screen.getByText(/customer_12345/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+  }
+);
+
+it("validates and saves a permanent reference only once", async () => {
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  const save = vi.spyOn(dashboard, "dashboardFetch").mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { data: { reference: "customer_2" } },
+  });
+  renderDashboard(unassignedSnapshot());
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Add reference" }));
+  const input = screen.getByRole("textbox", { name: "Customer reference" });
+  const submit = screen.getByRole("button", { name: "Save reference" });
+  fireEvent.change(input, { target: { value: "name@example.org" } });
+  fireEvent.click(submit);
+  expect(screen.getByRole("alert").textContent).toContain("1 to 128");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "customer_2" } });
+  fireEvent.click(submit);
+  expect(save).toHaveBeenCalledWith("/api/dashboard/markets/earn/customer-reference", {
+    method: "PUT",
+    body: {
+      ownerAddress: SHARED_ADDRESS,
+      reference: "customer_2",
+    },
+  });
+  expect(await screen.findByText("Customer reference saved.")).toBeDefined();
+  expect(screen.getByText(/customer_2/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+});
+
+it.each([
+  ["CONFLICT", /already has a reference/],
+  ["IDEMPOTENCY_KEY_IN_FLIGHT", /Could not save/],
+] as const)("explains a concurrent reference claim for %s", async (code, expected) => {
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  vi.spyOn(dashboard, "dashboardFetch").mockResolvedValue({
+    ok: false,
+    status: 409,
+    code,
+    error: "conflict",
+    body: null,
+  });
+  renderDashboard(unassignedSnapshot());
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Add reference" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Customer reference" }), {
+    target: { value: "customer_2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save reference" }));
+  expect(await screen.findByText(expected)).toBeDefined();
+});
+
+it("weights the selected wallets by current dollar holdings and keeps lifetime earnings separate", async () => {
+  const summary = snapshot([
+    {
+      ref: "core",
+      label: "Core",
+      wallets: [
+        { address: SHARED_ADDRESS, value: "3" },
+        { address: SECOND_ADDRESS, value: "4" },
+      ],
+    },
+    { ref: "plus", label: "Plus", wallets: [{ address: SHARED_ADDRESS, value: "1" }] },
+  ]);
+  const strategy = strategyDefinition();
+  vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
+    strategies: ["core", "plus"].map((ref, i) => ({
+      ...strategy,
+      id: ref,
+      providerReference: ref,
+      rate: { ...strategy.rate, value: i ? "0.08" : "0.04" },
+    })),
+    isLoading: false,
+    error: undefined,
+    refresh,
+  });
+  const ledger = closedSnapshot().customerHistory?.positions[0];
+  if (!ledger) throw new Error("missing ledger");
+  summary.customerHistory = {
+    references: {},
+    positions: summary.totalsByStrategy.flatMap((group) =>
+      (group.positions ?? []).map((position) => ({
+        ...ledger,
+        id: position.id,
+        ownerAddress: position.ownerAddress,
+        tokenMint: position.tokenMint,
+        providerReference: group.providerReference,
+        label: group.label,
+        earned: "0.01",
+        deposits: position.tokenValue ?? null,
+        withdrawals: "0.01",
+      }))
+    ),
+  };
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  renderDashboard(summary);
+  expect(reading("est. APY")).toBe("4.5%");
+  expect(reading("Est. earnings")).toBe("+$0.03");
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  expect(reading("est. APY")).toBe("5.0%");
+  expect(reading("Est. earnings")).toBe("+$0.02");
+  expect(screen.getByText("$4.00", { selector: "dd" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Add reference" })).toBeDefined();
 });

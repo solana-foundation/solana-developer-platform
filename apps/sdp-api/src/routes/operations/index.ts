@@ -214,23 +214,23 @@ operations.get(
       };
       return operationSuccess(c, result);
     }
-    return operationSuccess(c, {
+    const result = {
       ...page,
-      ...("scope" in query && (query.scope === "customers" || query.scope === "all")
-        ? {
-            ownerWallets: await operationOwnerWallets(
-              getDb(c.env),
-              actor,
-              page.operations.map((op) => op.id)
-            ),
-          }
-        : {}),
       operations: await approvalDeadlines(
         c,
         actor,
         await projectEarnOperations(c.env, actor, page.operations)
       ),
-    });
+    };
+    if ("scope" in query && (query.scope === "customers" || query.scope === "all")) {
+      const ownerWallets = await operationOwnerWallets(
+        getDb(c.env),
+        actor,
+        page.operations.map((op) => op.id)
+      );
+      return operationSuccess(c, { ...result, ownerWallets });
+    }
+    return operationSuccess(c, result);
   }
 );
 

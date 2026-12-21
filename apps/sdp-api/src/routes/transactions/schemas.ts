@@ -1,6 +1,7 @@
 import { timestampInputSchema, utcTimestampSchema } from "@sdp/types/timestamps";
 import {
   ACTIVITY_SCOPES,
+  activityWalletSchema,
   DEPOSIT_SYNC_STATUSES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
@@ -92,6 +93,19 @@ export const unifiedTransactionsListResponseSchema = z.object({
   nextCursor: z.string().nullable(),
   depositSync: depositSyncSchema.optional(),
 }) satisfies z.ZodType<UnifiedTransactionsListResponse>;
+
+export const dashboardTransactionsListResponseSchema = unifiedTransactionsListResponseSchema.extend(
+  {
+    transactions: z.array(
+      z.discriminatedUnion("module", [
+        moduleSchemas.payments.extend({ activityWallet: activityWalletSchema.optional() }),
+        moduleSchemas.earn.extend({ activityWallet: activityWalletSchema.optional() }),
+        moduleSchemas.dvp.extend({ activityWallet: activityWalletSchema.optional() }),
+        moduleSchemas.issuance.extend({ activityWallet: activityWalletSchema.optional() }),
+      ])
+    ),
+  }
+);
 
 /** A Payments `kind` filter names one of the module's kinds, and only with `module`. */
 function refineKind(

@@ -78,6 +78,7 @@ export interface OperationListFilters {
   status?: OperationStatusFilter;
   scope?: import("@sdp/types/unified-transactions").ActivityScope;
   ownerAddress?: string;
+  includeLegacy?: "true";
   walletId?: string;
   positionId?: string;
   /** Deposits into the strategy and withdrawals from its positions. */
@@ -879,7 +880,7 @@ export function createOperationsRepository(db: DatabaseClient) {
                VALUES (?, ?, ?, ?, ?)
                ON CONFLICT (organization_id, project_id, environment, owner_address)
                DO UPDATE SET external_id = EXCLUDED.external_id
-               WHERE ref.external_id = EXCLUDED.external_id RETURNING owner_address`,
+               WHERE ref.status='active' AND ref.external_id = EXCLUDED.external_id RETURNING owner_address`,
               [...scopeValues(input), source.ownerAddress, input.externalId]
             );
             if (!bound) throw conflict("This wallet already has a different externalId");
@@ -995,13 +996,18 @@ export function createOperationsRepository(db: DatabaseClient) {
             AND movement.project_id = ? AND movement.environment = ?))`);
         values.push(input.movementId, ...scopeValues(scope));
       }
+      // Match legacy history at wire precision. Other feeds keep their indexed keyset.
+      const clock = input.includeLegacy
+        ? "date_trunc('milliseconds',sdp_parse_timestamp(created_at))"
+        : "created_at";
       if (input.before !== null) {
-        filters.push("(created_at, id) < (?, ?)");
+        const boundary = input.includeLegacy ? "sdp_parse_timestamp(?)" : "?";
+        filters.push(`(${clock}, id) < (${boundary}, ?)`);
         values.push(input.before.createdAt, input.before.id);
       }
       values.push(input.limit);
       const rows = await db.queryMany(
-        `${strategyPositions?.sql ?? ""}SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        `${strategyPositions?.sql ?? ""}SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY ${clock} DESC, id DESC LIMIT ?`,
         [...(strategyPositions?.values ?? []), ...values]
       );
       return rows.map(parseRecord);
