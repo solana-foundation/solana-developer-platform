@@ -198,39 +198,36 @@ describe("mainnet deposit TVL policy", () => {
     }
   });
 
-  it("skips the whole TVL check for a figure-exempt provider", () => {
-    for (const tvlUsd of [undefined, null, -1, "10000000", 0, 6]) {
-      expect(
-        hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
-          provider: "veda",
-          riskMetadata: { tvlUsd },
-        })
-      ).toBe(true);
-    }
-    expect(EARN_TVL_FIGURE_EXEMPT_PROVIDERS).toEqual(["veda"]);
+  it("exempts no provider from the TVL figure: every mainnet provider reports one", () => {
+    expect(EARN_TVL_FIGURE_EXEMPT_PROVIDERS).toEqual([]);
   });
 
-  it("waives only the amount for an exempt provider: any valid non-negative figure admits", () => {
-    for (const tvlUsd of [0, 1, 9_999_999.99, 10_000_000]) {
-      expect(
-        hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
-          provider: "plume",
-          riskMetadata: { tvlUsd },
-        })
-      ).toBe(true);
+  it.each(["plume", "veda"] as const)(
+    "waives only the amount for %s: any valid non-negative figure admits",
+    (provider) => {
+      for (const tvlUsd of [0, 1, 9_999_999.99, 10_000_000]) {
+        expect(
+          hasEarnDepositTvl({
+            hostCluster: "mainnet-beta",
+            provider,
+            riskMetadata: { tvlUsd },
+          })
+        ).toBe(true);
+      }
+      for (const tvlUsd of [undefined, null, -1, "10000000", Number.NaN, 1e30]) {
+        expect(
+          hasEarnDepositTvl({
+            hostCluster: "mainnet-beta",
+            provider,
+            riskMetadata: { tvlUsd },
+          })
+        ).toBe(false);
+      }
     }
-    for (const tvlUsd of [undefined, null, -1, "10000000", Number.NaN, 1e30]) {
-      expect(
-        hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
-          provider: "plume",
-          riskMetadata: { tvlUsd },
-        })
-      ).toBe(false);
-    }
-    expect(EARN_TVL_FLOOR_EXEMPT_PROVIDERS).toEqual(["plume"]);
+  );
+
+  it("lists the floor-exempt providers", () => {
+    expect(EARN_TVL_FLOOR_EXEMPT_PROVIDERS).toEqual(["plume", "veda"]);
   });
 
   it("compares only figures the stored schema could hold, so 1e30 is no figure at all", () => {

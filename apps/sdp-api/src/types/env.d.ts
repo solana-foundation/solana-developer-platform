@@ -282,6 +282,8 @@ export interface Env extends ManagedRpcEnv {
   WISDOMTREE_SANDBOX_API_KEY?: string;
   // Read-only Fund Data API key, separate from the Connect OAuth credentials.
   WISDOMTREE_DATASPAN_API_KEY?: string;
+  // Optional read-only Veda partner API key: mainnet vault TVL and APY.
+  VEDA_API_KEY?: string;
 }
 
 // Extend Hono's context with our bindings

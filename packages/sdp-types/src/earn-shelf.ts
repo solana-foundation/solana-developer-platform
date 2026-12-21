@@ -17,15 +17,16 @@ const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX
  * Providers whose mainnet strategies skip the $10M floor. Everything else still applies: the
  * strategy must be on the shelf and report a fresh, valid, non-negative USD figure.
  * - `plume`: launches below $10M (2026-12-21); its Nest vaults are reviewed by reference.
+ * - `veda`: its PRIME vaults launch small (2026-12-21); TVL comes from Veda's partner API.
  */
-export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plume"];
+export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plume", "veda"];
 
 /**
  * Providers whose mainnet strategies skip the TVL check entirely: no figure, freshness or floor.
  * The strategy must still be on the shelf, and every other deposit check still applies.
- * - `veda`: its catalogue reports no USD TVL and its PRIME vaults launch small (2026-12-21).
+ * None today: list a provider here only while it reports no USD TVL at all.
  */
-export const EARN_TVL_FIGURE_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["veda"];
+export const EARN_TVL_FIGURE_EXEMPT_PROVIDERS: readonly EarnProviderId[] = [];
 
 /** Whether a mainnet strategy of this provider skips the TVL figure, freshness and floor. */
 export function isEarnTvlFigureExempt(provider: string): boolean {

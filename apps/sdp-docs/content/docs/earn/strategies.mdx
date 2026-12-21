@@ -85,8 +85,8 @@ for the full terms.
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
 This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check. Veda vaults skip it too: Veda reports no USD
-TVL, so SDP checks no figure for them and discovery lists them without one.
+withdrawals skip this check. Veda vaults need a current figure but no
+minimum amount.
 
 SDP uses the last successful provider report in USD. Failed refreshes
 keep the previous figure until it expires.
@@ -96,8 +96,7 @@ keep the previous figure until it expires.
 | Every five minutes for providers with metrics refresh | 15 minutes |
 | Hourly catalogue update, including sandbox mainnet previews | 2 hours |
 
-For strategies subject to the TVL check, default discovery omits those without a
-qualifying figure. SDP checks
+Default discovery omits mainnet strategies without a qualifying figure. SDP checks
 at preparation, submission and before broadcasting or requesting provider
 execution. A refusal at preparation
 or submission returns `400 BAD_REQUEST` with `details.reason` set to
