@@ -80,7 +80,7 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `details.jurisdictionReason` values.
 
 Mainnet deposits require at least $10M in current provider-reported TVL,
-except into Veda vaults, which report none.
+except into Veda vaults, which skip the check.
 SDP checks at preparation, submission and before broadcasting or requesting
 provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)

@@ -1640,8 +1640,8 @@ for the full terms.
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
 This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check. Veda vaults skip it too: Veda reports no USD
-TVL, so SDP checks no figure for them and discovery lists them without one.
+withdrawals skip this check. Veda vaults skip it too, so discovery lists
+them whatever TVL they report.
 
 SDP uses the last successful provider report in USD. Failed refreshes
 keep the previous figure until it expires.
@@ -1805,7 +1805,7 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `details.jurisdictionReason` values.
 
 Mainnet deposits require at least $10M in current provider-reported TVL,
-except into Veda vaults, which report none.
+except into Veda vaults, which skip the check.
 SDP checks at preparation, submission and before broadcasting or requesting
 provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
@@ -35390,7 +35390,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda, which reports no TVL.
+Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 

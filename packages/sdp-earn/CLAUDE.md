@@ -270,8 +270,7 @@ on-chain vault programs. Jupiter Lend targets its pinned market. Ondo swaps into
 the yield-bearing USDY token. Pre-launch WisdomTree sends an eligibility-checked
 primary-market order leg. None exposes a generic deposit address as a safe
 substitute for the provider-built transaction. Kamino additionally implements
-live metrics; Veda does not, because one exchange-rate reading is not a rate of
-return.
+live metrics; Veda does not, because its API publishes once a day.
 
 Each execution package raises its own error class, but its codes come from one
 vocabulary: `VaultProviderErrorCode` in `@sdp/earn/types`, declared per package
@@ -413,9 +412,12 @@ Four things about the read itself:
   its devnet and mainnet deployments may share addresses. If they do, the
   genesis-hash proof is the ONLY thing between reading one chain and reporting
   the other.
-- **No APY, ever, from this path.** One reading of an exchange rate is not a
-  rate of return, so Veda implements no live-metrics capability rather than
-  returning an empty list on every five-minute pass.
+- **No APY from chain state.** One reading of an exchange rate is not a rate
+  of return, and Veda's API publishes no Solana APY yet. Mainnet TVL comes
+  from Veda's partner API (`providers/veda/api-metrics.ts`) when
+  `VEDA_API_KEY` is set: one request per vault on the hourly catalogue pass,
+  since Veda publishes once a day. A configured key that fails throws, so the
+  last figures stand. Veda implements no live-metrics capability.
 
 `pnpm --filter @sdp/api earn:inventory:veda` regenerates
 `docs/earn/veda-catalogue-inventory.md` — what each configured vault says about
