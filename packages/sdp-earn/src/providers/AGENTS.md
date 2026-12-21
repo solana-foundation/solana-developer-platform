@@ -106,6 +106,13 @@ missing, string, negative and otherwise invalid values never establish
 eligibility. Devnet test vaults are exempt. The instrument's cluster decides,
 so a sandbox mainnet preview still applies the floor.
 
+Two provider lists in `earn-shelf.ts` narrow it on mainnet.
+`EARN_TVL_FLOOR_EXEMPT_PROVIDERS` (Plume) waives only the amount: a fresh,
+valid, non-negative figure is still required. `EARN_TVL_FIGURE_EXEMPT_PROVIDERS`
+(Veda) skips the figure, freshness and floor; shelf membership and every other
+deposit check still apply. Removing a provider from either list restores the
+full check on the next deploy.
+
 The API checks this beside shelf membership, before deposit state checks.
 Default discovery filters in SQL before counting and paging; the explicit
 catalogue-only view retains rows with deposits disabled. Preparation, submit
@@ -119,7 +126,7 @@ invent USD values from token supply or share price:
 | Provider     | Current USD TVL source                                                                                                                                                                                        | Healthy update cadence                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Kamino       | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`.                                                                                                                 | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Veda         | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL.                                                        |
+| Veda         | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits are admitted through `EARN_TVL_FIGURE_EXEMPT_PROVIDERS`, not a figure. | None for TVL.                                                        |
 | Hastra       | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`).                                                                             | Five-minute production metrics; hourly catalogue and sandbox mirror. |
 | WisdomTree   | Issuer-reported AUM from DataSpan NAV with `WISDOMTREE_DATASPAN_API_KEY`.                                                                                                                                     | Daily market dates, read by the hourly catalogue and sandbox mirror. |
 | Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                        | Hourly catalogue and sandbox mirror.                                 |
