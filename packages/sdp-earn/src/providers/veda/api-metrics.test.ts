@@ -6,11 +6,22 @@ import { readVedaVaultApiMetrics } from "./api-metrics";
 const VAULT = "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86";
 const NOW = Date.parse("2026-12-21T15:00:00.000Z");
 
-function dailyEntry(asOf: string, tvlUsd: unknown, vault = VAULT) {
+interface DailyEntryFixture {
+  vault_address: string;
+  chain: string;
+  as_of: string;
+  tvl_usd: string | number;
+  daily_apy: number;
+}
+
+/** A dailyData page, or an error envelope for a failed request. */
+type ApiBodyFixture = { data: DailyEntryFixture[] } | { error: { code: string } };
+
+function dailyEntry(asOf: string, tvlUsd: string | number, vault = VAULT): DailyEntryFixture {
   return { vault_address: vault, chain: "solana", as_of: asOf, tvl_usd: tvlUsd, daily_apy: 0.05 };
 }
 
-function stubApi(body: unknown, status = 200) {
+function stubApi(body: ApiBodyFixture, status = 200) {
   const calls: { url: string; authorization: string | null }[] = [];
   mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     calls.push({ url, authorization: new Headers(init.headers).get("authorization") });
