@@ -133,6 +133,7 @@ const EARN_INTEGRATIONS: Integration[] = [
   { family: "earn", provider: "veda", available: true },
   { family: "earn", provider: "kamino", available: true },
   { family: "earn", provider: "jupiter_lend", available: true },
+  { family: "earn", provider: "hastra", available: true },
 ];
 
 function custody(
@@ -355,11 +356,11 @@ describe("GET /v1/integrations", () => {
           entry.family === "earn" ? [entry.provider] : []
         );
 
-      expect(await earnProviders()).toEqual(["veda", "kamino", "jupiter_lend"]);
+      expect(await earnProviders()).toEqual(["veda", "kamino", "jupiter_lend", "hastra"]);
 
       extraShelfProvider.value = "ondo";
 
-      expect(await earnProviders()).toEqual(["veda", "kamino", "jupiter_lend", "ondo"]);
+      expect(await earnProviders()).toEqual(["veda", "kamino", "jupiter_lend", "ondo", "hastra"]);
     });
 
     it("reports custody providers the release channel leaves out as unavailable", async () => {

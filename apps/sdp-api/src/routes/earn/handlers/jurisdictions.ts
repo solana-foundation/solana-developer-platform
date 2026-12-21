@@ -264,7 +264,64 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
   // WisdomTree Connect onboarding (`/onboarding/wisdomtree`) runs KYC/KYB on
   // every owner, and deposits move only from an eligibility-checked wallet.
   wisdomtree: PROVIDER_RUNS_ELIGIBILITY,
-  plume: null,
+  plume: {
+    // Nest's Geographic Restrictions page bars users located in, organised in
+    // or ordinarily resident in these jurisdictions from the app and from
+    // calling its contracts directly, which is how SDP reaches the vaults.
+    // It follows the FATF black and grey lists, so recheck it on each review.
+    // The page's Singapore notice defines US persons by Regulation S. Nest's
+    // Terms §2 bar the US and Singapore by citizenship, residence,
+    // organization or location, plus comprehensive US or Marshall Islands
+    // sanctions; the page's list covers both.
+    // Nest names Ukraine as a whole, not only its occupied regions. Nest's
+    // TRM wallet screening is not a jurisdiction decision, so this rule stays.
+    prohibited: [
+      ...US_AND_TERRITORIES,
+      "AF",
+      "AO",
+      "BY",
+      "BI",
+      "CF",
+      "CI",
+      "CU",
+      "CY",
+      "CD",
+      "ET",
+      "GE",
+      "GW",
+      "IR",
+      "LB",
+      "LR",
+      "LY",
+      "ML",
+      "MH",
+      "MM",
+      "NI",
+      "KP",
+      "CG",
+      "RU",
+      "SG",
+      "SO",
+      "SS",
+      "SD",
+      "SY",
+      "UA",
+      "VE",
+      "YE",
+      "ZW",
+    ],
+    qualifiedOnly: [],
+    sources: [
+      {
+        url: "https://docs.nest.credit/security-and-compliance/geographic-restrictions",
+        reviewedAt: "2026-12-18",
+      },
+      {
+        url: "https://docs.nest.credit/security-and-compliance/terms-and-conditions",
+        reviewedAt: "2026-12-18",
+      },
+    ],
+  },
 } as const satisfies Record<EarnProviderId, EarnProviderJurisdictionPolicy>;
 
 /**

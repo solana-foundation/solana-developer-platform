@@ -1,19 +1,7 @@
-import { Card, CardContent, CardHeader, CardTitle } from "@sdp/ui/card";
-import { getTranslations } from "@/i18n/server";
+import { redirect } from "next/navigation";
+import { requestProjectHref } from "@/lib/sdp-api";
 
+/** The organization IP allowlist lives in Settings → Security. */
 export default async function DashboardAllowlistPage() {
-  const t = await getTranslations();
-
-  return (
-    <div className="w-full max-w-5xl flex flex-col gap-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("Shared.allowlist.comingSoon")}</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-secondary">
-          {t("Shared.allowlist.description")}
-        </CardContent>
-      </Card>
-    </div>
-  );
+  redirect(await requestProjectHref("/dashboard/settings?tab=security"));
 }

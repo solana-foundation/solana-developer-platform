@@ -178,8 +178,8 @@ describe("custody connections signing line", () => {
   const paused = makeConnection({ id: "cconn_1", isRuntimeExecutionAllowed: false });
   const signing = makeConnection({ id: "cconn_2" });
 
-  it("says the project has none yet", () => {
-    expect(signingLine(0, [], true)).toBe("No connections in Sandbox yet");
+  it("leaves the empty state to the connections list", () => {
+    expect(signingLine(0, [], true)).toBe("");
   });
 
   it("gives the count alone when the summary could not see every connection", () => {

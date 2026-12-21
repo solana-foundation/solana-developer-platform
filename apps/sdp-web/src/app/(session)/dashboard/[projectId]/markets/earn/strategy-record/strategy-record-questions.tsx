@@ -1,11 +1,11 @@
 "use client";
 
 import { ChevronDownIcon } from "lucide-react";
+import { earnDepositFundingMints } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   earnProviderLabel,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import type { EarnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
 import {
   type StrategyDetailsCopy,
@@ -13,7 +13,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-copy";
 import { RecordBlock } from "@/components/refresh-record";
 import type { MessageKey } from "@/i18n/messages";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -23,11 +23,6 @@ interface StrategyQuestion {
   readonly question: string;
   /** One paragraph each. */
   readonly answer: readonly string[];
-}
-
-/** The tokens a deposit can be paid in, as one phrase ("USDC or USDT"). */
-function formatTokenList(symbols: readonly string[], locale: string): string {
-  return new Intl.ListFormat(locale, { type: "disjunction" }).format(symbols);
 }
 
 /** The minimum-wait line: a lone hour stays singular. */
@@ -84,8 +79,7 @@ function timingAnswer(strategy: HoldingsStrategy, t: Translate): string[] {
  */
 function strategyQuestions(
   strategy: HoldingsStrategy,
-  asset: EarnStrategyAsset | undefined,
-  locale: string,
+  canDeposit: boolean,
   t: Translate
 ): StrategyQuestion[] {
   const provider = earnProviderLabel(strategy.provider);
@@ -97,55 +91,48 @@ function strategyQuestions(
       answer: timingAnswer(strategy, t),
     },
   ];
-  if (asset) {
+  const [depositMint, ...swapSources] = canDeposit ? earnDepositFundingMints(strategy) : [];
+  if (depositMint) {
+    // Only the deposit form knows which routes work for the selected wallet.
     questions.push({
       id: "stablecoins",
       question: t("DashboardMarkets.strategyRecord.questionStablecoins"),
-      // Deposit lists the strategy's own tokens only, so the answer promises no swap.
       answer: [
-        t("DashboardMarkets.strategyRecord.answerStablecoins", {
-          tokens: formatTokenList(
-            strategy.depositMints.map((mint) => tokenSymbol(mint)),
-            locale
-          ),
-        }),
+        t(
+          swapSources.length > 0
+            ? "DashboardMarkets.strategyRecord.answerStablecoinsSwap"
+            : "DashboardMarkets.strategyRecord.answerStablecoins",
+          { token: tokenSymbol(depositMint) }
+        ),
       ],
     });
   }
-  questions.push(
-    {
-      id: "shares",
-      question: t("DashboardMarkets.strategyRecord.questionShares"),
-      answer: [
-        strategy.shareMint
-          ? t("DashboardMarkets.strategyRecord.answerShares")
-          : t("DashboardMarkets.strategyRecord.answerSharesUnpublished", { provider }),
-        ...(copy.depositTiming ? [t(copy.depositTiming)] : []),
-      ],
-    },
-    {
-      id: "empty",
-      question: t("DashboardMarkets.strategyRecord.questionEmpty"),
-      answer: [t("DashboardMarkets.strategyRecord.answerEmpty")],
-    }
-  );
+  questions.push({
+    id: "shares",
+    question: t("DashboardMarkets.strategyRecord.questionShares"),
+    answer: [
+      strategy.shareMint
+        ? t("DashboardMarkets.strategyRecord.answerShares")
+        : t("DashboardMarkets.strategyRecord.answerSharesUnpublished", { provider }),
+      ...(copy.depositTiming ? [t(copy.depositTiming)] : []),
+    ],
+  });
   return questions;
 }
 
 /** Questions, each closed until opened, its answer under it. */
 export function StrategyRecordQuestions({
-  asset,
+  canDeposit,
   strategy,
 }: {
-  asset: EarnStrategyAsset | undefined;
+  canDeposit: boolean;
   strategy: HoldingsStrategy;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   return (
     <RecordBlock title={t("DashboardMarkets.strategyRecord.questions")}>
       <div className="flex flex-col" data-strategy-record-questions>
-        {strategyQuestions(strategy, asset, locale, t).map(({ id, question, answer }) => (
+        {strategyQuestions(strategy, canDeposit, t).map(({ id, question, answer }) => (
           <details
             className="group/question border-b border-border-subtle last:border-b-0 [&:first-child>summary]:min-h-0 [&:first-child>summary]:pt-0"
             key={id}

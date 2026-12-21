@@ -194,6 +194,7 @@ export async function sponsorPreparedStrategyTransaction(
   const fee = await resolveVaultSponsorship(env, {
     ...scope,
     walletId: scope.custodyWalletId,
+    owner: address(built.owner_address),
     deadline,
     movement: built.movement,
     provider: findEarnProviderId(built.provider),

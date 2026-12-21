@@ -163,7 +163,6 @@ export function ConnectionsList({
     return (
       <ListEmptyState
         message={t("DashboardCustody.connectionsEmptyInProject", { project: projectName })}
-        description={t("DashboardCustody.connectionsEmptyDescription")}
         action={emptyStateAction}
       />
     );

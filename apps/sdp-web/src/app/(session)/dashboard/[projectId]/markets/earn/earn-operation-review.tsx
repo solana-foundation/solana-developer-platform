@@ -9,7 +9,6 @@ import {
 import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
-import { cn } from "@sdp/ui/cn";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
 import { Modal } from "@sdp/ui/modal";
 import { StatusText } from "@sdp/ui/status-text";
@@ -60,7 +59,6 @@ import {
   EarnWithdrawalRoutePicker,
   EarnWithdrawalRouteRow,
 } from "./earn-withdrawal-routes";
-import { useEarnDepositConsent } from "./use-earn-deposit-consent";
 import { useAutoPrepare, usePreparedOperation } from "./use-earn-prepared-operation";
 
 /**
@@ -146,7 +144,7 @@ function EarnReviewDialogFrame({
  *
  * @param props.operation - The movement as the row read it.
  * @param props.name - What it moves money in, as the row names it.
- * @param props.provider - The strategy's provider, which a deposit's consent line names.
+ * @param props.provider - The provider to credit on a deposit review.
  * @param props.shareMint - The strategy's share mint, so amounts in it read as shares.
  * @param props.canAct - Whether the member may act on it. A member who cannot write gets the
  *   review and Close: no submission, refresh, route choice, cancellation or recovery.
@@ -366,7 +364,7 @@ export function EarnOperationReview({
   canAct: boolean;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
   shareMint?: string;
-  /** The strategy's provider, named by a deposit's consent line; unknown leaves it general. */
+  /** The provider to credit on a deposit review, when known. */
   provider?: string;
 }) {
   const t = useTranslations();
@@ -379,28 +377,12 @@ export function EarnOperationReview({
   const { busy, error, expired, readError } = review;
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
-  // A deposit about to be submitted states who runs the strategy and what the organization
-  // confirms by depositing, right above the button that commits it.
-  const consent =
+  const showProvider =
+    provider &&
     canAct &&
     operation.kind === "earn.deposit" &&
     operation.status === "prepared" &&
     operation.nextAction?.type === "submit";
-  const actions = (submitBlocked: boolean) =>
-    canAct ? (
-      <EarnOperationActions
-        operation={operation}
-        busy={busy}
-        expired={expired}
-        renewalStage={review.renewalStage}
-        submitBlocked={submitBlocked}
-        onAction={review.act}
-        onDone={onDone}
-        onRecover={onRecover}
-      />
-    ) : (
-      <EarnReviewClose onDone={onDone} />
-    );
   return (
     <div className="mt-5 space-y-4" aria-live="polite">
       <p className="text-body font-medium text-primary">
@@ -421,10 +403,23 @@ export function EarnOperationReview({
       {readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
       ) : null}
-      {consent ? (
-        <EarnDepositConsent provider={provider}>{actions}</EarnDepositConsent>
+      {showProvider ? (
+        <p className="pt-2 text-meta text-pretty text-secondary">
+          {t("DashboardEarn.core.strategyProvider", { provider: earnProviderLabel(provider) })}
+        </p>
+      ) : null}
+      {canAct ? (
+        <EarnOperationActions
+          operation={operation}
+          busy={busy}
+          expired={expired}
+          renewalStage={review.renewalStage}
+          onAction={review.act}
+          onDone={onDone}
+          onRecover={onRecover}
+        />
       ) : (
-        actions(false)
+        <EarnReviewClose onDone={onDone} />
       )}
     </div>
   );
@@ -443,68 +438,11 @@ function EarnReviewClose({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/**
- * The deposit's consent line (D8): who runs the strategy and what the organization confirms by
- * depositing, worded with Clerk's organization and the country its mainnet access request
- * recorded. While those read, the line holds its place and the deposit waits; a read that fails
- * says so in general words rather than blocking. Read once per organization.
- *
- * @param provider - The strategy's provider id; unknown says "The provider".
- * @returns The line and whether it has read.
- */
-export function useEarnDepositConsentLine(provider: string | undefined) {
-  const t = useTranslations();
-  const consent = useEarnDepositConsent();
-  const ready = consent.status === "ready";
-  const text = t("DashboardEarn.core.consent", {
-    provider:
-      provider === undefined
-        ? t("DashboardEarn.core.consentProviderFallback")
-        : earnProviderLabel(provider),
-    organization:
-      (ready ? consent.organization : undefined) ??
-      t("DashboardEarn.core.consentOrganizationFallback"),
-    country:
-      (ready ? consent.country : undefined) ?? t("DashboardEarn.core.consentCountryFallback"),
-  });
-  return { text, ready };
-}
-
-/**
- * The consent line, then the actions it governs, told to hold the deposit until the line reads.
- * Mounted only where the line shows, so no other review reads the country.
- *
- * @param props.provider - The strategy's provider id.
- * @param props.children - The actions, told whether to hold the deposit.
- */
-function EarnDepositConsent({
-  provider,
-  children,
-}: {
-  provider: string | undefined;
-  children: (submitBlocked: boolean) => ReactNode;
-}) {
-  const { text, ready } = useEarnDepositConsentLine(provider);
-  return (
-    <>
-      <p
-        className={cn("pt-2 text-meta text-pretty text-secondary", !ready && "invisible")}
-        aria-hidden={ready ? undefined : true}
-      >
-        {text}
-      </p>
-      {children(!ready)}
-    </>
-  );
-}
-
 interface EarnOperationActionButtonProps {
   operation: Operation;
   busy: boolean;
   expired: boolean;
   renewalStage: EarnReviewRenewal["type"];
-  /** Holds submission while something it depends on, such as the consent line, still reads. */
-  submitBlocked: boolean;
   onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
 }
 
@@ -559,7 +497,6 @@ function EarnOperationActionButtons({
   busy,
   expired,
   renewalStage,
-  submitBlocked,
   onAction,
 }: EarnOperationActionButtonProps) {
   const t = useTranslations();
@@ -582,7 +519,7 @@ function EarnOperationActionButtons({
       {nextAction?.type === "submit" ? (
         <Button
           loading={buttons.submitLoading}
-          disabled={buttons.submitDisabled || submitBlocked}
+          disabled={buttons.submitDisabled}
           onClick={() => void onAction("submit")}
         >
           {operation.kind === "earn.deposit"

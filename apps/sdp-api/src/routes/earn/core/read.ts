@@ -362,6 +362,9 @@ export async function readEarnPositions(
       .sort(([left], [right]) => left.localeCompare(right)),
     c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
     c.env.EARN_JUPITER_LEND_SPONSORSHIP_ENABLED,
+    c.env.EARN_HASTRA_SPONSORSHIP_ENABLED,
+    c.env.EARN_PLUME_SPONSORSHIP_ENABLED,
+    c.env.EARN_VEDA_SPONSORSHIP_ENABLED,
     Boolean(c.env.KORA_DEVNET_URL?.trim()),
     Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);

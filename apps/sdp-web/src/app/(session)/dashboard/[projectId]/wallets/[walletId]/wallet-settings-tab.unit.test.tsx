@@ -99,13 +99,12 @@ describe("WalletSettingsTab label", () => {
     expect(screen.getAllByText("Treasury")).not.toHaveLength(0);
   });
 
-  // The hint listed Issuance on stable, where no Issuance page exists to show the label.
-  it("names Issuance where the label shows only where Issuance runs", () => {
-    renderSettings(WALLET, "stable");
-    expect(screen.queryByText(/Issuance/)).toBeNull();
-    cleanup();
-
-    renderSettings(WALLET, "experimental");
-    expect(screen.getByText(/Issuance/)).not.toBeNull();
-  });
+  it.each(["stable", "beta", "experimental"] as const)(
+    "explains what renaming preserves without listing modules on %s",
+    (channel) => {
+      renderSettings(WALLET, channel);
+      expect(screen.getByText(/Its address and ID stay the same/)).toBeTruthy();
+      expect(screen.queryByText(/Issuance/)).toBeNull();
+    }
+  );
 });

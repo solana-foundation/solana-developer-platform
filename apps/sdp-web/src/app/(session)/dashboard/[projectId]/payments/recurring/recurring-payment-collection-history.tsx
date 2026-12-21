@@ -48,14 +48,11 @@ export function RecurringPaymentRunHistory({
   attempts,
   error,
   tokenLabelForMint,
-  pendingActivation,
 }: {
   attempts: PaymentSubscriptionCollectionAttempt[];
   error?: string;
   /** Each run is labeled with its own token: runs from before an edit paid in the old one. */
   tokenLabelForMint: (mint: string) => string;
-  /** A schedule not yet activated has made no runs, and says when its first will be. */
-  pendingActivation: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -71,16 +68,7 @@ export function RecurringPaymentRunHistory({
     );
   }
   if (attempts.length === 0) {
-    return (
-      <ListEmptyState
-        message={t("DashboardPayments.recurring.noRunsTitle")}
-        description={
-          pendingActivation
-            ? t("DashboardPayments.recurring.noRunsPendingBody")
-            : t("DashboardPayments.recurring.noRunsBody")
-        }
-      />
-    );
+    return <ListEmptyState message={t("DashboardPayments.recurring.noRunsTitle")} />;
   }
 
   return (

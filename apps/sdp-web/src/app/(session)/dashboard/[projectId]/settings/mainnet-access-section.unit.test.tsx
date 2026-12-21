@@ -38,7 +38,7 @@ describe("MainnetAccessSection", () => {
   it.each([
     [
       true,
-      "The sandbox is open to everyone. SDP turns on mainnet for Acme once, when an Admin asks, and every project then has a production.",
+      "An admin can request mainnet access for Acme. SDP reviews the request before enabling access.",
       1,
     ],
     [false, "Mainnet requests aren't open yet.", 0],
@@ -79,9 +79,7 @@ describe("MainnetAccessSection", () => {
 
     expect(rowLabels()).toEqual(["Status", "Requested", "Terms and Conditions", "Changes"]);
     expect(screen.getByText("On")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Every project in Acme has a production, on mainnet." })
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mainnet is enabled for Acme." })).toBeTruthy();
     expect(screen.getByRole("link", { name: "mainnet@example.test" }).getAttribute("href")).toBe(
       "mailto:mainnet@example.test"
     );
@@ -127,7 +125,7 @@ describe("MainnetAccessSection", () => {
     expect(screen.getByRole("definition").textContent).toBe("Not enabled");
     expect(
       screen.getByRole("button", {
-        name: "Acme can use SDP here once mainnet is on. An Admin can request it.",
+        name: "An admin can request mainnet access for Acme.",
       })
     ).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Request mainnet access" })).toHaveLength(1);

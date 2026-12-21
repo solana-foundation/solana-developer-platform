@@ -13,7 +13,7 @@ Embedded Yield guide. Link the guide only when the release channel publishes
 Earn. The key notice checks for an active project key with Earn Execute access.
 The server renders the requested tab. The holdings
 workspace starts its RPC-backed reads on Strategies and Activity.
-The Strategies summary carries the stablecoins available to deposit. The
+The Strategies summary totals balances in supported stablecoins. The
 deposit section's From lists Create a wallet to custody managers, and Import
 wallets from Fireblocks only where that connection page opens: the record page
 passes its own gate (`custodyConnectionPageOpens`, `src/lib`) as
@@ -52,7 +52,7 @@ longer lists is withdraw only, listed under No longer offered and left out of In
 strategies, est. APY, net earnings and the overview's held rows
 (`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
 leaves it, and Active positions keeps its loading rows so an off-shelf holding
-never shows there first. Stablecoins to deposit uses the same funding mints
+never shows there first. The supported stablecoin total uses the same funding mints
 as the deposit picker for the project's own shelf. A strategy takes its
 deposit mint and can accept funding swaps on mainnet if deposits settle
 atomically. The total appears after discovery. A position's status is its
@@ -123,7 +123,7 @@ two share every SWR key and its "In strategies" is Strategies' figure from the
 same read: never give it a read or a sum of its own. It reads the shared feed
 for Needs action and Recent activity; the settlement refresh comes with
 `useHoldingsSummary`. Each recent movement opens its Activity row and each held
-strategy its record. "Nothing at work yet" shows only once the feed has nothing
+strategy its record. "No USD stablecoin balance" shows only once the feed has nothing
 on the move, and the failure panel replaces the hero only when a first positions
 or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
@@ -159,7 +159,8 @@ skeleton, so the not-found and failed views set an invisible one as theirs.
 
 The header offers Withdraw (Redeem for a par intermediate) where the project
 holds the strategy and Deposit while it takes deposits, else the reason it takes
-none with its (i), which also keeps the phone's action row. A member who cannot
+none with its (i) when the band already describes a position or withdrawal.
+Otherwise the band alone names the restriction. A member who cannot
 write sees no actions and no recovery. Each verb opens its section in place
 under the state band (`EarnDepositSection`, `EarnWithdrawSection`, split by
 `earn-section-preload.ts`, preloaded once the record is idle) and closes it
@@ -200,7 +201,11 @@ is held until positions read. Rows open nothing, since Activity lists the same
 movements. In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
 cluster, and Terms links the provider's terms only where discovery verified
-them (`termsUrl`). Timing answers live in Questions. Veda's
+them (`termsUrl`). Open to deposits and Active position need no explanation. Keep the reason
+for a closed strategy and pending withdrawal amounts. Questions uses the deposit
+picker’s funding mints only where deposits are open. Describe a Jupiter swap
+conditionally because only the form knows the wallet and verified routes.
+Timing answers live in Questions. Veda's
 `redemptionDelayDays` is a share lock after a deposit, so its copy entry words
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label
@@ -297,9 +302,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   amount across balance refreshes and failed or inconclusive route checks.
   Swap Review waits for a verified route for the selected token. A refusal
   removes the route. Failed checks retry with backoff while the form is open.
-- The consent line (`useEarnDepositConsent`) names Clerk's organization and
-  the country its mainnet access request recorded, read once per organization.
-  It holds Deposit while it reads and falls back to general words.
+- Attribute the strategy to its provider on deposit entry and review. Eligibility
+  comes from discovery and the wallet checks below.
 - `useEarnDepositEligibility` checks the selected custody wallet before Review
   when discovery declares an eligibility gate. A confirmed freeze applies to
   that wallet and fund. Offer Check again and issuer contact guidance, keeping

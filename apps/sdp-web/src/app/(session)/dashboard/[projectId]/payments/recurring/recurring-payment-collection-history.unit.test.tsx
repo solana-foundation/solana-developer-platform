@@ -65,7 +65,6 @@ describe("RecurringPaymentRunHistory", () => {
             collectionAttempt("psca_before_edit", MINT_BEFORE_EDIT, "10"),
           ]}
           tokenLabelForMint={tokenLabelForMint}
-          pendingActivation={false}
         />
       </I18nProvider>
     );

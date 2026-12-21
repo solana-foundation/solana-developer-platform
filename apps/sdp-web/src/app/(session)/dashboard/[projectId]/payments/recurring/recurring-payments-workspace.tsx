@@ -245,7 +245,6 @@ function RecurringPaymentsEmpty() {
       <ListEmptyState
         hidesPageAction={canWrite}
         message={t("DashboardPayments.recurring.emptyTitle")}
-        description={t("DashboardPayments.recurring.emptyDescription")}
         action={
           canWrite ? (
             <Button asChild size="sm">

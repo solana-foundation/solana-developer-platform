@@ -18,10 +18,9 @@ import { type CustodyConnectionsContext, IntegrationDetailView } from "./integra
 
 vi.mock("next/headers", () => import("@/test/next-headers"));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-vi.mock(
-  "@/app/(session)/dashboard/[projectId]/wallets/connections/use-selected-project-name",
-  () => ({ useSelectedProjectName: () => "Acme Payments" })
-);
+vi.mock("@/app/(session)/dashboard/[projectId]/wallets/connections/use-environment-label", () => ({
+  useEnvironmentLabel: () => "Sandbox",
+}));
 
 const PROJECT_PATH = `/dashboard/${SANDBOX_PROJECT.id}`;
 
@@ -169,7 +168,7 @@ describe("IntegrationDetailView", () => {
         walletsUnavailable: false,
       },
     });
-    expect(markup).toContain("1 of 2 connections can sign in Acme Payments.");
+    expect(markup).toContain("1 of 2 connections can sign in Sandbox.");
     expect(markup).toContain('data-connection-id="conn_test_a91c"');
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
@@ -199,7 +198,7 @@ describe("IntegrationDetailView", () => {
       canManageCustody: false,
       custodyConnections: "restricted",
     });
-    expect(markup).toContain("You can view connections in this project.");
+    expect(markup).toContain("You can view connections in this environment.");
     expect(markup).not.toContain("data-connection-id");
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
