@@ -9,7 +9,6 @@ import {
   type EarnStrategyStatus,
 } from "@sdp/types/earn";
 import { EARN_MIN_DEPOSIT_TVL_USD, EARN_TVL_FLOOR_EXEMPT_PROVIDERS } from "@sdp/types/earn-shelf";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
 import { isCoveredByMetricsRefresh } from "@/services/earn/strategy-figure-freshness";
