@@ -111,7 +111,8 @@ Two provider lists in `earn-shelf.ts` narrow it on mainnet.
 valid, non-negative figure is still required. `EARN_TVL_FIGURE_EXEMPT_PROVIDERS`
 (Veda) skips the figure, freshness and floor; shelf membership and every other
 deposit check still apply. Removing a provider from either list restores the
-full check on the next deploy.
+full check on the next deploy. Providers on either list also skip the vault
+exposure cap's share-of-TVL bound; its absolute ceiling still applies.
 
 The API checks this beside shelf membership, before deposit state checks.
 Default discovery filters in SQL before counting and paging; the explicit

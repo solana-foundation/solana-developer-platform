@@ -6,6 +6,7 @@ import {
   scaleDecimalAmountByBps,
 } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { isEarnTvlFloorExempt } from "@sdp/types/earn-shelf";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
@@ -117,6 +118,10 @@ export function resolveVaultExposureCap(
  * absolute ceiling stands alone and the reason says so, because a cap that
  * silently became looser is the failure this exists to prevent.
  *
+ * `tvlShareExempt` drops the share bound for providers exempt from the TVL floor
+ * (`isEarnTvlFloorExempt`): their vaults launch small, so a share of a few
+ * dollars would flag every deposit. The absolute ceiling still applies.
+ *
  * `wouldBlock` is strict: a deposit landing EXACTLY on the ceiling is admitted.
  */
 export function evaluateVaultExposure(input: {
@@ -124,6 +129,7 @@ export function evaluateVaultExposure(input: {
   exposure: string;
   tvl: string | null;
   amount: string;
+  tvlShareExempt?: boolean;
 }): VaultExposureEvaluation {
   const projected = addDecimalAmounts(input.exposure, input.amount);
   if (input.cap === null) {
@@ -138,7 +144,9 @@ export function evaluateVaultExposure(input: {
 
   let limit = input.cap.maxAbsolute;
   let reason = "absolute";
-  if (input.tvl !== null && isDecimalString(input.tvl)) {
+  if (input.tvlShareExempt === true) {
+    reason = "absolute_tvl_exempt";
+  } else if (input.tvl !== null && isDecimalString(input.tvl)) {
     const shareLimit = scaleDecimalAmountByBps(input.tvl, input.cap.maxShareOfTvlBps);
     if (compareDecimalAmounts(shareLimit, limit) < 0) {
       limit = shareLimit;
@@ -258,7 +266,13 @@ export async function assessVaultExposure(input: {
     throw serviceUnavailable("Vault exposure could not be verified; the deposit was not admitted.");
   }
 
-  const evaluation = evaluateVaultExposure({ cap, exposure, tvl, amount });
+  const evaluation = evaluateVaultExposure({
+    cap,
+    exposure,
+    tvl,
+    amount,
+    tvlShareExempt: isEarnTvlFloorExempt(strategy.provider),
+  });
   logEvent(evaluation.wouldBlock ? "warn" : "info", {
     event: EARN_VOLUME_CAP_EVALUATED_EVENT,
     cap: "vault_exposure",

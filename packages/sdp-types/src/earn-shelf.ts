@@ -28,6 +28,17 @@ export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plum
  */
 export const EARN_TVL_FIGURE_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["veda"];
 
+/**
+ * Whether this provider is exempt from the $10M floor, by either list. Its vaults launch small, so
+ * the exposure cap applies only its absolute ceiling, never its share of TVL.
+ */
+export function isEarnTvlFloorExempt(provider: string): boolean {
+  return (
+    EARN_TVL_FLOOR_EXEMPT_PROVIDERS.some((exempt) => exempt === provider) ||
+    isEarnTvlFigureExempt(provider)
+  );
+}
+
 /** Whether a mainnet strategy of this provider skips the TVL figure, freshness and floor. */
 export function isEarnTvlFigureExempt(provider: string): boolean {
   return EARN_TVL_FIGURE_EXEMPT_PROVIDERS.some((exempt) => exempt === provider);
