@@ -26,15 +26,16 @@ function stubApi(bodies: Bodies) {
   return calls;
 }
 
-const performance = (apy: number | null | undefined, asOf = "2026-12-21T00:00:00Z") => ({
-  data: {
+function performance(apy: number | null | undefined, asOf = "2026-12-21T00:00:00Z") {
+  const data: Record<string, unknown> = {
     vault_address: VAULT,
     chain: "solana",
     as_of: asOf,
-    ...(apy === undefined ? {} : { apy }),
     real_apy_breakdown: [],
-  },
-});
+  };
+  if (apy !== undefined) data.apy = apy;
+  return { data };
+}
 
 afterEach(() => {
   mock.restoreAll();
