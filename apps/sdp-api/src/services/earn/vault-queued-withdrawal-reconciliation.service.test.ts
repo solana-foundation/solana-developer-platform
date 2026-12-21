@@ -12,7 +12,11 @@ import {
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import {
+  enableCorroboratingTestRpc,
+  installClusterRpcResponder,
+  type JsonRpcResult,
+} from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { recordSignedWalletQueuedRequest } from "./vault-queued-withdraw.service";
 import {
@@ -643,6 +647,13 @@ describe("queued withdrawal reconciliation", () => {
     ]);
   });
 
+  function offlineVeda() {
+    const unexpected = async (): Promise<never> => {
+      throw new Error("Receipt decoding must stay offline");
+    };
+    return new VedaVaultDirectClient(unexpected, unexpected);
+  }
+
   it("projects a finalized Veda solver CPI even when no lifecycle logs exist", async () => {
     // USDC PRIME on Dec 18. Keep the actual Anchor event bytes and vary the emitter.
     const signature =
@@ -661,21 +672,23 @@ describe("queued withdrawal reconciliation", () => {
       shares: "0.998522",
       quoted_assets: "0.999999",
     });
-    const unexpected = async (): Promise<never> => {
-      throw new Error("Receipt decoding must stay offline");
-    };
-    const client = new VedaVaultDirectClient(unexpected, unexpected);
-    const forged =
+    const client = offlineVeda();
+    const eventLog =
       "Program data: " +
       Buffer.from(getBase58Encoder().encode(data)).subarray(8).toString("base64");
-    const lookup = (emitter: string, logMessages: string[] | null = null, payload = data) => {
+    const lookup = (
+      emitter: string,
+      logMessages: string[] | null = null,
+      payload: string | null = data
+    ) => {
       clusterRpc.answer("getTransaction", {
         transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
         meta: {
           err: null,
           logMessages,
           loadedAddresses: { writable: [], readonly: [emitter] },
-          innerInstructions: [{ instructions: [{ programIdIndex: 1, data: payload }] }],
+          innerInstructions:
+            payload === null ? null : [{ instructions: [{ programIdIndex: 1, data: payload }] }],
         },
       });
       return runInClusterScope({ projectId: null, environment: current.environment }, () =>
@@ -688,13 +701,20 @@ describe("queued withdrawal reconciliation", () => {
       lookup(foreign, [
         `Program ${program} invoke [1]`,
         `Program ${foreign} invoke [2]`,
-        forged,
+        eventLog,
         `Program ${foreign} success`,
         `Program ${program} success`,
       ])
     ).resolves.toBeNull();
     await expect(lookup(program, [], `1${data}`)).resolves.toBeNull();
     await expect(lookup(foreign)).rejects.toThrow(/no readable finalized logs/);
+    await expect(
+      lookup(
+        program,
+        [`Program ${program} invoke [1]`, eventLog, `Program ${program} success`],
+        null
+      )
+    ).resolves.toMatchObject({ event: { kind: "withdrawalFulfilled", assetsPaid: "0.999999" } });
     const closing = await lookup(program);
     if (!closing) throw new Error("No solver fulfillment");
     assertClosingIdentity(current, closing.event);
@@ -711,6 +731,38 @@ describe("queued withdrawal reconciliation", () => {
     );
   });
 
+  it.each<{ name: string; fields: Record<string, JsonRpcResult> }>([
+    { name: "null inner instructions", fields: { innerInstructions: null } },
+    { name: "omitted inner instructions", fields: {} },
+    { name: "truncated logs", fields: { innerInstructions: [], logMessages: ["Log truncated"] } },
+  ])("never records an absent create from solver history with $name", async ({ fields }) => {
+    const current = request({ request_address: PAR_REQUEST_ADDRESS });
+    const ledger = fakeLedger(current);
+    const client = offlineVeda();
+    provider.client = {
+      readQueuedWithdrawalRequest: vi.fn().mockResolvedValue({
+        requestAddress: current.request_address,
+        status: "closedOrUnknown",
+        request: null,
+      }),
+      decodeQueuedWithdrawalLifecycleEvents:
+        client.decodeQueuedWithdrawalLifecycleEvents.bind(client),
+    };
+    const receipt = historicalTransaction(1_700_000_000, null, "closing");
+    clusterRpc.answer("getSignaturesForAddress", [{ signature: "closing", err: null }]);
+    clusterRpc.respond("getTransaction", ({ params }) => ({
+      result: params[0] === "closing" ? { ...receipt, meta: { ...receipt.meta, ...fields } } : null,
+    }));
+    const sweep = () =>
+      inSandboxScope(() =>
+        reconcileAction(env, ledger, action(), null, { rpc: createClusterRpc(), currentHeight: 2n })
+      );
+    await expect(sweep()).rejects.toThrow(/no readable finalized/);
+    await expect(sweep()).rejects.toThrow(/no readable finalized/);
+    expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+    expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+  });
+
   it("decodes closing history with bounded parallel transaction reads", async () => {
     let active = 0;
     let maxActive = 0;
@@ -723,7 +775,7 @@ describe("queued withdrawal reconciliation", () => {
           active -= 1;
           return {
             transaction: { signatures: [signature] },
-            meta: { err: null, logMessages: [signature] },
+            meta: { err: null, logMessages: [signature], innerInstructions: [] },
           };
         },
       })),

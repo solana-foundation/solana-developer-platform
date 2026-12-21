@@ -1522,14 +1522,20 @@ export async function findClosingEventInHistoryPage(
         (candidate.kind === "withdrawalCancelled" || candidate.kind === "withdrawalFulfilled") &&
         String(candidate.requestAddress) === request.request_address
     );
-    // A verified CPI can prove a fill on its own. Missing logs cannot prove
-    // absence, even if unrelated inner instructions are available.
-    if (!event && observation.logs === null) {
+    // A verified close in either channel is sufficient. Ruling one out
+    // needs both channels, since a solver may emit only an event CPI.
+    if (event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled") {
+      return { signature, event };
+    }
+    if (observation.logs === null || observation.logs.includes("Log truncated")) {
       throw new Error(`Queued withdrawal history ${signature} has no readable finalized logs`);
     }
-    return event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled"
-      ? { signature, event }
-      : null;
+    if (!Array.isArray(observation.receipt.meta.innerInstructions)) {
+      throw new Error(
+        `Queued withdrawal history ${signature} has no readable finalized inner instructions`
+      );
+    }
+    return null;
   });
 }
 
