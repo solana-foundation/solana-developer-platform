@@ -2068,7 +2068,6 @@ describe("embedded Earn sponsorship", () => {
     requestEnv = {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-      EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: tenant.project.id,
       KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
     };
     const getFeePayer = vi.fn(async () => payer);
@@ -2225,7 +2224,7 @@ describe("embedded Earn sponsorship", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it.each(["expired", "rotated", "revoked"])(
+  it.each(["expired", "rotated", "disabled"])(
     "stops an %s sponsorship before signing",
     async (reason) => {
       const { op, submit, advance, signAsFeePayer, getFeePayer } = await setupSponsor();
@@ -2237,7 +2236,7 @@ describe("embedded Earn sponsorship", () => {
           unsentVerdict: async () => "pending",
         });
       if (reason === "rotated") getFeePayer.mockResolvedValue(address(VAULT));
-      if (reason === "revoked") requestEnv.EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS = "";
+      if (reason === "disabled") requestEnv.EARN_VAULT_FEE_SPONSORSHIP_ENABLED = "false";
       await advance();
       expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
         status: "failed",
@@ -2278,7 +2277,22 @@ describe("embedded Earn sponsorship", () => {
     ).toEqual({ intent: { kind: "earn.deposit", ...depositBody("10") }, sponsor_fees: null });
   });
 
-  it("rejects unapproved projects, partner payers and custody overrides", async () => {
+  it("keeps the owner as payer when an eligible app omits sponsorFees", async () => {
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const sponsor = vi.spyOn(sponsorshipService, "createSponsorshipFeePayment");
+    const response = await request("earn/deposit", "POST", depositBody("10"), "owner-pays");
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(sponsor).not.toHaveBeenCalled();
+  });
+
+  it("rejects disabled sponsorship, partner payers and custody overrides", async () => {
+    requestEnv = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" };
     const walletId = await seedOperationCustodyWallet("embedded");
     for (const [index, extra] of [{}, { feePayer: VAULT }, { source: { walletId } }].entries()) {
       const response = await request(

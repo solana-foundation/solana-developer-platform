@@ -136,15 +136,7 @@ export async function resolveVaultSponsorship(
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
   const { cluster } = currentClusterScope();
-  if (input.walletId === null) {
-    // Never use a caller-selected address as a fresh quota identity.
-    if (
-      !env.EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS?.split(",").some(
-        (id) => id.trim() === input.projectId
-      )
-    )
-      return { kind: "wallet-pays" };
-  } else {
+  if (input.walletId !== null) {
     const execution = await custodyWalletExecutionProfile(env, {
       organizationId: input.organizationId,
       projectId: input.projectId,

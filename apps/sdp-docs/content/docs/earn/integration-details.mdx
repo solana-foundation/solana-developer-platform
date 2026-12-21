@@ -249,8 +249,8 @@ caps or an unreadable exposure figure block new deposits.
 ## Fees and rates
 
 For an owner address, [request sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
-with `sponsorFees: true`. Both the project and route must qualify. Preparation
-fails if sponsorship is unavailable. SDP never switches the charge to the
+with `sponsorFees: true`. SDP checks the route and your project's budget policy.
+Preparation fails if sponsorship is unavailable. SDP never switches the charge to the
 owner. When quoted, the fee kind is `network_sponsored`. The sponsor pays
 the network fee and eligible account rent. Provider and trading fees still
 apply. The customer owns the position and signs every action.

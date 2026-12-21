@@ -81,10 +81,7 @@ describe("resolveVaultSponsorship", () => {
   it.each(["earn.deposit", "earn.withdraw"] as const)(
     "keeps embedded Kamino %s aligned across networks",
     async (movement) => {
-      const { env, input } = scope({
-        ...MAINNET_KORA,
-        EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: "prj_1",
-      });
+      const { env, input } = scope(MAINNET_KORA);
       const embedded = { ...input, walletId: null, movement };
       for (const network of ["sandbox", "production"] as const) {
         expect(await resolveIn(network, env, embedded)).toMatchObject({
@@ -113,7 +110,7 @@ describe("resolveVaultSponsorship", () => {
   );
 
   it("isolates embedded sponsorship from custody and shares the project quota across owners", async () => {
-    const { env, input } = scope({ EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: "prj_11, prj_1" });
+    const { env, input } = scope();
     const embedded = { ...input, walletId: null };
     expect(await resolveIn("sandbox", env, embedded)).toMatchObject({
       kind: "sponsored",
@@ -136,16 +133,6 @@ describe("resolveVaultSponsorship", () => {
       kind: "wallet-pays",
     });
   });
-  it.each([undefined, "", "prj_11"])(
-    "denies external owners without an exact grant (%s)",
-    async (ids) => {
-      const { env, input } = scope({ EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: ids });
-      expect(await resolveIn("sandbox", env, { ...input, walletId: null })).toEqual({
-        kind: "wallet-pays",
-      });
-      expect(createSponsorshipFeePayment).not.toHaveBeenCalled();
-    }
-  );
 
   it("checks provider packet allowances and caller fee payer addresses", () => {
     const provider = { kind: "provider-executed", additionalTransactionBytes: 204 };

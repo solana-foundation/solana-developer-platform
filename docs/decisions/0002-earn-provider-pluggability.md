@@ -1416,11 +1416,10 @@ opts in per preparation. Omission preserves owner payment or an explicit
 partner `feePayer`. A partner naming the Kora address still owes a fully
 signed transaction. A custody wallet keeps its existing provider policy.
 
-1. Preparation requires an exact project ID in the comma-separated
-   `EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS` setting and the existing cluster,
-   provider, movement and swap gates. Missing configuration disables the
-   feature. Check the managed budget switches before returning a signable
-   quote. Reuse the resolved sponsor for rent, simulation and fee payment.
+1. Embedded and custody requests share the existing cluster, provider,
+   movement and swap gates. Preparing a sponsored embedded action also
+   checks the managed budget switches before returning a signable quote.
+   Reuse the resolved sponsor for rent, simulation and fee payment.
    Reject unavailable sponsorship without charging the owner.
 2. Submission binds the reviewed action and version to the stored build.
    Verify the exact message including the blockhash, the owner's signature
@@ -1432,22 +1431,19 @@ signed transaction. A custody wallet keeps its existing provider policy.
    co-signs through the existing sponsorship service. A disabled policy
    at signing ends the operation with `SIGNING_REJECTED`. A policy read
    failure remains retryable. Owners share one project quota. Managed
-   deployments apply the usual
-   admission, budget reservation, rent policy and reconciliation. A valid
-   message can still cost fees or rent, so size the project budget before
-   enabling it.
+   deployments apply the usual admission, budget reservation, rent policy
+   and reconciliation. Size the project budget for fees and account rent.
 4. Verify both signatures and the message before saving the broadcast bytes.
    SDP sends through the normal Earn worker and records settlement against
    the same operation. Retries reuse the signed attempt. A sponsor signature
    does not change activity ownership. The wallet-broadcast scanner continues
    to exclude sponsored builds.
 
-Deploy the companion table and upgrade API and workers before enabling
-projects. Earlier revisions can keep using prepared wildcard queries on
-`operation_attempts` because its row type stays unchanged.
+Apply the migration and upgrade workers before serving sponsored requests
+from the new API. Earlier revisions can keep using prepared wildcard
+queries on `operation_attempts` because its row type stays unchanged.
 
-Remove a project from the list to stop new sponsorship on the next
-configuration rollout. For an immediate stop in managed deployments,
+For an immediate stop in managed deployments,
 use the existing sponsorship budget operator to disable the organization or
 project policy on the affected network. That stops new sponsorship across
 products in that scope. Already signed attempts can still land.
