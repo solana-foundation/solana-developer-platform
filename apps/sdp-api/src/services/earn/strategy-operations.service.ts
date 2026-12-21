@@ -543,12 +543,10 @@ async function admitOperationEffect(
       // for provider execution. Pending approvals only need the permission check.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
       if (client === null) throw badRequest("This deposit provider is no longer available");
-      await assertVaultDepositEligible(
-        client,
-        earnRuntime(env),
-        { providerReference: built.vault_address, owner: built.owner_address },
-        { organizationId: scope.organizationId, projectId: scope.projectId, database: env }
-      );
+      await assertVaultDepositEligible(client, earnRuntime(env), {
+        providerReference: built.vault_address,
+        owner: built.owner_address,
+      });
     }
     return null;
   } catch (error) {

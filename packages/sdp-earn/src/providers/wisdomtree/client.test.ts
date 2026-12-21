@@ -6,7 +6,7 @@ import { supportsDepositEligibility } from "#/capabilities";
 import { SdpEarnError, type SdpEarnErrorCode } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
 import { WisdomTreeEarnClient } from "./client";
-import { resetWisdomTreeTokenCache } from "./connect";
+import { checkWisdomTreeConnectApproval, resetWisdomTreeTokenCache } from "./connect";
 
 /**
  * Canonical no-network harness (see src/fetch.test.ts): `globalThis.fetch` is
@@ -85,8 +85,8 @@ afterEach(() => {
 });
 
 describe("capability shape", () => {
-  it("reports deposit eligibility and nothing custodial", () => {
-    assert.equal(supportsDepositEligibility(client), true);
+  it("leaves deposit eligibility to the executing client, which reads the chain", () => {
+    assert.equal(supportsDepositEligibility(client), false);
   });
 });
 
@@ -379,8 +379,9 @@ describe("listStrategies", () => {
   });
 });
 
-describe("checkDepositEligibility", () => {
+describe("checkWisdomTreeConnectApproval", () => {
   const owner = "OwnerWa11etAddre55555555555555555555555555555";
+  const input = { address: owner, fund: WTGXX };
   const approvedWallet = {
     public_key: owner,
     status: "approved",
@@ -416,10 +417,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assert.deepEqual(verdict, { eligible: true });
 
     // One grant and one `/me` lookup establish the direct/omnibus credential
@@ -465,11 +463,10 @@ describe("checkDepositEligibility", () => {
       ]),
       { body: tradableProducts }
     );
-    const input = { providerReference: WTGXX.mint, owner };
-    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+    assert.deepEqual(await checkWisdomTreeConnectApproval(productionCtx, input), {
       eligible: true,
     });
-    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+    assert.deepEqual(await checkWisdomTreeConnectApproval(productionCtx, input), {
       eligible: false,
       reason: nonEnumeratingReason,
       restriction: "fund_frozen",
@@ -484,9 +481,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([{ ...approvedWallet, is_frozen: true, frozen_tokens: [frozenFund] }]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: false }])
     );
-    assertGenericIneligible(
-      await client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner })
-    );
+    assertGenericIneligible(await checkWisdomTreeConnectApproval(productionCtx, input));
   });
 
   it("never picks a clean record over another freeze for the same Solana wallet", async () => {
@@ -500,7 +495,7 @@ describe("checkDepositEligibility", () => {
       { body: tradableProducts }
     );
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE")
     );
   });
@@ -535,7 +530,7 @@ describe("checkDepositEligibility", () => {
         { body: tradableProducts }
       );
       await assert.rejects(
-        client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+        checkWisdomTreeConnectApproval(productionCtx, input),
         earnError("PROVIDER_UNAVAILABLE", /^Earn provider is temporarily unavailable$/)
       );
     });
@@ -550,11 +545,10 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const input = { providerReference: WTGXX.mint, owner };
-    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+    assert.deepEqual(await checkWisdomTreeConnectApproval(productionCtx, input), {
       eligible: true,
     });
-    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+    assert.deepEqual(await checkWisdomTreeConnectApproval(productionCtx, input), {
       eligible: true,
     });
 
@@ -575,11 +569,10 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const input = { providerReference: WTGXX.mint, owner };
-    await client.checkDepositEligibility(productionCtx, input);
+    await checkWisdomTreeConnectApproval(productionCtx, input);
     const expired = Date.now() + 600_000;
     mock.method(Date, "now", () => expired);
-    await client.checkDepositEligibility(productionCtx, input);
+    await checkWisdomTreeConnectApproval(productionCtx, input);
 
     assert.equal(fetchMock.mock.callCount(), 8);
     assert.match(requestUrl(fetchMock, 4), /\/o\/token\/$/);
@@ -594,10 +587,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([{ ...approvedWallet, public_key: "SomeOtherWallet" }]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assertGenericIneligible(verdict);
   });
 
@@ -608,10 +598,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([{ public_key: owner, status: "pending" }]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assertGenericIneligible(verdict);
   });
 
@@ -622,10 +609,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: false }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assertGenericIneligible(verdict);
   });
 
@@ -636,21 +620,8 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: "SOME_OTHER_FUND", can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assertGenericIneligible(verdict);
-  });
-
-  it("rejects an unknown provider reference generically before any network call", async () => {
-    const fetchMock = stubConnectFetch({ body: {} });
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: "UnknownWisdomTreeFund111111111111111111111111",
-      owner,
-    });
-    assertGenericIneligible(verdict);
-    assert.equal(fetchMock.mock.callCount(), 0);
   });
 
   it("fails closed generically when the wallets response has no Solana lane", async () => {
@@ -660,10 +631,7 @@ describe("checkDepositEligibility", () => {
       { body: { data: { Ethereum: [{ public_key: owner, status: "approved" }] } } },
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assertGenericIneligible(verdict);
   });
 
@@ -674,17 +642,14 @@ describe("checkDepositEligibility", () => {
       walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
-    const verdict = await client.checkDepositEligibility(productionCtx, {
-      providerReference: WTGXX.mint,
-      owner,
-    });
+    const verdict = await checkWisdomTreeConnectApproval(productionCtx, input);
     assert.equal(verdict.eligible, true);
 
     resetWisdomTreeTokenCache();
     mock.restoreAll();
     stubConnectFetch({ body: tokenReply }, { body: { name: "Org with no guid" } });
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE", /no guid/)
     );
   });
@@ -692,7 +657,7 @@ describe("checkDepositEligibility", () => {
   it("throws PROVIDER_UNAVAILABLE on a wallets response with no data map", async () => {
     stubConnectFetch({ body: tokenReply }, { body: { guid: "org-guid" } }, { body: {} });
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE", /no data map/)
     );
   });
@@ -704,7 +669,7 @@ describe("checkDepositEligibility", () => {
       { body: { data: { Solana: { public_key: owner, status: "approved" } } } }
     );
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE", /malformed Solana wallets lane/)
     );
   });
@@ -716,7 +681,7 @@ describe("checkDepositEligibility", () => {
       walletsReply([{ ...approvedWallet, public_key: 42 }])
     );
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE", /invalid public_key/)
     );
   });
@@ -729,7 +694,7 @@ describe("checkDepositEligibility", () => {
       { body: { products: "not-an-array" } }
     );
     await assert.rejects(
-      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      checkWisdomTreeConnectApproval(productionCtx, input),
       earnError("PROVIDER_UNAVAILABLE", /no products array/)
     );
   });

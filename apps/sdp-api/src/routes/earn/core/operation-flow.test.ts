@@ -2079,8 +2079,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(check).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ environment: "sandbox" }),
-      { providerReference: VAULT, owner },
-      { organizationId: tenant.org.id, projectId: tenant.project.id, database: expect.anything() }
+      { providerReference: VAULT, owner }
     );
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();

@@ -1005,8 +1005,6 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 export interface EarnDepositEligibilityInput {
   /** Only immediately before buildVaultDeposit, which checks its own destination. */
   phase?: "before_build";
-  /** API-resolved customer identity, never supplied directly by an API caller. */
-  customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */
   providerReference: string;
   /** The wallet whose deposit would settle — the address the provider must have verified. */
@@ -1032,7 +1030,6 @@ export interface EarnDepositEligibilityInput {
  * every permissionless vault.
  */
 export interface EarnDepositEligibilityProvider extends EarnVaultProvider {
-  readonly depositEligibilityCustomerScope?: { required: true; ineligibleReason: string };
   /**
    * Where a wallet this gate rejected goes to get approved: the issuer's own
    * KYC/KYB and wallet-whitelisting destination. Required, so a provider cannot
