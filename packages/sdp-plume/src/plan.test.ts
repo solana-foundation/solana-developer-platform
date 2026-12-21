@@ -219,7 +219,11 @@ describe("Plume transaction admission", () => {
   });
 });
 
-async function redemptionFixture(mode: "standard" | "instant", wrongReceiver = false) {
+async function redemptionFixture(
+  mode: "standard" | "instant",
+  wrongReceiver = false,
+  sponsor?: { feePayer: Address; namedAt?: number }
+) {
   const owner = await generateKeyPairSigner();
   const shareAta = await deriveAssociatedTokenAddress(
     owner.address,
@@ -261,6 +265,7 @@ async function redemptionFixture(mode: "standard" | "instant", wrongReceiver = f
     owner.address,
     PLUME_PROGRAMS.oft,
   ];
+  if (sponsor?.namedAt !== undefined) keys[sponsor.namedAt] = sponsor.feePayer;
   const instruction: Instruction = {
     programAddress: address(PLUME_PROGRAMS.oft),
     accounts: keys.map((key, index) => ({
@@ -273,13 +278,16 @@ async function redemptionFixture(mode: "standard" | "instant", wrongReceiver = f
     instruction,
     setTransactionMessageLifetimeUsingBlockhash(
       lifetime,
-      setTransactionMessageFeePayer(owner.address, createTransactionMessage({ version: 0 }))
+      setTransactionMessageFeePayer(
+        sponsor?.feePayer ?? owner.address,
+        createTransactionMessage({ version: 0 })
+      )
     )
   );
   return {
     vault,
     owner: owner.address,
-    feePayer: owner.address,
+    feePayer: sponsor?.feePayer ?? owner.address,
     depositMint: usdc,
     atoms,
     canonicalAmount: "1",
@@ -301,6 +309,15 @@ describe("Plume redemption admission", () => {
       await assertFireblocksProposal(plan, input.owner);
     }
   );
+  it("admits a sponsored redemption and refuses one that names the sponsor past the owner", async () => {
+    const feePayer = (await generateKeyPairSigner()).address;
+    const sponsored = await redemptionFixture("standard", false, { feePayer });
+    await expect(admitPlumeTransaction(rpc(), sponsored)).resolves.toBeDefined();
+    const named = await redemptionFixture("standard", false, { feePayer, namedAt: 7 });
+    await expect(admitPlumeTransaction(rpc(), named)).rejects.toThrow(
+      "must not name the fee payer"
+    );
+  });
   it("rejects an altered redemption payout receiver", async () => {
     await expect(
       admitPlumeTransaction(rpc(), await redemptionFixture("standard", true))
