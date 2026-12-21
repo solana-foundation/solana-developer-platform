@@ -1,5 +1,5 @@
 import { SDP_AI_GUIDE_DOCS_SLUG } from "../packages/sdp-types/src/site.ts";
-import { docsOrigin } from "./docs-discovery-firewall.mjs";
+import { docsOrigin } from "./lib/docs-deployments.mjs";
 
 const guide = `/docs/${SDP_AI_GUIDE_DOCS_SLUG}`;
 const markdown = "text/markdown";

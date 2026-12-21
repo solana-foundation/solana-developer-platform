@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deployments, discoveryRule } from "./docs-discovery-firewall.mjs";
+import { discoveryRule } from "./docs-discovery-firewall.mjs";
+import { deployments, docsOrigin } from "./lib/docs-deployments.mjs";
 import { checkResource, probes } from "./smoke-docs-discovery.mjs";
 
 // Evaluate the emitted Vercel condition groups (OR of ANDs), so a missing host
@@ -31,9 +32,12 @@ const pages = Array.from(
   ([, url]) => new URL(url).pathname
 );
 
-test("firewall configuration requires an explicit supported deployment", () => {
-  assert.throws(() => discoveryRule(), /Expected one of/);
-  assert.throws(() => discoveryRule("preview"), /Expected one of/);
+test("discovery requires an explicit supported deployment", () => {
+  for (const resolve of [docsOrigin, discoveryRule]) {
+    assert.throws(() => resolve(), /Expected one of/);
+    assert.throws(() => resolve("preview"), /Expected one of/);
+    assert.throws(() => resolve("constructor"), /Expected one of/);
+  }
 });
 
 for (const [deployment, origin] of Object.entries(deployments)) {

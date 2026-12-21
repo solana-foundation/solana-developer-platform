@@ -1,21 +1,4 @@
-import {
-  DEFAULT_SDP_SANDBOX_WEB_URL,
-  DEFAULT_SDP_WEB_URL,
-} from "../packages/sdp-types/src/site.ts";
-
-// The public web project receives the request before it proxies it to sdp-docs.
-export const deployments = {
-  stage: "https://app-preview.solana.com",
-  devnet: DEFAULT_SDP_SANDBOX_WEB_URL,
-  production: DEFAULT_SDP_WEB_URL,
-};
-
-export function docsOrigin(deployment) {
-  if (!Object.hasOwn(deployments, deployment)) {
-    throw new Error(`Expected one of ${Object.keys(deployments).join(", ")}`);
-  }
-  return deployments[deployment];
-}
+import { docsOrigin } from "./lib/docs-deployments.mjs";
 
 // A Vercel project rule for "firewall rules add --data". Keep it last, after abuse
 // controls. vercel.json cannot express this action. See docs/ops/docs-discovery.md.
