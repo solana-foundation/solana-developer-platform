@@ -44,6 +44,7 @@ import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
+import { scopedHref, useActivityScope } from "./activity-scope";
 import { RampOpenSale, useLiveRampTransfer } from "./ramp-open-sale";
 import type { PaymentTransferDetail } from "./transaction-detail.data";
 import { TRANSACTION_MODULE_HREFS, walletHref } from "./transaction-module-hrefs";
@@ -311,6 +312,7 @@ function hasTransactionAction(transaction: UnifiedTransaction): boolean {
 
 /** The band's actions: the design's outline buttons, 30px, at its end. */
 function TransactionActions({ transaction }: { transaction: UnifiedTransaction }) {
+  const scope = useActivityScope();
   const t = useTranslations();
   const href = useProjectHref();
   const cluster = useSolanaCluster();
@@ -343,7 +345,14 @@ function TransactionActions({ transaction }: { transaction: UnifiedTransaction }
       ) : null}
       {transaction.module === "payments" ? null : (
         <Button asChild variant="outline" size="sm">
-          <Link href={href(TRANSACTION_MODULE_HREFS[transaction.module](transaction.moduleId))}>
+          <Link
+            href={href(
+              scopedHref(
+                TRANSACTION_MODULE_HREFS[transaction.module](transaction.moduleId),
+                transaction.module === "earn" ? scope : "organization"
+              )
+            )}
+          >
             {t("DashboardPayments.transactions.viewInModule", { module: moduleName })}
           </Link>
         </Button>
@@ -586,7 +595,8 @@ function useEarnMovementStrategy(
   transaction: UnifiedTransaction
 ): EarnMovementStrategy | undefined {
   const operation = useEarnLinkedOperation(
-    transaction.module === "earn" ? transaction.moduleId : null
+    transaction.module === "earn" ? transaction.moduleId : null,
+    "all"
   );
   const { strategies } = useEarnStrategies({ enabled: Boolean(operation) });
   if (!operation) return undefined;

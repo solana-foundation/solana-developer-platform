@@ -3,7 +3,19 @@ import { operationIntentSchema } from "@sdp/types/operations";
 import { z } from "zod";
 
 /** Strategy selection and a funding source prepare one deposit intent. */
-export const prepareEarnDepositSchema = operationIntentSchema.options[0].omit({ kind: true });
+export const prepareEarnDepositSchema = operationIntentSchema.options[0]
+  .omit({ kind: true })
+  .extend({
+    externalId: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional()
+      .describe(
+        "Optional customer reference for an ownerAddress, such as customer_12345. Use an opaque ID without personal information. The first reference binds this wallet in this project and environment. Omit it or repeat it on later deposits."
+      ),
+  });
 
 /**
  * The position supplies the strategy and owner for every exit. A request may name an exit;

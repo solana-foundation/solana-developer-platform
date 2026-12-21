@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { CountryCode } from "./countries";
 import type {
   EarnStrategy,
@@ -132,9 +133,31 @@ export interface EarnCoreSummaryPosition extends Omit<EarnWalletPosition, "creat
   discovered?: boolean;
 }
 
+/** Dashboard-only, project-scoped ledger history. Never added to live totals. */
+export const customerLedgerSchema = z.object({
+  id: z.string(),
+  ownerAddress: z.string(),
+  provider: z.string(),
+  providerReference: z.string(),
+  label: z.string(),
+  tokenMint: z.string(),
+  deposits: z.string().nullable(),
+  withdrawals: z.string().nullable(),
+  earned: z.string().nullable(),
+  pending: z.boolean(),
+  firstActivity: z.string().nullable(),
+  lastActivity: z.string().nullable(),
+});
+export type CustomerLedger = z.infer<typeof customerLedgerSchema>;
+export const customerHistorySchema = z.object({
+  positions: z.array(customerLedgerSchema),
+  references: z.record(z.string(), z.string()),
+});
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
+  customerHistory?: z.infer<typeof customerHistorySchema>;
   costBasisCoverage: "complete" | "unknown";
   unknownCostBasisPositionCount: number;
   totalsByStrategy: Array<

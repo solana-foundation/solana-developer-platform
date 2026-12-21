@@ -20,6 +20,7 @@ export interface UnifiedTransactionsFilterInput {
   paymentKinds: readonly PaymentTransactionKind[];
   /** Ramp providers the release channel leaves out: their Payments rows are not listed. */
   excludedRampProviders: readonly RampProviderId[];
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   module?: UnifiedTransactionModule;
   kind?: string;
   status?: UnifiedTransactionStatus;

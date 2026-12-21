@@ -3,15 +3,19 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
+import { FreshSWRCache } from "@/test/swr";
+import { customerPortfolio } from "./earn-customers-data";
 import * as earnData from "./earn-data";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
@@ -149,6 +153,7 @@ function snapshot(
 let tabRow: HTMLDivElement;
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/");
   stubMatchMedia();
   stubResizeObserver();
   ambient.environment = "sandbox";
@@ -179,11 +184,13 @@ function renderDashboard(summary: EarnCorePositionSummary | undefined, error?: E
     refresh,
   });
   return render(
-    <EnglishI18n>
-      <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
-        <EmbeddedYieldDashboard integrationHref={INTEGRATION} />
-      </DashboardHeaderTabsTrailingContext.Provider>
-    </EnglishI18n>
+    <FreshSWRCache>
+      <EnglishI18n>
+        <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+          <EmbeddedYieldDashboard integrationHref={INTEGRATION} />
+        </DashboardHeaderTabsTrailingContext.Provider>
+      </EnglishI18n>
+    </FreshSWRCache>
   );
 }
 
@@ -402,7 +409,9 @@ describe("Earn Customers", () => {
     fireEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(walletTable().getAllByRole("row")).toHaveLength(4);
 
-    const search = screen.getByRole("searchbox", { name: "Search customer wallet address" });
+    const search = screen.getByRole("searchbox", {
+      name: "Search customer wallet address or reference",
+    });
     fireEvent.change(search, { target: { value: addresses[27] } });
     expect(walletTable().getAllByRole("row")).toHaveLength(2);
 
@@ -422,7 +431,7 @@ describe("Earn Customers", () => {
     expect(walletTable().getAllByRole("row")).toHaveLength(3);
 
     const searchAfterJump = screen.getByRole("searchbox", {
-      name: "Search customer wallet address",
+      name: "Search customer wallet address or reference",
     });
     fireEvent.change(searchAfterJump, { target: { value: addresses[26] } });
     expect(walletTable().getAllByRole("row")).toHaveLength(2);
@@ -472,7 +481,7 @@ describe("Earn Customers", () => {
 
     expect(
       screen
-        .getByRole("searchbox", { name: "Search customer wallet address" })
+        .getByRole("searchbox", { name: "Search customer wallet address or reference" })
         .getAttribute("placeholder")
     ).toBe("Search");
     await user.click(screen.getByRole("button", { name: "Filter" }));
@@ -516,8 +525,10 @@ describe("Earn Customers", () => {
       ])
     );
 
-    const search = screen.getByRole("searchbox", { name: "Search customer wallet address" });
-    expect(search.getAttribute("placeholder")).toBe("Search wallet address");
+    const search = screen.getByRole("searchbox", {
+      name: "Search customer wallet address or reference",
+    });
+    expect(search.getAttribute("placeholder")).toBe("Address or reference");
     await user.click(screen.getByRole("button", { name: "Filter" }));
     await user.click(await screen.findByRole("menuitem", { name: /^Strategy/ }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Plus USDC" }));
@@ -582,4 +593,167 @@ describe("Earn Customers", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open Embed" })).toBeNull();
   });
+});
+
+function closedSnapshot() {
+  const summary = snapshot([]);
+  const mint = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+  summary.customerHistory = {
+    references: { [SHARED_ADDRESS]: "customer_12345" },
+    positions: ["Steakhouse", "Veda"].map((label, i) => ({
+      id: label,
+      provider: i ? "veda" : "kamino",
+      providerReference: label,
+      ownerAddress: SHARED_ADDRESS,
+      tokenMint: mint,
+      label,
+      deposits: i ? "2" : "3",
+      withdrawals: i ? "1.999998" : "3",
+      earned: i ? "-0.000002" : "0",
+      pending: false,
+      firstActivity: "2026-09-02T10:00:00.000Z",
+      lastActivity: "2026-09-02T13:00:00.000Z",
+    })),
+  };
+  return summary;
+}
+
+function customerOperations(): Operation[] {
+  const mint = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+  const source = { ownerAddress: SHARED_ADDRESS };
+  return ["3", "1.999998", "2", "3"].map((value, i): Operation => {
+    const strategyId = i === 0 || i === 3 ? "Steakhouse" : "Veda";
+    const at = `2026-09-02T1${3 - i}:00:00.000Z`;
+    const intent: Operation["intent"] =
+      i < 2
+        ? { kind: "earn.withdraw", positionId: strategyId, amount: { kind: "all" } }
+        : { kind: "earn.deposit", source, strategyId, amount: { mint, value } };
+    return {
+      id: `op_${i}`,
+      kind: intent.kind,
+      intent,
+      status: "completed",
+      environment: "sandbox",
+      actionId: "action",
+      version: 1,
+      nextAction: null,
+      terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+      buildRef: null,
+      resourceRef: { kind: "earn.movement", id: `movement_${i}` },
+      result: {
+        positionId: strategyId,
+        strategyId,
+        source,
+        signature: `signature_${i}`,
+        settledAmount: { mint, value },
+        settlementOutcome: "delivered",
+      },
+      canCancel: false,
+      cancelRequestedAt: null,
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+  });
+}
+
+it("keeps a fully exited customer and pages its owner-specific operations", async () => {
+  const operations = vi
+    .spyOn(earnDashboardClient, "operations")
+    .mockResolvedValueOnce({ operations: customerOperations(), nextCursor: "next" })
+    .mockResolvedValue({ operations: [], nextCursor: null });
+  renderDashboard(closedSnapshot());
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  expect(reading("Customer wallets")).toBe("1");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
+  expect(walletTable().getByText("customer_12345")).toBeDefined();
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  expect(screen.getByText("4.999998 USDC")).toBeDefined();
+  expect(screen.getByText("-0.000002 USDC")).toBeDefined();
+  expect(screen.getByText(/customer_12345/)).toBeDefined();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Older" }).hasAttribute("disabled")).toBe(false)
+  );
+  expect(screen.getAllByRole("link", { name: "Withdrawal" })).toHaveLength(2);
+  expect(screen.getAllByRole("link", { name: "Deposit" })).toHaveLength(2);
+  expect(screen.getByText("1.999998 USDC")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Older" }));
+  await waitFor(() =>
+    expect(operations).toHaveBeenCalledWith({
+      ownerAddress: SHARED_ADDRESS,
+      includeLegacy: "true",
+      cursor: "next",
+      limit: 25,
+    })
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
+  expect(reading("Customer wallets")).toBe("1");
+});
+
+it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
+  const history = closedSnapshot();
+  expect(customerPortfolio(history, "active").walletCount).toBe(0);
+  expect(customerPortfolio(history, "closed").strategies).toHaveLength(2);
+  const live = snapshot([
+    { ref: "Steakhouse", label: "Steakhouse", wallets: [{ address: SHARED_ADDRESS, value: "1" }] },
+  ]);
+  const reentered = { ...live, customerHistory: history.customerHistory };
+  expect(customerPortfolio(reentered, "closed").walletCount).toBe(0);
+  expect(customerPortfolio(reentered, "active").walletCount).toBe(1);
+  expect(customerPortfolio(reentered, "all").wallets[0].strategies).toHaveLength(2);
+  if (!history.customerHistory) throw new Error("missing history");
+  history.customerHistory.positions[0].pending = true;
+  expect(customerPortfolio(history, "closed").walletCount).toBe(0);
+  expect(customerPortfolio(history, "active").walletCount).toBe(1);
+});
+
+it("keeps currencies separate and never assumes a missing payout or basis is zero", async () => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  const second = summary.customerHistory.positions[1];
+  second.tokenMint = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
+  second.earned = null;
+  second.withdrawals = null;
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  expect(screen.getByText("3.00 USDC, 2.00 SOL")).toBeDefined();
+  expect(screen.getByText("3.00 USDC, — SOL")).toBeDefined();
+  expect(screen.getByText("0.00 USDC, — SOL")).toBeDefined();
+});
+
+it("withholds old earnings when another position re-enters the same strategy, and includes older ledger records", async () => {
+  const live = snapshot([
+    {
+      ref: "Steakhouse",
+      label: "Steakhouse",
+      mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      wallets: [{ address: SHARED_ADDRESS, value: "6" }],
+    },
+  ]);
+  live.customerHistory = closedSnapshot().customerHistory;
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    legacyMovements: [
+      {
+        id: "legacy-deposit",
+        createdAt: "2026-08-12T10:00:00.000Z",
+        positionId: "Steakhouse",
+        mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        direction: "deposit",
+        status: "finalized",
+        settled: "3",
+      },
+    ],
+    nextCursor: null,
+  });
+  renderDashboard(live);
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  expect(await screen.findByText("legacy-deposit")).toBeDefined();
+  expect(screen.getByText("— USDC")).toBeDefined();
+  expect(screen.queryByText("-0.000002 USDC")).toBeNull();
 });

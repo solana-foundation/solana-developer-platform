@@ -34,6 +34,7 @@ export interface CustomerWalletStrategy {
 }
 
 export interface CustomerWalletRow {
+  reference?: string;
   address: string;
   /** Its strategies, where it holds the most first. */
   strategies: readonly CustomerWalletStrategy[];
@@ -309,4 +310,70 @@ export function formatCustomerHolding(
   return customerHoldingParts(holding, locale, bareMint)
     .map(({ text }) => text)
     .join(CUSTOMER_HOLDING_SEPARATOR);
+}
+
+export type CustomerView = "active" | "closed" | "all";
+
+/** Closed is a wallet state. One remaining holding or pending payout keeps
+ * the wallet out of Closed, even if another strategy has closed. */
+export function customerPortfolio(summary: EarnCorePositionSummary, view: CustomerView) {
+  const active = buildCustomersPortfolio(summary);
+  const live = new Set(active.wallets.map((wallet) => wallet.address));
+  const history = summary.customerHistory?.positions ?? [];
+  const pending = new Set(
+    history.filter((position) => position.pending).map((position) => position.ownerAddress)
+  );
+  const strategies = new Map(
+    (view === "closed" ? [] : active.strategies).map((row) => [
+      row.id,
+      { ...row, wallets: [...row.wallets] },
+    ])
+  );
+  const memberships = new Map(
+    active.strategies.map((row) => [row.id, new Set(row.wallets.map((wallet) => wallet.address))])
+  );
+  for (const position of history) {
+    const { ownerAddress: address, provider, providerReference, label, tokenMint } = position;
+    if (view === "active" && !position.pending) continue;
+    if (view === "closed" && (live.has(address) || pending.has(address))) continue;
+    const id = earnStrategyReferenceKey(provider, providerReference);
+    const members = memberships.get(id) ?? new Set<string>();
+    if (members.has(address)) continue;
+    members.add(address);
+    memberships.set(id, members);
+    const row: CustomerStrategyRow & { wallets: CustomerWalletRow[] } = strategies.get(id) ?? {
+      id,
+      name: label,
+      tokenMint,
+      walletCount: 0,
+      positionCount: 0,
+      holding: [],
+      dollars: { status: "read" as const, value: "0", leavesOut: false },
+      wallets: [],
+      hasIncompleteWallets: false,
+    };
+    const wallet = { address, strategies: [{ id, name: row.name }], holding: [], positionCount: 0 };
+    row.wallets.push(wallet);
+    row.walletCount += 1;
+    strategies.set(id, row);
+  }
+  const grouped = new Map<string, CustomerWalletRow[]>();
+  for (const row of strategies.values())
+    for (const wallet of row.wallets) {
+      const group = grouped.get(wallet.address) ?? [];
+      group.push(wallet);
+      grouped.set(wallet.address, group);
+    }
+  const wallets = largestFirst(Array.from(grouped, combineWallets), byAddress).map((wallet) => ({
+    ...wallet,
+    reference: summary.customerHistory?.references[wallet.address],
+  }));
+  return {
+    ...active,
+    strategies: [...strategies.values()],
+    wallets,
+    held: view === "closed" ? dollarTotal([]) : active.held,
+    positionCount: view === "closed" ? 0 : summary.positionCount,
+    walletCount: wallets.length,
+  };
 }

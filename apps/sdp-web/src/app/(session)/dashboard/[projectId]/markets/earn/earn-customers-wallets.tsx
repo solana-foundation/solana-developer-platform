@@ -27,6 +27,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   CUSTOMER_HOLDING_SEPARATOR,
@@ -101,9 +102,15 @@ export function CustomerWalletAddress({
 
   return (
     <span className={cn("flex min-w-0 items-center gap-1", className)}>
-      <span className="min-w-[10ch] truncate tabular-nums" title={address}>
+      <button
+        type="button"
+        onClick={() => replaceDashboardSearchParams({ customer: address })}
+        className="min-w-[10ch] truncate tabular-nums underline decoration-border-strong underline-offset-4 hover:decoration-current"
+        title={address}
+        aria-label={address}
+      >
         {truncateMiddle(address, 4, 4)}
-      </span>
+      </button>
       <Button
         aria-label={t("DashboardMarkets.customers.copyAddress", { address })}
         // The design-system button sizes itself inline from `--button-height-sm` (28px), which
@@ -271,6 +278,7 @@ function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
           <span className="text-xs text-secondary tabular-nums">
             <RecordFacts
               facts={[
+                row.reference,
                 strategyNames(row),
                 row.positionCount === undefined ? undefined : positions(row.positionCount),
               ]}
@@ -309,6 +317,11 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
             <TableRow key={row.address}>
               <TableCell className={cn(WALLET_CELL, "font-medium")}>
                 <CustomerWalletAddress address={row.address} />
+                {row.reference && (
+                  <span className="block truncate text-meta text-secondary" title={row.reference}>
+                    {row.reference}
+                  </span>
+                )}
               </TableCell>
               <TableCell className={cn(WALLET_CELL, "truncate")} title={strategyNames(row)}>
                 {strategyNames(row)}
@@ -352,7 +365,9 @@ export function CustomersByWallet({
     return wallets.filter(
       (row) =>
         (strategy === undefined || row.strategies.some(({ id }) => id === strategy.id)) &&
-        (!address || row.address.toLowerCase().includes(address))
+        (!address ||
+          row.address.toLowerCase().includes(address) ||
+          row.reference?.toLowerCase().includes(address))
     );
   }, [wallets, strategy, search]);
   const { page, pageCount, visible, reset, setPage } = usePagedList(matched, pageSize);

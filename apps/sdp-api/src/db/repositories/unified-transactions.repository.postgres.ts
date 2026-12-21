@@ -128,6 +128,25 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
     clauses.push("project_id = ?");
     values.push(input.projectId);
   }
+  // The signer of a vault movement owns the assets. A legacy movement can
+  // inherit ownership only from the same project's position. Unattributed
+  // Earn rows remain in All. Non-Earn sources record project activity.
+  if (input.scope === "organization" || input.scope === "customers") {
+    const customer = input.scope === "customers";
+    const owner = "COALESCE(m.owner_address, p.owner_address)";
+    const custody = "COALESCE(m.custody_wallet_id, p.custody_wallet_id)";
+    clauses.push(`(module ${customer ? "= 'earn' AND" : "<> 'earn' OR"} EXISTS (
+      SELECT 1 FROM earn_movements m
+      LEFT JOIN earn_positions p ON p.id = m.position_id
+        AND p.organization_id = m.organization_id AND p.project_id = m.project_id
+        AND p.environment = m.environment
+      WHERE m.id = unified_transactions.module_id
+        AND m.organization_id = unified_transactions.organization_id
+        AND m.project_id IS NOT DISTINCT FROM unified_transactions.project_id
+        AND ${customer ? owner : custody} IS NOT NULL
+        AND ${customer ? custody : owner} IS NULL
+    ))`);
+  }
   const equalFilters = [
     ["module", input.module],
     // `kind` is what the previous API revision parses; this one reads `ledger_kind` (0319).

@@ -4,6 +4,10 @@ import { PAYMENT_TRANSFER_STATUSES } from "./payments";
 import type { SdpModule } from "./release-channels";
 import { TOKEN_TRANSACTION_STATUSES, TOKEN_TRANSACTION_TYPES } from "./tokens";
 
+/** Whose assets move. Dashboard defaults to organization, ledger API to all. */
+export const ACTIVITY_SCOPES = ["organization", "customers", "all"] as const;
+export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
+
 export const UNIFIED_TRANSACTION_MODULES = ["payments", "earn", "dvp", "issuance"] as const;
 export type UnifiedTransactionModule = (typeof UNIFIED_TRANSACTION_MODULES)[number];
 

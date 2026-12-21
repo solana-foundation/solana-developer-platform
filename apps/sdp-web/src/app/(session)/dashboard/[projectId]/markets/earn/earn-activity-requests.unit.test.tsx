@@ -177,6 +177,10 @@ function answer(path: string): Response {
   const matching = server.operations
     .filter(
       (operation) =>
+        (query.get("scope") === "all" ||
+          (query.get("scope") === "customers") ===
+            (operation.intent.kind === "earn.deposit" &&
+              "ownerAddress" in operation.intent.source)) &&
         (ids === undefined || ids.includes(operation.id)) &&
         matchesStatus(operation, query.get("status")) &&
         (query.get("kind") === null || operation.kind === query.get("kind")) &&
@@ -356,6 +360,36 @@ afterEach(() => {
 });
 
 describe("Activity requests", () => {
+  it("isolates customer and all history from the treasury feed", async () => {
+    server.operations.push(
+      deposit("external", "submitted", 7, {
+        resourceRef: { kind: "earn.movement", id: "external_move" },
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "reserve",
+          source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
+          amount: { mint: USDC, value: "3" },
+        },
+      })
+    );
+    await renderActivity();
+    expect(rowIds()).not.toContain("external");
+    for (const [name, count] of [
+      ["Customers", 1],
+      ["All", 6],
+      ["Organization", 5],
+    ] as const) {
+      fireEvent.click(screen.getByRole("radio", { name }));
+      await advance(0);
+      expect(rowIds()).toHaveLength(count);
+      expect(rowIds().includes("external")).toBe(name !== "Organization");
+      if (name !== "Organization")
+        expect(document.querySelector('[data-earn-activity-row="external"]')?.tagName).toBe("A");
+      expect(new URLSearchParams(window.location.search).get("scope")).toBe(
+        name === "Organization" ? null : name.toLowerCase()
+      );
+    }
+  });
   it("lists every movement from the feed's one poll, with no read per row", async () => {
     await renderActivity();
 

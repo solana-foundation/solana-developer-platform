@@ -76,6 +76,7 @@ export interface OperationScope {
 export interface OperationListFilters {
   kind?: Operation["kind"];
   status?: OperationStatusFilter;
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   ownerAddress?: string;
   walletId?: string;
   positionId?: string;
@@ -152,6 +153,7 @@ export interface PreparedOperationAction {
 
 /** First-write-wins request input; preparation never initiates signing. */
 export interface CreateOperationInput extends OperationScope {
+  externalId?: string;
   intent: OperationIntent;
   source: OperationSource;
   principal: MoneyPrincipal;
@@ -320,6 +322,33 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
     WHERE attempt.operation_id = operations.id AND attempt.execution_lane = 'async'
       AND attempt.action_id = operations.action_id AND attempt.action_version = operations.action_version
       AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_CANCELLABLE_STATUSES)})) AS has_cancellable_async_execution`;
+/** A combined page must still enforce the custody allow-list on its wallet branch. */
+function appendSourceFilters(input: OperationListFilters, filters: string[], values: unknown[]) {
+  const wallet = "source ->> 'walletId'";
+  if (input.ownerAddress !== undefined) {
+    // Match owner-address history: one explicitly addressed owner,
+    // exact project, and a proven address source. Never list an address book.
+    const owner = "source ->> 'ownerAddress'";
+    filters.push(`(${wallet} IS NULL AND ${owner} = ?)`);
+    values.push(input.ownerAddress);
+  } else {
+    const customer = `(${wallet} IS NULL AND source ->> 'ownerAddress' IS NOT NULL)`;
+    if (input.scope === "customers") {
+      filters.push(customer);
+    } else {
+      const custody =
+        input.allowedWalletIds === undefined
+          ? `${wallet} IS NOT NULL`
+          : `${wallet} = ANY(?::text[])`;
+      if (input.allowedWalletIds !== undefined) values.push(input.allowedWalletIds);
+      filters.push(input.scope === "all" ? `(${custody} OR ${customer})` : custody);
+    }
+  }
+  if (input.walletId !== undefined) {
+    filters.push(`${wallet} = ?`);
+    values.push(input.walletId);
+  }
+}
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
@@ -839,6 +868,22 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (row !== null) {
           const record = parseRecord(row);
           await watchEarnCustomerRoute(tx, record);
+          if (
+            input.externalId !== undefined &&
+            intent.kind === "earn.deposit" &&
+            "ownerAddress" in source
+          ) {
+            const bound = await tx.queryOne(
+              `INSERT INTO earn_customer_references AS ref
+                (organization_id, project_id, environment, owner_address, external_id)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (organization_id, project_id, environment, owner_address)
+               DO UPDATE SET external_id = EXCLUDED.external_id
+               WHERE ref.external_id = EXCLUDED.external_id RETURNING owner_address`,
+              [...scopeValues(input), source.ownerAddress, input.externalId]
+            );
+            if (!bound) throw conflict("This wallet already has a different externalId");
+          }
           return { record, replayed: false };
         }
         const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
@@ -872,25 +917,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         filters.push("status = ?");
         values.push(input.status);
       }
-      const wallet = "source ->> 'walletId'";
-      if (input.ownerAddress !== undefined) {
-        // Match owner-address history: one explicitly addressed owner,
-        // exact project, and a proven address source. Never list an address book.
-        const owner = "source ->> 'ownerAddress'";
-        filters.push(`(${wallet} IS NULL AND ${owner} = ?)`);
-        values.push(input.ownerAddress);
-      } else {
-        // The authorized immutable source survives option selection and every continuation.
-        filters.push(`${wallet} IS NOT NULL`);
-        if (input.allowedWalletIds !== undefined) {
-          filters.push(`${wallet} = ANY(?::text[])`);
-          values.push(input.allowedWalletIds);
-        }
-      }
-      if (input.walletId !== undefined) {
-        filters.push(`${wallet} = ?`);
-        values.push(input.walletId);
-      }
+      appendSourceFilters(input, filters, values);
       /**
        * The position an operation moves, as its intent, build, movement or provider request
        * names it, each row in the operation's own scope. `matches` tests a position id column;

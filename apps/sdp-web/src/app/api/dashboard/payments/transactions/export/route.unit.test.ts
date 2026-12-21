@@ -86,12 +86,14 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
       .mockResolvedValueOnce(page(["txn_2"], null));
 
     const response = await GET(
-      exportRequest("?status=succeeded&counterpartyId=cpty_1&cursor=c9&cursors=c8&pageSize=50")
+      exportRequest(
+        "?scope=customers&status=succeeded&counterpartyId=cpty_1&cursor=c9&cursors=c8&pageSize=50"
+      )
     );
 
     expect(requestedPaths()).toEqual([
-      "/v1/transactions?limit=100&status=succeeded&counterpartyId=cpty_1",
-      "/v1/transactions?limit=100&status=succeeded&counterpartyId=cpty_1&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=customers&status=succeeded&counterpartyId=cpty_1",
+      "/v1/transactions?limit=100&scope=customers&status=succeeded&counterpartyId=cpty_1&cursor=cursor_2",
     ]);
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
@@ -135,9 +137,9 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
 
     expect(response.status).toBe(200);
     expect(requestedPaths()).toEqual([
-      "/v1/transactions?limit=100&status=succeeded",
-      "/v1/transactions?limit=100&status=succeeded&cursor=cursor_2",
-      "/v1/transactions?limit=100&status=succeeded&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded&cursor=cursor_2",
     ]);
     expect(exportedIds(await response.text())).toEqual(["id", "txn_1", "txn_2"]);
   });
@@ -192,6 +194,8 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
     const response = await GET(exportRequest("?module=issuance&kind=mint&status=succeeded"));
 
     expect(response.status).toBe(200);
-    expect(requestedPaths()).toEqual(["/v1/transactions?limit=100&status=succeeded"]);
+    expect(requestedPaths()).toEqual([
+      "/v1/transactions?limit=100&scope=organization&status=succeeded",
+    ]);
   });
 });

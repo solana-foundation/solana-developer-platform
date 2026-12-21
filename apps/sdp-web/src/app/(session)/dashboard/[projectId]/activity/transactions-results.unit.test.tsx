@@ -195,7 +195,7 @@ describe("TransactionsResults", () => {
 
     await waitFor(() =>
       expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-        "/api/dashboard/payments/transactions?limit=25&cursor=cursor_2",
+        "/api/dashboard/payments/transactions?limit=25&scope=organization&cursor=cursor_2",
       ])
     );
     expect(window.location.search).toBe("?cursor=cursor_2&cursors=cursor_2");
@@ -243,7 +243,11 @@ describe("TransactionsResults", () => {
       "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_test"
     );
     expect(screen.getByText("Outbound")).toBeDefined();
-    expect(operations).toHaveBeenCalledWith({ movementId: "earn_op_deposit", limit: 1 });
+    expect(operations).toHaveBeenCalledWith({
+      movementId: "earn_op_deposit",
+      limit: 1,
+      scope: "all",
+    });
   });
 
   it("calls a withdrawal's shares redeemed while its payout is unobserved", async () => {
@@ -407,7 +411,7 @@ describe("TransactionsResults", () => {
     });
     expect(screen.queryByText("Updating activity")).toBeNull();
     expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-      "/api/dashboard/payments/transactions?limit=25",
+      "/api/dashboard/payments/transactions?limit=25&scope=organization",
     ]);
   }, 10_000);
 

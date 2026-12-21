@@ -29,6 +29,7 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-context";
+import { formatDate } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
   isEarnOperationTerminal,
@@ -2080,8 +2081,14 @@ describe("EarnHoldingsWorkspace", () => {
       "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
     );
     expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
+    // Midnight UTC is the prior calendar day for viewers west of UTC.
+    const deadline = formatDate(
+      "en",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      "2026-11-25T00:00:00Z"
+    );
     expect(
-      within(row).getByText("Operating treasury was not paid by Nov 25, 2026. Get the shares back.")
+      within(row).getByText(`Operating treasury was not paid by ${deadline}. Get the shares back.`)
     ).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();

@@ -124,6 +124,7 @@ type EarnDepositIntent = Extract<OperationIntent, { kind: "earn.deposit" }>;
 type EarnWithdrawalIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
 
 export interface AuthorizedEarnDeposit {
+  externalId?: string;
   kind: "earn.deposit";
   actor: EarnOperationActor;
   intent: EarnDepositIntent;
@@ -191,7 +192,9 @@ export async function authorizeEarnDeposit(
   c: AppContext,
   input: AuthorizeInput
 ): Promise<AuthorizedEarnDeposit> {
-  const body = prepareEarnDepositSchema.parse(input.body);
+  const { externalId, ...body } = prepareEarnDepositSchema.parse(input.body);
+  if (externalId !== undefined && !("ownerAddress" in body.source))
+    throw badRequest("externalId requires an ownerAddress");
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, body.strategyId);
   const source = await resolveStrategySource(c, actor, body.source);
@@ -200,6 +203,7 @@ export async function authorizeEarnDeposit(
   return {
     kind: "earn.deposit",
     actor,
+    externalId,
     intent: { kind: "earn.deposit", ...body },
     source,
     strategy,
@@ -929,6 +933,7 @@ async function recordPreparedOperation(
   const result = await createOperationsService(c.env).prepare(resolved.actor, {
     intent: resolved.intent,
     source: resolved.source.source,
+    externalId: resolved.kind === "earn.deposit" ? resolved.externalId : undefined,
     requestKey: claim.recordKey,
     fingerprint: claim.fingerprint,
     prepared,

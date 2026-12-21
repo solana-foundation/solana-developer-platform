@@ -1,5 +1,6 @@
 import { timestampInputSchema, utcTimestampSchema } from "@sdp/types/timestamps";
 import {
+  ACTIVITY_SCOPES,
   DEPOSIT_SYNC_STATUSES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
@@ -109,6 +110,12 @@ function refineKind(
 }
 
 const filterFields = {
+  scope: z
+    .enum(ACTIVITY_SCOPES)
+    .describe(
+      "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership."
+    )
+    .optional(),
   module: z.enum(UNIFIED_TRANSACTION_MODULES).optional(),
   kind: z
     .string()
@@ -134,6 +141,7 @@ const filterFields = {
 
 export const unifiedTransactionsQuerySchema = z
   .object({
+    scope: filterFields.scope,
     module: filterFields.module,
     kind: filterFields.kind,
     status: z.enum(UNIFIED_TRANSACTION_STATUSES).optional(),
@@ -166,6 +174,7 @@ const SUMMARY_MAX_RANGE_MS = SUMMARY_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
 
 export const unifiedTransactionsSummaryQuerySchema = z
   .object({
+    scope: filterFields.scope,
     module: filterFields.module,
     kind: filterFields.kind,
     status: z

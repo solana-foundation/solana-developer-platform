@@ -16,11 +16,13 @@ export const earnQueryKeys = {
   operations: () => "dashboard-earn-movements",
   latestMovementHistory: () => "dashboard-earn-latest-movement-history",
   operation: (id: string) => ["dashboard-earn-operation", id] as const,
-  linkedOperation: (movementId: string) => ["dashboard-earn-linked-operation", movementId] as const,
+  linkedOperation: (movementId: string, scope: string = "organization") =>
+    ["dashboard-earn-linked-operation", movementId, scope] as const,
   /** Activity's filtered history: one key per server filter, never the feed's. */
   movementHistory: (filter: EarnMovementHistoryFilter) =>
     [
       MOVEMENT_HISTORY_KEY,
+      filter.scope ?? "organization",
       filter.kind ?? "",
       filter.status,
       filter.strategyId ?? "",

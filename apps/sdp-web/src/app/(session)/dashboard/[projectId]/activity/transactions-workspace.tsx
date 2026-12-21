@@ -22,6 +22,7 @@ import { useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { ACTIVITY_HREF, TRANSACTIONS_EXPORT_HREF } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { ActivityScopePicker } from "./activity-scope";
 import { isUpdatingDeposits, useDepositSyncSWR } from "./deposit-sync-watch";
 import { useTransactionFilterSections } from "./transaction-filter-sections";
 import { TransactionContext } from "./transaction-filters-context";
@@ -122,7 +123,7 @@ function useTransactionsPage(
       fallbackData: apiQuery === initialQuery ? initialResult : undefined,
       // A page the server read is shown as read; one it did not is read here.
       revalidateOnMount: initialResult === undefined,
-      keepPreviousData: true,
+      keepPreviousData: false,
       revalidateOnFocus: false,
     },
     firstPage
@@ -208,11 +209,18 @@ export function TransactionsWorkspace({
     paymentKinds,
     lockedModule,
   });
+  const showScope = !lockedModule && modules.includes("earn");
   const searchValue = filters.search === undefined ? "" : filters.search;
 
   return (
     <TransactionContext.Provider value={contextValue}>
       <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5" aria-busy={isValidating}>
+        {showScope && (
+          <ActivityScopePicker
+            value={filters.scope ?? "organization"}
+            onChange={(scope) => update({ scope: scope === "organization" ? undefined : scope })}
+          />
+        )}
         <ListToolbar
           filters={
             <FilterMenu

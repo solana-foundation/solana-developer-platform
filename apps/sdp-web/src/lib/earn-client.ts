@@ -5,6 +5,7 @@ import type {
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
+  legacyEarnMovementSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
@@ -81,6 +82,8 @@ export type EarnPositionQuery = Pick<EarnPositionsQuery, "afterMovementIds">;
 
 /** Recovery filters are independent of the initiating dashboard surface. */
 export interface EarnOperationsQuery {
+  includeLegacy?: "true";
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   operationIds?: string;
   kind?: Operation["kind"];
   status?: OperationStatusFilter;
@@ -221,9 +224,14 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      return operationsPageSchema.parse(
-        await read(queryPath("/v1/operations", query), { signal, headers: OPERATION_READ_HEADERS })
-      );
+      return operationsPageSchema
+        .extend({ legacyMovements: z.array(legacyEarnMovementSchema).optional() })
+        .parse(
+          await read(queryPath("/v1/operations", query), {
+            signal,
+            headers: OPERATION_READ_HEADERS,
+          })
+        );
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
       return operationResponseSchema.parse(

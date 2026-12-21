@@ -70,6 +70,7 @@ import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-re
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
+import { customerHistory } from "./customer-history";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
 import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
@@ -240,7 +241,8 @@ function positionSummary(
   observedIds: ReadonlySet<string>,
   principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>,
-  unavailable: readonly EarnPositionHolding[]
+  unavailable: readonly EarnPositionHolding[],
+  customerHistory: EarnCorePositionSummary["customerHistory"]
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
@@ -294,6 +296,7 @@ function positionSummary(
   );
   return {
     ...summary,
+    customerHistory,
     costBasisCoverage: unknownCostBasisPositionCount > 0 ? "unknown" : "complete",
     unknownCostBasisPositionCount,
     totalsByStrategy: summary.totalsByStrategy.map((strategy) => ({
@@ -522,14 +525,25 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const [principals, strategies] = await Promise.all([
+  const readLedgers = () =>
+    query.includeCustomerRoutes && query.includeOwnerAddresses
+      ? customerHistory(
+          getDb(c.env),
+          repo,
+          { ...scope, projectId },
+          hydratedRows,
+          live,
+          liveReadStartedAt
+        )
+      : readSettledPrincipals(
+          repo,
+          scope,
+          query.includeSummary ? hydratedRows : visible,
+          liveReadStartedAt
+        ).then((principals) => ({ principals, history: undefined }));
+  const [{ principals, history }, strategies] = await Promise.all([
     // After every live read, so each movement those reads reflect has a ledger row.
-    readSettledPrincipals(
-      repo,
-      scope,
-      query.includeSummary ? hydratedRows : visible,
-      liveReadStartedAt
-    ),
+    readLedgers(),
     // Only legacy rows missing a strategy ID need retained catalogue metadata.
     discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
   ]);
@@ -552,6 +566,16 @@ async function loadEarnPositions(
     });
   });
   await attachRequestedPayoutSuggestions(c, query, positions, visible, discoveredIds);
+  const summary = positionSummary(
+    holdings,
+    live,
+    discoveredIds,
+    observedIds,
+    principals,
+    query,
+    customers.unavailable,
+    history
+  );
   const last = visible.at(-1);
   return {
     positions,
@@ -563,15 +587,7 @@ async function loadEarnPositions(
           minimumSlot: balanceContext.minimumSlot,
         }
       : undefined,
-    summary: positionSummary(
-      holdings,
-      live,
-      discoveredIds,
-      observedIds,
-      principals,
-      query,
-      customers.unavailable
-    ),
+    summary,
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {

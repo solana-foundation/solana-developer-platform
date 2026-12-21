@@ -25,6 +25,7 @@ import { formatDateTime } from "@/lib/date-format";
 import { transactionHref } from "@/lib/payments-routes";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { scopedHref } from "./activity-scope";
 import { useTransactionFilters } from "./transaction-filters-context";
 import { kindLabel, useTransactionStatus } from "./transaction-status";
 import type { TransactionsPageResult } from "./transactions-page.data";
@@ -64,6 +65,7 @@ export function TransactionsResults({
         </p>
       ) : null}
       <TransactionsTable
+        scope={filters.scope}
         transactions={result.transactions}
         issuedTokensByMint={issuedTokensByMint}
         counterpartyNames={counterpartyNames}
@@ -84,11 +86,13 @@ export function TransactionsResults({
  * The Transactions page and Home's Recent activity draw the same rows.
  */
 export function TransactionsTable({
+  scope,
   transactions,
   issuedTokensByMint,
   receiptTokenMints,
   counterpartyNames,
 }: {
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   transactions: readonly UnifiedTransaction[];
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** Earn receipt tokens the surface already knows (a wallet's own holdings): never marked unknown. */
@@ -102,7 +106,7 @@ export function TransactionsTable({
   const statusOf = useTransactionStatus();
   const router = useRouter();
   const open = (transaction: UnifiedTransaction) =>
-    router.push(href(transactionHref(transaction.id)));
+    router.push(href(scopedHref(transactionHref(transaction.id), scope ?? "organization")));
   return (
     <div className="overflow-x-auto -mx-3">
       <Table className="rounded-none border-0 md:min-w-[47.5rem]">

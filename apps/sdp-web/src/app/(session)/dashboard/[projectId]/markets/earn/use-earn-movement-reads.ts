@@ -136,7 +136,8 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
       historyReads += 1;
       return { ...pages, generation: historyReads };
     },
-    READ_ONCE
+    // Combined and customer pages have no live custody feed to seed them on return.
+    filter?.scope ? { ...READ_ONCE, revalidateIfStale: true, revalidateOnFocus: true } : READ_ONCE
   );
   // Each filter keeps its older pages, as SWR keeps its newest page. They and paging belong to the
   // read they follow: a refresh that read the newest page again leaves them behind with any page

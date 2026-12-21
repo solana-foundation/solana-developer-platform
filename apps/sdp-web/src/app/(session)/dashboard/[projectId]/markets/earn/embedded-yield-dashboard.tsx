@@ -7,6 +7,8 @@ import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { useMemo, useRef, useState } from "react";
+import { useSWRConfig } from "swr";
+import { ScopePicker } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
@@ -15,8 +17,10 @@ import { TabRowReadStamp } from "@/components/read-stamp";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { buildCustomersPortfolio, type CustomerDollarTotal } from "./earn-customers-data";
+import { CustomerDetail } from "./customer-detail";
+import { type CustomerDollarTotal, customerPortfolio } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
 import { CustomersByWallet } from "./earn-customers-wallets";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
@@ -181,7 +185,10 @@ function CustomersPortfolio({
   const t = useTranslations();
   const [walletJump, setWalletJump] = useState<{ strategyId: string; version: number }>();
   const walletHeading = useRef<HTMLSpanElement>(null);
-  const portfolio = useMemo(() => summary && buildCustomersPortfolio(summary), [summary]);
+  const filter = useDashboardSearchParam("customers");
+  const address = useDashboardSearchParam("customer");
+  const view = filter === "closed" || filter === "all" ? filter : "active";
+  const portfolio = useMemo(() => summary && customerPortfolio(summary, view), [summary, view]);
 
   if (!summary || !portfolio) {
     return (
@@ -192,11 +199,46 @@ function CustomersPortfolio({
       />
     );
   }
-  if (summary.positionCount === 0) return <CustomersEmpty integrationHref={integrationHref} />;
+  if (address) return <CustomerDetail key={address} address={address} summary={summary} />;
+  const picker = (
+    <ScopePicker
+      label={t("DashboardMarkets.customers.walletStatus")}
+      value={view}
+      options={[
+        { id: "active", label: t("DashboardMarkets.customers.active") },
+        { id: "closed", label: t("DashboardMarkets.customers.closed") },
+        { id: "all", label: t("DashboardMarkets.customers.all") },
+      ]}
+      onChange={(next) => {
+        onToggle(null);
+        setWalletJump(undefined);
+        replaceDashboardSearchParams({ customers: next === "active" ? null : next });
+      }}
+    />
+  );
+  if (!portfolio.walletCount && !portfolio.hasIncompleteWallets)
+    return (
+      <>
+        {picker}
+        {view === "active" && !summary.customerHistory?.positions.length ? (
+          <CustomersEmpty integrationHref={integrationHref} />
+        ) : (
+          <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
+        )}
+      </>
+    );
 
   return (
     <>
-      <CustomerReadings held={portfolio.held} summary={summary} />
+      {picker}
+      <CustomerReadings
+        held={portfolio.held}
+        summary={{
+          ...summary,
+          walletCount: portfolio.walletCount,
+          positionCount: portfolio.positionCount,
+        }}
+      />
       {portfolio.hasIncompleteWallets ? (
         <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
       ) : null}
@@ -220,7 +262,7 @@ function CustomersPortfolio({
       >
         <CustomersByWallet
           defaultStrategyId={walletJump?.strategyId}
-          key={walletJump?.version}
+          key={view + walletJump?.version}
           strategies={portfolio.strategies}
           wallets={portfolio.wallets}
         />
@@ -233,6 +275,8 @@ function CustomersPortfolio({
 export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: string }) {
   const t = useTranslations();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { mutate } = useSWRConfig();
+  const address = useDashboardSearchParam("customer");
   const { strategies, isLoading: detailsLoading } = useEarnStrategies();
   const { summary, error, isInitialLoading, readAt, refresh } = useEarnWalletPositionSummary({
     detailsVisible: selectedId !== null,
@@ -244,7 +288,16 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
     <DashboardWorkspaceOverviewPanel>
       <TabRowReadStamp
         label={t("DashboardMarkets.customers.refresh")}
-        onRefresh={refresh}
+        onRefresh={async () => {
+          await Promise.all([
+            refresh(),
+            address &&
+              mutate(
+                (key) =>
+                  Array.isArray(key) && key[0] === "customer-operations" && key[2] === address
+              ),
+          ]);
+        }}
         readAt={readAt}
       />
       <RecordStack>

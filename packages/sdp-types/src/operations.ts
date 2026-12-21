@@ -605,6 +605,26 @@ export const operationsPageSchema = z.strictObject({
   nextCursor: z.string().nullable(),
 });
 
+/** Read-only ledger records predating the shared operations lifecycle. */
+export const legacyEarnMovementSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  positionId: z.string().nullable(),
+  direction: z.enum(["deposit", "withdrawal"]),
+  status: z.enum(["requested", "submitted", "confirmed", "finalized", "failed"]),
+  mint: z.string().nullable(),
+  settled: z.string().nullable(),
+});
+export type LegacyEarnMovement = z.infer<typeof legacyEarnMovementSchema>;
+
+export function compareEarnHistory(
+  a: { id: string; createdAt: string },
+  b: { id: string; createdAt: string }
+) {
+  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+  return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+}
+
 export type Operation = z.infer<typeof operationSchema>;
 export type OperationKind = Operation["kind"];
 export type OperationStatus = Operation["status"];

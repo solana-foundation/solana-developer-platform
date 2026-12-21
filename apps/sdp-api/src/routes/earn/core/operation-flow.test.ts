@@ -1678,6 +1678,34 @@ describe("Earn customer balances", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
 
+  it("binds an optional opaque reference without changing the operation or accepting reassignment", async () => {
+    const body = { ...depositBody("10"), externalId: "customer_12345" };
+    const deposit = (key: string, externalId: string) =>
+      request("earn/deposit", "POST", { ...body, externalId }, key);
+    expect((await deposit("invalid", "name@example.com")).status).toBe(400);
+    expect(
+      (
+        await request(
+          "earn/deposit",
+          "POST",
+          { ...body, source: { walletId: "custody" } },
+          "wallet"
+        )
+      ).status
+    ).toBe(400);
+    const first = await deposit("first", body.externalId);
+    expect(first.status).toBe(202);
+    expect(await first.text()).not.toContain(body.externalId);
+    expect((await deposit("first", "other")).status).toBe(422);
+    expect((await deposit("second", body.externalId)).status).toBe(202);
+    expect((await deposit("third", "other")).status).toBe(409);
+    expect((await request("earn/deposit", "POST", depositBody("10"), "fourth")).status).toBe(202);
+    expect(
+      await getDb(env).queryMany("SELECT owner_address,external_id FROM earn_customer_references")
+    ).toEqual([{ owner_address: owner, external_id: body.externalId }]);
+    expect(await getDb(env).queryMany("SELECT id FROM operations")).toHaveLength(3);
+  });
+
   it("counts the whole prepared route once, even unsigned, only in this project's Customers summary", async () => {
     const operation = await prepare();
     await prepare();
@@ -1813,6 +1841,16 @@ describe("Earn customer balances", () => {
     slot = 150;
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: {
+        summary: {
+          walletCount: 0,
+          customerHistory: {
+            positions: [{ ownerAddress: owner, deposits: null, withdrawals: null, earned: null }],
+          },
+        },
+      },
+    });
     balance = "500";
     mocks.readPositions.mockClear();
     await refresh();
@@ -1857,7 +1895,11 @@ describe("Earn customer balances", () => {
     expect(await (await dashboard()).json()).toMatchObject({
       data: {
         positions: [{ id: position.id }],
-        summary: { positionCount: 1, totalsByToken: [{ tokenValue: "1100", costBasis: null }] },
+        summary: {
+          customerHistory: { positions: [{ id: position.id, earned: null }] },
+          positionCount: 1,
+          totalsByToken: [{ tokenValue: "1100", costBasis: null }],
+        },
       },
     });
     expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
@@ -1880,6 +1922,16 @@ describe("Earn customer balances", () => {
       runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
     );
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    const other = await seedEarnAuthzTenant(env, "legacy_other", { environment: "sandbox" });
+    const path = `operations?includeLegacy=true&ownerAddress=${owner}`;
+    expect((await dashboard("operations?includeLegacy=true")).status).toBe(400);
+    expect((await dashboard(`${path}&status=active`)).status).toBe(400);
+    expect(await (await dashboard(path)).json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], legacyMovements: [], nextCursor: null },
+    });
+    expect(await (await dashboard(path, other)).json()).toMatchObject({
+      data: { operations: [], legacyMovements: [], nextCursor: null },
+    });
     await refresh();
     expect(await routes()).toHaveLength(1);
     mocks.readPositions.mockClear();
@@ -5185,6 +5237,15 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await prepare();
     const unfiltered = await request("operations");
     expect(await unfiltered.json()).toMatchObject({ data: { operations: [] } });
+    for (const scope of ["customers", "all"]) {
+      expect((await request(`operations?scope=${scope}`)).status).toBe(400);
+      const list = await app.request(
+        `/v1/operations?scope=${scope}`,
+        { headers: clerkHeaders(tenant.token, tenant.project.id) },
+        requestEnv
+      );
+      expect(await list.json()).toMatchObject({ data: { operations: [{ id: operation.id }] } });
+    }
     const scoped = await request(`operations?ownerAddress=${owner}`);
     expect(await scoped.json()).toMatchObject({ data: { operations: [{ id: operation.id }] } });
     const active = await request(`operations?ownerAddress=${owner}&status=active&limit=1`);

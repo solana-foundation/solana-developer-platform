@@ -81,6 +81,14 @@ describe("GET /v1/transactions: Payments rows by the read of their module", () =
     await seedTransfer("xfr_kind_offramp", "offramp", "moonpay");
   });
 
+  it("never widens grants for a customer or combined scope", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+    expect(await listedKinds("?scope=customers")).toEqual([]);
+    expect(await listedKinds("?scope=all")).toEqual(["pay"]);
+    expect((await list("?module=earn&scope=customers")).status).toBe(403);
+    expect((await list("?scope=typo")).status).toBe(400);
+  });
+
   it("shows a transactions-only key no Payments row", async () => {
     await grantKey(["transactions.read"]);
     expect(await listedKinds()).toEqual([]);
