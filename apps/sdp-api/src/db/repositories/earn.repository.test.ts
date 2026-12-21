@@ -1950,7 +1950,7 @@ describe("EarnRepository (postgres)", () => {
    * paginate a reader into empty windows.
    */
   describe("listStrategies shelf entries", () => {
-    it.each(["kamino", "plume"] as const)(
+    it.each(["kamino", "plume", "veda"] as const)(
       "applies the same mainnet TVL decision for %s before pagination and totals, retaining catalogue-only rows",
       async (provider) => {
         const figures = [
