@@ -676,12 +676,15 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   renderDashboard(closedSnapshot());
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
   expect(reading("Customer wallets")).toBe("1");
+  expect(reading("Est. earnings")).toBe("≈$0.00");
+  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
   expect(walletTable().getByText("customer_12345")).toBeDefined();
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
   expect(reading("est. APY")).toBe("—");
   expect(screen.getByText("$4.999998")).toBeDefined();
-  expect(screen.getByText("−$0.000002")).toBeDefined();
+  expect(reading("Est. earnings")).toBe("≈$0.00");
+  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
   expect(screen.getByText(/customer_12345/)).toBeDefined();
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /next page/i }).hasAttribute("disabled")).toBe(false)
@@ -700,6 +703,22 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   );
   fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
   expect(reading("Customer wallets")).toBe("1");
+});
+
+it.each([
+  ["0.000002", "≈$0.00", "+$0.000002"],
+  ["-0.031234", "−$0.03", "−$0.031234"],
+  ["0", "$0.00", "$0.00"],
+])("matches the Strategies summary and exact hint for %s in earnings", (earned, shown, exact) => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  summary.customerHistory.positions[1].earned = earned;
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  expect(reading("Est. earnings")).toBe(shown);
+  expect(
+    screen.getByRole("button", { name: /Est\. earnings are/ }).getAttribute("aria-label")
+  ).toContain(`Est. earnings are ${exact}.`);
 });
 
 it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
@@ -742,6 +761,18 @@ it("keeps settled flows for the same asset alongside a watch without a ledger", 
   expect(screen.getByText("$5.00")).toBeDefined();
   expect(screen.getByText("$4.999998")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
+});
+
+it("keeps sub-cent dollar and token earnings distinct in the summary and hint", () => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  const first = summary.customerHistory.positions[0];
+  first.tokenMint = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
+  first.earned = "0.000001";
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  expect(reading("Est. earnings")).toBe("+<0.01 SOL, ≈$0.00");
+  expect(screen.getByRole("button", { name: /0\.000001 SOL, −\$0\.000002/ })).toBeDefined();
 });
 
 it("keeps currencies separate and never assumes a missing payout or basis is zero", async () => {
@@ -793,7 +824,7 @@ it("withholds old earnings when another position re-enters the same strategy, an
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
   expect(await screen.findByText("legacy-deposit")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
-  expect(screen.queryByText("−$0.000002")).toBeNull();
+  expect(screen.queryByRole("button", { name: /−\$0\.000002/ })).toBeNull();
   expect(screen.getByText("$5.00")).toBeDefined();
   expect(screen.getByText("$4.999998")).toBeDefined();
 });

@@ -5,15 +5,21 @@ import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatExactAmount } from "@/lib/token-amount-format";
 import type { CustomerHolding } from "./earn-customers-data";
-import { formatNetEarningsUsd, formatProviderApy, tokenSymbol } from "./earn-format";
+import {
+  formatNetEarningsUsd,
+  formatProviderApy,
+  formatSignedPositionAmount,
+  tokenSymbol,
+} from "./earn-format";
 import type { EarnSummaryStat } from "./earn-page-blocks";
 import { earnStrategyRateValue, earnStrategyReferenceKey } from "./earn-strategy";
 import { estimatedHoldingsApy, isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
 type Amount = { tokenMint: string; value: string | null };
+type FormattedAmount = { display: string; exact?: string };
 
 /** Add only dollar stablecoins at par. Keep every other mint distinct and preserve sub-cent amounts. */
-export function customerAmounts(amounts: readonly Amount[], locale: string, earnings = false) {
+function customerAmounts(amounts: readonly Amount[], locale: string, earnings = false) {
   const groups = new Map<string, (string | null)[]>();
   for (const { tokenMint, value } of amounts) {
     const unit = isWellKnownUsdStableMint(tokenMint) ? "USD" : tokenMint;
@@ -21,23 +27,32 @@ export function customerAmounts(amounts: readonly Amount[], locale: string, earn
     group.push(value);
     groups.set(unit, group);
   }
-  return (
-    Array.from(groups, ([unit, values]) => {
-      const total = values.every((v) => v !== null) ? sumSignedDecimalAmounts(values) : undefined;
-      if (unit !== "USD")
-        return total === undefined
-          ? `— ${tokenSymbol(unit)}`
-          : formatExactAmount(total, locale, tokenSymbol(unit));
-      if (total === undefined) return "—";
-      if (earnings) return formatNetEarningsUsd(total, locale)?.exact ?? "—";
-      return `$${formatExactAmount(total, locale)}`;
-    }).join(", ") || "—"
-  );
+  const formatted = Array.from(groups, ([unit, values]): FormattedAmount => {
+    const total = values.every((v) => v !== null) ? sumSignedDecimalAmounts(values) : undefined;
+    if (total === undefined) return { display: unit === "USD" ? "—" : `— ${tokenSymbol(unit)}` };
+    if (unit === "USD") {
+      if (earnings) return formatNetEarningsUsd(total, locale) ?? { display: "—" };
+      return { display: `$${formatExactAmount(total, locale)}` };
+    }
+    const exact = formatExactAmount(total, locale, tokenSymbol(unit));
+    return {
+      display: earnings ? (formatSignedPositionAmount(total, unit, locale) ?? "—") : exact,
+      exact,
+    };
+  });
+  return {
+    display: formatted.map((amount) => amount.display).join(", ") || "—",
+    exact: formatted.some((amount) => amount.exact)
+      ? formatted.map((amount) => amount.exact ?? amount.display).join(", ")
+      : undefined,
+  };
 }
 
 export function walletHoldings(holding: CustomerHolding, locale: string) {
   if (holding === undefined) return "—";
-  return holding.length ? customerAmounts(holding, locale) : `$${formatExactAmount("0", locale)}`;
+  return holding.length
+    ? customerAmounts(holding, locale).display
+    : `$${formatExactAmount("0", locale)}`;
 }
 
 /** Use the complete selected wallet set, including its closed strategies, never the visible page. */
@@ -72,7 +87,7 @@ export function customerFigures(
         });
   const total = (field: "deposits" | "withdrawals" | "earned") => {
     const earnings = field === "earned";
-    if (earnings && incomplete) return "—";
+    if (earnings && incomplete) return { display: "—", exact: undefined };
     // A watch has no settlement ledger. Keep unknown amounts from real
     // ledgers unknown, and withhold earnings on any untracked holding.
     const included = earnings ? records : records.filter((row) => row.tracked !== false);
@@ -85,8 +100,8 @@ export function customerFigures(
   return {
     apy,
     earned: total("earned"),
-    deposits: total("deposits"),
-    withdrawals: total("withdrawals"),
+    deposits: total("deposits").display,
+    withdrawals: total("withdrawals").display,
     activeStrategies: new Set(
       live.map((row) => earnStrategyReferenceKey(row.provider, row.providerReference))
     ).size,
@@ -106,8 +121,10 @@ export function useCustomerStats(figures: ReturnType<typeof customerFigures>): E
     {
       id: "earned",
       label: t("DashboardMarkets.customers.earned"),
-      value: figures.earned,
-      hint: t("DashboardMarkets.customers.earningsHint"),
+      value: figures.earned.display,
+      hint: figures.earned.exact
+        ? t("DashboardMarkets.overview.earnedCaption", { amount: figures.earned.exact })
+        : t("DashboardMarkets.customers.earningsHint"),
     },
   ];
 }
