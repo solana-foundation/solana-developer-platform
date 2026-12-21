@@ -29,8 +29,8 @@ checks your key. For an empty body, HTML or JSON without the API error
 fields, handle the HTTP status directly. Avoid displaying HTML as an API
 error message.
 
-- **`403` or `404`** can mean a filter rejected the path or an identifier.
-  Check the URL and ID format before retrying. A non-JSON `403` alone
+- **`403` or `404`** can mean a filter rejected the path, an identifier or a
+  value in the body. Check all three before retrying. A non-JSON `403` alone
   doesn't tell you whether the key has permission. Keep its grants unchanged.
 - **`429`** can affect all keys and endpoints sharing one public IP,
   even after a previous API `Retry-After` has passed. Follow
