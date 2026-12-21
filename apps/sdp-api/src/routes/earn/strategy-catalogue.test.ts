@@ -8,6 +8,7 @@ import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-a
 import { describe, expect, it } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
+  areEarnFiguresFresh,
   EARN_CATALOGUE_FIGURES_MAX_AGE_MS,
   EARN_LIVE_METRICS_MAX_AGE_MS,
 } from "@/services/earn/strategy-figure-freshness";
@@ -116,6 +117,23 @@ describe("earnShelfAdmission", () => {
     metrics_observed_at: new Date(NOW).toISOString(),
   });
 
+  it("lists a Veda strategy on the shelf with no figure, a stale stamp or a small one", () => {
+    const veda = earnShelfEntries("mainnet").find(({ provider }) => provider === "veda");
+    if (veda === undefined) throw new Error("Expected a mainnet Veda shelf entry");
+    const vedaRow = (overrides: Partial<EarnStrategyRow>): EarnStrategyRow => ({
+      ...row({}),
+      provider: veda.provider,
+      provider_reference: veda.providerReference,
+      ...overrides,
+    });
+    expect(earnShelfAdmission(vedaRow({}), NOW)).toBe("listed");
+    expect(earnShelfAdmission(vedaRow({ metrics_observed_at: null }), NOW)).toBe("listed");
+    expect(earnShelfAdmission(vedaRow({ risk_metadata: { tvlUsd: 6 } }), NOW)).toBe("listed");
+    expect(earnShelfAdmission(vedaRow({ provider_reference: "not-on-the-shelf" }), NOW)).toBe(
+      "off_shelf"
+    );
+  });
+
   it("admits a figure at or above the floor", () => {
     expect(earnShelfAdmission(row({ tvlUsd: 10_000_000 }), NOW)).toBe("listed");
     expect(earnShelfAdmission(row({ tvlUsd: 10_000_000.01 }), NOW)).toBe("listed");
@@ -170,19 +188,15 @@ describe("earnShelfAdmission", () => {
   });
 
   it("gives a row only the catalogue rewrites the catalogue's bound", () => {
-    // Veda reports no live metrics, so its figures refresh with the hourly sync.
-    const vedaEntry = earnShelfEntries("mainnet").find(({ provider }) => provider === "veda");
-    if (vedaEntry === undefined) throw new Error("Expected a mainnet Veda shelf entry");
+    // Veda reports no live metrics, so its figures refresh with the hourly sync. Veda now skips
+    // the TVL check at admission, so the bound is read from the freshness rule itself.
     const observed = (ageMs: number) => ({
       ...row({ tvlUsd: 50_000_000 }),
-      provider: vedaEntry.provider,
-      provider_reference: vedaEntry.providerReference,
+      provider: "veda",
       metrics_observed_at: new Date(NOW - ageMs).toISOString(),
     });
-    expect(earnShelfAdmission(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS), NOW)).toBe("listed");
-    expect(earnShelfAdmission(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS + 1), NOW)).toBe(
-      "stale_tvl"
-    );
+    expect(areEarnFiguresFresh(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS), NOW)).toBe(true);
+    expect(areEarnFiguresFresh(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS + 1), NOW)).toBe(false);
   });
 
   it("reports a stale figure as stale_tvl even when it is below the floor", () => {

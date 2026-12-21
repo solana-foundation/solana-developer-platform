@@ -204,7 +204,7 @@ describe("formatAllocationWeight", () => {
   });
 });
 
-describe("net earnings", () => {
+describe("est. earnings", () => {
   it.each([
     ["0", "$0.00", "$0.00"],
     ["-0.00", "$0.00", "$0.00"],
