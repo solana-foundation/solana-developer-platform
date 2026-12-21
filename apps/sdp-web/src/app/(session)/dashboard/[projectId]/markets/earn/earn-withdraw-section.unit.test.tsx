@@ -1229,7 +1229,7 @@ describe("Earn withdraw review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("says Not published yet where the queue states no wait", async () => {
+  it("says Not published where the queue states no wait", async () => {
     const user = userEvent.setup();
     const { terms } = queuedWithdrawal();
     await reviewTen(
@@ -1239,8 +1239,8 @@ describe("Earn withdraw review", () => {
       })
     );
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
-    expect(row("Payment can start after")).toBe("Not published yet");
-    expect(row("Get shares back after")).toBe("Not published yet");
+    expect(row("Payment can start after")).toBe("Not published");
+    expect(row("Get shares back after")).toBe("Not published");
   });
 });
 

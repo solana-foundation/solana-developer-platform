@@ -1,4 +1,5 @@
 import {
+  EARN_TVL_FIGURE_EXEMPT_PROVIDERS,
   EARN_TVL_FLOOR_EXEMPT_PROVIDERS,
   type EarnShelf,
   earnShelfEntries,
@@ -195,6 +196,19 @@ describe("mainnet deposit TVL policy", () => {
         true
       );
     }
+  });
+
+  it("skips the whole TVL check for a figure-exempt provider", () => {
+    for (const tvlUsd of [undefined, null, -1, "10000000", 0, 6]) {
+      expect(
+        hasEarnDepositTvl({
+          hostCluster: "mainnet",
+          provider: "veda",
+          riskMetadata: { tvlUsd },
+        })
+      ).toBe(true);
+    }
+    expect(EARN_TVL_FIGURE_EXEMPT_PROVIDERS).toEqual(["veda"]);
   });
 
   it("waives only the amount for an exempt provider: any valid non-negative figure admits", () => {
