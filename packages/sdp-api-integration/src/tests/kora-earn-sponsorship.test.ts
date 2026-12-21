@@ -16,12 +16,7 @@
  * guard is gone because the reason for it is, and because an env-gated test in a
  * file no run list referenced could only ever report a green skip.
  *
- * What this catches that nothing else does: the config reaches Kora as a Secret
- * Manager volume pinned to `version = "latest"`, which Cloud Run resolves per
- * INSTANCE at startup. So a `terraform apply` that adds a new secret version does
- * not reach already-running instances, and the deployed allowlist can lag the
- * committed toml until a revision rolls. This asserts the live `getConfig`, so it
- * fails on exactly that gap instead of trusting the file.
+ * The live checks exercise the policy mounted on the serving revision.
  *
  *   pnpm kora:devnet:test
  */
@@ -31,6 +26,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
+import { VEDA_DEVNET_TEST_SHARE_MINT } from "@sdp/types/veda-programs";
 import { SDP_ENVIRONMENT_BY_CLUSTER, SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import {
   type Address,
@@ -84,16 +80,6 @@ describe.skipIf(!ENABLED)("Earn vault sponsorship against live Kora", () => {
     client = new KoraClient({ rpcUrl, apiKey });
   });
 
-  // If this reds with the Kamino ids missing, suspect a STALE WARM INSTANCE
-  // before suspecting code. CI's KORA_DEVNET_URL is the dev-env Kora
-  // (api-kora-devnet.solana.com); its config mounts as a Secret Manager volume
-  // at `version = "latest"`, which Cloud Run resolves per instance AT STARTUP,
-  // so a `terraform apply` that bumps the config secret does not reach
-  // already-running instances. That exact gap failed this assertion once (run
-  // 32577231064, config at v5, instances serving v4) and cleared when the
-  // instance recycled. It stays possible until sdp-infra#67 lands a config
-  // stamp that rolls a revision on every config change; the durable fix is
-  // there, not here.
   it("allowlists every program each executing Earn provider can emit", async () => {
     const config = await client.getConfig();
     const allowed = new Set(config.validation_config.allowed_programs ?? []);
@@ -110,33 +96,15 @@ describe.skipIf(!ENABLED)("Earn vault sponsorship against live Kora", () => {
     expect(declared.filter(({ program }) => !allowed.has(program))).toEqual([]);
   });
 
-  /**
-   * `allowed_tokens` is the operator's declared mint set (PRO-1962). Kora does
-   * not gate signing on it on the deployed tag, so a gap here breaks nothing
-   * today and everything the day something starts reading it (token-fee
-   * pricing, a Kora upgrade). Same stale-instance caveat as the allowlist
-   * assertion above: the list ships as config, not code.
-   */
-  it("declares exactly the devnet Earn deposit mints as supported tokens, wSOL first", async (ctx) => {
+  it("lists wrapped SOL, the devnet deposit mints and Veda shares in order", async () => {
     const { tokens } = await client.getSupportedTokens();
-
-    // The token set ships as CONFIG (sdp-infra#180) and this suite runs against
-    // whatever the dev-env Kora currently mounts, so a deployment still serving
-    // the pre-PRO-1962 list (wSOL alone) is the rollout not having reached it,
-    // not a regression. Skip with the reason instead of failing a PR that
-    // cannot roll the config itself. Only that EXACT shape skips: a partial or
-    // drifted list is asserted in full below and fails.
-    ctx.skip(
-      tokens.length === 1 && tokens[0] === SOL_MINT,
-      "deployed devnet Kora still serves the pre-PRO-1962 token set (wSOL only); waiting on sdp-infra#180 to roll"
-    );
-
     const expectedTokens = [
       SOL_MINT,
       ...EARN_DEPOSIT_TOKEN_SYMBOLS.flatMap((symbol) => {
         const mint = wellKnownMint(symbol, CLUSTER);
         return mint === undefined ? [] : [mint];
       }),
+      VEDA_DEVNET_TEST_SHARE_MINT,
     ];
 
     expect(tokens).toEqual(expectedTokens);

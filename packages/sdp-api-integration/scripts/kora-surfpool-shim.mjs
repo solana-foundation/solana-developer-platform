@@ -18,13 +18,14 @@ const privateKey = process.env.SIGNER_PRIVATE_KEY;
 
 // Mirrors `allowed_tokens` in infra/kora/kora.toml, in the same order: wrapped
 // SOL first (the fee-payment adapter takes `tokens[0]` as the fee token), then
-// every devnet Earn deposit mint. vault-sponsorship-allowlist.test.ts asserts
-// the two lists are identical, so edit them together (PRO-1962).
+// the deposit mints and Veda Test Vault shares. The local allowlist test
+// checks both lists for drift.
 const HARNESS_ALLOWED_TOKENS = [
   "So11111111111111111111111111111111111111112", // Wrapped SOL (fee token, keep first)
   "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", // USDC (devnet)
   "4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7", // USDG (devnet, Token-2022)
   "CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM", // PYUSD (devnet, Token-2022)
+  "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV", // Veda Test Vault shares
 ];
 
 if (!privateKey) {

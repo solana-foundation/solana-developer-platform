@@ -609,6 +609,10 @@ describe("queued withdrawal capability", () => {
       "Program data: provider-owned-payload",
       `Program ${QUEUE_PROGRAM} success`,
     ];
+    const receipt = {
+      transaction: { message: { accountKeys: [QUEUE_PROGRAM] } },
+      meta: { err: null, logMessages: logs },
+    };
     mocks.parseVedaWithdrawalLifecycleEvents.mockReturnValue([
       {
         kind: "withdrawalFulfilled",
@@ -630,7 +634,7 @@ describe("queued withdrawal capability", () => {
       client.decodeQueuedWithdrawalLifecycleEvents(sandbox, {
         providerReference: VAULT_A,
         requestAddress: VAULT_B,
-        logs,
+        receipt,
         shareDecimals: 6,
         assetDecimals: 6,
       })
@@ -646,7 +650,7 @@ describe("queued withdrawal capability", () => {
         fulfilledAt: "1800000100",
       },
     ]);
-    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(logs, {
+    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(receipt, {
       queueProgramAddress: address(QUEUE_PROGRAM),
       shareDecimals: 6,
       assetDecimals: 6,

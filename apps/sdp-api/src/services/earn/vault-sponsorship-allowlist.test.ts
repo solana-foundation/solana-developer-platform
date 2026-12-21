@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
+import { VEDA_DEVNET_TEST_SHARE_MINT } from "@sdp/types/veda-programs";
 import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import type { Env } from "@/types/env";
@@ -22,13 +23,8 @@ import { createVaultDeadline } from "./vault-deadline";
  * with no edit, which is the property that makes sponsorship inheritable rather
  * than remembered.
  *
- * `allowed_tokens` gets the same treatment (PRO-1962). Kora does not gate
- * signing on it today, but it is the operator's declared mint set (served by
- * `getSupportedTokens`, gated on by `transferTransaction` and by token-fee
- * pricing), so it is pinned to Earn's deposit set before anything starts
- * reading it: every devnet mint in `EARN_DEPOSIT_TOKEN_SYMBOLS` must appear,
- * wrapped SOL must stay first because `resolveFeeToken` takes `tokens[0]`, and
- * the Surfpool shim's copy must match the harness exactly.
+ * Kora checks mutable transfer-hook mints against `allowed_tokens` even
+ * with free sponsorship. Keep wrapped SOL first for fee selection.
  *
  * SCOPE, stated so nobody mistakes a green run for more than it is: this proves
  * the LOCAL harness only. The deployed devnet and mainnet allowlists take a
@@ -44,7 +40,8 @@ const SURFPOOL_SHIM = resolve(
   HERE,
   "../../../../../packages/sdp-api-integration/scripts/kora-surfpool-shim.mjs"
 );
-const DEPLOYED_KORA_IMAGE = "ghcr.io/solana-foundation/kora:f0377c0";
+const PINNED_KORA_IMAGE =
+  "ghcr.io/solana-foundation/kora@sha256:4f120544db3833ca56960d2ad27c74204e3ec0468f3bf2ee080d54dc512ac811";
 
 const BASE58_ENTRY = /"([1-9A-HJ-NP-Za-km-z]{32,44})"/g;
 
@@ -139,7 +136,7 @@ describe("Kora harness allowlist covers every executing Earn provider", () => {
   });
 });
 
-describe("Kora harness allowed_tokens matches the devnet Earn deposit set", () => {
+describe("Kora harness allowed_tokens covers devnet deposits and Veda shares", () => {
   const tokens = harnessArray("allowed_tokens");
   const expectedTokens = [
     SOL_MINT,
@@ -147,9 +144,10 @@ describe("Kora harness allowed_tokens matches the devnet Earn deposit set", () =
       const mint = wellKnownMint(symbol, HARNESS_CLUSTER);
       return mint === undefined ? [] : [mint];
     }),
+    VEDA_DEVNET_TEST_SHARE_MINT,
   ];
 
-  it("matches wrapped SOL followed by every available deposit mint", () => {
+  it("keeps wrapped SOL first and includes the Test Vault shares", () => {
     expect(tokens).toEqual(expectedTokens);
   });
 
@@ -159,10 +157,13 @@ describe("Kora harness allowed_tokens matches the devnet Earn deposit set", () =
 });
 
 describe("Kora harness image and transfer-hook policy stay compatible", () => {
-  it("runs the deployed image with the deployed transfer-hook policy", () => {
-    // sdp-infra deploys f0377c0 (digest 93a21864…) with `allow_all`; without it
-    // that image refuses sponsored PYUSD/USDG movements (PRO-1962).
-    expect(harnessDefaultKoraImage()).toBe(DEPLOYED_KORA_IMAGE);
+  it("pins Compose and the fork runner to Kora v3.1.0", () => {
+    const runner = readFileSync(
+      resolve(HERE, "../../../../../scripts/kora-surfpool/up.sh"),
+      "utf8"
+    );
+    expect(runner).toContain(`KORA_IMAGE="\${KORA_IMAGE:-${PINNED_KORA_IMAGE}}"`);
+    expect(harnessDefaultKoraImage()).toBe(PINNED_KORA_IMAGE);
     expect(harnessTransferHookPolicy()).toBe("allow_all");
   });
 });

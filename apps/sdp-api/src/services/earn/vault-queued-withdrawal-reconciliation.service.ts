@@ -3,6 +3,7 @@ import type {
   EarnVaultParRedemptionProvider,
   EarnVaultParRedemptionRequestLookup,
   EarnVaultQueuedWithdrawalLifecycleEvent,
+  EarnVaultQueuedWithdrawalReceipt,
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawProvider,
 } from "@sdp/earn/types";
@@ -108,7 +109,8 @@ interface QueueReconciliationStats {
 
 interface RawTransactionResponse {
   blockTime?: bigint | number | null;
-  meta: { err: unknown | null; logMessages?: readonly string[] | null } | null;
+  transaction: EarnVaultQueuedWithdrawalReceipt["transaction"];
+  meta: EarnVaultQueuedWithdrawalReceipt["meta"] | null;
 }
 
 interface RawSignatureInfo {
@@ -932,7 +934,7 @@ async function transactionObservation(
   signature: string,
   observed?: RawTransactionResponse,
   abortSignal?: AbortSignal
-): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
+) {
   const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature, abortSignal));
   if (
     transaction === null ||
@@ -942,7 +944,8 @@ async function transactionObservation(
   )
     return null;
   return {
-    logs: transaction.meta?.logMessages ?? null,
+    receipt: { transaction: transaction.transaction, meta: transaction.meta },
+    logs: transaction.meta.logMessages ?? null,
     blockTime:
       transaction.blockTime === null || transaction.blockTime === undefined
         ? null
@@ -950,26 +953,18 @@ async function transactionObservation(
   };
 }
 
-async function transactionLogs(
-  rpc: HistoryRpc,
-  signature: string,
-  observed?: RawTransactionResponse
-): Promise<readonly string[] | null> {
-  return (await transactionObservation(rpc, signature, observed))?.logs ?? null;
-}
-
 async function lifecycleEvents(
   env: Env,
   client: EarnVaultQueuedWithdrawProvider,
   request: EarnVaultWithdrawalRequestRow,
-  logs: readonly string[] | null
+  receipt: EarnVaultQueuedWithdrawalReceipt
 ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]> {
   return client.decodeQueuedWithdrawalLifecycleEvents(
     { env, environment: request.environment },
     {
       providerReference: request.vault_address,
       requestAddress: request.request_address,
-      logs,
+      receipt,
       shareDecimals: request.share_decimals,
       assetDecimals: request.asset_decimals,
     }
@@ -1019,11 +1014,12 @@ async function projectFinalizedAction(
   const deadline = createVaultDeadline(timeoutMs);
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, deadline);
   if (!client) throw new Error(`Queued withdrawal provider ${request.provider} is unavailable`);
-  const logs = await deadline.run("Queued transaction observation", () =>
-    transactionLogs(rpc, actionRow.signature, observed)
+  const observation = await deadline.run("Queued transaction observation", () =>
+    transactionObservation(rpc, actionRow.signature, observed)
   );
+  if (!observation) throw new Error("Missing successful queued transaction receipt");
   const events = await deadline.run("Queued transaction events", () =>
-    lifecycleEvents(env, client, request, logs)
+    lifecycleEvents(env, client, request, observation.receipt)
   );
   if (actionRow.action === "request") {
     const event = events.find(
@@ -1516,16 +1512,21 @@ export async function findClosingEventInHistoryPage(
   history: readonly RawSignatureInfo[]
 ): Promise<ClosingEventObservation | null> {
   return observeHistoryNewestFirst(history, async (signature) => {
-    const logs = await transactionLogs(rpc, signature);
-    if (logs === null) {
-      throw new Error(`Queued withdrawal history ${signature} has no readable finalized logs`);
+    const observation = await transactionObservation(rpc, signature);
+    if (!observation) {
+      throw new Error(`Queued withdrawal history ${signature} has no readable finalized receipt`);
     }
-    const events = await lifecycleEvents(env, client, request, logs);
+    const events = await lifecycleEvents(env, client, request, observation.receipt);
     const event = events.find(
       (candidate) =>
         (candidate.kind === "withdrawalCancelled" || candidate.kind === "withdrawalFulfilled") &&
         String(candidate.requestAddress) === request.request_address
     );
+    // A verified CPI can prove a fill on its own. Missing logs cannot prove
+    // absence, even if unrelated inner instructions are available.
+    if (!event && observation.logs === null) {
+      throw new Error(`Queued withdrawal history ${signature} has no readable finalized logs`);
+    }
     return event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled"
       ? { signature, event }
       : null;

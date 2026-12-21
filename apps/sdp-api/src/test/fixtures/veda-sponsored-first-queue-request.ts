@@ -4,8 +4,8 @@ import type { EarnVaultQueuedWithdrawalRequestPlan } from "@sdp/earn/types";
  * The sponsored first request the Veda client builds for the recorded devnet
  * Test Vault. `packages/sdp-veda/src/sdk-rpc-budget.test.ts` pins this exact
  * plan by digest, and `vault-queued-withdraw.packet-size.test.ts` checks that
- * this copy still matches it. It creates the destination token account and the
- * holder's withdraw state, and prefunds the rent minima from the sponsor.
+ * this copy still matches it. The sponsor funds the holder's withdraw state
+ * and both the destination and queue token accounts.
  */
 export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalRequestPlan = {
   cluster: "devnet",
@@ -37,6 +37,36 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
         },
         {
           address: "FZM6FehZn9uq9vnJWkL1TBz1wqibJL7ESYRFaViCs1dy",
+          role: 0,
+        },
+        {
+          address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          role: 0,
+        },
+        {
+          address: "11111111111111111111111111111111",
+          role: 0,
+        },
+        {
+          address: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          role: 0,
+        },
+      ],
+      data: "AQ==",
+    },
+    {
+      programAddress: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      accounts: [
+        {
+          address: "8fita6dq8PGtMNtHkDeans1hhg8XUREjv35sVCVnw99Q",
+          role: 3,
+        },
+        {
+          address: "68aMB8WtqGrDjuDSrqxFPMfsVUSQbvf4Dwe9PQG9fQ7B",
+          role: 1,
+        },
+        {
+          address: "8QVcaE2Uk981p9r6VUzViXmEpkFJopsjmgtCENVkDmUM",
           role: 0,
         },
         {
@@ -176,9 +206,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
     depositTokenMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
     shareMint: "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
   },
-  accepted: {
-    shares: "0.000001",
-  },
+  accepted: { shares: "0.000001" },
   requestAddress: "EYWsvqtwRSaH5C5HjNHBxC4KxmUtYmspS35PcxcvSNn3",
   expectedRequest: {
     assetMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",

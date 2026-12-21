@@ -569,7 +569,7 @@ export class VedaVaultDirectClient
   }
 
   /**
-   * Decode only lifecycle logs authenticated by this environment's configured
+   * Decode only lifecycle events authenticated by this environment's configured
    * Veda queue program. Reconciliation consumes the provider-neutral events;
    * queue addresses, vault ids, and Kit-branded values remain inside Veda.
    */
@@ -586,7 +586,7 @@ export class VedaVaultDirectClient
           "cannot be authenticated."
       );
     }
-    return parseVedaWithdrawalLifecycleEvents(input.logs, {
+    return parseVedaWithdrawalLifecycleEvents(input.receipt, {
       queueProgramAddress,
       shareDecimals: input.shareDecimals,
       assetDecimals: input.assetDecimals,

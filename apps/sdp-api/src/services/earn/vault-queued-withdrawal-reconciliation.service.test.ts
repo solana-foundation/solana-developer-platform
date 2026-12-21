@@ -1,5 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
+import { VedaVaultDirectClient } from "@sdp/veda/client";
+import { getBase58Encoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
@@ -640,6 +642,76 @@ describe("queued withdrawal reconciliation", () => {
     ]);
   });
 
+  it("projects a finalized Veda solver CPI even when no lifecycle logs exist", async () => {
+    // USDC PRIME on Dec 18. Keep the actual Anchor event bytes and vary the emitter.
+    const signature =
+      "5PSYHmCid31V6RCnkKPs5svG3YbQJmbpCey9acdDE1XkKS9Ub8niDCFd5psZnmKrbNkXK3u99eFUDvvwKeKY6rgT";
+    const data =
+      "TDnKDSh5uyn9oBkmxuWioZskQoV3DvqY6i2Y2dvfTVs1UeXNLYgfa2iH4iuB8XWHigPuJRJe4XLJ2uBcuuAbom2iBTfEFNh2bEyJSgLuVRTP7mLDnRhCLZ5Ny7M4zgRjzBAoMri7xshBAMdVdef8mAG71TAetbsK65sjkGCdBhiCWGsbPzVxpcysz3GRjABGVw6ZExnJyVM41oAxKsuXryYVType4mYVAGY4jjkYPajyhH8WF8PyrFa3cdosBWSaRCMjkBngk4pwVj5Avs5axRHxgKN5D1n6uXcqsNXaRgkRLaoBJx5437tcisSis";
+    const program = "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh";
+    const foreign = "11111111111111111111111111111111";
+    const current = request({
+      environment: "production",
+      vault_address: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
+      request_address: "23yErkGLvhCD5HY1f9B7YhPnvFQpE8pKt1jp8TrhYWkY",
+      owner_address: "DuaUxzjWuXb4thmBFcFwxawyCRjkyjwcQs6RsVcE5Mtt",
+      token_mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      nonce: "0",
+      shares: "0.998522",
+      quoted_assets: "0.999999",
+    });
+    const unexpected = async (): Promise<never> => {
+      throw new Error("Receipt decoding must stay offline");
+    };
+    const client = new VedaVaultDirectClient(unexpected, unexpected);
+    const forged =
+      "Program data: " +
+      Buffer.from(getBase58Encoder().encode(data)).subarray(8).toString("base64");
+    const lookup = (emitter: string, logMessages: string[] | null = null, payload = data) => {
+      const rpc = {
+        getTransaction: () => ({
+          send: async () => ({
+            transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
+            meta: {
+              err: null,
+              logMessages,
+              loadedAddresses: { writable: [], readonly: [emitter] },
+              innerInstructions: [{ instructions: [{ programIdIndex: 1n, data: payload }] }],
+            },
+          }),
+        }),
+      };
+      return findClosingEventInHistoryPage(env, rpc as never, current, client, [
+        { signature, err: null },
+      ]);
+    };
+    await expect(
+      lookup(foreign, [
+        `Program ${program} invoke [1]`,
+        `Program ${foreign} invoke [2]`,
+        forged,
+        `Program ${foreign} success`,
+        `Program ${program} success`,
+      ])
+    ).resolves.toBeNull();
+    await expect(lookup(program, [], `1${data}`)).resolves.toBeNull();
+    await expect(lookup(foreign)).rejects.toThrow(/no readable finalized logs/);
+    const closing = await lookup(program);
+    if (!closing) throw new Error("No solver fulfillment");
+    assertClosingIdentity(current, closing.event);
+    const ledger = fakeLedger(current);
+    await projectClosingEvent(ledger, current, closing);
+    expect(ledger.advanceRequest).toHaveBeenCalledTimes(1);
+    expect(ledger.advanceRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "fulfilled",
+        closingSignature: signature,
+        assetsPaid: "0.999999",
+        nonce: "0",
+      })
+    );
+  });
+
   it("decodes closing history with bounded parallel transaction reads", async () => {
     let active = 0;
     let maxActive = 0;
@@ -660,8 +732,8 @@ describe("queued withdrawal reconciliation", () => {
     };
     const client = {
       decodeQueuedWithdrawalLifecycleEvents: vi.fn(
-        async (_ctx: unknown, input: { logs: readonly string[] }) =>
-          input.logs[0] === "history-9"
+        async (_ctx: unknown, input: { receipt: { meta: { logMessages: readonly string[] } } }) =>
+          input.receipt.meta.logMessages[0] === "history-9"
             ? [
                 {
                   kind: "withdrawalFulfilled",
@@ -1167,7 +1239,9 @@ describe("queued withdrawal reconciliation", () => {
       {
         providerReference: VAULT,
         requestAddress: REQUEST_ADDRESS,
-        logs: ["provider-owned lifecycle log"],
+        receipt: expect.objectContaining({
+          meta: { err: null, logMessages: ["provider-owned lifecycle log"] },
+        }),
         shareDecimals: 6,
         assetDecimals: 6,
       }
