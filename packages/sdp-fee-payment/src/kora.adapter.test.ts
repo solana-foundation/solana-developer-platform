@@ -281,6 +281,7 @@ describe("KoraAdapter sign refusals", () => {
       ],
       [new Error("Kora Error -32093: RPC error: connection reset"), "NETWORK_ERROR"],
       [new Error("RPC Error -32000: Invalid transaction: simulation failed"), "PROVIDER_REJECTED"],
+      [new Error("Kora Error -32050: Account not found: pubkey=Fs2dgJgJ"), "PROVIDER_REJECTED"],
       [
         new Error("Kora Error -32001: Validation error: mutable mint authority"),
         "PROVIDER_REJECTED",
