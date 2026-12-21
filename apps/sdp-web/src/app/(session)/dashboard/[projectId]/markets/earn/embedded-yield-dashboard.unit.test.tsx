@@ -804,11 +804,8 @@ it("validates and saves a permanent reference only once", async () => {
     operations: [],
     nextCursor: null,
   });
-  const save = vi.spyOn(dashboard, "dashboardFetch").mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: { data: { reference: "customer_2" } },
-  });
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof dashboard.dashboardFetch>>>();
+  const save = vi.spyOn(dashboard, "dashboardFetch").mockReturnValue(pending.promise);
   renderDashboard(unassignedSnapshot());
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
   fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
@@ -828,7 +825,14 @@ it("validates and saves a permanent reference only once", async () => {
       reference: "customer_2",
     },
   });
+  const back = screen.getByRole("button", { name: "Back to customers" });
+  expect(back.hasAttribute("disabled")).toBe(true);
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(back);
+  expect(input.hasAttribute("disabled")).toBe(true);
+  pending.resolve({ ok: true, status: 200, data: { data: { reference: "customer_2" } } });
   expect(await screen.findByText("Customer reference saved.")).toBeDefined();
+  expect(back.hasAttribute("disabled")).toBe(false);
   expect(screen.getByText(/customer_2/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
 });

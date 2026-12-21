@@ -22,7 +22,7 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { transactionHref } from "@/lib/payments-routes";
 import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
-import { CustomerReference } from "./customer-reference";
+import { CustomerReference, type ReferenceState } from "./customer-reference";
 import { customerFigures, useCustomerStats, walletHoldings } from "./customer-summary";
 import { buildCustomersPortfolio, type CustomerHolding } from "./earn-customers-data";
 import { tokenSymbol } from "./earn-format";
@@ -185,6 +185,7 @@ export function CustomerDetail({
   const t = useTranslations();
   const locale = useLocale();
   const zone = useTimeZone();
+  const [referenceState, setReferenceState] = useState<ReferenceState>({ stage: "viewing" });
   const portfolio = buildCustomersPortfolio(summary);
   const active = portfolio.wallets.find((row) => row.address === address);
   const records =
@@ -226,7 +227,11 @@ export function CustomerDetail({
   return (
     <>
       <div>
-        <Button variant="outline" onClick={() => replaceDashboardSearchParams({ customer: null })}>
+        <Button
+          variant="outline"
+          disabled={referenceState.stage === "saving"}
+          onClick={() => replaceDashboardSearchParams({ customer: null })}
+        >
           {t("DashboardMarkets.customers.back")}
         </Button>
       </div>
@@ -236,7 +241,12 @@ export function CustomerDetail({
         <>
           <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
             <p className="break-all">{address}</p>
-            <CustomerReference address={address} history={summary.customerHistory} />
+            <CustomerReference
+              address={address}
+              history={summary.customerHistory}
+              state={referenceState}
+              onChange={setReferenceState}
+            />
           </RecordBlock>
           <EarnSummary
             label={t("DashboardMarkets.overview.inStrategies")}

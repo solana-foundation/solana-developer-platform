@@ -1,7 +1,6 @@
 import { customerReferenceSchema } from "@sdp/types/earn-core";
 import { EARN_WITHDRAWAL_EXIT_ROUTE_IDS } from "@sdp/types/earn-withdrawal-routes";
 import { operationIntentSchema } from "@sdp/types/operations";
-import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 
 /** Strategy selection and a funding source prepare one deposit intent. */
@@ -29,11 +28,3 @@ export const prepareEarnWithdrawalSchema = operationIntentSchema.options[1]
         "Choose a route from `terms.options`. By default, SDP tries instant routes before delayed ones. A closed route returns 400. If SDP can't check the route, it returns 503."
       ),
   });
-
-export const updateCustomerReferenceSchema = z.strictObject({
-  ownerAddress: z
-    .string()
-    .max(44)
-    .refine((address): boolean => isAddress(address)),
-  reference: customerReferenceSchema,
-});

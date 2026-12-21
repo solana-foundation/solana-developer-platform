@@ -1,7 +1,7 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import { successResponseSchema } from "@/openapi/schemas/base";
-import { updateCustomerReferenceSchema } from "@/routes/earn/core/schemas";
+import { updateCustomerReferenceSchema } from "@/routes/earn/customer-reference/schemas";
 import { registerEarnCorePaths } from "./earn-core";
 import { registerEarnDepositEligibilityPath } from "./earn-deposit-eligibility";
 import { earnErrorResponses } from "./earn-errors";
