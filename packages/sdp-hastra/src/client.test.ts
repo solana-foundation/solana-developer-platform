@@ -599,6 +599,7 @@ describe("Hastra DEX withdrawal", () => {
       DEPLOYMENT.vaultStakeProgramAddress,
       TOKEN_PROGRAM,
       TOKEN_PROGRAM,
+      "11111111111111111111111111111111",
       "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
     ]);
     expect(Buffer.from(plan.instructions[0]?.data ?? "", "base64").readUInt32LE(1)).toBe(
@@ -619,7 +620,11 @@ describe("Hastra DEX withdrawal", () => {
     );
     expect(Buffer.from(plan.instructions[7]?.data ?? "", "base64")[0]).toBe(9);
     expect(plan.instructions[3]?.accounts[0]?.address).toBe(PAYER);
-    expect(plan.instructions[7]?.accounts[1]?.address).toBe(PAYER);
+    expect(plan.instructions[7]?.accounts[1]?.address).toBe(OWNER);
+    expect(plan.instructions[8]?.accounts).toEqual([
+      { address: OWNER, role: 3 },
+      { address: PAYER, role: 1 },
+    ]);
     expect(plan.accepted).toEqual({ shares: "100", minAmountOut: "120" });
     expect(plan.lookupTables).toEqual(["9xQeWvG816bUx9EPfEZNeXhBCZDxwxVjC9LK9ZQHLuL7"]);
   });
@@ -638,7 +643,7 @@ describe("Hastra DEX withdrawal", () => {
     { rentPayer: OWNER, rentRefundTo: PAYER },
     { rentPayer: PAYER, rentRefundTo: OWNER },
   ])(
-    "refunds new transient rent to $rentPayer despite historical payer metadata",
+    "returns new transient rent to $rentPayer despite historical payer metadata",
     async (funding) => {
       const fixture = fixtureState();
       fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
@@ -653,14 +658,28 @@ describe("Hastra DEX withdrawal", () => {
         minAmountOut: "120",
         ...funding,
       });
-      const create = plan.instructions.find(
+      const system = plan.instructions.filter(
         (ix) => ix.programAddress === "11111111111111111111111111111111"
       );
-      const close = plan.instructions.find(
+      const closeAt = plan.instructions.findIndex(
         (ix) => ix.programAddress === TOKEN_PROGRAM && Buffer.from(ix.data, "base64")[0] === 9
       );
-      expect(create?.accounts[0]?.address).toBe(funding.rentPayer);
-      expect(close?.accounts[1]?.address).toBe(funding.rentPayer);
+      expect(system[0]?.accounts[0]?.address).toBe(funding.rentPayer);
+      // The close always pays the owner: Kora cannot price a close to its fee payer of an
+      // account the same transaction creates.
+      expect(plan.instructions[closeAt]?.accounts[1]?.address).toBe(OWNER);
+      if (funding.rentPayer === OWNER) {
+        expect(system).toHaveLength(1);
+        return;
+      }
+      const giveBack = plan.instructions[closeAt + 1];
+      expect(giveBack?.programAddress).toBe("11111111111111111111111111111111");
+      expect(giveBack?.accounts).toEqual([
+        { address: OWNER, role: 3 },
+        { address: PAYER, role: 1 },
+      ]);
+      // Exactly the rent the create funded: 165 bytes at mainnet rent, (128 + 165) * 3480 * 2.0.
+      expect(Buffer.from(giveBack?.data ?? "", "base64").readBigUInt64LE(4)).toBe(2_039_280n);
     }
   );
 
@@ -780,6 +799,8 @@ describe("Hastra par redemption", () => {
       owner: TOKEN_PROGRAM,
       data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
     });
+    // Neither owner ATA exists, so the plan creates both: the largest composed shape.
+    fixture.accounts.delete(ata(OWNER, USDC));
     stubRpc(fixture.accounts);
     const plan = await makeClient().buildParRedemptionRequest(CTX, {
       providerReference: DEPLOYMENT.primeMint,
@@ -839,9 +860,18 @@ describe("Hastra par redemption", () => {
       1_454_640n
     );
     // The builder-controlled creates and the transient account charge the sponsor...
+    // (the missing wYLDS ATA and the transient account; the existing USDC ATA gets no create)...
+    expect(plan.instructions[2]?.programAddress).toBe(ATA_PROGRAM);
     expect(plan.instructions[2]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
+    expect(plan.instructions[3]?.programAddress).toBe("11111111111111111111111111111111");
     expect(plan.instructions[3]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
-    expect(plan.instructions[4]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
+    expect(plan.instructions.filter((ix) => ix.programAddress === ATA_PROGRAM)).toHaveLength(1);
+    // The transient account closes to the owner, who returns its rent to the sponsor.
+    expect(plan.instructions.at(-2)?.accounts).toEqual([
+      { address: OWNER, role: 3 },
+      { address: PAYER, role: 1 },
+    ]);
+    expect(plan.instructions.at(-3)?.accounts[1]?.address).toBe(OWNER);
     // ...while the program-hardcoded request payer stays the owner.
     const request = plan.instructions.at(-1);
     expect(request?.accounts[0]).toEqual({ address: OWNER, role: 3 });
@@ -865,9 +895,11 @@ describe("Hastra par redemption", () => {
       owner: OWNER,
       shares: "1600",
     });
-    expect(plan.instructions[5]?.accounts[6]?.address).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
-    expect(plan.instructions[6]?.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
-    expect(instructionAmount(plan.instructions[8] as EarnVaultInstruction)).toBe(2_000_000_000n);
+    // Both owner ATAs exist, so the plan creates neither.
+    expect(plan.instructions.some((ix) => ix.programAddress === ATA_PROGRAM)).toBe(false);
+    expect(plan.instructions[3]?.accounts[6]?.address).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
+    expect(plan.instructions[4]?.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
+    expect(instructionAmount(plan.instructions[6] as EarnVaultInstruction)).toBe(2_000_000_000n);
   });
 
   it("waits beyond the recent-blockhash window before reusing an owner request PDA", async () => {
@@ -1057,11 +1089,9 @@ describe("Hastra par redemption", () => {
       expect(plan.accepted).toBeUndefined();
       expect(plan.instructions.map((ix) => ix.programAddress)).toEqual([
         "ComputeBudget111111111111111111111111111111",
-        ATA_PROGRAM,
-        ATA_PROGRAM,
         DEPLOYMENT.vaultMintProgramAddress,
       ]);
-      const requestIx = plan.instructions[3] as EarnVaultInstruction;
+      const requestIx = plan.instructions[1] as EarnVaultInstruction;
       expect(Buffer.from(requestIx.data, "base64").subarray(0, 8)).toEqual(
         disc("global", "request_redeem")
       );
