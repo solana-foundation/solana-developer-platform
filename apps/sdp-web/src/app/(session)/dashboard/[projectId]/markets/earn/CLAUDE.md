@@ -49,7 +49,7 @@ Open the strategy links to its record.
 positions, Available strategies and No longer offered. The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
 longer lists is withdraw only, listed under No longer offered and left out of In
-strategies, est. APY, net earnings and the overview's held rows
+strategies, est. APY, est. earnings and the overview's held rows
 (`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
 leaves it, and Active positions keeps its loading rows so an off-shelf holding
 never shows there first. The supported stablecoin total uses the same funding mints
@@ -170,17 +170,17 @@ opened it. A link's parameter (see Strategies tab) opens its section once the
 positions read names the position, then leaves the URL; one this member can't
 act on opens nothing. The blocks: the state band, Position (the APY alone when
 nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
-and Questions. A missing fact reads Not published yet or Could not read, never 0
-or a dash. Net earnings and Deposited, which the API withholds while a movement
+and Questions. A missing fact reads Not published or Could not read, never 0
+or a dash. Est. earnings and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
 (`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
-and Deposited are visible, Net earnings says Updating until the next full read.
+and Deposited are visible, Est. earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts, Net earnings and the wallet breakdown are displayed amounts
+Position amounts, Est. earnings and the wallet breakdown are displayed amounts
 (see Amount precision): a signed change under a hundredth reads `<0.01`, never
-zero, and Net earnings keeps the exact figure in its hint. While balances refresh, withhold
+zero, and Est. earnings keeps the exact figure in its hint. While balances refresh, withhold
 previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
