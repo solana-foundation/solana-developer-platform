@@ -1962,7 +1962,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/refresh",
-            "description": "Updates the terms or selects a withdrawal route before submission. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
+            "description": "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actionId\": \"opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2\",\n  \"version\": 1,\n  \"optionId\": \"solver_queue\"\n}",

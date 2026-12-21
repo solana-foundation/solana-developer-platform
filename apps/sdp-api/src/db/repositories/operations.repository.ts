@@ -29,6 +29,7 @@ import {
   operationSourceSchema,
   operationSwapTermsSchema,
   operationTermsSchema,
+  operationTransactionSummarySchema,
   operationTransitionRequiresResourceReference,
   SDP_PROGRESS_OPERATION_STATUSES,
   splitOperationQuote,
@@ -182,17 +183,27 @@ function reviewTermsForWrite(input: OperationTerms) {
   const { terms: withSwap, details } = splitOperationQuote(
     operationTermsForWriteSchema.parse(input)
   );
-  const { swap, payout, ...terms } = withSwap;
-  return { swap, payout, details, terms };
+  const { swap, payout, transactionSummary, ...terms } = withSwap;
+  return { swap, payout, details, transactionSummary, terms };
 }
 
 /** The review columns kept beside the strict terms JSON, each bound to its action. */
-function reviewColumns(actionId: string, review: ReturnType<typeof reviewTermsForWrite>) {
+function reviewColumns(
+  actionId: string,
+  version: number,
+  review: ReturnType<typeof reviewTermsForWrite>
+) {
   const bind = (key: "swap" | "payout" | "details") => {
     const value = review[key];
     return sqlJson(value === undefined ? null : { actionId, [key]: value });
   };
-  return [bind("swap"), bind("payout"), bind("details")];
+  const summary = review.transactionSummary;
+  return [
+    bind("swap"),
+    bind("payout"),
+    bind("details"),
+    sqlJson(summary === undefined ? null : { actionId, version, summary }),
+  ];
 }
 
 const payoutIntentSchema = z.strictObject({
@@ -263,6 +274,13 @@ const rowSchema = z.object({
   action_purpose: z.enum(["execute", "cancel"]),
   next_action: storedOperationNextActionSchema.nullable(),
   terms: storedOperationTermsSchema,
+  transaction_summary: z
+    .strictObject({
+      actionId: z.string(),
+      version: z.number().int().positive(),
+      summary: operationTransactionSummarySchema,
+    })
+    .nullable(),
   quote_details: z
     .strictObject({ actionId: z.string(), details: operationQuoteDetailsSchema })
     .nullable(),
@@ -305,7 +323,7 @@ const attemptRowSchema = z.object({
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
-  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, quote_details, build_ref, resource_ref,
+  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, quote_details, transaction_summary, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
@@ -412,6 +430,13 @@ function parseRecord(value: unknown): OperationRecord {
     nextAction: actionAfterCancellation(row.next_action, row.cancel_requested_at),
     terms: {
       ...terms,
+      transactionSummary:
+        row.transaction_summary?.actionId === row.action_id &&
+        row.transaction_summary.version === row.action_version &&
+        "walletId" in row.source &&
+        row.transaction_summary.summary.walletId === row.source.walletId
+          ? row.transaction_summary.summary
+          : undefined,
       swap: row.swap_terms?.actionId === row.action_id ? row.swap_terms.swap : undefined,
       payout: row.payout_terms?.actionId === row.action_id ? row.payout_terms.payout : undefined,
     },
@@ -814,8 +839,8 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, payout_intent, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, transaction_summary, build_ref, payout_intent, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
              ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
@@ -831,7 +856,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             actionId,
             JSON.stringify(nextAction),
             JSON.stringify(review.terms),
-            ...reviewColumns(actionId, review),
+            ...reviewColumns(actionId, 1, review),
             sqlJson(buildRef),
             sqlJson(payoutIntent),
           ]
@@ -1559,7 +1584,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,
              status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, swap_terms = ?::jsonb,
-             payout_terms = ?::jsonb, quote_details = ?::jsonb, build_ref = ?::jsonb,
+             payout_terms = ?::jsonb, quote_details = ?::jsonb, transaction_summary = ?::jsonb, build_ref = ?::jsonb,
              action_principal = ?::jsonb, resource_ref = NULL, error = NULL,
              claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now()
            WHERE id = ? AND ${scopeSql} AND action_id = ? AND action_version = ? RETURNING ${OPERATION_COLUMNS}`,
@@ -1568,7 +1593,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             purpose,
             JSON.stringify(nextAction),
             JSON.stringify(review.terms),
-            ...reviewColumns(actionId, review),
+            ...reviewColumns(actionId, row.operation.version + 1, review),
             sqlJson(buildRef),
             JSON.stringify(principal),
             id,

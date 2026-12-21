@@ -57,6 +57,7 @@ import {
   broadcastVaultTransaction,
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
+  type UnsignedVaultTransaction,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { readConfirmedBlockHeight } from "./vault-intent-execution.service";
@@ -110,6 +111,7 @@ export interface QueuedWithdrawalMutationResult {
 }
 
 export interface WalletQueuedWithdrawalBuiltTransaction {
+  lookupTables?: UnsignedVaultTransaction["lookupTables"];
   id: string;
   environment: SdpEnvironment;
   provider: string;
@@ -555,7 +557,9 @@ export async function buildWalletQueuedWithdrawalRequest(
     last_valid_block_height: unsigned.lastValidBlockHeight,
   };
   const currentBlockHeight = await readConfirmedBlockHeight();
-  return createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
+  const row = await createPostgresEarnVaultWithdrawalRequestsRepository(
+    getDb(env)
+  ).createWalletTransaction({
     id: built.id,
     organizationId: input.actor.organizationId,
     projectId: input.actor.projectId,
@@ -590,6 +594,7 @@ export async function buildWalletQueuedWithdrawalRequest(
     createdBy: input.actor.userId ?? null,
     initiatedByKeyId: input.actor.apiKeyId ?? null,
   });
+  return { ...row, lookupTables: unsigned.lookupTables };
 }
 
 /** Return proven expired queue escrow; this never cancels a live withdrawal. */
@@ -663,7 +668,7 @@ export async function buildWalletQueuedWithdrawalRecovery(
   });
   if (observed?.status !== "expired_cancelable")
     throw conflict("Withdrawal escrow changed while preparing recovery");
-  return repository.createWalletTransaction({
+  const row = await repository.createWalletTransaction({
     id: transactionId,
     organizationId: input.actor.organizationId,
     projectId: input.actor.projectId,
@@ -687,6 +692,7 @@ export async function buildWalletQueuedWithdrawalRecovery(
     createdBy: input.actor.userId ?? null,
     initiatedByKeyId: input.actor.apiKeyId ?? null,
   });
+  return { ...row, lookupTables: unsigned.lookupTables };
 }
 
 /**
@@ -707,7 +713,10 @@ export async function buildCurrentRedemptionRelease(
     fee?: VaultFeeMode;
     allowedTransactionVersion?: SdpTransactionVersion;
   }
-): Promise<EarnWalletWithdrawalRequestTransactionRow> {
+): Promise<
+  EarnWalletWithdrawalRequestTransactionRow &
+    Pick<WalletQueuedWithdrawalBuiltTransaction, "lookupTables">
+> {
   const { position, request } = input;
   const { environment, cluster } = currentClusterScope();
   if (
@@ -749,7 +758,9 @@ export async function buildCurrentRedemptionRelease(
     feePayer,
     allowedTransactionVersion: input.allowedTransactionVersion,
   });
-  return createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
+  const row = await createPostgresEarnVaultWithdrawalRequestsRepository(
+    getDb(env)
+  ).createWalletTransaction({
     id: transactionId,
     organizationId: input.actor.organizationId,
     projectId: input.actor.projectId,
@@ -778,6 +789,7 @@ export async function buildCurrentRedemptionRelease(
     createdBy: input.actor.userId ?? null,
     initiatedByKeyId: input.actor.apiKeyId ?? null,
   });
+  return { ...row, lookupTables: unsigned.lookupTables };
 }
 
 async function requireWalletBuild(

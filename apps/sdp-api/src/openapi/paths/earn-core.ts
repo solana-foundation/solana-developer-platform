@@ -168,7 +168,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         },
         202: {
           description:
-            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
+            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.",
           content: jsonContent(response),
         },
         400: {

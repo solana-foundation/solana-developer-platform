@@ -264,7 +264,7 @@ export function operationResponseExample(
 ) {
   const description = publicOnly
     ? undefined
-    : "API keys receive available quote details in terms. Dashboard sessions omit providerFee and minimumRemainingShares for compatibility with older tabs.";
+    : "API keys receive available quote details in terms. Dashboard sessions omit transactionSummary, providerFee and minimumRemainingShares for compatibility with older tabs.";
   if ("operations" in example)
     return successResponseSchema(withOpenApi(operationsPageSchema, { example, description }));
   return successResponseSchema(

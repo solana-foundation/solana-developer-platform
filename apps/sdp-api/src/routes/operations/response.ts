@@ -11,7 +11,7 @@ import {
 } from "@sdp/types/operations";
 import type { Context } from "hono";
 import { z } from "zod";
-import { getAuth } from "@/lib/auth";
+import { getAuth, walletAccessAllows } from "@/lib/auth";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import type { Env } from "@/types/env";
@@ -38,7 +38,9 @@ function dashboardOperation(
   features: readonly OperationFeature[]
 ): Operation {
   const shown = withAdvertisedKeys(operation, features);
-  return { ...shown, terms: splitOperationQuote(shown.terms).terms };
+  // API-only custody review. Existing dashboard readers reject new terms.
+  const { transactionSummary, ...terms } = splitOperationQuote(shown.terms).terms;
+  return { ...shown, terms };
 }
 
 /**
@@ -54,14 +56,22 @@ export function operationSuccess(
   data: OperationResponse | z.infer<typeof operationsPageSchema>,
   status: 200 | 202 = 200
 ) {
-  if (getAuth(c).authType !== "clerk") return success(c, data, status);
-  c.header("Vary", OPERATION_FEATURES_HEADER, { append: true });
+  const auth = getAuth(c);
   const features = advertised(c);
-  const dashboard =
+  if (auth.authType === "clerk") c.header("Vary", OPERATION_FEATURES_HEADER, { append: true });
+  function project(operation: Operation): Operation {
+    if (auth.authType === "clerk") return dashboardOperation(operation, features);
+    // History remains project-wide. Only show the new account details for a wallet the key can open.
+    const { transactionSummary, ...terms } = operation.terms;
+    if (transactionSummary && !walletAccessAllows(auth.walletAccess, transactionSummary.walletId))
+      return { ...operation, terms };
+    return operation;
+  }
+  const shown =
     "operation" in data
-      ? { operation: dashboardOperation(data.operation, features) }
-      : { ...data, operations: data.operations.map((op) => dashboardOperation(op, features)) };
-  return success(c, dashboard, status);
+      ? { operation: project(data.operation) }
+      : { ...data, operations: data.operations.map(project) };
+  return success(c, shown, status);
 }
 
 /**

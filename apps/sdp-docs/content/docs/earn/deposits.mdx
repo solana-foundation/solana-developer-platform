@@ -148,7 +148,8 @@ signing and show them to anyone you ask to sign.
 
 ## Sign and submit
 
-For a custody wallet, call `/submit` with `actionId` and `version` only.
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+alongside the quoted amounts. Call `/submit` with `actionId` and `version` only.
 Follow any [provider approval steps](/docs/earn/integration-details#async-custody-execution).
 Async providers broadcast the transaction and charge fees to the wallet.
 Fund it with SOL even when `terms.fees` is `null`.
