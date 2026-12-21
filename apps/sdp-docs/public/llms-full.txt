@@ -2588,10 +2588,20 @@ alongside `source` in the `POST /v1/earn/deposit` request.
 Use 1 to 128 letters, digits, underscores or hyphens. Keep names, emails and
 other personal details in your system.
 
-The first accepted preparation binds
-the ID to the owner address in this project and environment. Repeat the same
-ID or omit it on later deposits. A different ID returns 409. A preparation
-alone does not add a wallet to Customers. The ID stays searchable after exit.
+If the wallet has no ID, dashboard members with `earn.manage` can also
+open the wallet in **Earn → Customers** and choose **Add reference**.
+Check the ID before saving. The first ID supplied through either the dashboard
+or an accepted deposit preparation is permanent for this wallet in this
+project and environment. SDP audits dashboard assignments.
+
+Repeat the same ID or omit it on later deposits. A different ID returns 409.
+A preparation alone does not add a wallet to Customers. You can search for
+the ID even after the wallet exits.
+
+The summary follows the selected wallet view. Estimated APY weights current
+rates by open position value. A closed wallet has no current APY. The dollar
+figures count supported USD stablecoins at face value. Other assets keep
+their token units on the detail page. Each operation retains its token amount.
 
 Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.
