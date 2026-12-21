@@ -1,4 +1,7 @@
 import type { EarnVaultQueuedWithdrawalRequestPlan } from "@sdp/earn/types";
+import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+
+const USDC_DEVNET = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
 /**
  * The sponsored first request the Veda client builds for the recorded devnet
@@ -40,7 +43,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
           role: 0,
         },
         {
-          address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          address: USDC_DEVNET,
           role: 0,
         },
         {
@@ -70,7 +73,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
           role: 0,
         },
         {
-          address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          address: USDC_DEVNET,
           role: 0,
         },
         {
@@ -114,7 +117,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
           role: 0,
         },
         {
-          address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          address: USDC_DEVNET,
           role: 0,
         },
         {
@@ -134,7 +137,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
           role: 0,
         },
         {
-          address: "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
+          address: VEDA_DEVNET_USDC_SHARE_MINT,
           role: 0,
         },
         {
@@ -170,7 +173,7 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
           role: 0,
         },
         {
-          address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          address: USDC_DEVNET,
           role: 0,
         },
         {
@@ -203,13 +206,13 @@ export const VEDA_SPONSORED_FIRST_QUEUE_REQUEST: EarnVaultQueuedWithdrawalReques
   ],
   lookupTables: [],
   assetIdentity: {
-    depositTokenMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-    shareMint: "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
+    depositTokenMint: USDC_DEVNET,
+    shareMint: VEDA_DEVNET_USDC_SHARE_MINT,
   },
   accepted: { shares: "0.000001" },
   requestAddress: "EYWsvqtwRSaH5C5HjNHBxC4KxmUtYmspS35PcxcvSNn3",
   expectedRequest: {
-    assetMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+    assetMint: USDC_DEVNET,
     shares: "0.000001",
     assets: "0.000001",
     discountBps: 0,

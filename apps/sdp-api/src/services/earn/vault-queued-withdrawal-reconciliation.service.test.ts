@@ -1,5 +1,6 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
 import { getBase58Encoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -655,7 +656,7 @@ describe("queued withdrawal reconciliation", () => {
       vault_address: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
       request_address: "23yErkGLvhCD5HY1f9B7YhPnvFQpE8pKt1jp8TrhYWkY",
       owner_address: "DuaUxzjWuXb4thmBFcFwxawyCRjkyjwcQs6RsVcE5Mtt",
-      token_mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      token_mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
       nonce: "0",
       shares: "0.998522",
       quoted_assets: "0.999999",
@@ -668,22 +669,20 @@ describe("queued withdrawal reconciliation", () => {
       "Program data: " +
       Buffer.from(getBase58Encoder().encode(data)).subarray(8).toString("base64");
     const lookup = (emitter: string, logMessages: string[] | null = null, payload = data) => {
-      const rpc = {
-        getTransaction: () => ({
-          send: async () => ({
-            transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
-            meta: {
-              err: null,
-              logMessages,
-              loadedAddresses: { writable: [], readonly: [emitter] },
-              innerInstructions: [{ instructions: [{ programIdIndex: 1n, data: payload }] }],
-            },
-          }),
-        }),
-      };
-      return findClosingEventInHistoryPage(env, rpc as never, current, client, [
-        { signature, err: null },
-      ]);
+      clusterRpc.answer("getTransaction", {
+        transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
+        meta: {
+          err: null,
+          logMessages,
+          loadedAddresses: { writable: [], readonly: [emitter] },
+          innerInstructions: [{ instructions: [{ programIdIndex: 1, data: payload }] }],
+        },
+      });
+      return runInClusterScope({ projectId: null, environment: current.environment }, () =>
+        findClosingEventInHistoryPage(env, createClusterRpc(), current, client, [
+          { signature, err: null },
+        ])
+      );
     };
     await expect(
       lookup(foreign, [

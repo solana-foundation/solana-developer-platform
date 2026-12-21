@@ -139,10 +139,6 @@ export function vedaVaultMetadata(cluster: SolanaCluster, vault: string) {
 // biome-ignore lint/security/noSecrets: on-chain account address, not a secret.
 export const VEDA_DEVNET_TEST_VAULT_ADDRESS = "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU";
 
-/** Kora must list this mutable-hook share mint for devnet queue requests. */
-// biome-ignore lint/security/noSecrets: public devnet share mint.
-export const VEDA_DEVNET_TEST_SHARE_MINT = "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV";
-
 /**
  * Per-cluster deployment, or `null` when SDP has no confirmed one.
  *

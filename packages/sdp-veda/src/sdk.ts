@@ -1599,8 +1599,9 @@ export function parseVedaWithdrawalLifecycleEvents(
   if (receipt.meta.err !== null) return [];
   const shareDecimals = mintDecimals(scales.shareDecimals, "share decimals");
   const assetDecimals = mintDecimals(scales.assetDecimals, "asset decimals");
-  // The SDK expects Kit 7.0 address brands on the same JSON receipt.
   return parseTransactionLifecycleEvents(
+    // SAFETY: Kit 7.1 returns the same JSON keys and instruction data the
+    // SDK reads with Kit 7.0. Earn drops the address brands at its boundary.
     receipt as Parameters<typeof parseTransactionLifecycleEvents>[0],
     [scales.queueProgramAddress]
   ).flatMap((event): VedaWithdrawalLifecycleEvent[] => {

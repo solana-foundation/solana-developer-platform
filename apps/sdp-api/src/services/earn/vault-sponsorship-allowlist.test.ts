@@ -4,8 +4,7 @@ import { fileURLToPath } from "node:url";
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
-import { VEDA_DEVNET_TEST_SHARE_MINT } from "@sdp/types/veda-programs";
-import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, VEDA_DEVNET_USDC_SHARE_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -144,7 +143,7 @@ describe("Kora harness allowed_tokens covers devnet deposits and Veda shares", (
       const mint = wellKnownMint(symbol, HARNESS_CLUSTER);
       return mint === undefined ? [] : [mint];
     }),
-    VEDA_DEVNET_TEST_SHARE_MINT,
+    VEDA_DEVNET_USDC_SHARE_MINT,
   ];
 
   it("keeps wrapped SOL first and includes the Test Vault shares", () => {

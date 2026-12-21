@@ -26,8 +26,13 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { EARN_DEPOSIT_TOKEN_SYMBOLS } from "@sdp/types/earn";
-import { VEDA_DEVNET_TEST_SHARE_MINT } from "@sdp/types/veda-programs";
-import { SDP_ENVIRONMENT_BY_CLUSTER, SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
+import {
+  SDP_ENVIRONMENT_BY_CLUSTER,
+  SOL_MINT,
+  VEDA_DEVNET_USDC_SHARE_MINT,
+  WELL_KNOWN_TOKENS,
+  wellKnownMint,
+} from "@sdp/types/well-known-tokens";
 import {
   type Address,
   address,
@@ -62,7 +67,7 @@ const ENABLED = KORA_CONFIGURED && RUN_INTEGRATION_TESTS;
 
 /** The live Kora deployment this suite targets serves devnet. */
 const CLUSTER = "devnet" as const;
-const USDC_DEVNET = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const USDC_DEVNET = address(WELL_KNOWN_TOKENS.USDC.mints[CLUSTER].address);
 
 describe.skipIf(!ENABLED)("Earn vault sponsorship against live Kora", () => {
   let adapter: InstanceType<typeof KoraAdapter>;
@@ -96,18 +101,24 @@ describe.skipIf(!ENABLED)("Earn vault sponsorship against live Kora", () => {
     expect(declared.filter(({ program }) => !allowed.has(program))).toEqual([]);
   });
 
-  it("lists wrapped SOL, the devnet deposit mints and Veda shares in order", async () => {
-    const { tokens } = await client.getSupportedTokens();
+  it("serves the exact devnet mint list for the running Kora version", async () => {
+    const [{ version }, { tokens }] = await Promise.all([
+      client.getVersion(),
+      client.getSupportedTokens(),
+    ]);
+    // sdp-infra#532 rolls the image and policy together. The outgoing
+    // f0377c0 revision serves four mints. Remove this branch after cutover.
+    const legacy = version === "2.2.0-beta.8";
     const expectedTokens = [
       SOL_MINT,
       ...EARN_DEPOSIT_TOKEN_SYMBOLS.flatMap((symbol) => {
         const mint = wellKnownMint(symbol, CLUSTER);
         return mint === undefined ? [] : [mint];
       }),
-      VEDA_DEVNET_TEST_SHARE_MINT,
+      ...(legacy ? [] : [VEDA_DEVNET_USDC_SHARE_MINT]),
     ];
 
-    expect(tokens).toEqual(expectedTokens);
+    expect(tokens, `Kora ${version}`).toEqual(expectedTokens);
   });
 
   /**
