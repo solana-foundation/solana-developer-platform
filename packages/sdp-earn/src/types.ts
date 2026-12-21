@@ -40,7 +40,7 @@ export interface EarnRuntimeEnvironment {
   WISDOMTREE_SANDBOX_API_KEY?: string;
   /** Read-only WisdomTree Fund Data key, independent of Connect OAuth. */
   WISDOMTREE_DATASPAN_API_KEY?: string;
-  /** Optional read-only Veda partner API key: mainnet vault TVL and APY. */
+  /** Optional read-only Veda partner API key: mainnet vault TVL. */
   VEDA_API_KEY?: string;
 }
 

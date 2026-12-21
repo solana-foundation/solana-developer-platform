@@ -413,11 +413,11 @@ Four things about the read itself:
   genesis-hash proof is the ONLY thing between reading one chain and reporting
   the other.
 - **No APY from chain state.** One reading of an exchange rate is not a rate
-  of return. Mainnet TVL and the trailing seven-day APY come from Veda's
-  partner API (`providers/veda/api-metrics.ts`) when `VEDA_API_KEY` is set:
-  two requests per vault on the hourly catalogue pass, since Veda publishes
-  once a day. A configured key that fails throws, so the last figures stand.
-  Veda implements no live-metrics capability.
+  of return, and Veda's API publishes no Solana APY yet. Mainnet TVL comes
+  from Veda's partner API (`providers/veda/api-metrics.ts`) when
+  `VEDA_API_KEY` is set: one request per vault on the hourly catalogue pass,
+  since Veda publishes once a day. A configured key that fails throws, so the
+  last figures stand. Veda implements no live-metrics capability.
 
 `pnpm --filter @sdp/api earn:inventory:veda` regenerates
 `docs/earn/veda-catalogue-inventory.md` — what each configured vault says about

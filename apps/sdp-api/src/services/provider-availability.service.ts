@@ -255,7 +255,7 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
     // Veda's vaults are read and written on-chain through `@sdp/veda`, so the
     // gate always passes: a vault absent from the selected cluster fails in the
     // SDK call rather than here. `VEDA_API_KEY` is declared but not required;
-    // it adds Veda's published mainnet TVL and APY to the catalogue.
+    // it adds Veda's published mainnet TVL to the catalogue.
     veda: {
       label: "Veda",
       credentialEnvKeys: ["VEDA_API_KEY"],

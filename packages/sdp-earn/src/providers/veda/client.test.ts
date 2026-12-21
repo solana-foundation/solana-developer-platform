@@ -32,7 +32,7 @@ import {
  *
  * Vault state is read on chain, so the only thing that can be misconfigured is
  * the DEPLOYMENT, which is what `PROVIDER_NOT_CONFIGURED` reports here. The
- * optional `VEDA_API_KEY` adds mainnet TVL and APY; `vedaApi` stubs that API.
+ * optional `VEDA_API_KEY` adds mainnet TVL; `vedaApi` stubs that API.
  */
 
 const client = new VedaEarnClient();
@@ -446,18 +446,17 @@ describe("VedaEarnClient.listStrategies", () => {
     const vedaApi = (url: string) => {
       const vault = vaultIn(url);
       assert.ok(vault);
+      assert.ok(url.includes("/dailyData"));
       const asOf = new Date(Date.now() - 3_600_000).toISOString();
-      const body = url.includes("/dailyData")
-        ? {
-            data: [
-              {
-                vault_address: vault.vaultStateAddress,
-                as_of: asOf,
-                tvl_usd: `${vault.vaultId + 4}.5`,
-              },
-            ],
-          }
-        : { data: { vault_address: vault.vaultStateAddress, as_of: asOf, apy: 0.0612345 } };
+      const body = {
+        data: [
+          {
+            vault_address: vault.vaultStateAddress,
+            as_of: asOf,
+            tvl_usd: `${vault.vaultId + 4}.5`,
+          },
+        ],
+      };
       return new Response(JSON.stringify(body), { status: 200 });
     };
     const production = (env: { VEDA_API_KEY?: string }) => ({
@@ -466,13 +465,13 @@ describe("VedaEarnClient.listStrategies", () => {
       catalogueRpcUrl: () => RPC_URL,
     });
 
-    it("adds TVL and APY to each mainnet vault with two requests per vault", async () => {
+    it("adds TVL to each mainnet vault with one request per vault, and no rate", async () => {
       stubRpc({ ...mainnetRpc(), vedaApi });
       const strategies = await client.listStrategies(production({ VEDA_API_KEY: " key " }));
-      assert.equal(apiCalls.length, 2 * VEDA_MAINNET_VAULTS.length);
+      assert.equal(apiCalls.length, VEDA_MAINNET_VAULTS.length);
       for (const vault of VEDA_MAINNET_VAULTS) {
         const row = strategies.find((s) => s.providerReference === vault.vaultStateAddress);
-        assert.equal(row?.currentApy, "0.061234");
+        assert.equal(row?.currentApy, undefined);
         assert.equal(row?.riskMetadata?.tvlUsd, vault.vaultId + 4.5);
         assert.equal(row?.riskMetadata?.platformFeeBps, 25);
       }

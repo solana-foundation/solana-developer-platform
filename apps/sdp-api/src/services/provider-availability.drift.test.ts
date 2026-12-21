@@ -53,7 +53,7 @@ describe("earn provider credential key drift", () => {
    * the platform `JUPITER_SWAP_API_KEY`, which a prefix match would misread as
    * "declares nothing" and wave through. Hastra is intentionally keyless at
    * the provider level; only its optional DEX rail needs that key. Veda
-   * declares an optional key for its published TVL and APY.
+   * declares an optional key for its published TVL.
    */
   it("declares credential keys for every earn provider except the known keyless ones", () => {
     const KEYLESS_EARN_PROVIDERS = new Set(["kamino", "jupiter_lend", "hastra", "plume"]);

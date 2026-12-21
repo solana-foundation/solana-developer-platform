@@ -29,8 +29,8 @@ import { readVedaVaults, VEDA_UNSET_AUTHORITY, type VedaVault } from "./vault-st
  *
  * Vault identity, assets, liquidity and fees are read from the chain, so the
  * catalogue and the builder read the same accounts by different routes. On
- * mainnet, TVL and APY come from Veda's partner API when `VEDA_API_KEY` is set
- * (`./api-metrics`); without it the rows carry neither.
+ * mainnet, TVL comes from Veda's partner API when `VEDA_API_KEY` is set
+ * (`./api-metrics`); without it the rows carry none.
  */
 
 const SECONDS_PER_DAY = 86_400;
@@ -158,7 +158,7 @@ export class VedaEarnClient extends StubEarnClient {
    *
    * No credential check: the deployment is the only requirement, and a missing
    * deployment is what `PROVIDER_NOT_CONFIGURED` reports here. `VEDA_API_KEY`
-   * is optional and adds mainnet TVL and APY.
+   * is optional and adds mainnet TVL.
    */
   async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     const cluster = CLUSTER_BY_SDP_ENVIRONMENT[ctx.environment];
@@ -231,9 +231,9 @@ export class VedaEarnClient extends StubEarnClient {
         // Measured by `readVedaVaults`, never derived from `ctx.environment`.
         hostCluster: cluster,
         // The share price moves with the strategies the vault holds; nothing
-        // about it is fixed. The rate is Veda's published trailing seven-day
-        // APY, never derived from one share-price reading; without it the
-        // dashboard renders "—".
+        // about it is fixed. `currentApy` stays absent: one share-price reading
+        // is not a rate of return, and Veda publishes no Solana APY yet. The
+        // dashboard renders a missing rate as "—".
         apyType: "variable",
         ...vedaLiquidity(entry),
         // Protocol-reported figures only, read from the vault's own state.
@@ -241,7 +241,6 @@ export class VedaEarnClient extends StubEarnClient {
         // attribution is SDP vouching rather than quoting.
         riskMetadata,
       };
-      if (metrics?.currentApy !== undefined) snapshot.currentApy = metrics.currentApy;
       snapshots.push(snapshot);
     }
 
