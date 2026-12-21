@@ -29,6 +29,7 @@ import type { Env } from "@/types/env";
 import type { SponsorshipMovementScope } from "./sponsorship.service";
 import {
   BudgetedFeePayment,
+  SponsorshipDisabledError,
   sponsorshipProviderConfigFingerprint,
 } from "./sponsorship-budget.service";
 
@@ -182,10 +183,9 @@ describe("BudgetedFeePayment", () => {
         policy("organization", disabled !== "organization"),
         policy("project", disabled !== "project"),
       ]);
-      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
-        code: "PROVIDER_NOT_AVAILABLE",
-        message: "Sponsorship is disabled for this scope",
-      });
+      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toBeInstanceOf(
+        SponsorshipDisabledError
+      );
       expect(provider.signAsFeePayer).not.toHaveBeenCalled();
     }
   );

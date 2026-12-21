@@ -36,9 +36,11 @@ for devnet deposits and withdrawals in a Next.js app.
 For eligible projects, SDP can pay network fees and eligible account rent.
 The customer still owns the position and signs each action.
 
-1. **Prepare.** Add `"sponsorFees": true` next to `amount` in
-   `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. Use an owner address
-   and omit `feePayer`. Request sponsorship separately for each action.
+1. **Prepare.** Add `"sponsorFees": true` next to `amount` on
+   each request. Use `source.ownerAddress` for
+   `POST /v1/earn/deposit` and `positionId` for `POST /v1/earn/withdraw`.
+   Omit `feePayer`. If sponsorship is unavailable, preparation fails
+   without charging the customer.
 2. **Sign.** Prepare when the customer is ready to sign. Show the terms,
    then sign `nextAction.transaction` with the owner's wallet. Leave the
    first signature slot empty. The wallet must support signing without sending.
@@ -78,8 +80,8 @@ miss a deposit. Check the signature before retrying.
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout. The wallet can
-also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+before signing. A recovery returns assets without a payout. For unsponsored
+withdrawals, the wallet can also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
 using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any

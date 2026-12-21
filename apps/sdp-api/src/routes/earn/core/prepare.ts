@@ -102,6 +102,7 @@ import {
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
 import { createOperationsService } from "@/services/operations.service";
+import { isSponsorshipBudgetEnabled } from "@/services/sponsorship-budget.service";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
   parseDiscoveredEarnPositionLocator,
@@ -371,6 +372,8 @@ async function strategySigning(
   // fits, and v1 only for a transaction too large for v0.
   if (source.wallet === null && !intent.sponsorFees)
     return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
+  if (source.wallet === null && !(await isSponsorshipBudgetEnabled(c.env, actor)))
+    throw badRequest("SDP sponsorship is disabled for this project");
   const custodyWalletId = source.wallet?.id;
   const allowedTransactionVersion =
     source.wallet === null ? 0 : custodyProviderMaxTransactionVersion(source.wallet.provider);

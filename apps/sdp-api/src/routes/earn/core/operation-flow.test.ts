@@ -75,6 +75,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
+import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
@@ -112,6 +113,7 @@ import type {
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -2060,7 +2062,7 @@ async function seedOwnerPosition() {
 }
 
 describe("embedded Earn sponsorship", () => {
-  async function setupSponsor(withdraw = false) {
+  async function configureSponsor() {
     const sponsor = await generateKeyPair();
     const payer = await getAddressFromPublicKey(sponsor.publicKey);
     requestEnv = {
@@ -2082,6 +2084,11 @@ describe("embedded Earn sponsorship", () => {
       prepareOwnedSubmission: vi.fn(),
     });
     ({ unsigned, signed } = await transaction("embedded", undefined, payer));
+    return { signAsFeePayer, getFeePayer, payer, sponsor };
+  }
+
+  async function setupSponsor(withdraw = false) {
+    const payment = await configureSponsor();
     const body = withdraw
       ? { positionId: await seedOwnerPosition(), amount: { kind: "shares", value: "10" } }
       : depositBody("10");
@@ -2110,8 +2117,56 @@ describe("embedded Earn sponsorship", () => {
           reconcileOperations(requestEnv)
         )
       );
-    return { op, submit, advance, signAsFeePayer, getFeePayer, payer, sponsor };
+    return { op, submit, advance, ...payment };
   }
+
+  it.each(["global", "organization", "project"] as const)(
+    "refuses preparation before requesting a signature when the %s budget is disabled",
+    async (scopeType) => {
+      const { getFeePayer, signAsFeePayer } = await configureSponsor();
+      requestEnv.SDP_DEPLOYMENT_MODE = "managed";
+      const scopeIds = { global: null, organization: tenant.org.id, project: tenant.project.id };
+      await new SponsorshipBudgetRepository(getDb(env)).upsertPolicy({
+        network: "devnet",
+        scopeType,
+        scopeId: scopeIds[scopeType],
+        enabled: false,
+        perTransactionLamports: 10000,
+        hourlyLamports: 20000,
+        dailyLamports: 30000,
+        operator: "test",
+        reason: "pause sponsorship",
+      });
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true },
+        "disabled"
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.text()).toContain("sponsorship is disabled");
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(getFeePayer).not.toHaveBeenCalled();
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
+
+  it("ends the operation on a definitive budget disable after acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    signAsFeePayer.mockRejectedValueOnce(new SponsorshipDisabledError());
+    await advance();
+    await advance();
+    expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SIGNING_REJECTED",
+        message: expect.stringContaining("sponsorship is disabled"),
+      },
+    });
+    expect(signAsFeePayer).toHaveBeenCalledOnce();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
 
   it.each(["deposit", "withdraw"])(
     "co-signs the owner's exact %s once, in the worker",
@@ -2122,18 +2177,22 @@ describe("embedded Earn sponsorship", () => {
       expect(signAsFeePayer).not.toHaveBeenCalled();
       const attempt = () =>
         getDb(env).queryOne(
-          "SELECT embedded_signing, signature, signed_transaction FROM operation_attempts WHERE operation_id = ?",
+          `SELECT auth.stage, auth.owner_signed_transaction, a.signature, a.signed_transaction
+           FROM operation_attempts a JOIN operation_attempt_owner_signatures auth ON auth.attempt_id = a.id
+           WHERE a.operation_id = ?`,
           [op.id]
         );
       expect(await attempt()).toMatchObject({
-        embedded_signing: { stage: "owner_signed", ownerSignedTransaction: signed },
+        stage: "owner_signed",
+        owner_signed_transaction: signed,
         signature: null,
         signed_transaction: null,
       });
       await advance();
       expect(signAsFeePayer).toHaveBeenCalledOnce();
       expect(await attempt()).toMatchObject({
-        embedded_signing: { stage: "sponsored" },
+        stage: "sponsored",
+        owner_signed_transaction: signed,
         signature: expect.any(String),
         signed_transaction: expect.any(String),
       });

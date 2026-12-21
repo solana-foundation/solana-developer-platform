@@ -320,6 +320,15 @@ const attemptRowSchema = z.object({
   resource_ref: operationReferenceSchema.nullable(),
 });
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
+const ATTEMPT_COLUMNS = `id, operation_id, action_id, action_version, principal, build_ref,
+  signed_transaction, signature, last_valid_block_height, execution_lane, execution_refusal,
+  dispatch_started_at, execution_requested_at, audit_intent_id, observation_only, proposal_binding, resource_ref,
+  (SELECT jsonb_build_object('stage', auth.stage, 'ownerSignedTransaction', auth.owner_signed_transaction)
+    FROM operation_attempt_owner_signatures auth
+    WHERE auth.attempt_id = operation_attempts.id
+      AND auth.organization_id = operation_attempts.organization_id
+      AND auth.project_id = operation_attempts.project_id
+      AND auth.environment = operation_attempts.environment) AS embedded_signing`;
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
   action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, sponsor_fees, quote_details, build_ref, resource_ref,
@@ -558,7 +567,7 @@ export function createOperationsRepository(db: DatabaseClient) {
   }
   async function currentAttempt(tx: DatabaseExecutor, scope: OperationScope, operation: Operation) {
     const row = await tx.queryOne(
-      `SELECT * FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
+      `SELECT ${ATTEMPT_COLUMNS} FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
       [operation.id, operation.actionId, operation.version, ...scopeValues(scope)]
     );
     return row === null ? null : parseAttempt(row);
@@ -633,12 +642,13 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
       if (attempt.signedTransaction !== null || attempt.dispatchStartedAt !== null)
         throw conflict("Operation attempt already signed");
-      const row = await tx.queryOne(
-        `UPDATE operation_attempts SET embedded_signing = ?::jsonb
-         WHERE id = ? AND ${scopeSql} AND embedded_signing IS NULL RETURNING *`,
-        [sqlJson(signed), attempt.id, ...scopeValues(scope)]
+      await tx.execute(
+        `INSERT INTO operation_attempt_owner_signatures
+           (attempt_id, organization_id, project_id, environment, stage, owner_signed_transaction)
+         VALUES (?, ?, ?, ?, 'owner_signed', ?)`,
+        [attempt.id, ...scopeValues(scope), signed.ownerSignedTransaction]
       );
-      return parseAttempt(row);
+      return { ...attempt, embeddedSigning: signed };
     }
     if (attempt.signedTransaction !== null) {
       if (
@@ -649,11 +659,17 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Operation attempt already has different signed bytes");
       return attempt;
     }
+    if (attempt.embeddedSigning != null) {
+      const advanced = await tx.queryOne(
+        `UPDATE operation_attempt_owner_signatures SET stage = 'sponsored'
+         WHERE attempt_id = ? AND ${scopeSql} AND stage = 'owner_signed' RETURNING attempt_id`,
+        [attempt.id, ...scopeValues(scope)]
+      );
+      if (advanced === null) throw conflict("Operation sponsorship changed");
+    }
     const updated = await tx.queryOne(
-      `UPDATE operation_attempts SET signed_transaction = ?, signature = ?, last_valid_block_height = ?,
-        embedded_signing = CASE WHEN embedded_signing->>'stage' = 'owner_signed'
-          THEN embedded_signing || '{"stage":"sponsored"}'::jsonb ELSE embedded_signing END
-       WHERE id = ? AND ${scopeSql} RETURNING *`,
+      `UPDATE operation_attempts SET signed_transaction = ?, signature = ?, last_valid_block_height = ?
+       WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
       [
         signed.signedTransaction,
         signed.signature,
@@ -1059,7 +1075,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             throw conflict("Operation has no executable action");
           const created = await tx.queryOne(
             `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment, action_id, action_version, build_ref, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING *`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING ${ATTEMPT_COLUMNS}`,
             [
               `opat_${randomUUID()}`,
               id,
@@ -1260,7 +1276,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (attempt.dispatchStartedAt !== null)
           throw conflict("Cannot change a dispatched operation attempt");
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING *`,
+          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [JSON.stringify(binding), attempt.id, ...scopeValues(scope)]
         );
         return parseAttempt(updated);
@@ -1329,7 +1345,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation cancellation was requested");
         const updated = await tx.queryOne(
           `UPDATE operation_attempts SET execution_requested_at = COALESCE(execution_requested_at, sdp_iso_now())
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
         await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
@@ -1353,7 +1369,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           `UPDATE operation_attempts SET observation_only = TRUE,
             execution_refusal = CASE WHEN execution_lane = 'async'
               THEN COALESCE(execution_refusal, ?::jsonb) ELSE execution_refusal END
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [sqlJson(error), attempt.id, ...scopeValues(scope)]
         );
         if (error !== null) {

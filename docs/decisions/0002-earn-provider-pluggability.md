@@ -1419,16 +1419,20 @@ signed transaction. A custody wallet keeps its existing provider policy.
 1. Preparation requires an exact project ID in the comma-separated
    `EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS` setting and the existing cluster,
    provider, movement and swap gates. Missing configuration disables the
-   feature. Reuse the resolved sponsor for rent, simulation and fee payment.
+   feature. Check the managed budget switches before returning a signable
+   quote. Reuse the resolved sponsor for rent, simulation and fee payment.
    Reject unavailable sponsorship without charging the owner.
 2. Submission binds the reviewed action and version to the stored build.
    Verify the exact message including the blockhash, the owner's signature
-   and the empty sponsor slot. Save that authorization on the attempt with
-   queue acceptance. Only a fully signed transaction has a transaction ID.
+   and the empty sponsor slot. Save the owner authorization in
+   `operation_attempt_owner_signatures` atomically with queue acceptance.
+   Only a fully signed transaction has a transaction ID.
 3. The worker checks authority and expiry, verifies the saved authorization,
    resolves the eligible payer again and requires the same address. Kora
-   co-signs through the existing sponsorship service. All owners in the
-   project share one project actor. Managed deployments apply the usual
+   co-signs through the existing sponsorship service. A disabled policy
+   at signing ends the operation with `SIGNING_REJECTED`. A policy read
+   failure remains retryable. Owners share one project quota. Managed
+   deployments apply the usual
    admission, budget reservation, rent policy and reconciliation. A valid
    message can still cost fees or rent, so size the project budget before
    enabling it.
@@ -1438,9 +1442,12 @@ signed transaction. A custody wallet keeps its existing provider policy.
    does not change activity ownership. The wallet-broadcast scanner continues
    to exclude sponsored builds.
 
-Deploy the additive attempt column and upgrade API and workers before
-enabling projects. Remove a project from the list to stop new sponsorship
-on the next configuration rollout. For an immediate stop in managed deployments,
+Deploy the companion table and upgrade API and workers before enabling
+projects. Earlier revisions can keep using prepared wildcard queries on
+`operation_attempts` because its row type stays unchanged.
+
+Remove a project from the list to stop new sponsorship on the next
+configuration rollout. For an immediate stop in managed deployments,
 use the existing sponsorship budget operator to disable the organization or
 project policy on the affected network. That stops new sponsorship across
 products in that scope. Already signed attempts can still land.

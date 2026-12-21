@@ -51,6 +51,7 @@ import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate"
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import type { Env } from "@/types/env";
 import { isAsyncOwnedAttempt, routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
@@ -689,7 +690,12 @@ async function operationSigningResult(
     return await sign();
   } catch (error) {
     let refusal: Operation["error"];
-    if (isStructuredProviderRejection(error)) {
+    if (error instanceof SponsorshipDisabledError) {
+      refusal = {
+        code: "SIGNING_REJECTED",
+        message: "SDP sponsorship is disabled for this project.",
+      };
+    } else if (isStructuredProviderRejection(error)) {
       refusal = { code: "SIGNING_REJECTED", message: SPONSORSHIP_REFUSAL_MESSAGE };
     } else if (
       error instanceof AppError &&
