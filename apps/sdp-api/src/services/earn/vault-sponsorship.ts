@@ -11,6 +11,7 @@ import {
   custodyProviderCanUseSponsorship,
   custodyWalletExecutionProfile,
 } from "@/services/custody/execution-mode";
+import { PREFUND_PROVIDERS } from "@/services/sponsor-lamport-transfers";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -90,6 +91,8 @@ export interface ResolveVaultSponsorshipInput {
   movement: MovementOf<"earn">;
   provider: EarnProviderId | undefined;
   swapLeg?: boolean;
+  /** The custody wallet's address: the only account a prefund may pay. */
+  owner: string;
   organizationId: string;
   projectId: string;
   /** Custody wallet id, used as the sponsorship quota actor. */
@@ -162,7 +165,10 @@ export async function resolveVaultSponsorship(
       actor: { type: "wallet", id: input.walletId },
     }),
     input.movement,
-    { custodyWalletId: input.walletId }
+    { custodyWalletId: input.walletId },
+    input.provider !== undefined && PREFUND_PROVIDERS.has(input.provider) && isAddress(input.owner)
+      ? { provider: input.provider, owner: input.owner }
+      : null
   );
   const sponsor = await input.deadline.run("Resolving the sponsored fee payer", () =>
     feePayment.getFeePayer()

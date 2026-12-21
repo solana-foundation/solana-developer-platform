@@ -164,6 +164,29 @@ export class SponsorshipBudgetRepository {
     return row ? mapPolicy(row) : null;
   }
 
+  /**
+   * Every reservation the reconciler still has to check against the Kora policy it pinned:
+   * reserved, signed or submitted ones, and committed or released ones whose Redis accounting
+   * is unsettled. Unlike `listReconciliationCandidates` it applies no age cutoff, so zero means
+   * a Kora policy change cannot trip the breaker.
+   */
+  async countOpenReservations(
+    network: SponsorshipNetwork
+  ): Promise<{ active: number; redisUnsettled: number }> {
+    const row = await this.db.queryOne<{
+      active: string | number;
+      redis_unsettled: string | number;
+    }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE ${RECONCILIATION_ACTIVE}) AS active,
+         COUNT(*) FILTER (WHERE ${RECONCILIATION_REDIS}) AS redis_unsettled
+       FROM sponsorship_budget_reservations
+       WHERE network = ?`,
+      [network]
+    );
+    return { active: Number(row?.active ?? 0), redisUnsettled: Number(row?.redis_unsettled ?? 0) };
+  }
+
   async listPolicies(network?: SponsorshipNetwork): Promise<SponsorshipBudgetPolicy[]> {
     const rows = await this.db.queryMany<PolicyRow>(
       `SELECT * FROM sponsorship_budget_policies

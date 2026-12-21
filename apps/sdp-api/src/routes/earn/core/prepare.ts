@@ -371,6 +371,7 @@ async function strategySigning(
     movement,
     provider,
     swapLeg,
+    owner: source.ownerAddress,
     ...preparationContext(actor),
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),

@@ -858,11 +858,13 @@ Kamino custody deposits and withdrawals. Six additional flags default to off.
 None of the last three covers a swap leg. A Veda first deposit, a Veda queue
 request and a Hastra par request charge the owner rent inside the provider's
 program, so the build prepends a System transfer of exactly that rent from the
-sponsor to the owner. Mainnet Kora permits fee-payer transfers for this. Before
-it signs, the sponsor waist (`services/sponsor-lamport-transfers.ts`) refuses
-any mainnet transaction with more than one such transfer, a transfer on another
-movement, one to an account that does not sign, or one above 1,500,000
-lamports.
+sponsor to the owner. Prod's mainnet Kora permits fee-payer transfers only with
+the Hastra or Veda program group. `resolveVaultSponsorship` grants the sponsor
+one prefund, naming the provider and the custody wallet, only for Veda and
+Hastra; before Kora signs, the sponsor waist
+(`services/sponsor-lamport-transfers.ts`) refuses any mainnet transaction with
+more than one such transfer, one on another movement or without a grant, one to
+any account but the granted owner, or one above 1,500,000 lamports.
 
 The sponsor pays the network fee and eligible account rent. Trading fees stay
 in the swap. SDP requests only approved Jupiter venues and checks the programs

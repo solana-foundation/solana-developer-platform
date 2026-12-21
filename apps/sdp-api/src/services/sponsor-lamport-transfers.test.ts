@@ -23,6 +23,7 @@ const SPONSOR = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 const OWNER = address("CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM");
 const STRANGER = address("4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7");
 const MEMO = address("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+const GRANT = { provider: "veda", owner: OWNER } as const;
 
 function prefund(amount: bigint, destination: Address = OWNER): Instruction {
   return getTransferSolInstruction({
@@ -64,6 +65,7 @@ describe("assertSponsorLamportTransfers", () => {
         assertSponsorLamportTransfers({
           transaction: transaction(prefund(SPONSOR_PREFUND_MAX_LAMPORTS), ownerSigns),
           sponsor: SPONSOR,
+          prefund: GRANT,
           movement,
         })
       ).not.toThrow();
@@ -75,6 +77,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "payments.transfer",
       })
     ).not.toThrow();
@@ -85,6 +88,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(prefund(SPONSOR_PREFUND_MAX_LAMPORTS + 1n), ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
     ).toThrow(/exceeds the prefund cap/);
@@ -96,6 +100,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: v1(SPONSOR_PREFUND_MAX_LAMPORTS),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
     ).not.toThrow();
@@ -103,6 +108,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: v1(SPONSOR_PREFUND_MAX_LAMPORTS + 1n),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
     ).toThrow(/exceeds the prefund cap/);
@@ -113,9 +119,39 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(prefund(1_000n), ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.withdraw",
       })
     ).toThrow(/cannot carry a transfer/);
+  });
+
+  it("refuses a transfer when the sponsorship grants no prefund", () => {
+    for (const grant of [null, { provider: "plume", owner: OWNER } as const]) {
+      expect(() =>
+        assertSponsorLamportTransfers({
+          transaction: transaction(prefund(1_000n), ownerSigns),
+          sponsor: SPONSOR,
+          prefund: grant,
+          movement: "earn.deposit",
+        })
+      ).toThrow(/grants no prefund/);
+    }
+  });
+
+  it("refuses a transfer to a signer other than the granted owner", () => {
+    const strangerSigns: Instruction = {
+      programAddress: MEMO,
+      accounts: [{ address: STRANGER, role: AccountRole.READONLY_SIGNER }],
+      data: new Uint8Array([104, 105]),
+    };
+    expect(() =>
+      assertSponsorLamportTransfers({
+        transaction: transaction(prefund(1_000n, STRANGER), ownerSigns, strangerSigns),
+        sponsor: SPONSOR,
+        prefund: GRANT,
+        movement: "earn.deposit",
+      })
+    ).toThrow(/owner it was granted for/);
   });
 
   it("refuses a transfer to an account that does not sign", () => {
@@ -123,9 +159,10 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(prefund(1_000n, STRANGER), ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
-    ).toThrow(/signer of the transaction/);
+    ).toThrow(/owner it was granted for/);
   });
 
   it("refuses a second transfer even when each is under the cap", () => {
@@ -133,6 +170,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(prefund(1_000n), prefund(1_000n), ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
     ).toThrow(/more than one transfer/);
@@ -151,6 +189,7 @@ describe("assertSponsorLamportTransfers", () => {
       assertSponsorLamportTransfers({
         transaction: transaction(seeded, ownerSigns),
         sponsor: SPONSOR,
+        prefund: GRANT,
         movement: "earn.deposit",
       })
     ).toThrow(/seeded transfer/);

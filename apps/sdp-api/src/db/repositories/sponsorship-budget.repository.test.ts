@@ -438,6 +438,31 @@ describe("SponsorshipBudgetRepository", () => {
     ]);
   });
 
+  it("counts open reservations by network with no age cutoff", async () => {
+    const repository = new SponsorshipBudgetRepository(getDb(env));
+    const input = reservationInput("reservation_open_count");
+    await repository.createReservation(input);
+    await expect(repository.countOpenReservations("devnet")).resolves.toEqual({
+      active: 1,
+      redisUnsettled: 0,
+    });
+    await expect(repository.countOpenReservations("mainnet")).resolves.toEqual({
+      active: 0,
+      redisUnsettled: 0,
+    });
+
+    await repository.markReleased(input.id, 1, "provider rejected");
+    await expect(repository.countOpenReservations("devnet")).resolves.toEqual({
+      active: 0,
+      redisUnsettled: 1,
+    });
+    await repository.markRedisSettled(input.id, 1);
+    await expect(repository.countOpenReservations("devnet")).resolves.toEqual({
+      active: 0,
+      redisUnsettled: 0,
+    });
+  });
+
   it("reopens a released reservation exactly once and only after Redis settlement", async () => {
     const repository = new SponsorshipBudgetRepository(getDb(env));
     const input = reservationInput("reservation_retry");

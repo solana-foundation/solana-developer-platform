@@ -55,6 +55,7 @@ const SCOPE: SponsorshipMovementScope = {
   actor: { type: "api_key", id: "key_1" },
   movement: "payments.transfer",
   custodyWalletId: "cwlt_1",
+  prefund: null,
 };
 
 const ACTIVE_SANDBOX: MoneyAdmissionFacts = admittedMoneyFacts();

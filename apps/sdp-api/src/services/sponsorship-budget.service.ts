@@ -482,6 +482,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         transaction: context.decoded,
         sponsor: context.feePayer,
         movement: this.scope.movement,
+        prefund: this.scope.prefund,
       });
     }
     const attempt =
