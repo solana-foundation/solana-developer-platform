@@ -9,7 +9,10 @@ import {
 import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
 import { getDb } from "@/db/client";
-import { listLegacyCustomerMovements } from "@/db/repositories/earn-customer-routes.repository";
+import {
+  listLegacyCustomerMovements,
+  operationOwnerWallets,
+} from "@/db/repositories/earn-customer-routes.repository";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
@@ -213,6 +216,15 @@ operations.get(
     }
     return operationSuccess(c, {
       ...page,
+      ...("scope" in query && (query.scope === "customers" || query.scope === "all")
+        ? {
+            ownerWallets: await operationOwnerWallets(
+              getDb(c.env),
+              actor,
+              page.operations.map((op) => op.id)
+            ),
+          }
+        : {}),
       operations: await approvalDeadlines(
         c,
         actor,

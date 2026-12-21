@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { DVP_TRADE_STATUSES } from "./dvp";
 import { EARN_MOVEMENT_STATUSES } from "./earn";
 import { PAYMENT_TRANSFER_STATUSES } from "./payments";
@@ -153,7 +154,15 @@ export type UnifiedTransactionKind<Module extends UnifiedTransactionModule> =
 export type UnifiedTransactionModuleStatus<Module extends UnifiedTransactionModule> =
   UnifiedTransactionContracts[Module]["moduleStatuses"][number];
 
+/** Scoped dashboard display data. It never changes custody identity or grants. */
+export const activityWalletSchema = z.object({
+  address: z.string().min(1),
+  externalId: z.string().optional(),
+});
+export type ActivityWallet = z.infer<typeof activityWalletSchema>;
+
 interface UnifiedTransactionCommon {
+  activityWallet?: ActivityWallet;
   id: string;
   moduleId: string;
   status: UnifiedTransactionStatus;

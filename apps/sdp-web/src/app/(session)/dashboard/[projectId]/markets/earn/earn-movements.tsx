@@ -3,6 +3,7 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
+import type { ActivityWallet } from "@sdp/types/unified-transactions";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -97,6 +98,7 @@ interface EarnActivityRow {
   status: { label: string; tone: StatusTone };
   reason: string | undefined;
   wallet: string;
+  owner?: string;
   searchText: string;
 }
 
@@ -130,7 +132,7 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 }
 
 function earnActivityRow<Strategy extends EarnStrategy>(
-  operation: EarnMovement,
+  operation: EarnMovement & { activityWallet?: ActivityWallet },
   { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
@@ -146,7 +148,9 @@ function earnActivityRow<Strategy extends EarnStrategy>(
   const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
   const source =
     operation.intent.kind === "earn.deposit" ? operation.intent.source : operation.result?.source;
-  const owner = source && "ownerAddress" in source ? source.ownerAddress : undefined;
+  const owner =
+    operation.activityWallet?.address ??
+    (source && "ownerAddress" in source ? source.ownerAddress : undefined);
   return {
     operation,
     asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
@@ -157,6 +161,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     status,
     reason: movementReason(operation, t),
     wallet,
+    owner,
     searchText: [
       direction,
       status.label,
@@ -404,6 +409,14 @@ function EarnActivityRowView({
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.movement)}>
         <span className="block min-w-0" ref={anchorRef}>
           <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
+          {row.owner && (
+            <span
+              className="block wrap-anywhere text-meta text-secondary @2xl:hidden"
+              title={row.owner}
+            >
+              {row.wallet}
+            </span>
+          )}
         </span>
       </TableCell>
       <TableCell
@@ -443,6 +456,7 @@ function EarnActivityRowView({
           HOLDINGS_MOVEMENT_COLUMNS.wallet,
           "truncate text-secondary"
         )}
+        title={row.owner ?? row.wallet}
       >
         {row.wallet}
       </TableCell>

@@ -28,6 +28,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { scopedHref } from "./activity-scope";
 import { useTransactionFilters } from "./transaction-filters-context";
 import { kindLabel, useTransactionStatus } from "./transaction-status";
+import { walletLabelOf } from "./transaction-wallet";
 import type { TransactionsPageResult } from "./transactions-page.data";
 import { useCursorPagination } from "./use-cursor-pagination";
 
@@ -145,10 +146,8 @@ export function TransactionsTable({
                 ? null
                 : (counterpartyNames.get(transaction.counterpartyId) ??
                   shortenAddress(transaction.counterpartyId));
-            const wallet =
-              transaction.custodyWalletId === null
-                ? null
-                : (transaction.custodyWalletLabel ?? shortenAddress(transaction.custodyWalletId));
+            const wallet = walletLabelOf(transaction);
+            const mobileParty = contact ?? (transaction.module === "earn" ? wallet : null);
             return (
               <TableRow
                 key={`${transaction.module}:${transaction.id}`}
@@ -177,8 +176,10 @@ export function TransactionsTable({
                   {kindLabel(t, transaction)}
                   {/* On a phone the contact and date sit here, so twin rows still differ, and
                       they wrap so the amount stays on screen. */}
-                  {contact ? (
-                    <span className="block text-meta text-tertiary md:hidden">{contact}</span>
+                  {mobileParty ? (
+                    <span className="block wrap-anywhere text-meta text-tertiary md:hidden">
+                      {mobileParty}
+                    </span>
                   ) : null}
                   <span className="block text-meta text-tertiary md:hidden">
                     {formatDateTime(locale, timeZone, transaction.createdAt)}
@@ -222,7 +223,7 @@ export function TransactionsTable({
                     PAYMENTS_TABLE_CELL,
                     "hidden max-w-44 truncate text-secondary md:table-cell"
                   )}
-                  title={wallet ?? undefined}
+                  title={transaction.activityWallet?.address ?? wallet ?? undefined}
                 >
                   {wallet ?? <span className="text-tertiary">—</span>}
                 </TableCell>

@@ -166,6 +166,29 @@ describe("TransactionsResults", () => {
     });
   });
 
+  it("prefers a wallet label, then the customer reference, then a shortened Solana address", () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const activityWallet = { address, externalId: "customer_12345" };
+    renderResults(
+      {
+        transactions: [
+          { ...PAYMENT, activityWallet: { address } },
+          { ...EARN_LEGS[0], activityWallet },
+          { ...EARN_LEGS[1], activityWallet: { address } },
+        ],
+        nextCursor: null,
+      },
+      { scope: "all", cursors: [] }
+    );
+    expect(rowCells("Pay").wallet).toBe("Treasury");
+    expect(rowCells("Earn deposit")).toMatchObject({ wallet: "customer_12345", contact: "—" });
+    expect(rowCells("Earn withdrawal").wallet).toBe("9WzDXw…AWWM");
+    expect(within(rowOf("Earn withdrawal")).getByTitle(address)).toBeDefined();
+    cleanup();
+    renderDetail({ ...PAYMENT, custodyWalletLabel: "  ", activityWallet: { address } });
+    expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();
+  });
+
   it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
     renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
 

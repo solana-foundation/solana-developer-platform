@@ -1696,6 +1696,10 @@ describe("Earn customer balances", () => {
     const first = await deposit("first", body.externalId);
     expect(first.status).toBe(202);
     expect(await first.text()).not.toContain(body.externalId);
+    const owners = await (await dashboard("operations?scope=customers")).json();
+    expect(Object.values(owners.data.ownerWallets)).toEqual([
+      { address: owner, externalId: body.externalId },
+    ]);
     expect((await deposit("first", "other")).status).toBe(422);
     expect((await deposit("second", body.externalId)).status).toBe(202);
     expect((await deposit("third", "other")).status).toBe(409);
@@ -5244,7 +5248,12 @@ describe("Earn core operation HTTP flow", () => {
         { headers: clerkHeaders(tenant.token, tenant.project.id) },
         requestEnv
       );
-      expect(await list.json()).toMatchObject({ data: { operations: [{ id: operation.id }] } });
+      expect(await list.json()).toMatchObject({
+        data: {
+          operations: [{ id: operation.id }],
+          ownerWallets: { [operation.id]: { address: owner } },
+        },
+      });
     }
     const scoped = await request(`operations?ownerAddress=${owner}`);
     expect(await scoped.json()).toMatchObject({ data: { operations: [{ id: operation.id }] } });

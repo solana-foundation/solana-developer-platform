@@ -192,6 +192,16 @@ function answer(path: string): Response {
   return Response.json({
     data: {
       operations: matching.slice(start, end),
+      ...(matching.some((op) => op.id === "external")
+        ? {
+            ownerWallets: {
+              external: {
+                address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+                externalId: "customer_12345",
+              },
+            },
+          }
+        : {}),
       nextCursor: end < matching.length ? String(end) : null,
     },
   });
@@ -383,6 +393,7 @@ describe("Activity requests", () => {
       await advance(0);
       expect(rowIds()).toHaveLength(count);
       expect(rowIds().includes("external")).toBe(name !== "Organization");
+      if (name !== "Organization") expect(rowText("external")).toContain("customer_12345");
       if (name !== "Organization")
         expect(document.querySelector('[data-earn-activity-row="external"]')?.tagName).toBe("A");
       expect(new URLSearchParams(window.location.search).get("scope")).toBe(

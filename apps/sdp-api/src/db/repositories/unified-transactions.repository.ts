@@ -32,6 +32,8 @@ export interface UnifiedTransactionsFilterInput {
 }
 
 export interface ListUnifiedTransactionsInput extends UnifiedTransactionsFilterInput {
+  /** Clerk project reads only. Omit owner identity on the public ledger. */
+  includeWalletIdentity?: boolean;
   search?: string;
   cursor?: string;
   limit: number;

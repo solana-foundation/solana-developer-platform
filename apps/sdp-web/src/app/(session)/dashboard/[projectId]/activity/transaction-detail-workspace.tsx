@@ -49,6 +49,7 @@ import { RampOpenSale, useLiveRampTransfer } from "./ramp-open-sale";
 import type { PaymentTransferDetail } from "./transaction-detail.data";
 import { TRANSACTION_MODULE_HREFS, walletHref } from "./transaction-module-hrefs";
 import { isPaymentTransferStatus, useTransactionStatus } from "./transaction-status";
+import { walletLabelOf } from "./transaction-wallet";
 import { usePendingPaymentRefresh } from "./use-pending-payment-refresh";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -376,13 +377,6 @@ function NetworkFee({ fee }: { fee: number | null | undefined }) {
 }
 
 /** The record's two columns: how it moved (direction, fee, source, memo) and between whom. */
-/** The wallet a transaction moved through: its label, else its shortened id. */
-function walletLabelOf(transaction: UnifiedTransaction): string | null {
-  return transaction.custodyWalletId === null
-    ? null
-    : (transaction.custodyWalletLabel ?? shortenAddress(transaction.custodyWalletId));
-}
-
 function TransactionParties({
   transaction,
   transfer,
@@ -443,7 +437,11 @@ function TransactionParties({
           <RecordRow label={t("DashboardPayments.transactions.contact")}>{contact}</RecordRow>
         ) : null}
         {wallet ? (
-          <RecordRow label={t("DashboardPayments.transactions.wallet")}>{wallet}</RecordRow>
+          <RecordRow label={t("DashboardPayments.transactions.wallet")}>
+            <span className="wrap-anywhere" title={transaction.activityWallet?.address}>
+              {wallet}
+            </span>
+          </RecordRow>
         ) : null}
         {transfer?.destination
           ? chainRow(t("DashboardPayments.transactionDetail.destination"), transfer.destination)

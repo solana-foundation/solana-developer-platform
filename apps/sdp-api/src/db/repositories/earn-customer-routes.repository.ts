@@ -267,3 +267,25 @@ export function listLegacyCustomerMovements(
     ]
   );
 }
+
+/** Address sources of the already-authorized page, including withdrawals without a result. */
+export async function operationOwnerWallets(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  ids: string[]
+) {
+  if (!ids.length) return {};
+  const rows = await db.queryMany<{ id: string; address: string; external_id: string | null }>(
+    `
+   SELECT o.id, o.source ->> 'ownerAddress' AS address, ref.external_id
+   FROM operations o LEFT JOIN earn_customer_references ref
+     ON ref.organization_id=o.organization_id AND ref.project_id=o.project_id
+     AND ref.environment=o.environment AND ref.owner_address=o.source ->> 'ownerAddress'
+   WHERE o.organization_id=? AND o.project_id=? AND o.environment=? AND o.id=ANY(?::text[])
+     AND o.source ->> 'walletId' IS NULL AND o.source ->> 'ownerAddress' IS NOT NULL`,
+    [scope.organizationId, scope.projectId, scope.environment, ids]
+  );
+  return Object.fromEntries(
+    rows.map((row) => [row.id, { address: row.address, externalId: row.external_id ?? undefined }])
+  );
+}

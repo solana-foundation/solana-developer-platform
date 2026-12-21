@@ -256,10 +256,32 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     ]);
     expect((await read("other")).history.positions).toEqual([]);
     expect(history.references).toEqual({});
+    const dashboard = { ...base, includeWalletIdentity: true, limit: 10 };
+    const addressRows = await repo.list({ ...dashboard, scope: "customers" });
+    expect(addressRows.rows.map((row) => row.activityWallet)).toEqual(
+      Array(4).fill({ address: owner })
+    );
+    const treasury = await repo.list({ ...dashboard, scope: "organization" });
+    expect(treasury.rows.map((row) => row.activityWallet)).toEqual(
+      Array(2).fill({ address: "UnifiedWallet111" })
+    );
     await db.execute(
       "INSERT INTO earn_customer_references VALUES (?, ?, 'sandbox', ?, 'customer_12345')",
       [TEST_ORG.id, PROJECT, owner]
     );
+    const combined = await repo.list({ ...dashboard, scope: "all" });
+    for (const row of combined.rows) {
+      expect(row.activityWallet).toEqual(
+        row.module === "earn"
+          ? { address: owner, externalId: "customer_12345" }
+          : { address: "UnifiedWallet111" }
+      );
+    }
+    expect(
+      (await repo.list({ ...base, scope: "all", limit: 10 })).rows.every(
+        (row) => !row.activityWallet
+      )
+    ).toBe(true);
     expect((await read(PROJECT)).history.references).toEqual({ [owner]: "customer_12345" });
     expect((await read("other")).history.references).toEqual({});
     await db.execute("DELETE FROM earn_movements WHERE id='kamino-deposit'");

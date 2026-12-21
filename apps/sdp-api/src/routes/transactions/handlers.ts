@@ -120,7 +120,11 @@ export async function listUnifiedTransactions(
   }
   const { depositSync, ...scope } = access;
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
-  const result = await repository.list({ ...query, ...scope });
+  const result = await repository.list({
+    ...query,
+    ...scope,
+    includeWalletIdentity: getAuth(c).authType === "clerk" && scope.projectId !== null,
+  });
   // An undefined depositSync is left out of the JSON body.
   return success(c, { transactions: result.rows, nextCursor: result.nextCursor, depositSync });
 }

@@ -16,6 +16,7 @@ import {
   type RefreshOperation,
   type SubmitOperation,
 } from "@sdp/types/operations";
+import { activityWalletSchema } from "@sdp/types/unified-transactions";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
@@ -224,14 +225,27 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      return operationsPageSchema
-        .extend({ legacyMovements: z.array(legacyEarnMovementSchema).optional() })
+      const page = operationsPageSchema
+        .extend({
+          ownerWallets: z.record(z.string(), activityWalletSchema).optional(),
+          legacyMovements: z.array(legacyEarnMovementSchema).optional(),
+        })
         .parse(
           await read(queryPath("/v1/operations", query), {
             signal,
             headers: OPERATION_READ_HEADERS,
           })
         );
+      // Keep display metadata outside the strict operation wire format.
+      const { ownerWallets, ...result } = page;
+      if (!ownerWallets) return result;
+      return {
+        ...result,
+        operations: result.operations.map((operation) => {
+          const activityWallet = ownerWallets[operation.id];
+          return activityWallet ? { ...operation, activityWallet } : operation;
+        }),
+      };
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
       return operationResponseSchema.parse(
