@@ -18,6 +18,10 @@ The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
 [read the position](/docs/earn/balances#read-one-position).
 
+For an owner-address position, request [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
+with `"sponsorFees": true` at the top level. Omit `feePayer` and submit the
+owner-signed transaction to SDP with the sponsor signature empty.
+
 `slippageBps` is optional and goes at the top level. It sets the payout floor,
 `terms.minimum`, below the quote, and the program checks it on chain. A route
 with no on-chain payout floor, such as a Kamino vault's, returns

@@ -486,7 +486,8 @@ function validatedVaultFeePayer(
   fee: VaultFeeMode
 ): Address {
   const payer = vaultRentPayer(fee) ?? owner;
-  if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
+  if (fee.kind === "provider-executed") return payer;
+  // A sponsored external wallet still signs as owner.
   if (plan.instructions.some((instruction) => instruction.programAddress === owner)) {
     throw invalidField(
       "source.ownerAddress",
@@ -495,6 +496,7 @@ function validatedVaultFeePayer(
     );
   }
   if (
+    fee.kind === "caller-provided" &&
     payer !== owner &&
     plan.instructions.some((instruction) => instruction.programAddress === payer)
   ) {

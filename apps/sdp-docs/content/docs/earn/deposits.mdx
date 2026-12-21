@@ -19,6 +19,7 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
+| `sponsorFees` | Set to `true` for [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee) with an owner address. Omit `feePayer` and leave the sponsor signature empty. |
 | `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
 
 ### Amount and capacity
@@ -80,7 +81,7 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `details.jurisdictionReason` values.
 
 Mainnet deposits require at least $10M in current provider-reported TVL,
-except into Veda vaults, which report none.
+except into Veda vaults, which skip the check.
 SDP checks at preparation, submission and before broadcasting or requesting
 provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
@@ -161,7 +162,7 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
-If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.
 
 If the wallet never signs, no further call is needed.

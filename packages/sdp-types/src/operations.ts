@@ -179,7 +179,7 @@ export const operationSourceSchema = z.union(
   [
     z.strictObject({
       ownerAddress: identifier.describe(
-        "The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
+        "The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
       ),
     }),
     z.strictObject({
@@ -203,6 +203,12 @@ const operationFeePayer = identifier
   .optional()
   .describe(
     "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
+  );
+const operationSponsorFees = z
+  .boolean()
+  .optional()
+  .describe(
+    "For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails."
   );
 const operationSlippage = z
   .number()
@@ -234,6 +240,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     }),
     slippageBps: operationSlippage,
     feePayer: operationFeePayer,
+    sponsorFees: operationSponsorFees,
   }),
   z.strictObject({
     kind: z.literal("earn.withdraw"),
@@ -247,6 +254,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     ),
     slippageBps: operationWithdrawSlippage,
     feePayer: operationFeePayer,
+    sponsorFees: operationSponsorFees,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier
@@ -584,7 +592,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Use a base64-encoded signed transaction")
     .optional()
     .describe(
-      "For `ownerAddress`, return the unchanged transaction signed by the owner and any separate fee payer, encoded as base64. Omit for `walletId`."
+      "For `ownerAddress`, return the unchanged transaction signed by the owner and any caller-provided fee payer, encoded as base64. For sponsorFees, leave the SDP signature empty. Omit for `walletId`."
     ),
 });
 

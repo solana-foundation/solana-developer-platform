@@ -103,6 +103,7 @@ import {
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
 import { createOperationsService } from "@/services/operations.service";
+import { isSponsorshipBudgetEnabled } from "@/services/sponsorship-budget.service";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
   parseDiscoveredEarnPositionLocator,
@@ -171,7 +172,16 @@ export async function resolveStrategySource(
 }
 
 /** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
-function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource): void {
+function assertFeePayer(
+  { feePayer, sponsorFees }: { feePayer?: string; sponsorFees?: boolean },
+  source: EarnStrategySource
+): void {
+  if (sponsorFees && (source.wallet !== null || feePayer !== undefined))
+    throw invalidField(
+      "sponsorFees",
+      "invalid_value",
+      "sponsorFees requires an owner address and cannot be combined with feePayer"
+    );
   if (feePayer === undefined) return;
   if (source.wallet !== null)
     throw invalidField(
@@ -209,7 +219,7 @@ export async function authorizeEarnDeposit(
       "invalid_address",
       "amount.mint must be a Solana mint address"
     );
-  assertFeePayer(body.feePayer, source);
+  assertFeePayer(body, source);
   return {
     kind: "earn.deposit",
     actor,
@@ -275,7 +285,7 @@ export async function authorizeStoredEarnWithdrawal(
     }
   }
   if (position === null) throw notFound("Earn position");
-  assertFeePayer(intent.feePayer, source);
+  assertFeePayer(intent, source);
   return {
     kind: "earn.withdraw",
     actor,
@@ -365,7 +375,7 @@ const DEFAULT_DEPOSIT_SLIPPAGE_BPS = 50;
 
 /**
  * Resolve fee payment for all Earn builders. SDP selects the payer for a
- * custody wallet. An owner-address operation can name a co-signer.
+ * custody wallet. An owner can request sponsorship or name its own co-signer.
  */
 async function strategySigning(
   c: AppContext,
@@ -382,18 +392,24 @@ async function strategySigning(
   // The caller's own wallets sign v0: no request can yet say they take v1. A custody wallet signs
   // through its provider, so SDP knows; the sponsor signs either. Earn still builds v0 wherever it
   // fits, and v1 only for a transaction too large for v0.
-  if (source.wallet === null) return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
-  const custodyWalletId = source.wallet.id;
-  const allowedTransactionVersion = custodyProviderMaxTransactionVersion(source.wallet.provider);
+  if (source.wallet === null && !intent.sponsorFees)
+    return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
+  if (source.wallet === null && !(await isSponsorshipBudgetEnabled(c.env, actor)))
+    throw badRequest("SDP sponsorship is disabled for this project");
+  const custodyWalletId = source.wallet?.id;
+  const allowedTransactionVersion =
+    source.wallet === null ? 0 : custodyProviderMaxTransactionVersion(source.wallet.provider);
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
     swapLeg,
     owner: address(source.ownerAddress),
     ...preparationContext(actor),
-    walletId: custodyWalletId,
+    walletId: custodyWalletId ?? null,
     deadline: createVaultDeadline(),
   });
+  if (source.wallet === null && fee.kind !== "sponsored")
+    throw badRequest("SDP sponsorship is unavailable for this project or route");
   return { custodyWalletId, fee, allowedTransactionVersion };
 }
 

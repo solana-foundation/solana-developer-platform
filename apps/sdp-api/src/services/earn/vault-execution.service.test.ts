@@ -477,22 +477,28 @@ describe("vault execution validation", () => {
     }
   );
 
-  it("rejects an invoked owner even with a separate signing fee payer", async () => {
-    const owner = address("11111111111111111111111111111111");
-    await expect(
-      simulateVaultPlan({
-        deadline: createVaultDeadline(),
-        expectedAssetIdentity: plan.assetIdentity,
-        plan: planForOwner(owner),
-        owner,
-        fee: { kind: "caller-provided", feePayer: feePayerAddress },
-      })
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
-    });
-    expect(simulateSend).not.toHaveBeenCalled();
-  });
+  it.each(["caller-provided", "sponsored"] as const)(
+    "rejects an invoked owner even with a %s fee payer",
+    async (kind) => {
+      const owner = address("11111111111111111111111111111111");
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: planForOwner(owner),
+          owner,
+          fee:
+            kind === "sponsored"
+              ? { kind, sponsor: feePayerAddress, feePayment: feePayment() }
+              : { kind, feePayer: feePayerAddress },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
+      });
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
 
   it("simulates a caller-provided plan as the named fee payer", async () => {
     const result = await simulateVaultPlan({

@@ -1,3 +1,4 @@
+import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
 import {
   isVedaDepositMint,
   VEDA_DEPOSIT_TOKEN_SYMBOLS,
@@ -18,6 +19,7 @@ import type {
   EarnRuntimeContext,
   ProviderStrategySnapshot,
 } from "#/types";
+import { readVedaVaultApiMetrics, type VedaVaultApiMetrics } from "./api-metrics";
 import { readVedaVaults, VEDA_UNSET_AUTHORITY, type VedaVault } from "./vault-state";
 
 /**
@@ -25,9 +27,10 @@ import { readVedaVaults, VEDA_UNSET_AUTHORITY, type VedaVault } from "./vault-st
  * with the vault-direct capability (deposit building and position reads); this
  * package stays SDK-free so the hourly catalogue cron never loads a chain SDK.
  *
- * Everything here is read from the chain and nothing from a Veda API, because
- * the catalogue needs no daily-data API key: the SDK reads programs, so the catalogue
- * and the builder read the same accounts by different routes.
+ * Vault identity, assets, liquidity and fees are read from the chain, so the
+ * catalogue and the builder read the same accounts by different routes. On
+ * mainnet, TVL comes from Veda's partner API when `VEDA_API_KEY` is set
+ * (`./api-metrics`); without it the rows carry none.
  */
 
 const SECONDS_PER_DAY = 86_400;
@@ -153,8 +156,9 @@ export class VedaEarnClient extends StubEarnClient {
    *   if they do, the genesis proof is the only thing standing between reading
    *   one and reporting the other.
    *
-   * No credential check: there is nothing to configure but the deployment, and
-   * a missing deployment is what `PROVIDER_NOT_CONFIGURED` reports here.
+   * No credential check: the deployment is the only requirement, and a missing
+   * deployment is what `PROVIDER_NOT_CONFIGURED` reports here. `VEDA_API_KEY`
+   * is optional and adds mainnet TVL.
    */
   async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     const cluster = CLUSTER_BY_SDP_ENVIRONMENT[ctx.environment];
@@ -168,7 +172,12 @@ export class VedaEarnClient extends StubEarnClient {
       );
     }
 
-    return this._listVaultStrategies(resolveCatalogueRpcUrl(ctx, cluster), cluster, deployment);
+    return this._listVaultStrategies(
+      resolveCatalogueRpcUrl(ctx, cluster),
+      cluster,
+      deployment,
+      ctx.env.VEDA_API_KEY?.trim() || undefined
+    );
   }
 
   /**
@@ -179,9 +188,22 @@ export class VedaEarnClient extends StubEarnClient {
   async _listVaultStrategies(
     rpcUrl: string,
     cluster: SolanaCluster,
-    deployment: VedaDeployment
+    deployment: VedaDeployment,
+    apiKey?: string
   ): Promise<ProviderStrategySnapshot[]> {
     const entries = await readVedaVaults(rpcUrl, cluster, deployment);
+    // Veda's API covers its mainnet vaults only. A configured key must answer:
+    // a failure throws, so the sync keeps the last good figures.
+    const apiMetrics = new Map<string, VedaVaultApiMetrics>();
+    if (apiKey && cluster === "mainnet-beta") {
+      const reads = await Promise.all(
+        entries.map(async (entry) => {
+          const metrics = await readVedaVaultApiMetrics(apiKey, entry.vault.address);
+          return [entry.vault.address, metrics] as const;
+        })
+      );
+      for (const [address, metrics] of reads) apiMetrics.set(address, metrics);
+    }
 
     const snapshots: ProviderStrategySnapshot[] = [];
     for (const entry of entries) {
@@ -189,8 +211,14 @@ export class VedaEarnClient extends StubEarnClient {
       // A vault with no deposit asset SDP fronts is not an error and not a row:
       // it is a vault this deployment has nothing to offer for.
       if (mints.length === 0) continue;
+      const metrics = apiMetrics.get(entry.vault.address);
+      const riskMetadata: EarnStrategyRiskMetadata = {
+        platformFeeBps: entry.vault.platformFeeBps,
+        performanceFeeBps: entry.vault.performanceFeeBps,
+      };
+      if (metrics?.tvlUsd !== undefined) riskMetadata.tvlUsd = metrics.tvlUsd;
 
-      snapshots.push({
+      const snapshot: ProviderStrategySnapshot = {
         providerReference: entry.vault.address,
         name:
           vedaVaultMetadata(cluster, entry.vault.address)?.name ??
@@ -203,19 +231,17 @@ export class VedaEarnClient extends StubEarnClient {
         // Measured by `readVedaVaults`, never derived from `ctx.environment`.
         hostCluster: cluster,
         // The share price moves with the strategies the vault holds; nothing
-        // about it is fixed. `currentApy` is deliberately absent — one reading
-        // of an exchange rate is not a rate of return, and the dashboard
-        // renders a missing rate as "—" rather than a fabricated number.
+        // about it is fixed. `currentApy` stays absent: one share-price reading
+        // is not a rate of return, and Veda publishes no Solana APY yet. The
+        // dashboard renders a missing rate as "—".
         apyType: "variable",
         ...vedaLiquidity(entry),
         // Protocol-reported figures only, read from the vault's own state.
         // No `curator`: nothing Veda publishes on-chain attributes one, and an
         // attribution is SDP vouching rather than quoting.
-        riskMetadata: {
-          platformFeeBps: entry.vault.platformFeeBps,
-          performanceFeeBps: entry.vault.performanceFeeBps,
-        },
-      });
+        riskMetadata,
+      };
+      snapshots.push(snapshot);
     }
 
     return snapshots;

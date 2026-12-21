@@ -1253,7 +1253,7 @@
       "amountOutOfRange": "Enter a smaller amount or use fewer decimal places.",
       "eligibilityChecking": "Checking this wallet's approval with the issuer…",
       "eligibilityRequired": "Deposits require an approved account and funding wallet with {issuer}.",
-      "eligibilityNotApproved": "Complete onboarding with {issuer}, then contact SDP to link your approved wallet. Check again once it’s linked.",
+      "eligibilityNotApproved": "Complete onboarding with {issuer} and register this wallet with them, then check again.",
       "eligibilityFundFrozen": "This wallet can’t receive shares because its account for this fund is frozen. Contact {issuer} for help.",
       "eligibilityUnavailable": "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.",
       "eligibilityOnboarding": "Start onboarding with {issuer}",

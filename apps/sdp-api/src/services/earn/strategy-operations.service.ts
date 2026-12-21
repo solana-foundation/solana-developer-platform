@@ -12,6 +12,7 @@ import type {
   SubmitOperation,
 } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import {
@@ -26,9 +27,9 @@ import {
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type {
   OperationAttempt,
+  OperationAuthorization,
   OperationClaim,
   OperationScope,
-  OperationSignedAttempt,
   OperationUpdate,
 } from "@/db/repositories/operations.repository";
 import { mapWithConcurrency } from "@/lib/concurrency";
@@ -50,6 +51,7 @@ import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate"
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import type { Env } from "@/types/env";
 import { isAsyncOwnedAttempt, routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
@@ -75,7 +77,10 @@ import {
 } from "./strategy-transactions.service";
 import { projectWithdrawalRecovery } from "./strategy-withdrawal-recovery-projection.service";
 import { createVaultDeadline } from "./vault-deadline";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
+import {
+  verifySignedWalletTransaction,
+  verifySponsoredOwnerTransaction,
+} from "./vault-wallet.service";
 
 export function isTerminalOperation(operation: Operation): boolean {
   return isTerminalOperationStatus(operation.status);
@@ -543,12 +548,10 @@ async function admitOperationEffect(
       // for provider execution. Pending approvals only need the permission check.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
       if (client === null) throw badRequest("This deposit provider is no longer available");
-      await assertVaultDepositEligible(
-        client,
-        earnRuntime(env),
-        { providerReference: built.vault_address, owner: built.owner_address },
-        { organizationId: scope.organizationId, projectId: scope.projectId, database: env }
-      );
+      await assertVaultDepositEligible(client, earnRuntime(env), {
+        providerReference: built.vault_address,
+        owner: built.owner_address,
+      });
     }
     return null;
   } catch (error) {
@@ -685,9 +688,17 @@ async function operationSigningResult(
     return await sign();
   } catch (error) {
     let refusal: Operation["error"];
-    if (isStructuredProviderRejection(error)) {
+    if (error instanceof SponsorshipDisabledError) {
+      refusal = {
+        code: "SIGNING_REJECTED",
+        message: "SDP sponsorship is disabled for this project.",
+      };
+    } else if (isStructuredProviderRejection(error)) {
       refusal = { code: "SIGNING_REJECTED", message: SPONSORSHIP_REFUSAL_MESSAGE };
-    } else if (error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED") {
+    } else if (
+      error instanceof AppError &&
+      (error.code === "CUSTODY_POLICY_REFUSED" || error.code === "SIGNING_REJECTED")
+    ) {
       refusal = { code: error.code, message: error.message };
     } else {
       throw error;
@@ -786,8 +797,49 @@ async function advanceActiveEarnOperation(
     await admitNewEffect();
   if (observeOnly && !stopping && signedTransaction === null && attempt.dispatchStartedAt === null)
     return refuseUnsentSignature();
-  if (signedTransaction === null && transactionScope.custodyWalletId === null)
-    throw internalError("Accepted wallet submission has no stored signed transaction");
+  async function prepareSponsoredOwnerSignature(): Promise<Operation | undefined> {
+    const signing = attempt.embeddedSigning;
+    if (
+      signing?.stage !== "owner_signed" ||
+      built.fee_mode !== "sponsored" ||
+      !claim.operation.intent.sponsorFees
+    )
+      throw internalError("Accepted wallet submission has no stored signed transaction");
+    // An owner-only signature cannot land. Never start sponsorship during observation.
+    if (stopping)
+      return update({
+        status: "cancelled",
+        nextAction: null,
+        resourceRef: { kind: "operation.preparation", id: built.id },
+        error: null,
+      });
+    if (!(await admitNewEffect())) return refuseUnsentSignature();
+    workerBudget.assertCanStart();
+    if (
+      isStoredDeadlineReached(claim.operation.terms.expiresAt, Date.now()) ||
+      (await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)
+    )
+      return update({
+        status: "failed",
+        nextAction: null,
+        resourceRef: null,
+        error: {
+          code: "TRANSACTION_EXPIRED",
+          message: "The transaction expired before sponsorship. Prepare a new transaction.",
+        },
+      });
+    const result = await operationSigningResult(() =>
+      sponsorPreparedStrategyTransaction(
+        env,
+        transactionScope,
+        built,
+        signing.ownerSignedTransaction,
+        workerBudget
+      )
+    );
+    if (typeof result !== "string") return update(result);
+    signedTransaction = result;
+  }
   // These helpers capture the same leased action; extraction does not add a
   // signing authority, retry identity, or independent lifecycle state.
   async function pendingCustodyProposal(
@@ -1058,7 +1110,14 @@ async function advanceActiveEarnOperation(
         throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
       }
     }
-    if (signedTransaction === null) throw internalError("Custody signing returned no transaction");
+  }
+  async function completeSignature(): Promise<Operation | undefined> {
+    const outcome =
+      transactionScope.custodyWalletId === null
+        ? await prepareSponsoredOwnerSignature()
+        : await prepareCustodySignature();
+    if (outcome !== undefined) return outcome;
+    if (signedTransaction === null) throw internalError("Signing returned no transaction");
     const signed = await verifySignedWalletTransaction(built, signedTransaction);
     attempt = await service.recordSignedAttempt(scope, claim, {
       signedTransaction: signed.signedTransactionBase64,
@@ -1067,8 +1126,8 @@ async function advanceActiveEarnOperation(
     });
     signedTransaction = attempt.signedTransaction;
   }
-  if (signedTransaction === null && transactionScope.custodyWalletId !== null) {
-    const outcome = await prepareCustodySignature();
+  if (signedTransaction === null) {
+    const outcome = await completeSignature();
     if (outcome !== undefined) return outcome;
   }
   if (signedTransaction === null) throw internalError("Operation has no signed transaction");
@@ -1152,20 +1211,34 @@ export async function submitEarnOperation(
   const claim = await service.claimSubmission(scope, id, input);
   try {
     const { target, transactionScope } = await resolveEarnOperationBuild(env, scope, claim);
-    let verifiedSigned: OperationSignedAttempt | undefined;
+    let verifiedSigned: OperationAuthorization | undefined;
     if (transactionScope.custodyWalletId !== null && input.signedTransaction !== undefined) {
       throw badRequest("Custody transactions are signed through their configured provider");
     }
     if (transactionScope.custodyWalletId === null && input.signedTransaction !== undefined) {
-      const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
-      verifiedSigned = {
-        signedTransaction: signed.signedTransactionBase64,
-        signature: signed.signature,
-        lastValidBlockHeight: target.last_valid_block_height,
-      };
+      if (target.fee_mode === "sponsored") {
+        if (!claim.operation.intent.sponsorFees || claim.operation.intent.feePayer !== undefined)
+          throw conflict("The operation did not request SDP sponsorship");
+        verifiedSigned = {
+          stage: "owner_signed",
+          ownerSignedTransaction: await verifySponsoredOwnerTransaction(
+            target,
+            input.signedTransaction
+          ),
+        };
+      } else {
+        const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
+        verifiedSigned = {
+          stage: "fully_signed",
+          signedTransaction: signed.signedTransactionBase64,
+          signature: signed.signature,
+          lastValidBlockHeight: target.last_valid_block_height,
+        };
+      }
     } else if (
       transactionScope.custodyWalletId === null &&
-      claim.attempt.signedTransaction === null
+      claim.attempt.signedTransaction === null &&
+      claim.attempt.embeddedSigning?.stage !== "owner_signed"
     ) {
       throw badRequest("Sign the advertised transaction before submitting");
     }

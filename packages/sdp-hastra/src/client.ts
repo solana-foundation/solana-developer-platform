@@ -430,7 +430,6 @@ export class HastraVaultDirectClient
           owner,
           mint: wylds,
           destination: userWylds,
-          refundTo: rentPayer,
           amount: wyldsAtoms,
         });
         const leg = await this.buildLegWithFloor({
@@ -808,7 +807,6 @@ export class HastraVaultDirectClient
             owner,
             mint: wylds,
             destination: userWylds,
-            refundTo: rentPayer,
             amount: intermediateAtoms,
           });
           conversion = [
@@ -833,9 +831,16 @@ export class HastraVaultDirectClient
           instructions: [
             computeUnitLimitInstruction(HASTRA_NATIVE_COMPUTE_UNIT_LIMIT),
             ...(prefund ? [prefund] : []),
-            await createAssociatedTokenInstruction(rentPayer, owner, wylds),
+            // Create only the ATAs the build read as missing: Kora charges a sponsor full rent
+            // for every fee-payer-funded CreateIdempotent, even one that is a no-op, and two of
+            // those push a par request past mainnet's per-transaction cap.
+            ...(userWyldsAccount
+              ? []
+              : [await createAssociatedTokenInstruction(rentPayer, owner, wylds)]),
             // Completion is operator-signed, so prepare the user's canonical USDC destination now.
-            await createAssociatedTokenInstruction(rentPayer, owner, usdc),
+            ...(userUsdcAccount
+              ? []
+              : [await createAssociatedTokenInstruction(rentPayer, owner, usdc)]),
             ...conversion,
             parRequestInstruction({
               config,
