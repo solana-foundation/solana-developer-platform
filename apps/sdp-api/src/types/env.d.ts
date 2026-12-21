@@ -262,6 +262,8 @@ export interface Env extends ManagedRpcEnv {
   EARN_HASTRA_SPONSORSHIP_ENABLED?: string;
   EARN_PLUME_SPONSORSHIP_ENABLED?: string;
   EARN_VEDA_SPONSORSHIP_ENABLED?: string;
+  /** Comma-separated project IDs allowed to request sponsorship for external Earn owners. */
+  EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
   // nothing. See `isEarnVolumeCapsEnforced`.

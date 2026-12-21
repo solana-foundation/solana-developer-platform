@@ -248,6 +248,13 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+For an owner address, [request sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
+with `sponsorFees: true`. Both the project and route must qualify. Preparation
+fails if sponsorship is unavailable. SDP never switches the charge to the
+owner. When quoted, the fee kind is `network_sponsored`. The sponsor pays
+the network fee and eligible account rent. Provider and trading fees still
+apply. The customer owns the position and signs every action.
+
 When enabled, SDP sponsors eligible custody deposits and withdrawals, including
 direct Kamino and Jupiter Lend transactions. The custody wallet pays on other
 routes. [Async custody](#async-custody-execution) always uses the wallet's

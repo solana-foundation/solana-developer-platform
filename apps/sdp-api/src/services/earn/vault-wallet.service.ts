@@ -23,6 +23,7 @@ import {
   getPublicKeyFromAddress,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  getTransactionEncoder,
   isSolanaError,
   SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
   type Transaction,
@@ -150,11 +151,11 @@ function preparedStrategyFee(
   feePayer: string | undefined
 ): VaultFeeMode {
   if (context.fee !== undefined) {
-    if (context.custodyWalletId === undefined) {
+    if (context.custodyWalletId === undefined && context.fee.kind !== "sponsored") {
       throw internalError("Custody fee mode requires a custody wallet");
     }
     if (feePayer !== undefined) {
-      throw badRequest("A custody strategy operation cannot override its fee payer");
+      throw badRequest("A strategy operation cannot override its resolved fee payer");
     }
     return context.fee;
   }
@@ -1135,6 +1136,21 @@ export async function verifySignedWalletTransaction(
   >,
   signedTransactionBase64: string
 ): Promise<VerifiedSignedWalletTransaction> {
+  const { signedBytes, decoded } = decodeMatchingTransaction(built, signedTransactionBase64);
+  const error = await walletSignatureError(built, decoded);
+  if (error) throw badRequest(error);
+
+  return {
+    bytes: signedBytes,
+    signature: getSignatureFromTransaction(decoded),
+    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
+  };
+}
+
+function decodeMatchingTransaction(
+  built: Pick<EarnWalletTransactionRow, "unsigned_transaction">,
+  signedTransactionBase64: string
+) {
   let signedBytes: Uint8Array;
   let decoded: ReturnType<ReturnType<typeof getTransactionDecoder>["decode"]>;
   try {
@@ -1153,18 +1169,37 @@ export async function verifySignedWalletTransaction(
     );
   }
 
-  const error = await walletSignatureError(built, decoded);
-  if (error) throw badRequest(error);
+  return { signedBytes, decoded };
+}
 
-  return {
-    bytes: signedBytes,
-    // Slot zero: the fee payer's signature when a partner fee payer is set,
-    // the owner's otherwise — either way the transaction's on-chain id.
-    signature: getSignatureFromTransaction(decoded),
-    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
-    // value is re-encoded from the verified bytes rather than trusted verbatim.
-    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
-  };
+/** A partner naming the same address as Kora still owes both signatures. */
+export async function verifySponsoredOwnerTransaction(
+  built: Pick<
+    EarnWalletTransactionRow,
+    "fee_mode" | "owner_address" | "fee_payer" | "unsigned_transaction"
+  >,
+  transaction: string
+): Promise<string> {
+  const { signedBytes, decoded } = decodeMatchingTransaction(built, transaction);
+  const signers = Object.keys(decoded.signatures);
+  const owner = address(built.owner_address);
+  const signature = decoded.signatures[owner];
+  if (
+    built.fee_mode !== "sponsored" ||
+    !built.fee_payer ||
+    signers.length !== 2 ||
+    signers[0] !== built.fee_payer ||
+    signers[1] !== owner ||
+    decoded.signatures[address(built.fee_payer)] !== null ||
+    !bytesEqual(signedBytes, getTransactionEncoder().encode(decoded))
+  )
+    throw badRequest("Return the original transaction with the SDP fee-payer signature empty");
+  if (
+    !signature ||
+    !(await verifySignature(await getPublicKeyFromAddress(owner), signature, decoded.messageBytes))
+  )
+    throw badRequest("signedTransaction requires a valid owner signature");
+  return Buffer.from(signedBytes).toString("base64");
 }
 
 /** The same signer set and signature proof apply at submit and after finality. */

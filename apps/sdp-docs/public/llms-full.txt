@@ -1235,9 +1235,9 @@ Source: https://platform.solana.com/docs/earn/concepts
 
 For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
-The owner pays the network fee if you omit `feePayer` or set it to the owner's
-address. A separate `feePayer` must also sign. A program the transaction
-invokes cannot pay its fees.
+The owner pays by default. You can name a separate `feePayer` that also
+signs, or [request SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee).
+A program the transaction invokes cannot pay its fees.
 
 For `source.walletId`, submit without `signedTransaction`. Your
 [custody provider](/docs/earn/integration-details#async-custody-execution)
@@ -1742,6 +1742,7 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
+| `sponsorFees` | Set to `true` for [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee) with an owner address. Omit `feePayer` and leave the sponsor signature empty. |
 | `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
 
 ### Amount and capacity
@@ -1882,7 +1883,7 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
-If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.
 
 If the wallet never signs, no further call is needed.
@@ -2125,6 +2126,10 @@ Send `POST /v1/earn/withdraw` with a position from
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
 [read the position](/docs/earn/balances#read-one-position).
+
+For an owner-address position, request [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
+with `"sponsorFees": true` at the top level. Omit `feePayer` and submit the
+owner-signed transaction to SDP with the sponsor signature empty.
 
 `slippageBps` is optional and goes at the top level. It sets the payout floor,
 `terms.minimum`, below the quote, and the program checks it on chain. A route
@@ -2452,6 +2457,38 @@ for devnet deposits and withdrawals in a Next.js app.
 - Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
   mint and rolling window. All keys in a project share the allowance.
 
+## Sponsor the network fee
+
+If your project has sponsorship enabled, add `"sponsorFees": true` at the top
+level of `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. Use an owner
+address and omit `feePayer`. Request sponsorship separately for each action.
+
+```json title="sponsored-deposit.json"
+{
+  "strategyId": "<strategy-id>",
+  "source": { "ownerAddress": "<customer-wallet>" },
+  "amount": { "mint": "<deposit-mint>", "value": "5" },
+  "sponsorFees": true
+}
+```
+
+This works best when the wallet can sign immediately. Prepare **after** the
+customer chooses the amount and route. Show the terms and have the owner
+sign the exact transaction. Leave the first signature slot empty. Use a
+wallet that can return a partially signed transaction without broadcasting.
+
+Send the base64 transaction as `signedTransaction` with the current
+`actionId` and `version` to `POST /v1/operations/{operationId}/submit`.
+SDP verifies the owner's signature and the entire message, including the
+recent blockhash. The execution worker checks eligibility, gets the sponsor
+signature and broadcasts. Poll the operation for settlement.
+
+**Never replace the blockhash.** If the transaction expires before submission,
+prepare again with a new idempotency key, review the new terms and sign again.
+If you already submitted, check the original operation first. Retry an
+uncertain submission with the same body and key. Wait for a definitive
+expiry before starting over to avoid a second deposit.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
@@ -2471,7 +2508,7 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
 keep the SDP memo intact and save the signature. Tracking can take longer or
 miss a deposit. Check the signature before retrying.
 
@@ -2809,6 +2846,13 @@ ran. If the deposit does land on chain, SDP still records it, even when current
 caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
+
+For an owner address, [request sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
+with `sponsorFees: true`. Both the project and route must qualify. Preparation
+fails if sponsorship is unavailable. SDP never switches the charge to the
+owner. When quoted, the fee kind is `network_sponsored`. The sponsor pays
+the network fee and eligible account rent. Provider and trading fees still
+apply. The customer owns the position and signs every action.
 
 When enabled, SDP sponsors eligible custody deposits and withdrawals, including
 direct Kamino and Jupiter Lend transactions. The custody wallet pays on other
@@ -35975,7 +36019,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-            The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+            The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
         - **object**
 
@@ -36421,7 +36465,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-          The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+          The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
       - **object**
 
@@ -36639,7 +36683,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-      The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+      The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
   - **object**
 
@@ -36664,6 +36708,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`feePayer`** · `string` · min length 1 · max length 256
 
   Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+- **`sponsorFees`** · `boolean`
+
+  For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
 ## Responses
 
@@ -36703,7 +36751,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -36728,6 +36776,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -36776,6 +36828,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37029,7 +37085,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -37462,6 +37518,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
+- **`sponsorFees`** · `boolean`
+
+  For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
+
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 
   Choose a route from `terms.options`. By default, SDP tries instant routes before delayed ones. A closed route returns 400. If SDP can't check the route, it returns 503.
@@ -37512,7 +37572,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -37537,6 +37597,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -37585,6 +37649,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37838,7 +37906,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -38311,7 +38379,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -38336,6 +38404,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -38384,6 +38456,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38637,7 +38713,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39037,7 +39113,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39062,6 +39138,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -39110,6 +39190,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -39363,7 +39447,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -39666,7 +39750,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`signedTransaction`** · `string` · min length 1 · max length 1700 · pattern `^[A-Za-z0-9+/]+={0,2}$`
 
-  For `ownerAddress`, return the unchanged transaction signed by the owner and any separate fee payer, encoded as base64. Omit for `walletId`.
+  For `ownerAddress`, return the unchanged transaction signed by the owner and any caller-provided fee payer, encoded as base64. For sponsorFees, leave the SDP signature empty. Omit for `walletId`.
 
 ## Responses
 
@@ -39706,7 +39790,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -39731,6 +39815,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -39779,6 +39867,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40032,7 +40124,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -40385,7 +40477,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -40410,6 +40502,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -40458,6 +40554,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40711,7 +40811,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 
@@ -41077,7 +41177,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+                The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
             - **object**
 
@@ -41102,6 +41202,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
         - **kind: "earn.withdraw"**
 
@@ -41150,6 +41254,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`feePayer`** · `string` · min length 1 · max length 256
 
             Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+
+          - **`sponsorFees`** · `boolean`
+
+            For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -41403,7 +41511,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
+              The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP.
 
           - **object**
 

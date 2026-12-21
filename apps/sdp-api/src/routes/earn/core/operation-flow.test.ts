@@ -31,6 +31,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstruction,
   blockhash,
@@ -383,11 +384,15 @@ let unsigned: string;
 let signed: string;
 let requestEnv: Env = env;
 
-async function transaction(message: string, recentBlockhash = "11111111111111111111111111111111") {
+async function transaction(
+  message: string,
+  recentBlockhash = "11111111111111111111111111111111",
+  payer = owner
+) {
   const compiled = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
+      (value) => setTransactionMessageFeePayer(address(payer), value),
       (value) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: blockhash(recentBlockhash), lastValidBlockHeight: 100n },
@@ -397,7 +402,10 @@ async function transaction(message: string, recentBlockhash = "11111111111111111
         appendTransactionMessageInstruction(
           {
             programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
+            accounts:
+              payer === owner
+                ? []
+                : [{ address: address(owner), role: AccountRole.READONLY_SIGNER }],
             data: new TextEncoder().encode(message),
           },
           value
@@ -509,6 +517,9 @@ beforeEach(async () => {
         environment: currentClusterScope().environment,
         provider: input.provider,
         custodyWalletId: input.custodyWalletId,
+        ...(input.fee?.kind === "sponsored"
+          ? { feeMode: "sponsored" as const, feePayer: input.fee.sponsor }
+          : {}),
         strategyId: input.strategyId,
         direction: "deposit",
         ownerAddress: input.ownerAddress,
@@ -537,6 +548,9 @@ beforeEach(async () => {
       direction: "withdrawal",
       positionId: input.positionId,
       custodyWalletId: input.custodyWalletId,
+      ...(input.fee?.kind === "sponsored"
+        ? { feeMode: "sponsored" as const, feePayer: input.fee.sponsor }
+        : {}),
       ownerAddress: input.ownerAddress,
       vaultAddress: input.vaultAddress,
       tokenMint: input.tokenMint,
@@ -2032,6 +2046,170 @@ describe("Earn customer balances", () => {
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
     expect(mocks.readPositions).toHaveBeenCalledOnce();
+  });
+});
+
+async function seedOwnerPosition() {
+  mocks.withdrawalEnabled = true;
+  const positionId = generateEarnPositionId();
+  await getDb(env).execute(
+    `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+    [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
+  );
+  return positionId;
+}
+
+describe("embedded Earn sponsorship", () => {
+  async function setupSponsor(withdraw = false) {
+    const sponsor = await generateKeyPair();
+    const payer = await getAddressFromPublicKey(sponsor.publicKey);
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: tenant.project.id,
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const getFeePayer = vi.fn(async () => payer);
+    const signAsFeePayer = vi.fn(async (bytes: Uint8Array) => {
+      const tx = await partiallySignTransaction([sponsor], getTransactionDecoder().decode(bytes));
+      return Uint8Array.from(getTransactionEncoder().encode(tx));
+    });
+    vi.spyOn(sponsorshipService, "createSponsorshipFeePayment").mockReturnValue({
+      providerId: "kora",
+      getFeePayer,
+      signAsFeePayer,
+      getSponsorshipConfiguration: vi.fn(),
+      prepareOwnedSubmission: vi.fn(),
+    });
+    ({ unsigned, signed } = await transaction("embedded", undefined, payer));
+    const body = withdraw
+      ? { positionId: await seedOwnerPosition(), amount: { kind: "shares", value: "10" } }
+      : depositBody("10");
+    const prepared = await request(
+      withdraw ? "earn/withdraw" : "earn/deposit",
+      "POST",
+      { ...body, sponsorFees: true },
+      "prepare-sponsored"
+    );
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const op = await readOperation(prepared);
+    expect(op.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(op.terms.fees).toMatchObject([{ kind: "network_sponsored" }]);
+    const submit = (bytes = signed, key = "submit-sponsored") =>
+      request(`operations/${op.id}/submit`, "POST", action(op, bytes), key);
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(requestEnv)
+        )
+      );
+    return { op, submit, advance, signAsFeePayer, getFeePayer, payer, sponsor };
+  }
+
+  it.each(["deposit", "withdraw"])(
+    "co-signs the owner's exact %s once, in the worker",
+    async (kind) => {
+      const { op, submit, advance, signAsFeePayer } = await setupSponsor(kind === "withdraw");
+      const accepted = await submit();
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      const attempt = () =>
+        getDb(env).queryOne(
+          "SELECT owner_signed_transaction, signature, signed_transaction FROM operation_attempts WHERE operation_id = ?",
+          [op.id]
+        );
+      expect(await attempt()).toMatchObject({
+        owner_signed_transaction: signed,
+        signature: null,
+        signed_transaction: null,
+      });
+      await advance();
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+      expect(await attempt()).toMatchObject({
+        signature: expect.any(String),
+        signed_transaction: expect.any(String),
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+      expect((await submit()).status).toBe(202);
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("refuses altered messages, missing signatures and filled sponsor slots before acceptance", async () => {
+    const { submit, payer, sponsor, signAsFeePayer } = await setupSponsor();
+    const complete = await partiallySignTransaction(
+      [sponsor],
+      getTransactionDecoder().decode(Buffer.from(signed, "base64"))
+    );
+    const badSignature = Buffer.from(signed, "base64");
+    badSignature[65] ^= 1;
+    const invalid = [
+      unsigned,
+      badSignature.toString("base64"),
+      (await transaction("embedded", VAULT, payer)).signed,
+      (await transaction("different", undefined, payer)).signed,
+      Buffer.from(getTransactionEncoder().encode(complete)).toString("base64"),
+    ];
+    for (const [index, bytes] of invalid.entries()) {
+      const refused = await submit(bytes, `invalid-sponsored-${index}`);
+      expect(refused.status, await refused.clone().text()).toBe(400);
+    }
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(["expired", "rotated", "revoked"])(
+    "stops an %s sponsorship before signing",
+    async (reason) => {
+      const { op, submit, advance, signAsFeePayer, getFeePayer } = await setupSponsor();
+      expect((await submit()).status).toBe(202);
+      if (reason === "expired")
+        vi.mocked(observationRpc.createOperationObservationRpc).mockReturnValue({
+          confirmedHeight: async () => 101n,
+          hasSignature: async () => false,
+          unsentVerdict: async () => "pending",
+        });
+      if (reason === "rotated") getFeePayer.mockResolvedValue(address(VAULT));
+      if (reason === "revoked") requestEnv.EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS = "";
+      await advance();
+      expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+        status: "failed",
+        error: { code: reason === "expired" ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED" },
+      });
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    }
+  );
+
+  it("withholds sponsorship when cancellation is recorded alongside acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    // The HTTP API refuses a fresh cancellation after acceptance. Exercise
+    // the worker recovery state when a cancellation has already been recorded.
+    await getDb(env).execute(
+      "UPDATE operations SET cancel_requested_at = sdp_iso_now() WHERE id = ?",
+      [op.id]
+    );
+    await advance();
+    expect((await readOperation(await request(`operations/${op.id}`))).status).toBe("cancelled");
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("rejects unapproved projects, partner payers and custody overrides", async () => {
+    const walletId = await seedOperationCustodyWallet("embedded");
+    for (const [index, extra] of [{}, { feePayer: VAULT }, { source: { walletId } }].entries()) {
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true, ...extra },
+        `unsupported-${index}`
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+    }
+    expect(mocks.build).not.toHaveBeenCalled();
   });
 });
 
@@ -3625,17 +3803,6 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   describe("withdrawal payout swaps", () => {
-    async function seedOwnerPosition() {
-      mocks.withdrawalEnabled = true;
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
-      );
-      return positionId;
-    }
     const amount = { kind: "shares", value: "10" } as const;
 
     it("refuses a payout swap off mainnet before planning or building", async () => {

@@ -1920,7 +1920,7 @@ describe("prepared strategy deposit submission", () => {
   });
 });
 
-describe("partner fee payer (caller-provided)", () => {
+describe("separate fee payer", () => {
   let partnerKeyPair: CryptoKeyPair;
   let partnerAddress: string;
 
@@ -1997,6 +1997,36 @@ describe("partner fee payer (caller-provided)", () => {
     await expect(buildDepositRow(depositInput({ feePayer: partnerAddress }))).rejects.toThrow(
       "must require exactly the fee-payer and owner signatures"
     );
+  });
+
+  it("binds both signer slots and rent to the sponsored build for an external owner", async () => {
+    const { feePayment } = await sponsoredDeposit();
+    const fee = { kind: "sponsored" as const, sponsor: address(partnerAddress), feePayment };
+    const built = await buildDepositRow(depositInput({ fee }));
+    expect(built).toMatchObject({
+      custody_wallet_id: null,
+      fee_mode: "sponsored",
+      fee_payer: partnerAddress,
+      share_ata_rent_funder: partnerAddress,
+    });
+    expect(simulateVaultPlan).toHaveBeenCalledWith(expect.objectContaining({ fee }));
+    expect(buildVaultDeposit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ rentPayer: partnerAddress })
+    );
+    const tx = getTransactionDecoder().decode(Buffer.from(built.unsigned_transaction, "base64"));
+    expect(Object.keys(tx.signatures)).toEqual([partnerAddress, ownerAddress]);
+    const partial = Buffer.from(
+      getTransactionEncoder().encode(await partiallySignTransaction([ownerKeyPair], tx))
+    ).toString("base64");
+    await expect(service.verifySponsoredOwnerTransaction(built, partial)).resolves.toBe(partial);
+    await expect(
+      service.verifySponsoredOwnerTransaction({ ...built, fee_mode: "partner" }, partial)
+    ).rejects.toThrow();
+    await expect(service.verifySignedWalletTransaction(built, partial)).rejects.toThrow(
+      "fee-payer signature"
+    );
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
   });
 
   it("builds a two-signer transaction, funds rent from the partner, and records both facts", async () => {

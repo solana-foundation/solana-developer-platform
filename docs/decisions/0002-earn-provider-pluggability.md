@@ -1407,3 +1407,37 @@ it; the dashboard follows discovery's answer.
   that mirrors a production pick.
 - Exposure caps moved unchanged to
   `apps/sdp-api/src/services/earn/vault-exposure-caps.ts` (ADR 0004).
+
+## Embedded Earn sponsorship (PRO-1744)
+
+An owner-address deposit or withdrawal can request `sponsorFees: true`.
+The customer keeps signing authority and owns the position. The project
+opts in per preparation. Omission preserves owner payment or an explicit
+partner `feePayer`. A partner naming the Kora address still owes a fully
+signed transaction. A custody wallet keeps its existing provider policy.
+
+1. Preparation requires an exact project ID in the comma-separated
+   `EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS` setting and the existing cluster,
+   provider, movement and swap gates. Missing configuration disables the
+   feature. Reuse the resolved sponsor for rent, simulation and fee payment.
+   Reject unavailable sponsorship without charging the owner.
+2. Submission binds the reviewed action and version to the stored build.
+   Verify the exact message including the blockhash, the owner's signature
+   and the empty sponsor slot. Save that authorization on the attempt with
+   queue acceptance. Only a fully signed transaction has a transaction ID.
+3. The worker checks authority and expiry, verifies the saved authorization,
+   resolves the eligible payer again and requires the same address. Kora
+   co-signs through the existing sponsorship service. All owners in the
+   project share one project actor. Managed deployments apply the usual
+   admission, budget reservation, rent policy and reconciliation. A valid
+   message can still cost fees or rent, so size the project budget before
+   enabling it.
+4. Verify both signatures and the message before saving the broadcast bytes.
+   SDP sends through the normal Earn worker and records settlement against
+   the same operation. Retries reuse the signed attempt. A sponsor signature
+   does not change activity ownership. The wallet-broadcast scanner continues
+   to exclude sponsored builds.
+
+Deploy the additive attempt column and upgrade API and workers before
+enabling projects. Remove a project from the list to stop new sponsorship
+on the next configuration rollout. Already signed attempts can still land.

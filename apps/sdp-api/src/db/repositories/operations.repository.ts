@@ -94,6 +94,8 @@ export interface OperationAttempt {
   version: number;
   principal: MoneyPrincipal;
   buildRef: OperationReference | null;
+  /** Verified owner-only bytes for an explicitly sponsored attempt. Never broadcast these. */
+  ownerSignedTransaction?: string | null;
   signedTransaction: string | null;
   signature: string | null;
   lastValidBlockHeight: string | null;
@@ -114,6 +116,8 @@ export interface OperationSignedAttempt {
   signature: string;
   lastValidBlockHeight: string;
 }
+
+export type OperationAuthorization = OperationSignedAttempt | { ownerSignedTransaction: string };
 
 /** Internal identity and concurrency state never cross the public response boundary. */
 export interface OperationRecord {
@@ -290,6 +294,7 @@ const attemptRowSchema = z.object({
   action_version: z.number(),
   principal: moneyPrincipalSchema,
   build_ref: operationReferenceSchema.nullable(),
+  owner_signed_transaction: z.string().nullable(),
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
@@ -460,6 +465,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     version: row.action_version,
     principal: row.principal,
     buildRef: row.build_ref,
+    ownerSignedTransaction: row.owner_signed_transaction,
     signedTransaction: row.signed_transaction,
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
@@ -601,8 +607,24 @@ export function createOperationsRepository(db: DatabaseClient) {
     tx: DatabaseExecutor,
     scope: OperationScope,
     attempt: OperationAttempt,
-    signed: OperationSignedAttempt
+    signed: OperationAuthorization
   ): Promise<OperationAttempt> {
+    if ("ownerSignedTransaction" in signed) {
+      // The parent operation is locked and the claim fenced by requireClaim.
+      if (attempt.ownerSignedTransaction != null) {
+        if (attempt.ownerSignedTransaction !== signed.ownerSignedTransaction)
+          throw conflict("Operation attempt already has a different owner signature");
+        return attempt;
+      }
+      if (attempt.signedTransaction !== null || attempt.dispatchStartedAt !== null)
+        throw conflict("Operation attempt already signed");
+      const row = await tx.queryOne(
+        `UPDATE operation_attempts SET owner_signed_transaction = ?
+         WHERE id = ? AND ${scopeSql} AND owner_signed_transaction IS NULL RETURNING *`,
+        [signed.ownerSignedTransaction, attempt.id, ...scopeValues(scope)]
+      );
+      return parseAttempt(row);
+    }
     if (attempt.signedTransaction !== null) {
       if (
         attempt.signedTransaction !== signed.signedTransaction ||
@@ -1243,7 +1265,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       scope: OperationScope,
       claim: OperationClaim,
       auditIntentId: string,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<boolean> {
       const row = await requireClaim(tx, scope, claim);
       const attempt = await currentAttempt(tx, scope, row.operation);
@@ -1271,7 +1293,7 @@ export function createOperationsRepository(db: DatabaseClient) {
     async requestExecution(
       scope: OperationScope,
       claim: OperationClaim,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<OperationAttempt> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);

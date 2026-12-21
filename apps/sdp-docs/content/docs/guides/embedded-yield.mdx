@@ -31,6 +31,38 @@ for devnet deposits and withdrawals in a Next.js app.
 - Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
   mint and rolling window. All keys in a project share the allowance.
 
+## Sponsor the network fee
+
+If your project has sponsorship enabled, add `"sponsorFees": true` at the top
+level of `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. Use an owner
+address and omit `feePayer`. Request sponsorship separately for each action.
+
+```json title="sponsored-deposit.json"
+{
+  "strategyId": "<strategy-id>",
+  "source": { "ownerAddress": "<customer-wallet>" },
+  "amount": { "mint": "<deposit-mint>", "value": "5" },
+  "sponsorFees": true
+}
+```
+
+This works best when the wallet can sign immediately. Prepare **after** the
+customer chooses the amount and route. Show the terms and have the owner
+sign the exact transaction. Leave the first signature slot empty. Use a
+wallet that can return a partially signed transaction without broadcasting.
+
+Send the base64 transaction as `signedTransaction` with the current
+`actionId` and `version` to `POST /v1/operations/{operationId}/submit`.
+SDP verifies the owner's signature and the entire message, including the
+recent blockhash. The execution worker checks eligibility, gets the sponsor
+signature and broadcasts. Poll the operation for settlement.
+
+**Never replace the blockhash.** If the transaction expires before submission,
+prepare again with a new idempotency key, review the new terms and sign again.
+If you already submitted, check the original operation first. Retry an
+uncertain submission with the same body and key. Wait for a definitive
+expiry before starting over to avoid a second deposit.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
@@ -50,7 +82,7 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
 keep the SDP memo intact and save the signature. Tracking can take longer or
 miss a deposit. Check the signature before retrying.
 
