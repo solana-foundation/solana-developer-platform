@@ -13,6 +13,15 @@ export const EARN_MIN_DEPOSIT_TVL_USD = 10_000_000;
 // for JSON numbers outside JavaScript's finite range.
 const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX_SAFE_INTEGER);
 
+/**
+ * Providers whose mainnet strategies skip the $10M floor. Everything else still applies: the
+ * strategy must be on the shelf and report a fresh, valid, non-negative USD figure.
+ * - `plume`: launches below $10M (2026-12-21); its Nest vaults are reviewed by reference.
+ */
+export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plume"];
+
+const exemptDepositTvlSchema = z.number().min(0).max(Number.MAX_SAFE_INTEGER);
+
 // A figure the floor can compare against, before the floor is applied: a
 // finite number the stored schema could hold. Values outside this range are
 // metadata errors rather than balances, so classification reads them as no
@@ -34,12 +43,14 @@ export function isComparableEarnTvlUsd(tvlUsd: unknown): boolean {
  */
 export function hasEarnDepositTvl(strategy: {
   hostCluster: SolanaCluster;
+  provider: string;
   riskMetadata: EarnStrategyRiskMetadata;
 }): boolean {
-  return (
-    strategy.hostCluster === "devnet" ||
-    depositTvlSchema.safeParse(strategy.riskMetadata.tvlUsd).success
-  );
+  if (strategy.hostCluster === "devnet") return true;
+  const schema = EARN_TVL_FLOOR_EXEMPT_PROVIDERS.some((provider) => provider === strategy.provider)
+    ? exemptDepositTvlSchema
+    : depositTvlSchema;
+  return schema.safeParse(strategy.riskMetadata.tvlUsd).success;
 }
 
 /**
@@ -72,7 +83,8 @@ export function hasEarnDepositTvl(strategy: {
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
  * - Mainnet discovery and new deposits additionally require a reported USD
- *   TVL of at least $10M (`hasEarnDepositTvl`); devnet is exempt.
+ *   TVL of at least $10M (`hasEarnDepositTvl`); devnet and the providers in
+ *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure.
  * - A vault can read as catalogue-only without leaving this list: a mainnet
  *   TVL figure that is missing, invalid or below the floor refuses new
  *   deposits while the row stays indexed. Before editing the list, check why

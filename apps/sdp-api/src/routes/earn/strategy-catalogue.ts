@@ -86,7 +86,11 @@ export function earnShelfAdmission(row: ShelfAdmissionRow, nowMs = Date.now()): 
   // figure says nothing about vault size — is no figure at all.
   if (!isComparableEarnTvlUsd(row.risk_metadata.tvlUsd)) return "missing_tvl";
   if (!areEarnFiguresFresh(row, nowMs)) return "stale_tvl";
-  return hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
+  return hasEarnDepositTvl({
+    hostCluster: row.host_cluster,
+    provider: row.provider,
+    riskMetadata: row.risk_metadata,
+  })
     ? "listed"
     : "low_tvl";
 }
