@@ -61,7 +61,8 @@ export function vedaApyToDecimalString(apy: number): string {
   return kept ? `${whole}.${kept}` : whole;
 }
 
-async function readVedaApi(apiKey: string, path: string): Promise<unknown> {
+/** One authenticated GET, parsed with `schema` at the boundary. */
+async function readVedaApi<T>(apiKey: string, path: string, schema: z.ZodType<T>): Promise<T> {
   const { response, parsed } = await providerFetch("veda", `${API_BASE_URL}/${path}`, {
     method: "GET",
     headers: { authorization: `Bearer ${apiKey}` },
@@ -74,7 +75,11 @@ async function readVedaApi(apiKey: string, path: string): Promise<unknown> {
       providerStatus: response.status,
     });
   }
-  return parsed;
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    throw providerUnavailable("Veda API returned an unexpected vault metrics shape");
+  }
+  return result.data;
 }
 
 function isCurrent(asOf: string, nowMs: number): boolean {
@@ -96,21 +101,16 @@ export async function readVedaVaultApiMetrics(
 ): Promise<VedaVaultApiMetrics> {
   const vault = encodeURIComponent(vaultStateAddress);
   const from = new Date(nowMs - LOOKBACK_DAYS * DAY_MS).toISOString();
-  const [dailyRaw, performanceRaw] = await Promise.all([
-    readVedaApi(apiKey, `${vault}/dailyData?from=${encodeURIComponent(from)}`),
-    readVedaApi(apiKey, `${vault}/performance`),
+  const [daily, performance] = await Promise.all([
+    readVedaApi(apiKey, `${vault}/dailyData?from=${encodeURIComponent(from)}`, dailyDataSchema),
+    readVedaApi(apiKey, `${vault}/performance`, performanceSchema),
   ]);
 
-  const daily = dailyDataSchema.safeParse(dailyRaw);
-  const performance = performanceSchema.safeParse(performanceRaw);
-  if (!daily.success || !performance.success) {
-    throw providerUnavailable("Veda API returned an unexpected vault metrics shape");
-  }
   // Base58 is case-sensitive: refuse figures for anything but the vault asked for.
-  const entries = daily.data.data;
+  const entries = daily.data;
   if (
     entries.some((entry) => entry.vault_address !== vaultStateAddress) ||
-    performance.data.data.vault_address !== vaultStateAddress
+    performance.data.vault_address !== vaultStateAddress
   ) {
     throw providerUnavailable("Veda API returned figures for a different vault");
   }
@@ -122,7 +122,7 @@ export async function readVedaVaultApiMetrics(
   }
   if (latest && isCurrent(latest.as_of, nowMs)) metrics.tvlUsd = latest.tvl_usd;
 
-  const { apy, as_of } = performance.data.data;
+  const { apy, as_of } = performance.data;
   if (apy != null && isCurrent(as_of, nowMs)) metrics.currentApy = vedaApyToDecimalString(apy);
   return metrics;
 }

@@ -1,3 +1,4 @@
+import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
 import {
   isVedaDepositMint,
   VEDA_DEPOSIT_TOKEN_SYMBOLS,
@@ -211,8 +212,13 @@ export class VedaEarnClient extends StubEarnClient {
       // it is a vault this deployment has nothing to offer for.
       if (mints.length === 0) continue;
       const metrics = apiMetrics.get(entry.vault.address);
+      const riskMetadata: EarnStrategyRiskMetadata = {
+        platformFeeBps: entry.vault.platformFeeBps,
+        performanceFeeBps: entry.vault.performanceFeeBps,
+      };
+      if (metrics?.tvlUsd !== undefined) riskMetadata.tvlUsd = metrics.tvlUsd;
 
-      snapshots.push({
+      const snapshot: ProviderStrategySnapshot = {
         providerReference: entry.vault.address,
         name:
           vedaVaultMetadata(cluster, entry.vault.address)?.name ??
@@ -229,17 +235,14 @@ export class VedaEarnClient extends StubEarnClient {
         // APY, never derived from one share-price reading; without it the
         // dashboard renders "—".
         apyType: "variable",
-        ...(metrics?.currentApy === undefined ? {} : { currentApy: metrics.currentApy }),
         ...vedaLiquidity(entry),
         // Protocol-reported figures only, read from the vault's own state.
         // No `curator`: nothing Veda publishes on-chain attributes one, and an
         // attribution is SDP vouching rather than quoting.
-        riskMetadata: {
-          platformFeeBps: entry.vault.platformFeeBps,
-          performanceFeeBps: entry.vault.performanceFeeBps,
-          ...(metrics?.tvlUsd === undefined ? {} : { tvlUsd: metrics.tvlUsd }),
-        },
-      });
+        riskMetadata,
+      };
+      if (metrics?.currentApy !== undefined) snapshot.currentApy = metrics.currentApy;
+      snapshots.push(snapshot);
     }
 
     return snapshots;
