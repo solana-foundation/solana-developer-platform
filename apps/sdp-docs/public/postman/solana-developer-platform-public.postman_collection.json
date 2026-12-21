@@ -1819,7 +1819,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size); Veda needs a current figure but no minimum."
+            "description": "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda."
           }
         },
         {
@@ -1857,7 +1857,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/deposit",
-            "description": "Veda needs current [mainnet TVL](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size) but no minimum. Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
+            "description": "Veda skips the [mainnet TVL floor](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size). Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"source\": {\n    \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n  },\n  \"amount\": {\n    \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n    \"value\": \"100\"\n  }\n}",

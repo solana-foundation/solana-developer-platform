@@ -1640,8 +1640,8 @@ for the full terms.
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
 This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check. Veda vaults need a current figure but no
-minimum amount.
+withdrawals skip this check. Veda vaults skip it too, so discovery lists
+them whatever TVL they report.
 
 SDP uses the last successful provider report in USD. Failed refreshes
 keep the previous figure until it expires.
@@ -1651,7 +1651,8 @@ keep the previous figure until it expires.
 | Every five minutes for providers with metrics refresh | 15 minutes |
 | Hourly catalogue update, including sandbox mainnet previews | 2 hours |
 
-Default discovery omits mainnet strategies without a qualifying figure. SDP checks
+For strategies subject to the TVL check, default discovery omits those without a
+qualifying figure. SDP checks
 at preparation, submission and before broadcasting or requesting provider
 execution. A refusal at preparation
 or submission returns `400 BAD_REQUEST` with `details.reason` set to
@@ -1802,8 +1803,8 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
 
-Mainnet deposits require at least $10M in current provider-reported TVL.
-Veda vaults need a current figure but no minimum.
+Mainnet deposits require at least $10M in current provider-reported TVL,
+except into Veda vaults, which skip the check.
 SDP checks at preparation, submission and before broadcasting or requesting
 provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
@@ -2448,8 +2449,8 @@ for devnet deposits and withdrawals in a Next.js app.
 ## Before you accept deposits
 
 - Check the [strategy's availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
-  Mainnet has a [$10 million minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size).
-  Veda vaults need a current TVL figure but no minimum.
+  Mainnet has a [$10 million minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size),
+  which Veda vaults skip.
 - Check investor eligibility with the issuer. SDP checks the organization's
   declared jurisdiction separately.
 - Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
@@ -35354,7 +35355,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size); Veda needs a current figure but no minimum.
+Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36608,7 +36609,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a deposit
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
-> Veda needs current [mainnet TVL](/docs/earn/strategies#minimum-mainnet-vault-size) but no minimum.
+> Veda skips the [mainnet TVL floor](/docs/earn/strategies#minimum-mainnet-vault-size).
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
