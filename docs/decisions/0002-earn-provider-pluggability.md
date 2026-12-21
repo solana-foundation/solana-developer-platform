@@ -850,8 +850,10 @@ Kamino custody deposits and withdrawals. Six additional flags default to off.
   Leave it off to keep Kamino swaps wallet-paid while rolling out Jupiter Lend.
 - `EARN_HASTRA_SPONSORSHIP_ENABLED` covers Hastra PRIME deposits and par
   redemption requests and cancellations.
-- `EARN_PLUME_SPONSORSHIP_ENABLED` covers Plume deposits and redemptions. The
-  owner still pays LayerZero's native bridge fee on a redemption.
+- `EARN_PLUME_SPONSORSHIP_ENABLED` covers Plume deposits and redemptions. A
+  sponsored deposit requires the wallet's Plume share token account to exist
+  already (the builder refuses otherwise), so a fresh wallet creates it first.
+  The owner still pays LayerZero's native bridge fee on a redemption.
 - `EARN_VEDA_SPONSORSHIP_ENABLED` covers Veda deposits, direct withdrawals and
   queued requests and cancellations.
 
