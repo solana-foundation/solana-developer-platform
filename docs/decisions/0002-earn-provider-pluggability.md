@@ -1440,4 +1440,7 @@ signed transaction. A custody wallet keeps its existing provider policy.
 
 Deploy the additive attempt column and upgrade API and workers before
 enabling projects. Remove a project from the list to stop new sponsorship
-on the next configuration rollout. Already signed attempts can still land.
+on the next configuration rollout. For an immediate stop in managed deployments,
+use the existing sponsorship budget operator to disable the organization or
+project policy on the affected network. That stops new sponsorship across
+products in that scope. Already signed attempts can still land.

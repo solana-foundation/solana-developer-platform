@@ -100,6 +100,8 @@ const signed = {
   lastValidBlockHeight: "100",
 };
 
+const authorization = { ...signed, stage: "fully_signed" as const };
+
 describe("durable operations repository", () => {
   it.each(["cancel", "lease expiry"])("checks %s at the async dispatch fence", async (stop) => {
     const claim = await createClaim();
@@ -778,7 +780,13 @@ describe("durable operations repository", () => {
     const claim = await createClaim();
     await expect(
       getDb(env).transaction(async (tx) => {
-        await repository().requestExecutionWithin(tx, scope, claim, "audit-rollback", signed);
+        await repository().requestExecutionWithin(
+          tx,
+          scope,
+          claim,
+          "audit-rollback",
+          authorization
+        );
         throw new Error("audit append failed");
       })
     ).rejects.toThrow("audit append failed");
@@ -796,12 +804,12 @@ describe("durable operations repository", () => {
     const claim = await createClaim();
     expect(
       await getDb(env).transaction((tx) =>
-        repository().requestExecutionWithin(tx, scope, claim, "audit-first", signed)
+        repository().requestExecutionWithin(tx, scope, claim, "audit-first", authorization)
       )
     ).toBe(true);
     expect(
       await getDb(env).transaction((tx) =>
-        repository().requestExecutionWithin(tx, scope, claim, "audit-replay", signed)
+        repository().requestExecutionWithin(tx, scope, claim, "audit-replay", authorization)
       )
     ).toBe(false);
     expect(await repository().getAttempt(scope, claim.operation.id)).toMatchObject({
@@ -819,7 +827,7 @@ describe("durable operations repository", () => {
     await expect(
       getDb(env).transaction((tx) =>
         repository().requestExecutionWithin(tx, scope, claim, "audit-replay", {
-          ...signed,
+          ...authorization,
           signedTransaction: "different",
         })
       )
@@ -1579,7 +1587,7 @@ describe("durable operations repository", () => {
 
   it("retains the submission barrier across action versions", async () => {
     const claim = await createClaim();
-    await repository().requestExecution(scope, claim, signed);
+    await repository().requestExecution(scope, claim, authorization);
     await repository().release(scope, claim);
     await getDb(env).execute(
       `UPDATE operations SET action_id = 'new-review', action_version = action_version + 1,
@@ -1615,7 +1623,7 @@ describe("durable operations repository", () => {
       signalAccepted = resolve;
     });
     const acceptance = getDb(env).transaction(async (tx) => {
-      await repository().requestExecutionWithin(tx, scope, claim, "acceptance-race", signed);
+      await repository().requestExecutionWithin(tx, scope, claim, "acceptance-race", authorization);
       signalAccepted();
       await holdAcceptance;
     });

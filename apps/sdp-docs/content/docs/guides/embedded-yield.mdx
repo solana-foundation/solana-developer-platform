@@ -33,35 +33,24 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Sponsor the network fee
 
-If your project has sponsorship enabled, add `"sponsorFees": true` at the top
-level of `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. Use an owner
-address and omit `feePayer`. Request sponsorship separately for each action.
+For eligible projects, SDP can pay network fees and eligible account rent.
+The customer still owns the position and signs each action.
 
-```json title="sponsored-deposit.json"
-{
-  "strategyId": "<strategy-id>",
-  "source": { "ownerAddress": "<customer-wallet>" },
-  "amount": { "mint": "<deposit-mint>", "value": "5" },
-  "sponsorFees": true
-}
-```
+1. **Prepare.** Add `"sponsorFees": true` next to `amount` in
+   `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. Use an owner address
+   and omit `feePayer`. Request sponsorship separately for each action.
+2. **Sign.** Prepare when the customer is ready to sign. Show the terms,
+   then sign `nextAction.transaction` with the owner's wallet. Leave the
+   first signature slot empty. The wallet must support signing without sending.
+3. **Submit.** Send the partially signed transaction as base64 in
+   `signedTransaction` with `actionId` and `version` to
+   `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
+   co-signs and broadcasts. Poll the operation for the result.
 
-This works best when the wallet can sign immediately. Prepare **after** the
-customer chooses the amount and route. Show the terms and have the owner
-sign the exact transaction. Leave the first signature slot empty. Use a
-wallet that can return a partially signed transaction without broadcasting.
-
-Send the base64 transaction as `signedTransaction` with the current
-`actionId` and `version` to `POST /v1/operations/{operationId}/submit`.
-SDP verifies the owner's signature and the entire message, including the
-recent blockhash. The execution worker checks eligibility, gets the sponsor
-signature and broadcasts. Poll the operation for settlement.
-
-**Never replace the blockhash.** If the transaction expires before submission,
-prepare again with a new idempotency key, review the new terms and sign again.
-If you already submitted, check the original operation first. Retry an
-uncertain submission with the same body and key. Wait for a definitive
-expiry before starting over to avoid a second deposit.
+**Keep the original blockhash.** If it expires before submission, prepare
+again with a new idempotency key and have the customer review and sign again.
+If submission timed out, retry with the same body and key. Check the original
+operation before starting over to avoid moving funds twice.
 
 ## The flow
 

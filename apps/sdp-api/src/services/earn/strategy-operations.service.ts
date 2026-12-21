@@ -794,8 +794,12 @@ async function advanceActiveEarnOperation(
   if (observeOnly && !stopping && signedTransaction === null && attempt.dispatchStartedAt === null)
     return refuseUnsentSignature();
   async function prepareSponsoredOwnerSignature(): Promise<Operation | undefined> {
-    const partial = attempt.ownerSignedTransaction;
-    if (!partial || built.fee_mode !== "sponsored" || !claim.operation.intent.sponsorFees)
+    const signing = attempt.embeddedSigning;
+    if (
+      signing?.stage !== "owner_signed" ||
+      built.fee_mode !== "sponsored" ||
+      !claim.operation.intent.sponsorFees
+    )
       throw internalError("Accepted wallet submission has no stored signed transaction");
     // An owner-only signature cannot land. Never start sponsorship during observation.
     if (stopping)
@@ -821,7 +825,13 @@ async function advanceActiveEarnOperation(
         },
       });
     const result = await operationSigningResult(() =>
-      sponsorPreparedStrategyTransaction(env, transactionScope, built, partial, workerBudget)
+      sponsorPreparedStrategyTransaction(
+        env,
+        transactionScope,
+        built,
+        signing.ownerSignedTransaction,
+        workerBudget
+      )
     );
     if (typeof result !== "string") return update(result);
     signedTransaction = result;
@@ -1206,6 +1216,7 @@ export async function submitEarnOperation(
         if (!claim.operation.intent.sponsorFees || claim.operation.intent.feePayer !== undefined)
           throw conflict("The operation did not request SDP sponsorship");
         verifiedSigned = {
+          stage: "owner_signed",
           ownerSignedTransaction: await verifySponsoredOwnerTransaction(
             target,
             input.signedTransaction
@@ -1214,6 +1225,7 @@ export async function submitEarnOperation(
       } else {
         const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
         verifiedSigned = {
+          stage: "fully_signed",
           signedTransaction: signed.signedTransactionBase64,
           signature: signed.signature,
           lastValidBlockHeight: target.last_valid_block_height,
@@ -1222,7 +1234,7 @@ export async function submitEarnOperation(
     } else if (
       transactionScope.custodyWalletId === null &&
       claim.attempt.signedTransaction === null &&
-      !claim.attempt.ownerSignedTransaction
+      claim.attempt.embeddedSigning?.stage !== "owner_signed"
     ) {
       throw badRequest("Sign the advertised transaction before submitting");
     }

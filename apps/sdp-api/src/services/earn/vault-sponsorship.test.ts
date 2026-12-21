@@ -78,6 +78,40 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it.each(["earn.deposit", "earn.withdraw"] as const)(
+    "keeps embedded Kamino %s aligned across networks",
+    async (movement) => {
+      const { env, input } = scope({
+        ...MAINNET_KORA,
+        EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: "prj_1",
+      });
+      const embedded = { ...input, walletId: null, movement };
+      for (const network of ["sandbox", "production"] as const) {
+        expect(await resolveIn(network, env, embedded)).toMatchObject({
+          kind: "sponsored",
+          sponsor: SPONSOR,
+        });
+        expect(await resolveIn(network, env, { ...embedded, swapLeg: true })).toEqual({
+          kind: "wallet-pays",
+        });
+        expect(
+          await resolveIn(
+            network,
+            { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" },
+            embedded
+          )
+        ).toEqual({ kind: "wallet-pays" });
+      }
+      expect(
+        await resolveIn(
+          "production",
+          { ...env, EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true" },
+          { ...embedded, swapLeg: true }
+        )
+      ).toMatchObject({ kind: "sponsored" });
+    }
+  );
+
   it("isolates embedded sponsorship from custody and shares the project quota across owners", async () => {
     const { env, input } = scope({ EARN_EMBEDDED_SPONSORSHIP_PROJECT_IDS: "prj_11, prj_1" });
     const embedded = { ...input, walletId: null };

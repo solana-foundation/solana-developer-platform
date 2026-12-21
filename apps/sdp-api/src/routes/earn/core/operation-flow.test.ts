@@ -517,9 +517,8 @@ beforeEach(async () => {
         environment: currentClusterScope().environment,
         provider: input.provider,
         custodyWalletId: input.custodyWalletId,
-        ...(input.fee?.kind === "sponsored"
-          ? { feeMode: "sponsored" as const, feePayer: input.fee.sponsor }
-          : {}),
+        feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+        feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
         strategyId: input.strategyId,
         direction: "deposit",
         ownerAddress: input.ownerAddress,
@@ -548,9 +547,8 @@ beforeEach(async () => {
       direction: "withdrawal",
       positionId: input.positionId,
       custodyWalletId: input.custodyWalletId,
-      ...(input.fee?.kind === "sponsored"
-        ? { feeMode: "sponsored" as const, feePayer: input.fee.sponsor }
-        : {}),
+      feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+      feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
       ownerAddress: input.ownerAddress,
       vaultAddress: input.vaultAddress,
       tokenMint: input.tokenMint,
@@ -2097,6 +2095,13 @@ describe("embedded Earn sponsorship", () => {
     const op = await readOperation(prepared);
     expect(op.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
     expect(op.terms.fees).toMatchObject([{ kind: "network_sponsored" }]);
+    expect(op.intent.sponsorFees).toBe(true);
+    expect(
+      await getDb(env).queryOne(
+        "SELECT jsonb_exists(intent, 'sponsorFees') AS leaked, sponsor_fees FROM operations WHERE id = ?",
+        [op.id]
+      )
+    ).toEqual({ leaked: false, sponsor_fees: true });
     const submit = (bytes = signed, key = "submit-sponsored") =>
       request(`operations/${op.id}/submit`, "POST", action(op, bytes), key);
     const advance = () =>
@@ -2117,17 +2122,18 @@ describe("embedded Earn sponsorship", () => {
       expect(signAsFeePayer).not.toHaveBeenCalled();
       const attempt = () =>
         getDb(env).queryOne(
-          "SELECT owner_signed_transaction, signature, signed_transaction FROM operation_attempts WHERE operation_id = ?",
+          "SELECT embedded_signing, signature, signed_transaction FROM operation_attempts WHERE operation_id = ?",
           [op.id]
         );
       expect(await attempt()).toMatchObject({
-        owner_signed_transaction: signed,
+        embedded_signing: { stage: "owner_signed", ownerSignedTransaction: signed },
         signature: null,
         signed_transaction: null,
       });
       await advance();
       expect(signAsFeePayer).toHaveBeenCalledOnce();
       expect(await attempt()).toMatchObject({
+        embedded_signing: { stage: "sponsored" },
         signature: expect.any(String),
         signed_transaction: expect.any(String),
       });
@@ -2196,6 +2202,21 @@ describe("embedded Earn sponsorship", () => {
     expect((await readOperation(await request(`operations/${op.id}`))).status).toBe("cancelled");
     expect(signAsFeePayer).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit opt-out readable by previous API and dashboard versions", async () => {
+    const response = await request(
+      "earn/deposit",
+      "POST",
+      { ...depositBody("10"), sponsorFees: false },
+      "opt-out"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(
+      await getDb(env).queryOne("SELECT intent, sponsor_fees FROM operations WHERE id = ?", [op.id])
+    ).toEqual({ intent: { kind: "earn.deposit", ...depositBody("10") }, sponsor_fees: null });
   });
 
   it("rejects unapproved projects, partner payers and custody overrides", async () => {
