@@ -61,7 +61,12 @@ export function usePreparedOperation(
     setFailure(undefined);
     try {
       const operation = await prepareEarnOperation(fingerprint, intent);
-      setPrepared(operation);
+      // A preparation answered after the section submitted its work keeps that work on review:
+      // the section is closing and its toast reports it (`use-earn-submission-handoff`), so a
+      // late answer never takes its place.
+      setPrepared((current) =>
+        current === undefined || current.status === "prepared" ? operation : current
+      );
       onUpdated?.(operation);
     } catch (caught) {
       if (caught instanceof EarnApiError && (await handleRefusal?.(caught))) return;

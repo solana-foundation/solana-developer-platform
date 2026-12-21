@@ -171,12 +171,15 @@ export function EarnSectionActions({
   const nextAction = operation.nextAction;
   const buttons = reviewButtonState(review.renewalStage, review.busy, review.expired);
   const submits = nextAction?.type === "submit";
+  // A re-preparation in flight waits too (`pending`): its answer replaces the operation under
+  // review, so a press meant for the terms on screen must not land while it runs
+  // (`use-earn-prepared-operation` keeps submitted work when its answer lands).
   return (
     <>
       {submits ? (
         // Money moves only on this press: a button of its own, never the form's Enter.
         <Button
-          disabled={buttons.submitDisabled}
+          disabled={buttons.submitDisabled || pending}
           loading={buttons.submitLoading}
           onClick={() => void review.act("submit")}
           size="sm"
@@ -187,7 +190,7 @@ export function EarnSectionActions({
       ) : null}
       {nextAction?.type === "refresh" || buttons.offerRetry ? (
         <Button
-          disabled={review.busy}
+          disabled={pending}
           onClick={() => void review.act("refresh")}
           size="sm"
           type="button"
