@@ -47,6 +47,22 @@ export function stakeBlockingIssues(state: HastraState): { code: string; message
 }
 
 /** What blocks `request_redeem` itself, whichever source feeds it. */
+/**
+ * Every PRIME exit burns PRIME for wYLDS out of the stake vault first. The one
+ * check both the DEX exit and par redemption, quote and build, ask of it.
+ */
+export function stakeVaultShortIssue(
+  state: HastraState,
+  wylds: bigint
+): { code: string; message: string } | null {
+  return state.stakeVaultLiquidity < wylds
+    ? {
+        code: "HASTRA_STAKE_VAULT_SHORT",
+        message: "Hastra's PRIME vault does not currently hold enough wYLDS for this redemption.",
+      }
+    : null;
+}
+
 export function parRequestBlockingIssues(state: HastraState): { code: string; message: string }[] {
   const issues: { code: string; message: string }[] = [];
   if (state.mintConfig.paused) {

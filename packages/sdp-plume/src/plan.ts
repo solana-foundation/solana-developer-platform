@@ -127,6 +127,7 @@ export async function admitPlumeTransaction(
     shareAta
   );
   if (ix.data === undefined) refuse("Missing money instruction data");
+  assertFeePayerOnlyAsOwner(ix, input);
   const additionalSigners = input.mode === "mint" ? admitMint(ix, ix.data, input, usdcAta) : [];
   if (input.mode !== "mint") admitRedemption(ix, ix.data, input, usdcAta, shareAta);
   await verifyProtocolSignatures(transaction, input, additionalSigners);
@@ -199,6 +200,16 @@ function selectMovementInstruction(
   if (movementInstruction === undefined || movementInstruction.data === undefined)
     refuse("Plume transaction has no money instruction");
   return { movementInstruction, createsShareAccount };
+}
+/**
+ * A sponsor pays only the fee and the ATA rent SDP's own instructions charge it. Plume's money
+ * instruction names the owner at account 0; anywhere else the sponsor would hand Plume's or
+ * LayerZero's programs a signer they could debit through an inner call no top-level check sees.
+ */
+function assertFeePayerOnlyAsOwner(ix: Instruction, input: PlumePlanInput): void {
+  if (input.feePayer === input.owner) return;
+  if ((ix.accounts ?? []).slice(1).some((meta) => meta.address === input.feePayer))
+    refuse("Plume's money instruction must not name the fee payer");
 }
 function admitMint(
   ix: Instruction,

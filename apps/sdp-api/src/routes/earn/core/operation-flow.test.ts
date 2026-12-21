@@ -3584,7 +3584,8 @@ describe("Earn core operation HTTP flow", () => {
       expect.anything(),
       expect.objectContaining({ actor: { type: "wallet", id: walletId } }),
       "earn.deposit",
-      { custodyWalletId: walletId }
+      { custodyWalletId: walletId },
+      null
     );
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();

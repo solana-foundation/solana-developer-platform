@@ -75,18 +75,8 @@ interface HomeWorkspaceProps {
 
 const BALANCE_ROW_COUNT = 3;
 
-/**
- * The zero state's left column: the balance it will fill, and the one thing everything else
- * waits on. A token needs somewhere to be held and a payment somewhere to leave from; the token
- * is named only where the channel runs Issuance.
- */
-function FirstWalletPrompt({
-  canCreateWallet,
-  issuanceEnabled,
-}: {
-  canCreateWallet: boolean;
-  issuanceEnabled: boolean;
-}) {
+/** The balance and next step for a project without a wallet. */
+function FirstWalletPrompt({ canCreateWallet }: { canCreateWallet: boolean }) {
   const t = useTranslations();
   const canWrite = useCanWrite();
   const locale = useLocale();
@@ -102,13 +92,6 @@ function FirstWalletPrompt({
       <h3 className="mt-8 text-subheading font-medium text-primary">
         {t("Shared.homeWorkspace.newDesign.firstRunTitle")}
       </h3>
-      <p className="mt-2 max-w-sm text-body text-secondary">
-        {t(
-          issuanceEnabled
-            ? "Shared.homeWorkspace.newDesign.firstRunBody"
-            : "Shared.homeWorkspace.newDesign.firstRunBodyPayments"
-        )}
-      </p>
       {canCreateWallet ? (
         <Button asChild variant="outline" className="mt-6 h-control-md">
           <Link href={href("/dashboard/wallets/setup")}>
@@ -666,7 +649,7 @@ export function HomeWorkspace({
       <DashboardQuickStart variant="overview" />
       <div className={dashboardOverviewColumnsClassName}>
         {firstRun ? (
-          <FirstWalletPrompt canCreateWallet={canCreateWallet} issuanceEnabled={flags.issuance} />
+          <FirstWalletPrompt canCreateWallet={canCreateWallet} />
         ) : (
           <BalanceSummary
             totalBalance={totalBalance}

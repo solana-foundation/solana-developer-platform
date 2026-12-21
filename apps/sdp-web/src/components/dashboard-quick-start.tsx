@@ -83,7 +83,7 @@ interface StepAction {
 
 interface StepCopy {
   title: string;
-  description: string;
+  description?: string;
   meta: string;
   href: string;
   actions: StepAction[];
@@ -112,7 +112,6 @@ function stepCopy(
       return {
         title,
         href: DASHBOARD_SIDE_NAV_HREFS.wallets,
-        description: t("Shared.quickStart.custodyDoneDescription"),
         meta: t("Shared.quickStart.custodyDoneMeta"),
         actions: [
           {
@@ -363,7 +362,9 @@ function OverviewQuickStart({ quickStart }: { quickStart: ReturnType<typeof useQ
                     {copy.title}
                     <span className="sr-only">, {stateLabel(t, step.state)}</span>
                   </p>
-                  <p className="text-body text-secondary">{copy.description}</p>
+                  {copy.description ? (
+                    <p className="text-body text-secondary">{copy.description}</p>
+                  ) : null}
                 </div>
                 <div className="col-start-2 mt-2 flex flex-col items-start sm:col-start-3 sm:row-start-1 sm:mt-0 sm:items-end">
                   <p className="text-meta leading-5 text-tertiary">{copy.meta}</p>

@@ -88,10 +88,11 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   (`f0377c0`) with `transfer_hook_policy = "allow_all"` for sign-only PYUSD
   and USDG movements. The Kora live smoke test checks the deployed devnet
   program and token allowlists.
-- Mainnet tests use three additional flags, all off by default. Jupiter Lend
+- Mainnet tests use six additional flags, all off by default. Jupiter Lend
   requires `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED`. Its funding swaps also
   require `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED`. Kamino funding swaps
-  use `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` independently. See
+  use `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` independently. Hastra, Plume and
+  Veda each have `EARN_<PROVIDER>_SPONSORSHIP_ENABLED`, with no swap leg. See
   [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety)
   for supported paths and production approval requirements.
 

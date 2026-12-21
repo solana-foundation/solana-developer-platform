@@ -151,12 +151,16 @@ type EarnSwapSponsorshipFlag =
   | "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED"
   | "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED";
 
+type EarnProviderSponsorshipFlag =
+  | "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED"
+  | "EARN_HASTRA_SPONSORSHIP_ENABLED"
+  | "EARN_PLUME_SPONSORSHIP_ENABLED"
+  | "EARN_VEDA_SPONSORSHIP_ENABLED";
+
 /** Deployment configuration used to select the fee payer for Earn. */
 export type EarnVaultSponsorshipEnv = Pick<
   Env,
-  | "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"
-  | "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED"
-  | EarnSwapSponsorshipFlag
+  "EARN_VAULT_FEE_SPONSORSHIP_ENABLED" | EarnProviderSponsorshipFlag | EarnSwapSponsorshipFlag
 > &
   FeePaymentEnv;
 
@@ -167,7 +171,7 @@ export type EarnVaultSponsorshipEnv = Pick<
 const MAINNET_EARN_SPONSORSHIP: readonly {
   provider: EarnProviderId;
   movements: readonly MovementOf<"earn">[];
-  requires?: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED";
+  requires?: EarnProviderSponsorshipFlag;
   swapRequires?: EarnSwapSponsorshipFlag;
 }[] = [
   {
@@ -180,6 +184,29 @@ const MAINNET_EARN_SPONSORSHIP: readonly {
     movements: ["earn.deposit", "earn.withdraw"],
     requires: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED",
     swapRequires: "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED",
+  },
+  // No swap flag: a swap-funded deposit or a swap payout stays wallet-paid. Par requests
+  // and Veda first deposits prefund owner rent, which needs Kora's system transfer
+  // authority; the sponsor waist caps that transfer (`sponsor-lamport-transfers.ts`).
+  {
+    provider: "hastra",
+    movements: ["earn.deposit", "earn.queued_withdraw_request", "earn.queued_withdraw_cancel"],
+    requires: "EARN_HASTRA_SPONSORSHIP_ENABLED",
+  },
+  {
+    provider: "plume",
+    movements: ["earn.deposit", "earn.withdraw"],
+    requires: "EARN_PLUME_SPONSORSHIP_ENABLED",
+  },
+  {
+    provider: "veda",
+    movements: [
+      "earn.deposit",
+      "earn.withdraw",
+      "earn.queued_withdraw_request",
+      "earn.queued_withdraw_cancel",
+    ],
+    requires: "EARN_VEDA_SPONSORSHIP_ENABLED",
   },
 ];
 

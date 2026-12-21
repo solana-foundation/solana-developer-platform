@@ -27,15 +27,18 @@ function countryLabel(code: CountryCode): string {
  */
 export async function MainnetAccessSection({
   canRequestAccess = true,
+  snapshot,
 }: {
   /** The viewer may send or resend the request (an admin); the settings card is admin-only. */
   canRequestAccess?: boolean;
+  /** The access page already read this for its redirect and heading. */
+  snapshot?: Awaited<ReturnType<typeof loadMainnetAccess>>;
 } = {}) {
   const [t, locale, timeZone, loaded] = await Promise.all([
     getTranslations(),
     getRequestLocale(),
     getRequestTimeZone(),
-    loadMainnetAccess(),
+    snapshot ?? loadMainnetAccess(),
   ]);
 
   if (!loaded.ok) {
