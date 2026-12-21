@@ -163,6 +163,8 @@ export type ActivityWallet = z.infer<typeof activityWalletSchema>;
 
 interface UnifiedTransactionCommon {
   activityWallet?: ActivityWallet;
+  /** Retained Earn position title on the dashboard's Customers activity list. */
+  strategyName?: string;
   id: string;
   moduleId: string;
   status: UnifiedTransactionStatus;

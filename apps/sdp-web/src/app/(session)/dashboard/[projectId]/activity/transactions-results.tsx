@@ -106,6 +106,7 @@ export function TransactionsTable({
   const href = useProjectHref();
   const statusOf = useTransactionStatus();
   const router = useRouter();
+  const customerView = scope === "customers";
   const open = (transaction: UnifiedTransaction) =>
     router.push(href(scopedHref(transactionHref(transaction.id), scope ?? "organization")));
   return (
@@ -123,7 +124,9 @@ export function TransactionsTable({
               {t("DashboardPayments.transactions.amount")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
-              {t("DashboardPayments.transactions.contact")}
+              {customerView
+                ? t("DashboardEarn.activity.strategy")
+                : t("DashboardPayments.transactions.contact")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
               {t("DashboardPayments.transactions.wallet")}
@@ -147,7 +150,10 @@ export function TransactionsTable({
                 : (counterpartyNames.get(transaction.counterpartyId) ??
                   shortenAddress(transaction.counterpartyId));
             const wallet = walletLabelOf(transaction);
-            const mobileParty = contact ?? (transaction.module === "earn" ? wallet : null);
+            const detail = customerView ? transaction.strategyName : contact;
+            const mobileParty = customerView
+              ? wallet
+              : (contact ?? (transaction.module === "earn" ? wallet : null));
             return (
               <TableRow
                 key={`${transaction.module}:${transaction.id}`}
@@ -174,8 +180,12 @@ export function TransactionsTable({
                   )}
                 >
                   {kindLabel(t, transaction)}
-                  {/* On a phone the contact and date sit here, so twin rows still differ, and
-                      they wrap so the amount stays on screen. */}
+                  {/* Keep both strategy and wallet visible when their columns collapse. */}
+                  {customerView && detail ? (
+                    <span className="block wrap-anywhere text-meta text-secondary md:hidden">
+                      {detail}
+                    </span>
+                  ) : null}
                   {mobileParty ? (
                     <span className="block wrap-anywhere text-meta text-tertiary md:hidden">
                       {mobileParty}
@@ -214,9 +224,9 @@ export function TransactionsTable({
                     PAYMENTS_TABLE_CELL,
                     "hidden max-w-48 truncate text-primary md:table-cell"
                   )}
-                  title={contact ?? undefined}
+                  title={detail ?? undefined}
                 >
-                  {contact ?? <span className="text-tertiary">—</span>}
+                  {detail ?? <span className="text-tertiary">—</span>}
                 </TableCell>
                 <TableCell
                   className={cn(

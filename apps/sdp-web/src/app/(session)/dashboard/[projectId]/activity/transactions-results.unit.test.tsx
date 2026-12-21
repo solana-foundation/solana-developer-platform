@@ -189,6 +189,47 @@ describe("TransactionsResults", () => {
     expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();
   });
 
+  it("shows strategy and owner together for customer deposits and withdrawals on desktop and mobile", () => {
+    const activityWallet = { address: "owner", externalId: "customer_12345" };
+    renderResults(
+      {
+        transactions: [
+          { ...EARN_LEGS[0], activityWallet, strategyName: "Steakhouse" },
+          { ...EARN_LEGS[1], activityWallet, strategyName: "Veda" },
+        ],
+        nextCursor: null,
+      },
+      { scope: "customers", cursors: [] }
+    );
+    expect(screen.getByRole("columnheader", { name: "Strategy" })).toBeDefined();
+    expect(screen.queryByRole("columnheader", { name: "Contact" })).toBeNull();
+    for (const [kind, name] of [
+      ["Earn deposit", "Steakhouse"],
+      ["Earn withdrawal", "Veda"],
+    ]) {
+      const [, mobile, , strategy, wallet] = within(rowOf(kind)).getAllByRole("cell");
+      expect(strategy.textContent).toBe(name);
+      expect(strategy.title).toBe(name);
+      expect(wallet.textContent).toBe("customer_12345");
+      expect(mobile.textContent).toContain(name);
+      expect(mobile.textContent).toContain("customer_12345");
+    }
+  });
+
+  it.each(["organization", "all"] as const)("keeps Contact for %s even on Earn rows", (scope) => {
+    renderResults(
+      {
+        transactions: [{ ...EARN_LEGS[0], strategyName: "Steakhouse" }, PAYMENT],
+        nextCursor: null,
+      },
+      { scope, cursors: [] }
+    );
+    expect(screen.getByRole("columnheader", { name: "Contact" })).toBeDefined();
+    expect(screen.queryByRole("columnheader", { name: "Strategy" })).toBeNull();
+    expect(rowCells("Earn deposit").contact).toBe("—");
+    expect(screen.queryByText("Steakhouse")).toBeNull();
+  });
+
   it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
     renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
 
