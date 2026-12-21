@@ -336,7 +336,6 @@ function SavedAddresses({
     return (
       <ListEmptyState
         message={t("DashboardPayments.counterparty.detail.noAddresses")}
-        description={t("DashboardPayments.counterparty.detail.noAddressesDescription")}
         action={addAddressButton}
       />
     );
@@ -498,12 +497,7 @@ function RecentPayments({
       />
     );
   }
-  return (
-    <ListEmptyState
-      message={t("DashboardPayments.counterparty.detail.noPayments")}
-      description={t("DashboardPayments.counterparty.detail.noPaymentsDescription")}
-    />
-  );
+  return <ListEmptyState message={t("DashboardPayments.counterparty.detail.noPayments")} />;
 }
 
 /**
@@ -613,12 +607,6 @@ export function CounterpartyDetailWorkspace({
             failed={transfersFailed}
             onSelect={setSelectedTransfer}
           />
-        </DetailBlock>
-
-        <DetailBlock title={t("DashboardPayments.counterparty.detail.notKeptHere")}>
-          <p className="mt-2 max-w-[32em] text-body text-secondary">
-            {t("DashboardPayments.counterparty.detail.notKeptHereDescription")}
-          </p>
         </DetailBlock>
 
         {canWrite ? (

@@ -394,11 +394,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(ONDO_DEPLOYMENTS),
   },
   hastra: {
-    // Registered WIP. SDP has verified only Hastra's mainnet token/config
-    // deployment, so sandbox will eventually receive a browse-only mirror while
-    // production execution remains gated on the integration's end-to-end release
-    // review. Add it to the Earn shelf last, per the Earn provider playbook;
-    // exits stay registered while it is off.
+    // On the mainnet Earn shelf since 2026-12-18 (`EARN_SHELF`). SDP has
+    // verified only Hastra's mainnet token/config deployment, so sandbox gets a
+    // browse-only mirror. Exits stay registered if it ever comes off the shelf.
     //
     // Participation verified 2026-12-11 against the 2026-12-10 Terms of Use.
     // §1 bars US persons and other named jurisdictions and allows Hastra to
@@ -470,6 +468,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Participation verified 2026-12-01: Nest's Terms and Conditions (modified
     // 2026-03-20) §2 bar US and Singapore residents, and Nest's FAQ
     // (docs.nest.credit/support/faq) defers KYC to each vault's eligibility.
+    // Rechecked 2026-12-18: Nest's Geographic Restrictions page lists the full
+    // set of barred jurisdictions, which the deposit gate enforces
+    // (`EARN_PROVIDER_JURISDICTION_RULES.plume` in sdp-api).
     participation: {
       requiresKyc: null,
       requiresKyb: null,

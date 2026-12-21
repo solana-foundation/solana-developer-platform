@@ -147,11 +147,7 @@ export interface StrategyRecordPosition {
 export type StrategyRecordHoldings =
   | { readonly kind: "loading" }
   | { readonly kind: "failed" }
-  | {
-      readonly kind: "none";
-      /** Every position it ever held in the strategy is closed: a deposit opens a new one. */
-      readonly withdrewAll: boolean;
-    }
+  | { readonly kind: "none" }
   | { readonly kind: "held"; readonly position: StrategyRecordPosition };
 
 /** Where the strategy stands for this project, as its state band says. */
@@ -617,11 +613,7 @@ export function strategyRecordHoldings(
     if (reads.unrecordedShareMints === undefined) {
       return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
     }
-    const ever = reads.positions.filter((held) => inStrategy(strategy, held));
-    return {
-      kind: "none",
-      withdrewAll: ever.length > 0 && ever.every((held) => held.closedAt !== null),
-    };
+    return { kind: "none" };
   }
 
   const tokenMint = open[0]?.tokenMint;

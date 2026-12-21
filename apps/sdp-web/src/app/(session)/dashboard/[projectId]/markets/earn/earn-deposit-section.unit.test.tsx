@@ -29,7 +29,6 @@ import {
   earnSubmissionsForTest,
   resetEarnSubmissionsForTest,
 } from "./earn-submissions";
-import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
@@ -256,11 +255,6 @@ beforeEach(() => {
   vi.spyOn(earnDashboardClient, "depositEligibility").mockImplementation(mocks.depositEligibility);
   vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
   stubFundingWallets(treasury, reserve);
   workspace.sdpEnvironment = "sandbox";
   workspace.dashboardAccess.capabilities.canManageCustody = true;
@@ -1111,7 +1105,7 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
   });
 
-  it("reads a swap as one row, with no swap fee row, and deposits under the consent line", async () => {
+  it("reads a swap as one row, with no swap fee row, and names the provider above Confirm deposit", async () => {
     const user = userEvent.setup();
     await reviewSwap(user);
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
@@ -1133,12 +1127,11 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("9.50 shares")).toBeDefined();
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
     expect(screen.getByText("9.40 shares")).toBeDefined();
-    const consent = screen.getByText(
-      "Kamino runs this strategy, not SDP. By depositing, Acme confirms it is based in the United States and may hold this product there."
-    );
+    const provider = screen.getByText("Kamino runs this strategy.");
     const submit = screen.getByRole("button", { name: "Confirm deposit" });
-    // The line the deposit agrees to sits right above the button that commits it.
-    expect(consent.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      provider.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
     await user.click(submit);
     expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
@@ -1148,25 +1141,10 @@ describe("Earn deposit review", () => {
     );
   });
 
-  it("words the consent generally when SDP has no country, and holds the deposit while it reads", async () => {
-    const user = userEvent.setup();
-    const consent = vi.spyOn(depositConsent, "useEarnDepositConsent");
-    consent.mockReturnValue({ status: "ready", organization: undefined, country: undefined });
-    const view = await reviewSwap(user);
-    expect(
-      screen.getByText(
-        "Kamino runs this strategy, not SDP. By depositing, your organization confirms it is based in the country it gave SDP and may hold this product there."
-      )
-    ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
-      false
-    );
-    consent.mockReturnValue({ status: "loading" });
-    view.rerender(deposit(steakhouse));
-    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
-      true
-    );
-    expect(screen.getByText(/runs this strategy/).getAttribute("aria-hidden")).toBe("true");
+  it("names the provider before review without an organization declaration", () => {
+    renderDeposit();
+    expect(screen.getByText("Kamino runs this strategy.")).toBeDefined();
+    expect(screen.queryByText(/By depositing/)).toBeNull();
   });
 
   it("keeps a swap's submission when the wallet's next read no longer lists the token it spent", async () => {

@@ -62,7 +62,7 @@ export function WalletActivityTab({
         issuedTokensByMint={tokensByMint}
         receiptTokenMints={receiptTokenMints}
         counterpartyNames={NO_COUNTERPARTY_NAMES}
-        emptyMessage={t("DashboardCustody.walletNoActivityTabBody")}
+        emptyMessage={t("DashboardCustody.walletNoActivityBody")}
       />
     </div>
   );

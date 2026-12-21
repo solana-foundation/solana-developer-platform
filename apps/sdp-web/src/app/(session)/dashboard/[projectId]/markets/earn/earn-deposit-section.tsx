@@ -8,7 +8,6 @@ import {
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
-import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
 import { Select, SelectItem, SelectSeparator } from "@sdp/ui/select";
 import Link from "next/link";
@@ -51,12 +50,7 @@ import {
   useEarnFundingWallets,
   walletDisplayName,
 } from "./earn-funding-wallets";
-import {
-  EarnEstimateRow,
-  EarnOperationCosts,
-  EarnSwapRow,
-  useEarnDepositConsentLine,
-} from "./earn-operation-review";
+import { EarnEstimateRow, EarnOperationCosts, EarnSwapRow } from "./earn-operation-review";
 import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -83,10 +77,8 @@ const CREATE_WALLET_ACTION = "action:create-wallet";
 const IMPORT_FIREBLOCKS_ACTION = "action:import-fireblocks";
 
 /**
- * A deposit drawn in place on its strategy's page: where the money comes from, what it pays in
- * and how much, beside what that comes to; Review prepares the terms in place, and only Deposit,
- * a press of its own, submits them. The consent line sits above it from the start. Once SDP
- * accepts it, the section closes and a toast follows it: Depositing, then Deposit confirmed.
+ * Review prepares the deposit terms on the strategy page. Only Deposit submits them.
+ * Once SDP accepts the deposit, the section closes and a toast tracks progress.
  *
  * @param props.strategy - A discovery row, whose capabilities carry the eligibility gate.
  * @param props.canImportFireblocks - Lists Import wallets from Fireblocks under From: the server's
@@ -115,7 +107,6 @@ export function EarnDepositSection({
   const t = useTranslations();
   const section = useEarnSectionOperation(onUpdated, undefined, onPendingChange);
   const form = useEarnDepositForm(strategy, section);
-  const consent = useEarnDepositConsentLine(strategy.provider);
   const { step } = section;
   const asking = step === "details" || step === "review";
   useEarnSubmissionHandoff(
@@ -138,7 +129,6 @@ export function EarnDepositSection({
             onClose={onClose}
             reviewBlocked={form.reviewBlocked}
             section={section}
-            submitBlocked={!consent.ready}
             submitLabel={t("DashboardEarn.core.submitDeposit")}
           />
         }
@@ -154,16 +144,11 @@ export function EarnDepositSection({
         }
         summary={<EarnDepositSummary form={form} section={section} strategy={strategy} />}
         terms={
-          // Who runs the strategy and what the organization confirms by depositing, above the
-          // button that commits it. While it reads it holds its place, and Deposit waits.
-          asking ? (
-            <span
-              aria-hidden={consent.ready ? undefined : true}
-              className={cn(!consent.ready && "invisible")}
-            >
-              {consent.text}
-            </span>
-          ) : undefined
+          asking
+            ? t("DashboardEarn.core.strategyProvider", {
+                provider: earnProviderLabel(strategy.provider),
+              })
+            : undefined
         }
         title={t("DashboardEarn.core.depositInto", { name: strategy.name })}
       />

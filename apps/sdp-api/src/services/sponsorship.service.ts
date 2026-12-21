@@ -19,6 +19,7 @@ import { instrumentVendorPort } from "@/runtime/vendor-calls";
 import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import type { Env } from "@/types/env";
 import { ProjectService } from "./project.service";
+import type { SponsorPrefundGrant } from "./sponsor-lamport-transfers";
 import { assertSponsorshipAdmitted, readSponsorshipAdmissionFacts } from "./sponsorship-admission";
 import { BudgetedFeePayment, getFullySignedSubmission } from "./sponsorship-budget.service";
 import { assertSponsorSignedSameMessage } from "./sponsorship-integrity";
@@ -47,6 +48,8 @@ export interface SponsorshipScope {
 export type SponsorshipMovementScope = SponsorshipScope & {
   movement: MovementId;
   custodyWalletId: string | null;
+  /** The one owner-rent prefund this sponsor may fund; null for every non-Earn flow. */
+  prefund: SponsorPrefundGrant | null;
 };
 
 export interface OwnedSignedSubmission {
@@ -243,12 +246,14 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
   env: Env,
   scope: SponsorshipScope,
   movement: WaistMovement<Module>,
-  subject: MoneyAdmissionSubject
+  subject: MoneyAdmissionSubject,
+  prefund: SponsorPrefundGrant | null = null
 ): SponsorshipFeePayment {
   const admitted: SponsorshipMovementScope = {
     ...scope,
     movement,
     custodyWalletId: subject.custodyWalletId,
+    prefund,
   };
   const provider = withRefusalEvents(
     syncSponsorshipProvider(env, admitted, instrumentedAdapter(env, buildKoraUserId(admitted))),

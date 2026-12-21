@@ -701,10 +701,7 @@ function HoldingsPositions({
           message={t("DashboardMarkets.treasury.vaultPositionsIncompleteTitle")}
         />
       ) : (
-        <ListEmptyState
-          description={t("DashboardMarkets.treasury.vaultPositionsEmptyDescription")}
-          message={t("DashboardMarkets.treasury.vaultPositionsEmptyTitle")}
-        />
+        <ListEmptyState message={t("DashboardMarkets.treasury.vaultPositionsEmptyTitle")} />
       );
   } else {
     body = <HoldingsPositionsTable {...rows} positions={positions} table="positions" />;

@@ -124,6 +124,6 @@ describe("HoldingsWorkspace", () => {
   it("says so when nothing is held", () => {
     renderHoldings([]);
 
-    expect(screen.getByText("This organization holds no tokens yet.")).toBeTruthy();
+    expect(screen.getByText("No tokens yet")).toBeTruthy();
   });
 });
