@@ -31,6 +31,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstruction,
   blockhash,
@@ -74,6 +75,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
+import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
@@ -111,6 +113,7 @@ import type {
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -383,11 +386,15 @@ let unsigned: string;
 let signed: string;
 let requestEnv: Env = env;
 
-async function transaction(message: string, recentBlockhash = "11111111111111111111111111111111") {
+async function transaction(
+  message: string,
+  recentBlockhash = "11111111111111111111111111111111",
+  payer = owner
+) {
   const compiled = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
+      (value) => setTransactionMessageFeePayer(address(payer), value),
       (value) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: blockhash(recentBlockhash), lastValidBlockHeight: 100n },
@@ -397,7 +404,10 @@ async function transaction(message: string, recentBlockhash = "11111111111111111
         appendTransactionMessageInstruction(
           {
             programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
+            accounts:
+              payer === owner
+                ? []
+                : [{ address: address(owner), role: AccountRole.READONLY_SIGNER }],
             data: new TextEncoder().encode(message),
           },
           value
@@ -509,6 +519,8 @@ beforeEach(async () => {
         environment: currentClusterScope().environment,
         provider: input.provider,
         custodyWalletId: input.custodyWalletId,
+        feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+        feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
         strategyId: input.strategyId,
         direction: "deposit",
         ownerAddress: input.ownerAddress,
@@ -537,6 +549,8 @@ beforeEach(async () => {
       direction: "withdrawal",
       positionId: input.positionId,
       custodyWalletId: input.custodyWalletId,
+      feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+      feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
       ownerAddress: input.ownerAddress,
       vaultAddress: input.vaultAddress,
       tokenMint: input.tokenMint,
@@ -2032,6 +2046,264 @@ describe("Earn customer balances", () => {
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
     expect(mocks.readPositions).toHaveBeenCalledOnce();
+  });
+});
+
+async function seedOwnerPosition() {
+  mocks.withdrawalEnabled = true;
+  const positionId = generateEarnPositionId();
+  await getDb(env).execute(
+    `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+    [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
+  );
+  return positionId;
+}
+
+describe("embedded Earn sponsorship", () => {
+  async function configureSponsor() {
+    const sponsor = await generateKeyPair();
+    const payer = await getAddressFromPublicKey(sponsor.publicKey);
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const getFeePayer = vi.fn(async () => payer);
+    const signAsFeePayer = vi.fn(async (bytes: Uint8Array) => {
+      const tx = await partiallySignTransaction([sponsor], getTransactionDecoder().decode(bytes));
+      return Uint8Array.from(getTransactionEncoder().encode(tx));
+    });
+    vi.spyOn(sponsorshipService, "createSponsorshipFeePayment").mockReturnValue({
+      providerId: "kora",
+      getFeePayer,
+      signAsFeePayer,
+      getSponsorshipConfiguration: vi.fn(),
+      prepareOwnedSubmission: vi.fn(),
+    });
+    ({ unsigned, signed } = await transaction("embedded", undefined, payer));
+    return { signAsFeePayer, getFeePayer, payer, sponsor };
+  }
+
+  async function setupSponsor(withdraw = false) {
+    const payment = await configureSponsor();
+    const body = withdraw
+      ? { positionId: await seedOwnerPosition(), amount: { kind: "shares", value: "10" } }
+      : depositBody("10");
+    const prepared = await request(
+      withdraw ? "earn/withdraw" : "earn/deposit",
+      "POST",
+      { ...body, sponsorFees: true },
+      "prepare-sponsored"
+    );
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const op = await readOperation(prepared);
+    expect(op.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(op.terms.fees).toMatchObject([{ kind: "network_sponsored" }]);
+    expect(op.intent.sponsorFees).toBe(true);
+    expect(
+      await getDb(env).queryOne(
+        "SELECT jsonb_exists(intent, 'sponsorFees') AS leaked, sponsor_fees FROM operations WHERE id = ?",
+        [op.id]
+      )
+    ).toEqual({ leaked: false, sponsor_fees: true });
+    const submit = (bytes = signed, key = "submit-sponsored") =>
+      request(`operations/${op.id}/submit`, "POST", action(op, bytes), key);
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(requestEnv)
+        )
+      );
+    return { op, submit, advance, ...payment };
+  }
+
+  it.each(["global", "organization", "project"] as const)(
+    "refuses preparation before requesting a signature when the %s budget is disabled",
+    async (scopeType) => {
+      const { getFeePayer, signAsFeePayer } = await configureSponsor();
+      requestEnv.SDP_DEPLOYMENT_MODE = "managed";
+      const scopeIds = { global: null, organization: tenant.org.id, project: tenant.project.id };
+      await new SponsorshipBudgetRepository(getDb(env)).upsertPolicy({
+        network: "devnet",
+        scopeType,
+        scopeId: scopeIds[scopeType],
+        enabled: false,
+        perTransactionLamports: 10000,
+        hourlyLamports: 20000,
+        dailyLamports: 30000,
+        operator: "test",
+        reason: "pause sponsorship",
+      });
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true },
+        "disabled"
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.text()).toContain("sponsorship is disabled");
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(getFeePayer).not.toHaveBeenCalled();
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
+
+  it("ends the operation on a definitive budget disable after acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    signAsFeePayer.mockRejectedValueOnce(new SponsorshipDisabledError());
+    await advance();
+    await advance();
+    expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SIGNING_REJECTED",
+        message: expect.stringContaining("sponsorship is disabled"),
+      },
+    });
+    expect(signAsFeePayer).toHaveBeenCalledOnce();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(["deposit", "withdraw"])(
+    "co-signs the owner's exact %s once, in the worker",
+    async (kind) => {
+      const { op, submit, advance, signAsFeePayer } = await setupSponsor(kind === "withdraw");
+      const accepted = await submit();
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      const attempt = () =>
+        getDb(env).queryOne(
+          `SELECT auth.stage, auth.owner_signed_transaction, a.signature, a.signed_transaction
+           FROM operation_attempts a JOIN operation_attempt_owner_signatures auth ON auth.attempt_id = a.id
+           WHERE a.operation_id = ?`,
+          [op.id]
+        );
+      expect(await attempt()).toMatchObject({
+        stage: "owner_signed",
+        owner_signed_transaction: signed,
+        signature: null,
+        signed_transaction: null,
+      });
+      await advance();
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+      expect(await attempt()).toMatchObject({
+        stage: "sponsored",
+        owner_signed_transaction: signed,
+        signature: expect.any(String),
+        signed_transaction: expect.any(String),
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+      expect((await submit()).status).toBe(202);
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("refuses altered messages, missing signatures and filled sponsor slots before acceptance", async () => {
+    const { submit, payer, sponsor, signAsFeePayer } = await setupSponsor();
+    const complete = await partiallySignTransaction(
+      [sponsor],
+      getTransactionDecoder().decode(Buffer.from(signed, "base64"))
+    );
+    const badSignature = Buffer.from(signed, "base64");
+    badSignature[65] ^= 1;
+    const invalid = [
+      unsigned,
+      badSignature.toString("base64"),
+      (await transaction("embedded", VAULT, payer)).signed,
+      (await transaction("different", undefined, payer)).signed,
+      Buffer.from(getTransactionEncoder().encode(complete)).toString("base64"),
+    ];
+    for (const [index, bytes] of invalid.entries()) {
+      const refused = await submit(bytes, `invalid-sponsored-${index}`);
+      expect(refused.status, await refused.clone().text()).toBe(400);
+    }
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(["expired", "rotated", "disabled"])(
+    "stops an %s sponsorship before signing",
+    async (reason) => {
+      const { op, submit, advance, signAsFeePayer, getFeePayer } = await setupSponsor();
+      expect((await submit()).status).toBe(202);
+      if (reason === "expired")
+        vi.mocked(observationRpc.createOperationObservationRpc).mockReturnValue({
+          confirmedHeight: async () => 101n,
+          hasSignature: async () => false,
+          unsentVerdict: async () => "pending",
+        });
+      if (reason === "rotated") getFeePayer.mockResolvedValue(address(VAULT));
+      if (reason === "disabled") requestEnv.EARN_VAULT_FEE_SPONSORSHIP_ENABLED = "false";
+      await advance();
+      expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+        status: "failed",
+        error: { code: reason === "expired" ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED" },
+      });
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    }
+  );
+
+  it("withholds sponsorship when cancellation is recorded alongside acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    // The HTTP API refuses a fresh cancellation after acceptance. Exercise
+    // the worker recovery state when a cancellation has already been recorded.
+    await getDb(env).execute(
+      "UPDATE operations SET cancel_requested_at = sdp_iso_now() WHERE id = ?",
+      [op.id]
+    );
+    await advance();
+    expect((await readOperation(await request(`operations/${op.id}`))).status).toBe("cancelled");
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit opt-out readable by previous API and dashboard versions", async () => {
+    const response = await request(
+      "earn/deposit",
+      "POST",
+      { ...depositBody("10"), sponsorFees: false },
+      "opt-out"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(
+      await getDb(env).queryOne("SELECT intent, sponsor_fees FROM operations WHERE id = ?", [op.id])
+    ).toEqual({ intent: { kind: "earn.deposit", ...depositBody("10") }, sponsor_fees: null });
+  });
+
+  it("keeps the owner as payer when an eligible app omits sponsorFees", async () => {
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const sponsor = vi.spyOn(sponsorshipService, "createSponsorshipFeePayment");
+    const response = await request("earn/deposit", "POST", depositBody("10"), "owner-pays");
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(sponsor).not.toHaveBeenCalled();
+  });
+
+  it("rejects disabled sponsorship, partner payers and custody overrides", async () => {
+    requestEnv = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" };
+    const walletId = await seedOperationCustodyWallet("embedded");
+    for (const [index, extra] of [{}, { feePayer: VAULT }, { source: { walletId } }].entries()) {
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true, ...extra },
+        `unsupported-${index}`
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+    }
+    expect(mocks.build).not.toHaveBeenCalled();
   });
 });
 
@@ -3624,17 +3896,6 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   describe("withdrawal payout swaps", () => {
-    async function seedOwnerPosition() {
-      mocks.withdrawalEnabled = true;
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
-      );
-      return positionId;
-    }
     const amount = { kind: "shares", value: "10" } as const;
 
     it("refuses a payout swap off mainnet before planning or building", async () => {

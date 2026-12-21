@@ -94,6 +94,8 @@ export interface OperationAttempt {
   version: number;
   principal: MoneyPrincipal;
   buildRef: OperationReference | null;
+  /** Verified owner-only bytes for an explicitly sponsored attempt. Never broadcast these. */
+  embeddedSigning?: z.infer<typeof embeddedSigningSchema> | null;
   signedTransaction: string | null;
   signature: string | null;
   lastValidBlockHeight: string | null;
@@ -109,11 +111,24 @@ export interface OperationAttempt {
 }
 
 /** Exact bytes already verified against the stored unsigned action. */
-export interface OperationSignedAttempt {
-  signedTransaction: string;
-  signature: string;
-  lastValidBlockHeight: string;
-}
+const ownerAuthorization = z.strictObject({
+  stage: z.literal("owner_signed"),
+  ownerSignedTransaction: z.string().min(1),
+});
+const embeddedSigningSchema = z.discriminatedUnion("stage", [
+  ownerAuthorization,
+  ownerAuthorization.extend({ stage: z.literal("sponsored") }),
+]);
+const authorizationSchema = z.discriminatedUnion("stage", [
+  ownerAuthorization,
+  z.strictObject({
+    stage: z.literal("fully_signed"),
+    signedTransaction: z.string(),
+    signature: z.string(),
+    lastValidBlockHeight: z.string(),
+  }),
+]);
+export type OperationAuthorization = z.infer<typeof authorizationSchema>;
 
 /** Internal identity and concurrency state never cross the public response boundary. */
 export interface OperationRecord {
@@ -268,6 +283,7 @@ const rowSchema = z.object({
     .nullable(),
   swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
   payout_intent: payoutIntentSchema.nullable(),
+  sponsor_fees: z.boolean().nullable(),
   payout_terms: z
     .strictObject({ actionId: z.string(), payout: operationPayoutTermsSchema })
     .nullable(),
@@ -290,6 +306,7 @@ const attemptRowSchema = z.object({
   action_version: z.number(),
   principal: moneyPrincipalSchema,
   build_ref: operationReferenceSchema.nullable(),
+  embedded_signing: embeddedSigningSchema.nullable(),
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
@@ -303,9 +320,18 @@ const attemptRowSchema = z.object({
   resource_ref: operationReferenceSchema.nullable(),
 });
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
+const ATTEMPT_COLUMNS = `id, operation_id, action_id, action_version, principal, build_ref,
+  signed_transaction, signature, last_valid_block_height, execution_lane, execution_refusal,
+  dispatch_started_at, execution_requested_at, audit_intent_id, observation_only, proposal_binding, resource_ref,
+  (SELECT jsonb_build_object('stage', auth.stage, 'ownerSignedTransaction', auth.owner_signed_transaction)
+    FROM operation_attempt_owner_signatures auth
+    WHERE auth.attempt_id = operation_attempts.id AND auth.status = 'active'
+      AND auth.organization_id = operation_attempts.organization_id
+      AND auth.project_id = operation_attempts.project_id
+      AND auth.environment = operation_attempts.environment) AS embedded_signing`;
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
-  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, quote_details, build_ref, resource_ref,
+  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, sponsor_fees, quote_details, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
@@ -406,7 +432,10 @@ function parseRecord(value: unknown): OperationRecord {
     kind: row.kind,
     status: row.status,
     environment: row.environment,
-    intent: mergedIntent(row.intent, row.payout_intent),
+    intent: mergedIntent(
+      row.sponsor_fees ? { ...row.intent, sponsorFees: true } : row.intent,
+      row.payout_intent
+    ),
     actionId: row.action_id,
     version: row.action_version,
     nextAction: actionAfterCancellation(row.next_action, row.cancel_requested_at),
@@ -460,6 +489,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     version: row.action_version,
     principal: row.principal,
     buildRef: row.build_ref,
+    embeddedSigning: row.embedded_signing,
     signedTransaction: row.signed_transaction,
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
@@ -537,7 +567,7 @@ export function createOperationsRepository(db: DatabaseClient) {
   }
   async function currentAttempt(tx: DatabaseExecutor, scope: OperationScope, operation: Operation) {
     const row = await tx.queryOne(
-      `SELECT * FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
+      `SELECT ${ATTEMPT_COLUMNS} FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
       [operation.id, operation.actionId, operation.version, ...scopeValues(scope)]
     );
     return row === null ? null : parseAttempt(row);
@@ -601,8 +631,27 @@ export function createOperationsRepository(db: DatabaseClient) {
     tx: DatabaseExecutor,
     scope: OperationScope,
     attempt: OperationAttempt,
-    signed: OperationSignedAttempt
+    signed: OperationAuthorization
   ): Promise<OperationAttempt> {
+    if (signed.stage === "owner_signed") {
+      // The parent operation is locked and the claim fenced by requireClaim.
+      if (attempt.embeddedSigning != null) {
+        if (attempt.embeddedSigning.ownerSignedTransaction !== signed.ownerSignedTransaction)
+          throw conflict("Operation attempt already has a different owner signature");
+        return attempt;
+      }
+      if (attempt.signedTransaction !== null || attempt.dispatchStartedAt !== null)
+        throw conflict("Operation attempt already signed");
+      const inserted = await tx.queryOne(
+        `INSERT INTO operation_attempt_owner_signatures
+           (attempt_id, organization_id, project_id, environment, stage, owner_signed_transaction)
+         VALUES (?, ?, ?, ?, 'owner_signed', ?)
+         ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id`,
+        [attempt.id, ...scopeValues(scope), signed.ownerSignedTransaction]
+      );
+      if (inserted === null) throw conflict("Operation owner authorization is no longer active");
+      return { ...attempt, embeddedSigning: signed };
+    }
     if (attempt.signedTransaction !== null) {
       if (
         attempt.signedTransaction !== signed.signedTransaction ||
@@ -612,9 +661,17 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Operation attempt already has different signed bytes");
       return attempt;
     }
+    if (attempt.embeddedSigning != null) {
+      const advanced = await tx.queryOne(
+        `UPDATE operation_attempt_owner_signatures SET stage = 'sponsored'
+         WHERE attempt_id = ? AND ${scopeSql} AND status = 'active' AND stage = 'owner_signed' RETURNING attempt_id`,
+        [attempt.id, ...scopeValues(scope)]
+      );
+      if (advanced === null) throw conflict("Operation sponsorship changed");
+    }
     const updated = await tx.queryOne(
       `UPDATE operation_attempts SET signed_transaction = ?, signature = ?, last_valid_block_height = ?
-       WHERE id = ? AND ${scopeSql} RETURNING *`,
+       WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
       [
         signed.signedTransaction,
         signed.signature,
@@ -785,7 +842,10 @@ export function createOperationsRepository(db: DatabaseClient) {
       admit?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<{ record: OperationRecord; replayed: boolean }> {
       const intent = operationIntentSchema.parse(input.intent);
-      const { stored, payoutIntent } = splitPayoutIntent(intent);
+      const {
+        stored: { sponsorFees, ...stored },
+        payoutIntent,
+      } = splitPayoutIntent(intent);
       const source = operationSourceSchema.parse(input.source);
       if (intent.kind === "earn.deposit" && !sameJson(source, intent.source))
         throw conflict("Deposit source does not match its authorized operation source");
@@ -814,9 +874,9 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, payout_intent, created_at, updated_at)
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, payout_intent, sponsor_fees, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
-             ${insertedAt}, ${insertedAt})
+             ?, ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
@@ -834,6 +894,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             ...reviewColumns(actionId, review),
             sqlJson(buildRef),
             sqlJson(payoutIntent),
+            sponsorFees === true ? true : null,
           ]
         );
         if (row !== null) {
@@ -1016,7 +1077,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             throw conflict("Operation has no executable action");
           const created = await tx.queryOne(
             `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment, action_id, action_version, build_ref, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING *`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING ${ATTEMPT_COLUMNS}`,
             [
               `opat_${randomUUID()}`,
               id,
@@ -1217,7 +1278,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (attempt.dispatchStartedAt !== null)
           throw conflict("Cannot change a dispatched operation attempt");
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING *`,
+          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [JSON.stringify(binding), attempt.id, ...scopeValues(scope)]
         );
         return parseAttempt(updated);
@@ -1233,7 +1294,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const row = await requireClaim(tx, scope, claim);
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
-        return writeSignedAttempt(tx, scope, attempt, signed);
+        return writeSignedAttempt(tx, scope, attempt, { ...signed, stage: "fully_signed" });
       });
     },
 
@@ -1243,7 +1304,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       scope: OperationScope,
       claim: OperationClaim,
       auditIntentId: string,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<boolean> {
       const row = await requireClaim(tx, scope, claim);
       const attempt = await currentAttempt(tx, scope, row.operation);
@@ -1271,7 +1332,7 @@ export function createOperationsRepository(db: DatabaseClient) {
     async requestExecution(
       scope: OperationScope,
       claim: OperationClaim,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<OperationAttempt> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);
@@ -1286,7 +1347,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation cancellation was requested");
         const updated = await tx.queryOne(
           `UPDATE operation_attempts SET execution_requested_at = COALESCE(execution_requested_at, sdp_iso_now())
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
         await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
@@ -1310,7 +1371,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           `UPDATE operation_attempts SET observation_only = TRUE,
             execution_refusal = CASE WHEN execution_lane = 'async'
               THEN COALESCE(execution_refusal, ?::jsonb) ELSE execution_refusal END
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [sqlJson(error), attempt.id, ...scopeValues(scope)]
         );
         if (error !== null) {

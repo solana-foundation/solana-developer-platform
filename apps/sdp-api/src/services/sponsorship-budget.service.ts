@@ -29,6 +29,7 @@ import {
   type SponsorshipReservationStatus,
   sponsorshipNetworkForCluster,
 } from "@/db/repositories/sponsorship-budget.repository";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import { SponsorshipBudgetRedis } from "@/runtime/sponsorship-budget-redis";
 import {
@@ -188,6 +189,28 @@ export function sponsorshipProviderConfigFingerprint(
       })
     )
     .digest("hex");
+}
+
+// A deliberate denial before signing is definitive. A policy read failure or
+// ambiguous provider response must retain the original attempt for recovery.
+export class SponsorshipDisabledError extends FeePaymentError {
+  constructor() {
+    super("Sponsorship is disabled for this scope", "PROVIDER_NOT_AVAILABLE");
+  }
+}
+
+/** Quote-time check only. Signing still admits against the current policy after durable replay. */
+export async function isSponsorshipBudgetEnabled(
+  env: Env,
+  scope: Pick<SponsorshipMovementScope, "organizationId" | "projectId">
+): Promise<boolean> {
+  if (getDeploymentMode(env) === "local") return true;
+  const policies = await new SponsorshipBudgetRepository(getDb(env)).resolvePolicies({
+    network: sponsorshipNetworkForCluster(currentClusterScope().cluster),
+    organizationId: scope.organizationId,
+    projectId: scope.projectId,
+  });
+  return policies.every((policy) => policy.enabled);
 }
 
 export class BudgetedFeePayment implements SponsorshipFeePayment {
@@ -611,7 +634,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         "sponsorship disabled during admission"
       );
     }
-    throw new FeePaymentError("Sponsorship is disabled for this scope", "PROVIDER_NOT_AVAILABLE");
+    throw new SponsorshipDisabledError();
   }
 
   private async admitAgainstCurrentPolicy(

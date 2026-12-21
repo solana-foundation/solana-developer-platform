@@ -1073,6 +1073,7 @@ describe("asynchronous operation execution", () => {
       result: null,
     });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",
@@ -1125,6 +1126,7 @@ describe("asynchronous operation execution", () => {
     claim.recoveryRequired = true;
     await submit({ ...body(), signedTransaction: signed });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",

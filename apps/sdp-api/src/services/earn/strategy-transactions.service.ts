@@ -37,7 +37,7 @@ import {
   type EarnWalletTransactionRow,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
-import { conflict, internalError, notFound } from "@/lib/errors";
+import { AppError, conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
 import type { Env } from "@/types/env";
@@ -52,7 +52,10 @@ import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
 import { recordVerifiedVaultMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
+import {
+  verifySignedWalletTransaction,
+  verifySponsoredOwnerTransaction,
+} from "./vault-wallet.service";
 
 /** The durable result of one prepared strategy action. */
 export interface PreparedStrategyTransactionResult {
@@ -188,7 +191,8 @@ export async function sponsorPreparedStrategyTransaction(
   workerBudget?: OperationWorkerBudget
 ): Promise<string> {
   if (built.fee_mode !== "sponsored") return ownerSignedTransaction;
-  if (scope.custodyWalletId === null) throw internalError("Owner signing has no SDP sponsor");
+  if (scope.custodyWalletId === null)
+    await verifySponsoredOwnerTransaction(built, ownerSignedTransaction);
   workerBudget?.assertCanStart();
   const deadline = createVaultDeadline();
   const fee = await resolveVaultSponsorship(env, {
@@ -201,6 +205,8 @@ export async function sponsorPreparedStrategyTransaction(
     swapLeg: built.swapLeg,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
+    if (scope.custodyWalletId === null)
+      throw new AppError("SIGNING_REJECTED", "SDP sponsorship changed. Prepare a new transaction.");
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");
   }
   workerBudget?.assertCanStart();

@@ -37,7 +37,9 @@ function dashboardOperation(
   operation: Operation,
   features: readonly OperationFeature[]
 ): Operation {
-  const shown = withAdvertisedKeys(operation, features);
+  // The dashboard uses custody wallets. Existing tabs parse intent strictly.
+  const { sponsorFees, ...intent } = operation.intent;
+  const shown = withAdvertisedKeys({ ...operation, intent }, features);
   return { ...shown, terms: splitOperationQuote(shown.terms).terms };
 }
 
