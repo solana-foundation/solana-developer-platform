@@ -45,7 +45,9 @@ return HTML without an API request ID, quota headers or `Retry-After`.
 
 1. **With `Retry-After`**, wait at least that many seconds. A later `429`
    can come from another limit. Read each response separately.
-2. **Without a usable `Retry-After`**, pause requests to this API across
+2. **Without a usable `Retry-After`**, check the body. JSON with an
+   `error.code` is an API error, such as a busy transaction fee sponsor: back
+   off that operation only. Otherwise, pause requests to this API across
    workers sharing the IP. If present, use `X-SDP-Edge-Backoff-Seconds` as a
    conservative wait. It covers a full edge window plus the block. This
    header can appear on any response and gives no exact reset time. If
