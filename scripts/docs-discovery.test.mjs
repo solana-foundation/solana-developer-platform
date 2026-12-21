@@ -42,7 +42,7 @@ for (const [deployment, origin] of Object.entries(deployments)) {
     const host = new URL(origin).hostname;
     assert.deepEqual(rule.action.mitigate, { action: "bypass", bypassSystem: false });
     for (const probe of probes) {
-      const headers = probe.accept ? accept : {};
+      const headers = probe.accept ? { accept: probe.accept } : {};
       const request = { path: probe.path, headers, host, method: "GET" };
       assert.ok(matches(rule, request), probe.path);
       assert.ok(matches(rule, { ...request, method: "HEAD" }));
@@ -84,14 +84,37 @@ for (const [deployment, origin] of Object.entries(deployments)) {
     ]) {
       assert.ok(!allowed(path, accept), path);
     }
-    assert.ok(!allowed("/docs", { accept: "text/html" }));
-    assert.ok(!allowed("/docs", { accept: "text/markdown;q=0" }));
+    for (const header of [
+      "text/markdown;q=1",
+      "text/markdown, text/html;q=0.9",
+      "text/markdown, text/html, */*",
+      "text/markdown; q=1.000, */*",
+    ]) {
+      assert.ok(allowed("/docs/reference/docs-for-ai", { accept: header }), header);
+    }
+    for (const header of [
+      "text/html",
+      "*/*",
+      "text/markdown-extra",
+      "text/html, text/markdown;q=0.5",
+      "text/markdown;q=0",
+      "text/markdown;q=0.0, text/html",
+      "text/markdown;q=0.8, text/html;q=0.9",
+      "text/markdown;q=0.8, */*",
+    ]) {
+      assert.ok(!allowed("/docs", { accept: header }), header);
+    }
     assert.ok(!allowed("/docs", { ...accept, rsc: "1" }));
     assert.ok(!allowed("/docs", { ...accept, "next-router-prefetch": "1" }));
   });
 }
 
 test("smoke probes use only plain GET or Markdown negotiation and check real discovery files", async (t) => {
+  assert.ok(
+    probes.some(
+      ({ path, accept }) => !path.endsWith(".md") && accept === "text/markdown, text/html, */*"
+    )
+  );
   for (const probe of probes) {
     const body =
       probe.path.startsWith("/docs") && probe.type === "text/markdown"
@@ -103,7 +126,7 @@ test("smoke probes use only plain GET or Markdown negotiation and check real dis
     const mock = t.mock.method(globalThis, "fetch", async (url, options) => {
       assert.equal(url.pathname, probe.path);
       assert.equal(options.redirect, "manual");
-      assert.deepEqual(options.headers, probe.accept ? accept : {});
+      assert.deepEqual(options.headers, probe.accept ? { accept: probe.accept } : {});
       return new Response(body, { headers: { "content-type": `${probe.type}; charset=utf-8` } });
     });
     assert.equal(await checkResource(deployments.production, probe), body);

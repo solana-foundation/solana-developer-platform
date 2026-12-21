@@ -58,7 +58,14 @@ export function discoveryRule(deployment) {
         conditions: [
           ...pages,
           { type: "path", op: "re", value: `^/docs(${slug})*$` },
-          { type: "header", key: "accept", op: "eq", value: "text/markdown" },
+          // Markdown first at full quality (implicit or q=1) wins even a tie
+          // with HTML or */* in the docs middleware. A later entry can't outrank it.
+          {
+            type: "header",
+            key: "accept",
+            op: "re",
+            value: "^\\s*text/markdown\\s*(;\\s*q=1(\\.0{0,3})?\\s*)?(,.*)?$",
+          },
           // The docs middleware skips content negotiation for React navigation.
           { type: "header", key: "rsc", op: "ex", neg: true },
           { type: "header", key: "next-router-prefetch", op: "ex", neg: true },

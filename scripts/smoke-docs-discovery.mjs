@@ -25,6 +25,7 @@ export const probes = [
   { path: "/docs", accept: markdown, type: markdown, markers: index },
   { path: `${guide}.md`, type: markdown, markers: aiGuide },
   { path: guide, accept: markdown, type: markdown, markers: aiGuide },
+  { path: guide, accept: "text/markdown, text/html, */*", type: markdown, markers: aiGuide },
 ];
 
 export async function checkResource(origin, { path, type, markers: [start, content], accept }) {
@@ -49,12 +50,13 @@ export async function checkResource(origin, { path, type, markers: [start, conte
 }
 
 async function probe(origin, check) {
+  const label = `${origin}${check.path}${check.accept ? ` (Accept: ${check.accept})` : ""}`;
   try {
     const body = await checkResource(origin, check);
-    console.log(`PASS ${origin}${check.path}`);
+    console.log(`PASS ${label}`);
     return body;
   } catch (error) {
-    console.error(`FAIL ${origin}${check.path} — ${error.message}`);
+    console.error(`FAIL ${label} — ${error.message}`);
     process.exitCode = 1;
   }
 }

@@ -13,11 +13,11 @@ Use an authenticated [Vercel CLI](https://vercel.com/docs/cli/firewall) in the
 team that owns the domain. Start with stage. Repeat for devnet and production
 after the previous host passes.
 
-| Deployment | Public host | Web project |
-| --- | --- | --- |
-| `stage` | `app-preview.solana.com` | `sdp-web` |
-| `devnet` | `platform-devnet.solana.com` | `sdp-web-beta` |
-| `production` | `platform.solana.com` | `sdp-web` |
+| Deployment   | Public host                  | Web project    |
+| ------------ | ---------------------------- | -------------- |
+| `stage`      | `app-preview.solana.com`     | `sdp-web`      |
+| `devnet`     | `platform-devnet.solana.com` | `sdp-web-beta` |
+| `production` | `platform.solana.com`        | `sdp-web`      |
 
 From the repository root, check the target, the existing rules and the proposed
 JSON. Confirm in Firewall → Traffic that Bot Protection issued the challenge.
@@ -26,7 +26,7 @@ Stop if there are unrelated draft changes.
 ```sh
 deployment=stage
 project=sdp-web
-vercel firewall --project "$project"
+vercel firewall status --project "$project"
 vercel firewall diff --project "$project"
 node scripts/docs-discovery-firewall.mjs "$deployment"
 ```
@@ -50,8 +50,9 @@ vercel firewall diff --project "$project"
 ```
 
 Verify the diff limits GET and HEAD to the selected host, the skill, both llms
-files and aliases, the Markdown index and page slugs. Extensionless pages require
-`Accept: text/markdown`. Ordinary HTML, search, assets, dashboard and API traffic
+files and aliases, the Markdown index and page slugs. For extensionless pages,
+Markdown must come first in `Accept` with the default weight or `q=1`. This covers
+`Accept: text/markdown, text/html, */*`. Ordinary HTML, search, assets, dashboard and API traffic
 keep their existing controls. The docs app still returns 404 for pages outside
 its release channel. Leave preview aliases and internal origins unchanged.
 
@@ -62,15 +63,24 @@ vercel firewall publish --project "$project"
 node scripts/smoke-docs-discovery.mjs "$deployment"
 ```
 
-The [scheduled smoke](../../.github/workflows/docs-discovery-smoke.yml) also
-runs every six hours and on manual dispatch. It uses no session or bypass header.
+The [smoke check](../../.github/workflows/docs-discovery-smoke.yml) uses no session or bypass header.
 Each response must be a direct 200 with the correct media type and document
 content. Check Firewall → Traffic for unexpected matches. If a challenge persists,
 identify which project issued it before changing anything else.
 
-To roll back, disable just this host's rule and review the diff before publishing.
+Once all three hosts pass a manual run, set the GitHub Actions repository
+variable `DOCS_DISCOVERY_READY` to `true`. This enables checks every six hours
+and one Slack alert per failed scheduled run. Manual runs never send alerts.
+
+## Roll back one host
+
+Choose the deployment and project from the table above. Disable just that
+host's rule and review the diff before publishing.
 
 ```sh
+deployment=stage
+project=sdp-web
+name="Public docs discovery ($deployment)"
 vercel firewall rules disable "$name" --project "$project"
 vercel firewall diff --project "$project"
 vercel firewall publish --project "$project"
