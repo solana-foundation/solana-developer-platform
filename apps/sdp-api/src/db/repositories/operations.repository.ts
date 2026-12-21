@@ -325,7 +325,7 @@ const ATTEMPT_COLUMNS = `id, operation_id, action_id, action_version, principal,
   dispatch_started_at, execution_requested_at, audit_intent_id, observation_only, proposal_binding, resource_ref,
   (SELECT jsonb_build_object('stage', auth.stage, 'ownerSignedTransaction', auth.owner_signed_transaction)
     FROM operation_attempt_owner_signatures auth
-    WHERE auth.attempt_id = operation_attempts.id
+    WHERE auth.attempt_id = operation_attempts.id AND auth.status = 'active'
       AND auth.organization_id = operation_attempts.organization_id
       AND auth.project_id = operation_attempts.project_id
       AND auth.environment = operation_attempts.environment) AS embedded_signing`;
@@ -642,12 +642,14 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
       if (attempt.signedTransaction !== null || attempt.dispatchStartedAt !== null)
         throw conflict("Operation attempt already signed");
-      await tx.execute(
+      const inserted = await tx.queryOne(
         `INSERT INTO operation_attempt_owner_signatures
            (attempt_id, organization_id, project_id, environment, stage, owner_signed_transaction)
-         VALUES (?, ?, ?, ?, 'owner_signed', ?)`,
+         VALUES (?, ?, ?, ?, 'owner_signed', ?)
+         ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id`,
         [attempt.id, ...scopeValues(scope), signed.ownerSignedTransaction]
       );
+      if (inserted === null) throw conflict("Operation owner authorization is no longer active");
       return { ...attempt, embeddedSigning: signed };
     }
     if (attempt.signedTransaction !== null) {
@@ -662,7 +664,7 @@ export function createOperationsRepository(db: DatabaseClient) {
     if (attempt.embeddedSigning != null) {
       const advanced = await tx.queryOne(
         `UPDATE operation_attempt_owner_signatures SET stage = 'sponsored'
-         WHERE attempt_id = ? AND ${scopeSql} AND stage = 'owner_signed' RETURNING attempt_id`,
+         WHERE attempt_id = ? AND ${scopeSql} AND status = 'active' AND stage = 'owner_signed' RETURNING attempt_id`,
         [attempt.id, ...scopeValues(scope)]
       );
       if (advanced === null) throw conflict("Operation sponsorship changed");

@@ -9,6 +9,7 @@ CREATE TABLE operation_attempt_owner_signatures (
     organization_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     environment TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
     stage TEXT NOT NULL CHECK (stage IN ('owner_signed', 'sponsored')),
     owner_signed_transaction TEXT NOT NULL CHECK (length(owner_signed_transaction) > 0),
     FOREIGN KEY (attempt_id, organization_id, project_id, environment)

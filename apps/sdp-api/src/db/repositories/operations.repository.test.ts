@@ -834,6 +834,22 @@ describe("durable operations repository", () => {
     ).rejects.toThrow("different signed bytes");
   });
 
+  it("never gives recovery an archived owner signature or replaces it on replay", async () => {
+    const claim = await createClaim({ intent: { ...input().intent, sponsorFees: true } });
+    const owner = { stage: "owner_signed", ownerSignedTransaction: "b3duZXI=" } as const;
+    const repo = repository();
+    const attempt = await repo.requestExecution(scope, claim, owner);
+    expect(attempt.embeddedSigning).toEqual(owner);
+    await getDb(env).execute(
+      "UPDATE operation_attempt_owner_signatures SET status = 'archived' WHERE attempt_id = ?",
+      [attempt.id]
+    );
+    await expect(repo.requestExecution(scope, claim, owner)).rejects.toThrow("no longer active");
+    await repo.release(scope, claim);
+    const worker = await repo.claimRecovery(scope, claim.operation.id);
+    expect(worker?.attempt.embeddedSigning).toBeNull();
+  });
+
   it("queues execution durably without dispatch and lets a worker claim it once", async () => {
     const claim = await createClaim();
     const requested = await repository().requestExecution(scope, claim);
