@@ -26,9 +26,35 @@ export const REDACTED_EMAIL = "[REDACTED_EMAIL]";
 /**
  * Keys are compared with separators and case removed, so `api_secret`,
  * `apiSecret`, `API-SECRET`, and `Api Secret` are one rule.
+ *
+ * Written as an explicit code-unit scan rather than a regex so the function
+ * stays inside the LemmaScript verification fragment (regex is outside the
+ * supported subset). It keeps exactly what `key.replace(/[^a-z0-9]/gi, "")`
+ * keeps — the ASCII alphanumerics, whose only case-insensitive look-alikes are
+ * themselves — and lowers `A`-`Z` by the fixed 32 offset, which is what
+ * `.toLowerCase()` does on that all-ASCII remainder. Behavior is unchanged;
+ * the proof artifacts (`policy.dfy`) pin the properties every rule below
+ * relies on: the result's characters are all ASCII lowercase letters or
+ * digits, re-normalizing the result is the identity, and therefore two keys
+ * that normalize the same always classify the same.
  */
 export function normalizeKey(key: string): string {
-  return key.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  //@ verify
+  //@ contract Canonical spelling every denylist rule is written against: ASCII letters lower-cased, digits kept, every other character dropped.
+  //@ ensures \result.length <= key.length
+  //@ ensures forall(i: nat, i < \result.length ==> ((\result.charCodeAt(i) >= 97 && \result.charCodeAt(i) <= 122) || (\result.charCodeAt(i) >= 48 && \result.charCodeAt(i) <= 57)))
+  let normalized = "";
+  for (let i = 0; i < key.length; i++) {
+    //@ invariant 0 <= i && i <= key.length
+    //@ invariant normalized.length <= i
+    const code = key.charCodeAt(i);
+    if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+      normalized += key[i];
+    } else if (code >= 65 && code <= 90) {
+      normalized += String.fromCharCode(code + 32);
+    }
+  }
+  return normalized;
 }
 
 const CREDENTIAL_KEYS = new Set([
@@ -91,8 +117,13 @@ const CREDENTIAL_KEY_FRAGMENTS = [
   "seedphrase",
 ];
 
-/** Exact-match PII keys, grouped by the category they belong to. */
-const PII_KEYS = new Set([
+/**
+ * Exact-match PII keys, grouped by the category they belong to. The list is
+ * sharded into three sets so each membership test stays small — which is also
+ * what lets the verification artifacts (`policy.dfy`) decide each bucket's
+ * ground facts in isolation; `isPiiKey` below checks the shards in order.
+ */
+const PII_KEYS_IDENTITY = new Set([
   // Contact
   "email",
   "emailaddress",
@@ -121,6 +152,9 @@ const PII_KEYS = new Set([
   "dob",
   "birthdate",
   "birthday",
+]);
+
+const PII_KEYS_POSTAL_AND_GOVERNMENT = new Set([
   // Postal address components. The container key `address` is NOT matched
   // (it collides with Solana addresses), so a postal address is defused one
   // component at a time instead — which means every spelling a provider uses
@@ -162,6 +196,9 @@ const PII_KEYS = new Set([
   "documentnumber",
   "licensenumber",
   "driverslicense",
+]);
+
+const PII_KEYS_INSTRUMENTS_AND_CONTAINERS = new Set([
   // Bank and card instruments. `swiftCode`/`bic` identify a bank, not a
   // person, and stay readable for corridor debugging.
   "accountnumber",
@@ -250,7 +287,7 @@ const PII_KEY_SUFFIXES = [
  * - `address` and every `*Address` bar one: Solana public keys. Public
  *   on-chain, pseudonymous, and the primary handle for tracing a payment. The
  *   exception is `ownerAddress`, the end-user key on the embedded Earn surface,
- *   which is PII linkage and matched exactly in PII_KEYS.
+ *   which is PII linkage and matched exactly in the PII key shards above.
  * - `countryCode` / `subdivisionCode`: needed to debug ramp corridors, and not
  *   identifying once the name, phone, DOB, and street are gone.
  * - `details`: `AppError.details` carries validation output. Its PII-bearing
@@ -275,7 +312,23 @@ export const NEVER_REDACTED_KEYS = [
   "traceId",
 ] as const;
 
+/**
+ * Whether a key is one of the never-redacted entries. The proof artifact
+ * (`policy.dfy`) takes this predicate as its handle on the list: the verified
+ * guarantee "no spelling of a never-redacted key is ever classified sensitive"
+ * is stated over it, so the rule lists above cannot drift away from that
+ * guarantee without failing `lsc check`. Rule authors can also call it to
+ * assert a candidate rule does not collide with the never-redacted edge.
+ */
+export function isNeverRedactedKey(key: string): boolean {
+  //@ verify
+  //@ contract True exactly when the key is one of the NEVER_REDACTED_KEYS entries, spelled exactly so.
+  return (NEVER_REDACTED_KEYS as readonly string[]).includes(key);
+}
+
 export function isCredentialKey(key: string): boolean {
+  //@ verify
+  //@ contract True when the key names credential material under any separator or case spelling.
   const normalized = normalizeKey(key);
   return (
     CREDENTIAL_KEYS.has(normalized) ||
@@ -291,6 +344,7 @@ const FREE_TEXT_CREDENTIAL_FRAGMENTS = ["mnemonic", "passphrase", "password", "s
 
 /** A credential key whose value may be several space-separated words. */
 export function isFreeTextCredentialKey(key: string): boolean {
+  //@ verify
   const normalized = normalizeKey(key);
   return (
     normalized === "seed" ||
@@ -299,11 +353,20 @@ export function isFreeTextCredentialKey(key: string): boolean {
 }
 
 export function isPiiKey(key: string): boolean {
+  //@ verify
+  //@ contract True when the key names a counterparty identity, contact, or instrument field under any spelling.
   const normalized = normalizeKey(key);
-  return PII_KEYS.has(normalized) || PII_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
+  return (
+    PII_KEYS_IDENTITY.has(normalized) ||
+    PII_KEYS_POSTAL_AND_GOVERNMENT.has(normalized) ||
+    PII_KEYS_INSTRUMENTS_AND_CONTAINERS.has(normalized) ||
+    PII_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
+  );
 }
 
 /** The full denylist: what must never be serialized to a telemetry sink. */
 export function isSensitiveKey(key: string): boolean {
+  //@ verify
+  //@ contract The full denylist: what must never be serialized to a telemetry sink, under any spelling of the key.
   return isCredentialKey(key) || isPiiKey(key);
 }
