@@ -38,6 +38,7 @@ import {
   SponsorResponseUnusableError,
 } from "@/services/sponsorship-integrity";
 import type { Env } from "@/types/env";
+import { assertSponsorLamportTransfers } from "./sponsor-lamport-transfers";
 import type {
   OwnedSignedSubmission,
   OwnedSubmissionLifecycle,
@@ -106,7 +107,7 @@ type AdmissionContext = {
   decoded: Transaction;
   amount: number;
   transactionDigest: string;
-  feePayer: string;
+  feePayer: Address;
   providerConfigFingerprint: string;
   recentBlockhash: string;
   lastValidBlockHeight: bigint;
@@ -476,6 +477,14 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
     const durableReplay = this.resolveDurableReplay(context, durableReservation);
     if (durableReplay) return durableReplay;
     assertSponsorshipAdmitted(this.scope, admissionFacts);
+    if (this.network === "mainnet") {
+      assertSponsorLamportTransfers({
+        transaction: context.decoded,
+        sponsor: context.feePayer,
+        movement: this.scope.movement,
+        prefund: this.scope.prefund,
+      });
+    }
     const attempt =
       durableReservation?.status === "released"
         ? durableReservation.attempt + 1
@@ -554,7 +563,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: durableReplay,
         cancel: null,
         settlement: null,
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       };
     }
@@ -731,7 +740,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: null,
         cancel,
         settlement: this.settlementInput(context, attempt),
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       },
     });
@@ -758,7 +767,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
             replay: existing,
             cancel: null,
             settlement: null,
-            feePayer: context.feePayer as Address,
+            feePayer: context.feePayer,
             requested: context.decoded,
           },
         };
