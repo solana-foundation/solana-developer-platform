@@ -135,6 +135,12 @@ export interface EarnCoreSummaryPosition extends Omit<EarnWalletPosition, "creat
 
 /** Dashboard-only, project-scoped ledger history. Never added to live totals. */
 export const customerLedgerSchema = z.object({
+  tracked: z
+    .boolean()
+    .optional()
+    .describe(
+      "False for observed holdings with no SDP position ledger. Only tracked positions contribute settled amounts."
+    ),
   id: z.string(),
   ownerAddress: z.string(),
   provider: z.string(),
@@ -157,7 +163,6 @@ export const customerReferenceSchema = z
 export const customerHistorySchema = z.object({
   positions: z.array(customerLedgerSchema),
   references: z.record(z.string(), z.string()),
-  /** Original integration IDs when the dashboard uses a different reference. */
 });
 
 /** Summary values retain their units and unknown discovered acquisition dates. */

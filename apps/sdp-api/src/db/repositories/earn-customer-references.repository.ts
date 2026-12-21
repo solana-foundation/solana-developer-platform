@@ -1,4 +1,5 @@
 import type { DatabaseExecutor } from "@/db/client";
+import { CUSTOMER_HISTORY_POSITION_SQL } from "./earn-customer-routes.repository";
 import type { OperationScope } from "./operations.repository";
 
 /** Only wallets with observed holdings or settled owner deposits can be labelled. */
@@ -14,12 +15,9 @@ export async function hasEarnCustomer(
       WHERE organization_id=? AND project_id=? AND environment=? AND owner_address=?
         AND (observed_holding OR status='active')
     UNION ALL
-    SELECT 1 FROM earn_positions p JOIN earn_movements m
-      ON m.position_id=p.id AND m.organization_id=p.organization_id AND m.project_id=p.project_id
-      AND m.environment=p.environment AND m.owner_address=p.owner_address
-      WHERE p.organization_id=? AND p.project_id=? AND p.environment=? AND p.owner_address=?
-        AND p.kind='vault_direct' AND p.custody_wallet_id IS NULL AND m.custody_wallet_id IS NULL
-        AND m.direction='deposit' AND m.status='finalized' LIMIT 1`,
+    SELECT 1 FROM earn_positions
+      WHERE organization_id=? AND project_id=? AND environment=? AND owner_address=?
+        AND ${CUSTOMER_HISTORY_POSITION_SQL} LIMIT 1`,
       [...tenant, ...tenant]
     )
   );

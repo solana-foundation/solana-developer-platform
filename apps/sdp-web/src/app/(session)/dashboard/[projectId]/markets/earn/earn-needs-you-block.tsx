@@ -123,7 +123,7 @@ function itemHref(
 ): string {
   return strategy && reason !== "choose_route"
     ? earnStrategyHref(strategy.id)
-    : earnMovementHref((routeChoice ?? operation).id);
+    : earnMovementHref((routeChoice ?? operation).id, "organization");
 }
 
 /**

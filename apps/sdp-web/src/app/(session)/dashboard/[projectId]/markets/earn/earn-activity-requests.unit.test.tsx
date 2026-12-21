@@ -397,6 +397,22 @@ describe("Activity requests", () => {
       );
     }
   });
+  it("updates only custody IDs already in All when the feed sees a withdrawal settle", async () => {
+    await renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await advance(0);
+    const initial = rowIds();
+    expect(initial).toContain("leaving");
+    expect(rowText("leaving")).not.toContain("Withdrawn");
+    newRequests();
+    completeWithdrawal("leaving");
+    server.operations.unshift(withdrawal("outside-page", "settling", 9));
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual(FEED_POLL);
+    expect(rowIds()).toEqual(initial);
+    expect(rowText("leaving")).toContain("Withdrawn");
+  });
+
   it("lists every movement from the feed's one poll, with no read per row", async () => {
     await renderActivity();
 

@@ -178,6 +178,21 @@ type HistoryRow = Pick<EarnPositionRow, "id" | "provider" | "cost_basis_known" |
   last_activity: string | null;
 };
 
+/** A pre-0320 watch can have been retired by a withdrawal-only import.
+ * The activated position proves that handoff even after exit. A watch that
+ * simply expired, or an import with no matching watch, proves no deposit. */
+export const CUSTOMER_HISTORY_POSITION_SQL = `kind = 'vault_direct'
+  AND custody_wallet_id IS NULL AND owner_address IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM earn_movements m
+    WHERE m.position_id = earn_positions.id AND m.organization_id = earn_positions.organization_id
+      AND m.project_id = earn_positions.project_id AND m.environment = earn_positions.environment
+      AND m.owner_address = earn_positions.owner_address AND m.custody_wallet_id IS NULL
+      AND m.direction = 'deposit' AND m.status = 'finalized')
+    OR EXISTS (SELECT 1 FROM earn_customer_routes r
+      WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}
+        AND (r.observed_holding OR r.status = 'active'
+          OR (earn_positions.activated_at IS NOT NULL AND NOT earn_positions.cost_basis_known))))`;
+
 /** History includes closed positions and previously observed external balances. */
 export function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope) {
   const tenant = [scope.organizationId, scope.projectId, scope.environment];
@@ -186,30 +201,26 @@ export function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope)
   return db.queryMany<HistoryRow>(
     `
     WITH events AS (
-      SELECT owner_address, position_id, (direction = 'deposit' AND status = 'finalized') AS funded, sdp_try_parse_timestamp(created_at) AS instant
+      SELECT owner_address, sdp_try_parse_timestamp(created_at) AS instant
       FROM earn_movements WHERE organization_id = ? AND project_id = ? AND environment = ?
         AND owner_address IS NOT NULL AND custody_wallet_id IS NULL
       UNION ALL
-      SELECT source ->> 'ownerAddress', NULL, false, sdp_try_parse_timestamp(created_at)
+      SELECT source ->> 'ownerAddress', sdp_try_parse_timestamp(created_at)
       FROM operations WHERE organization_id = ? AND project_id = ? AND environment = ?
         AND source ->> 'ownerAddress' IS NOT NULL AND source ->> 'walletId' IS NULL
     ), dates AS (
       SELECT owner_address, sdp_format_timestamp(min(instant)) AS first_activity,
         sdp_format_timestamp(max(instant)) AS last_activity
       FROM events GROUP BY owner_address
-    ), settled_positions AS (
+    ), tracked_positions AS (
     SELECT ${earnTitleColumnsSql("earn_positions")}
     FROM earn_positions
     WHERE organization_id = ? AND project_id = ? AND environment = ?
-      AND kind = 'vault_direct' AND custody_wallet_id IS NULL
-      AND (EXISTS (SELECT 1 FROM events e WHERE e.position_id = earn_positions.id
-        AND e.owner_address = earn_positions.owner_address AND e.funded)
-        OR EXISTS (SELECT 1 FROM earn_customer_routes r
-          WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND (r.observed_holding OR r.status = 'active')))
+      AND ${CUSTOMER_HISTORY_POSITION_SQL}
     ), customers AS (
       SELECT id, provider, cost_basis_known, closed_at, owner_address, token_mint,
              vault_address, display_label, true AS tracked
-      FROM settled_positions
+      FROM tracked_positions
       UNION ALL
       -- A watch may observe a deposit made outside SDP. Never infer an
       -- amount, basis or even a former holding from a preparation alone.
@@ -221,7 +232,7 @@ export function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope)
         AND b.environment = r.environment AND b.owner_address = r.owner_address
       WHERE r.organization_id = ? AND r.project_id = ? AND r.environment = ?
         AND (r.observed_holding OR r.status = 'active')
-        AND NOT EXISTS (SELECT 1 FROM settled_positions earn_positions
+        AND NOT EXISTS (SELECT 1 FROM tracked_positions earn_positions
                          WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL})
     )
     SELECT customers.*, dates.first_activity, dates.last_activity

@@ -48,6 +48,7 @@ export async function customerHistory(
     const reconciled = holdingPrincipal([principal(row)], closed ? "0" : value?.shares);
     return {
       id: row.id,
+      tracked: row.tracked,
       ownerAddress: row.owner_address,
       provider: row.provider,
       providerReference: row.vault_address,

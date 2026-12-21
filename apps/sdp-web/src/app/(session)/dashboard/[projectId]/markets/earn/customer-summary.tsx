@@ -54,10 +54,10 @@ export function customerFigures(
   const live = summary.totalsByStrategy
     .flatMap((strategy) => strategy.positions ?? [])
     .filter((row) => addresses.has(row.ownerAddress));
-  const tracked = new Set(records.map((row) => row.id));
+  const historyIds = new Set(records.map((row) => row.id));
   // A new position in the same vault cannot inherit a previous position's basis.
   const missing = live
-    .filter((row) => !tracked.has(row.id))
+    .filter((row) => !historyIds.has(row.id))
     .map((row) => ({ tokenMint: row.tokenMint, value: null }));
   const apy =
     incomplete || live.some((row) => !isWellKnownUsdStableMint(row.tokenMint))
@@ -73,9 +73,12 @@ export function customerFigures(
   const total = (field: "deposits" | "withdrawals" | "earned") => {
     const earnings = field === "earned";
     if (earnings && incomplete) return "—";
-    const amounts = records.map((row) => ({
+    // A watch has no settlement ledger. Keep unknown amounts from real
+    // ledgers unknown, and withhold earnings on any untracked holding.
+    const included = earnings ? records : records.filter((row) => row.tracked !== false);
+    const amounts = included.map((row) => ({
       tokenMint: row.tokenMint,
-      value: earnings && row.pending ? null : row[field],
+      value: earnings && (row.pending || row.tracked === false) ? null : row[field],
     }));
     return customerAmounts(earnings ? [...amounts, ...missing] : amounts, locale, earnings);
   };

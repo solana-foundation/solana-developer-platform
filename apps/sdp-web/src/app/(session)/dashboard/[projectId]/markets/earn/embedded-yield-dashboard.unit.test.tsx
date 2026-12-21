@@ -719,6 +719,31 @@ it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
   expect(customerPortfolio(history, "active").walletCount).toBe(1);
 });
 
+it("keeps settled flows for the same asset alongside a watch without a ledger", async () => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  summary.customerHistory.positions.push({
+    ...summary.customerHistory.positions[0],
+    id: "watch-only",
+    providerReference: "third-vault",
+    label: "Other USDC",
+    tracked: false,
+    deposits: null,
+    withdrawals: null,
+    earned: null,
+  });
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  expect(screen.getByText("$5.00")).toBeDefined();
+  expect(screen.getByText("$4.999998")).toBeDefined();
+  expect(reading("Est. earnings")).toBe("—");
+});
+
 it("keeps currencies separate and never assumes a missing payout or basis is zero", async () => {
   const summary = closedSnapshot();
   if (!summary.customerHistory) throw new Error("missing history");

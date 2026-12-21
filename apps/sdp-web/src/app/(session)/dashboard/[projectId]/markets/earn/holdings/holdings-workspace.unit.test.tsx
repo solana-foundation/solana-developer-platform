@@ -2042,7 +2042,7 @@ describe("EarnHoldingsWorkspace", () => {
     const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     expect(within(block).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
@@ -2078,7 +2078,7 @@ describe("EarnHoldingsWorkspace", () => {
     // No shelf lists the exited position's strategy, so there is no record: the row opens the
     // route choice waiting on its position, whose review offers the recovery.
     expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
     // Midnight UTC is the prior calendar day for viewers west of UTC.
@@ -2120,7 +2120,7 @@ describe("EarnHoldingsWorkspace", () => {
     });
     await publishFeed([unpaid]);
     expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid&scope=organization"
     );
 
     // The request's review offers Recovery options, though the position keeps its own exit.
@@ -2154,7 +2154,7 @@ describe("EarnHoldingsWorkspace", () => {
       unpaid,
     ]);
     expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice&scope=organization"
     );
   });
 
@@ -2190,22 +2190,29 @@ describe("EarnHoldingsWorkspace", () => {
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
     ).not.toContain(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit&scope=organization"
     );
   });
 
   it("links Strategies to the Movements row of an exit its provider request holds", async () => {
-    renderWorkspace();
+    window.history.replaceState(
+      null,
+      "",
+      "/dashboard/prj_test_sandbox/markets/earn?scope=customers"
+    );
+    const view = renderWorkspace();
     // The exited fixture is off the table, but nothing waits on its provider yet.
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
 
     await observe(escrowedExit());
-    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
-    );
+    const recovery = screen.getByRole("link", { name: "Recovery options" });
+    fireEvent.click(recovery);
+    expect(new URLSearchParams(window.location.search).get("scope")).toBe("organization");
+    view.rerender(workspaceElement("movements"));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
   });
 
   it("links no recovery for an exit that settles directly, or for a viewer", async () => {

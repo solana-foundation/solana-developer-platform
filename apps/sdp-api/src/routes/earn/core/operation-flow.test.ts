@@ -1952,7 +1952,15 @@ describe("Earn customer balances", () => {
         summary: {
           walletCount: 0,
           customerHistory: {
-            positions: [{ ownerAddress: owner, deposits: null, withdrawals: null, earned: null }],
+            positions: [
+              {
+                ownerAddress: owner,
+                tracked: false,
+                deposits: null,
+                withdrawals: null,
+                earned: null,
+              },
+            ],
           },
         },
       },
@@ -1974,45 +1982,72 @@ describe("Earn customer balances", () => {
     });
   });
 
-  it("keeps a prepared route visible after cron hands it to a withdrawal-only claim", async () => {
-    await prepare();
-    await refresh();
-    const position = await getDb(env).transaction((tx) =>
-      claimDiscoveredStrategyPosition(
-        {
-          organizationId: tenant.org.id,
-          projectId: tenant.project.id,
-          environment: "sandbox",
-          provider: "kamino",
-          strategyId,
-          strategyReference: VAULT,
-          tokenMint: TOKEN,
-          shareMint: SHARE,
-          label: "Test strategy",
-          source: { ownerAddress: owner },
+  it.each([true, false])(
+    "keeps a prepared route visible after cron hands it to a withdrawal-only claim (observed_holding=%s)",
+    async (observed) => {
+      await prepare();
+      await refresh();
+      const position = await getDb(env).transaction((tx) =>
+        claimDiscoveredStrategyPosition(
+          {
+            organizationId: tenant.org.id,
+            projectId: tenant.project.id,
+            environment: "sandbox",
+            provider: "kamino",
+            strategyId,
+            strategyReference: VAULT,
+            tokenMint: TOKEN,
+            shareMint: SHARE,
+            label: "Test strategy",
+            source: { ownerAddress: owner },
+          },
+          tx
+        )
+      );
+      await refresh();
+      expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
+      // Simulate a handoff before 0320. Old archived watches start with no observation flag.
+      const db = getDb(env);
+      if (!observed) {
+        await db.execute(
+          "UPDATE earn_customer_routes SET observed_holding=false WHERE owner_address=?",
+          [owner]
+        );
+      }
+      expect((await saveReference("legacy_owner")).status).toBe(200);
+      mocks.readPositions.mockClear();
+      expect(await (await dashboard()).json()).toMatchObject({
+        data: {
+          positions: [{ id: position.id }],
+          summary: {
+            customerHistory: { positions: [{ id: position.id, tracked: true, earned: null }] },
+            positionCount: 1,
+            totalsByToken: [{ tokenValue: "1100", costBasis: null }],
+          },
         },
-        tx
-      )
-    );
-    await refresh();
-    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
-    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
-    mocks.readPositions.mockClear();
-    expect(await (await dashboard()).json()).toMatchObject({
-      data: {
-        positions: [{ id: position.id }],
-        summary: {
-          customerHistory: { positions: [{ id: position.id, earned: null }] },
-          positionCount: 1,
-          totalsByToken: [{ tokenValue: "1100", costBasis: null }],
+      });
+      expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        owner,
+        providerReferences: [VAULT],
+      });
+      await db.execute("UPDATE earn_positions SET closed_at=sdp_iso_now() WHERE id=?", [
+        position.id,
+      ]);
+      balance = "0";
+      expect(await (await dashboard()).json()).toMatchObject({
+        data: {
+          summary: {
+            walletCount: 0,
+            customerHistory: {
+              references: { [owner]: "legacy_owner" },
+              positions: [{ id: position.id, ownerAddress: owner, earned: null, pending: false }],
+            },
+          },
         },
-      },
-    });
-    expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-      owner,
-      providerReferences: [VAULT],
-    });
-  });
+      });
+    }
+  );
 
   it("lets /submit take over the same balance without double counting or another broadcast", async () => {
     const operation = await prepare();
@@ -2109,6 +2144,10 @@ describe("Earn customer balances", () => {
     balance = amount;
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status })]);
+    if (status === "archived") {
+      expect((await saveReference("never_funded")).status).toBe(404);
+      expect((await (await dashboard()).json()).data.summary.customerHistory.positions).toEqual([]);
+    }
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { positionCount: status === "active" ? 1 : 0 } },
     });

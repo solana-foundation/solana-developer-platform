@@ -3,7 +3,7 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
-import type { ActivityWallet } from "@sdp/types/unified-transactions";
+import type { ActivityScope, ActivityWallet } from "@sdp/types/unified-transactions";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -747,6 +747,41 @@ export interface EarnMovementsProps {
   wallets?: readonly EarnFundingWallet[];
 }
 
+/** A scoped read determines membership. All may refresh its custody rows
+ * with newer observations, without adding unrelated feed rows to the page. */
+function activityOperations(
+  scope: ActivityScope,
+  feed: Pick<ReturnType<typeof useEarnOperations>, "operations" | "ended">,
+  history: readonly Operation[],
+  linked: Operation | undefined
+) {
+  const link = linked ? [linked] : [];
+  switch (scope) {
+    case "customers":
+      return mergeOperations(history, link);
+    case "all": {
+      const ids = new Set(history.map(({ id }) => id));
+      if (linked) ids.add(linked.id);
+      const onPage = (operation: Operation) => ids.has(operation.id);
+      return mergeOperations(
+        history,
+        link,
+        feed.operations?.filter(onPage) ?? [],
+        feed.ended?.filter(onPage) ?? []
+      );
+    }
+    case "organization":
+      return mergeOperations(
+        feed.operations ?? [],
+        feed.ended ?? [],
+        history.filter(isEarnOperationTerminal),
+        link
+      );
+    default:
+      return assertNever(scope);
+  }
+}
+
 /**
  * What a query reads and lists: the feed answers no filter and an in-flight word whole, and any
  * other filter reads its own history and active ids. Every row is worked out once per read,
@@ -779,17 +814,12 @@ function useEarnActivityRows(
     [wallets]
   );
   const described = useMemo(() => {
-    // A filtered read's rows still under way only say which strategy they belong to: the feed
-    // holds every active row as SDP projects it now, and keeps what it watched end.
-    const loaded =
-      scope !== "organization"
-        ? mergeOperations(history.operations ?? [], linked ? [linked] : [])
-        : mergeOperations(
-            feed.operations ?? [],
-            feed.ended ?? [],
-            history.operations?.filter(isEarnOperationTerminal) ?? [],
-            linked ? [linked] : []
-          );
+    const loaded = activityOperations(
+      scope,
+      { operations: feed.operations, ended: feed.ended },
+      history.operations ?? [],
+      linked
+    );
     return loaded
       .filter(isEarnMovement)
       .map((operation) =>
