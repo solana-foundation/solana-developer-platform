@@ -2,10 +2,34 @@ import {
   EARN_DEPOSIT_INELIGIBLE,
   EARN_DEPOSIT_INELIGIBLE_MESSAGE,
 } from "@sdp/types/earn-deposit-eligibility";
-import { errorResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { z } from "zod";
+import { FIELD_ERROR_REASONS } from "@/lib/field-errors";
+import { errorResponseSchema, errorSchema, withOpenApi } from "@/openapi/schemas/base";
 import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import { errorResponses, jsonContent } from "./helpers";
+
+const fieldErrorDescription =
+  "For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).";
+
+// Other 400s carry domain-specific details, including withdrawal route choices.
+const badRequestSchema = errorResponseSchema.extend({
+  error: errorSchema.extend({
+    details: z
+      .looseObject({
+        errors: z
+          .array(
+            z.object({
+              path: z.string().describe("Dot-separated request field, or $ for the whole request."),
+              reason: z.enum(FIELD_ERROR_REASONS).describe("Stable reason for this field."),
+              message: z.string().describe("Human-readable explanation."),
+            })
+          )
+          .optional(),
+      })
+      .optional(),
+  }),
+});
 
 /** Preparation and submission both check the organization's declared jurisdiction. */
 export const depositRegionRefusal =
@@ -35,6 +59,9 @@ export const earnDepositConflictResponse = {
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(codes: number[]) {
   const responses = errorResponses(errorResponseSchema, codes);
+  if (codes.includes(400)) {
+    responses[400] = { description: fieldErrorDescription, content: jsonContent(badRequestSchema) };
+  }
   if (codes.includes(501)) {
     responses[501] = {
       description: "The provider does not support this operation.",

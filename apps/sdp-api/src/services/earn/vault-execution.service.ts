@@ -40,7 +40,7 @@ import {
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { z } from "zod";
-import { badRequest } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
@@ -487,11 +487,21 @@ function validatedVaultFeePayer(
 ): Address {
   const payer = vaultRentPayer(fee) ?? owner;
   if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
-  if (plan.instructions.some((instruction) => instruction.programAddress === payer)) {
-    throw badRequest(
-      payer === owner
-        ? "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
-        : "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+  if (plan.instructions.some((instruction) => instruction.programAddress === owner)) {
+    throw invalidField(
+      "source.ownerAddress",
+      "invalid_signing_address",
+      "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
+    );
+  }
+  if (
+    payer !== owner &&
+    plan.instructions.some((instruction) => instruction.programAddress === payer)
+  ) {
+    throw invalidField(
+      "feePayer",
+      "invalid_signing_address",
+      "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
     );
   }
   return payer;

@@ -91,8 +91,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (action === "submit") {
-      errors[400].description =
-        "For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
+      errors[400].description +=
+        " For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409].description =
         "Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
@@ -100,8 +100,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       const conflict =
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";
       if (action === "refresh") {
-        errors[400].description =
-          "The selected route may have closed. Without `optionId`, refresh keeps the current route.";
+        errors[400].description +=
+          " The selected route may have closed. Without `optionId`, refresh keeps the current route.";
         errors[409] = {
           ...earnDepositConflictResponse,
           description: `${conflict} ${earnDepositConflictResponse.description}`,

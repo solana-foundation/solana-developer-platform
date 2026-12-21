@@ -148,9 +148,11 @@ is signed. If you set `feePayer`, retry without it. For a position held by a
 custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
-If the fee payer is a program the transaction invokes, preparation returns
-`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
-omit the field to let the position owner pay.
+An external owner and any separate `feePayer` must be signing wallets.
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+`invalid_signing_address` on `positionId`, check who owns the position.
+For an invalid `feePayer`, use a signing wallet or omit the field to let
+the position owner pay.
 
 ## Take another route
 

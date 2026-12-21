@@ -49,6 +49,7 @@ import {
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
 import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
+import { invalidField } from "@/lib/field-errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
@@ -108,6 +109,7 @@ import {
 } from "./discovered-position";
 import { discoveredEarnPositionRow } from "./position-discovery";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./schemas";
+import { assertSigningAddress } from "./signing-address";
 
 export interface EarnOperationActor extends OperationScope {
   auth: ApiKeyContext;
@@ -155,10 +157,11 @@ export function earnOperationActor(c: AppContext): EarnOperationActor {
 export async function resolveStrategySource(
   c: AppContext,
   actor: EarnOperationActor,
-  source: { walletId: string } | { ownerAddress: string }
+  source: { walletId: string } | { ownerAddress: string },
+  ownerField: "source.ownerAddress" | "positionId" = "source.ownerAddress"
 ): Promise<EarnStrategySource> {
   if ("ownerAddress" in source) {
-    if (!isAddress(source.ownerAddress)) throw badRequest("ownerAddress must be a Solana address");
+    assertSigningAddress(source.ownerAddress, ownerField);
     return { source, ownerAddress: source.ownerAddress, wallet: null };
   }
   const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets(actor);
@@ -170,8 +173,13 @@ export async function resolveStrategySource(
 /** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
 function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource): void {
   if (feePayer === undefined) return;
-  if (!isAddress(feePayer)) throw badRequest("feePayer must be a Solana address");
-  if (source.wallet !== null) throw badRequest("A custody wallet uses its configured fee payer");
+  if (source.wallet !== null)
+    throw invalidField(
+      "feePayer",
+      "invalid_value",
+      "A custody wallet uses its configured fee payer"
+    );
+  if (feePayer !== source.ownerAddress) assertSigningAddress(feePayer, "feePayer");
 }
 
 /**
@@ -195,7 +203,12 @@ export async function authorizeEarnDeposit(
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, body.strategyId);
   const source = await resolveStrategySource(c, actor, body.source);
-  if (!isAddress(body.amount.mint)) throw badRequest("amount.mint must be a Solana mint address");
+  if (!isAddress(body.amount.mint))
+    throw invalidField(
+      "amount.mint",
+      "invalid_address",
+      "amount.mint must be a Solana mint address"
+    );
   assertFeePayer(body.feePayer, source);
   return {
     kind: "earn.deposit",
@@ -234,7 +247,7 @@ export async function authorizeStoredEarnWithdrawal(
     // Delisted strategies retain their authoritative instrument metadata. No
     // browse curation or deposit admission belongs on this exit path.
     if (strategy.host_cluster !== currentClusterScope().cluster) throw notFound("Earn position");
-    source = await resolveStrategySource(c, actor, selector.source);
+    source = await resolveStrategySource(c, actor, selector.source, "positionId");
     position = discoveredEarnPositionRow(strategy, {
       source: selector.source,
       organizationId: actor.organizationId,
@@ -253,7 +266,12 @@ export async function authorizeStoredEarnWithdrawal(
     } else {
       if (position.project_id !== actor.projectId || position.owner_address === null)
         throw notFound("Earn position");
-      source = await resolveStrategySource(c, actor, { ownerAddress: position.owner_address });
+      source = await resolveStrategySource(
+        c,
+        actor,
+        { ownerAddress: position.owner_address },
+        "positionId"
+      );
     }
   }
   if (position === null) throw notFound("Earn position");
@@ -538,7 +556,11 @@ async function withdrawalAmounts(
   const { amount } = intent;
   if (amount.kind === "token") {
     if (amount.mint !== position.token_mint)
-      throw badRequest("Withdrawal amount must use the strategy's deposit token");
+      throw invalidField(
+        "amount.mint",
+        "invalid_value",
+        "Withdrawal amount must use the strategy's deposit token"
+      );
     assertStrategyTokenAmount(amount, "withdraw");
   }
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
@@ -605,7 +627,12 @@ function resolvePayoutSwapRequest(
 ): PayoutSwapRequest | null {
   const { payoutMint, payoutSlippageBps } = intent;
   if (payoutMint === undefined) {
-    if (payoutSlippageBps !== undefined) throw badRequest("payoutSlippageBps requires payoutMint");
+    if (payoutSlippageBps !== undefined)
+      throw invalidField(
+        "payoutSlippageBps",
+        "invalid_value",
+        "payoutSlippageBps requires payoutMint"
+      );
     return null;
   }
   if (payoutMint === position.token_mint) return null;

@@ -1,4 +1,6 @@
 import { type Context, Hono } from "hono";
+import { getAuth } from "@/lib/auth";
+import { invalidFields } from "@/lib/field-errors";
 import { requireModuleForOrganization } from "@/lib/private-preview";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { authorize } from "@/middleware/authorize";
@@ -7,7 +9,7 @@ import { meteredQuota } from "@/middleware/metered-quota";
 import { replayFromRecord } from "@/middleware/movement-steps";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
-import { validateBody, validateParams } from "@/middleware/validate";
+import { validateBody, validateParams, validateQuery } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
 import { operationReplayBody } from "@/routes/operations/response";
 import type { Env } from "@/types/env";
@@ -21,7 +23,15 @@ import {
   prepareEarnWithdrawal,
 } from "./core/prepare";
 import { listEarnDiscovery, listEarnPositions } from "./core/read";
-import { earnPositionParamsSchema } from "./core/read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDashboardPositionsQuerySchema,
+  earnDepositEligibilityQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionParamsSchema,
+  earnPositionQuerySchema,
+  earnPositionsQuerySchema,
+} from "./core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
 import { isEarnExitOrRead } from "./exits";
 
@@ -37,30 +47,50 @@ earn.use("*", unifiedAuthMiddleware());
 // that is not allowlisted (lib/private-preview.ts).
 earn.use("*", requireModuleForOrganization("earn"));
 earn.use("*", projectContextMiddleware(earnProjectContextOptions));
-earn.get("/discovery", requireAction("earn.read"), listEarnDiscovery);
+earn.get(
+  "/discovery",
+  requireAction("earn.read"),
+  validateQuery(
+    (c) =>
+      getAuth(c).authType === "clerk"
+        ? earnDashboardDiscoveryQuerySchema
+        : earnDiscoveryQuerySchema,
+    invalidFields
+  ),
+  listEarnDiscovery
+);
 earn.get(
   "/deposit-eligibility",
   requireAction("earn.read"),
+  validateQuery(earnDepositEligibilityQuerySchema, invalidFields),
   meteredQuota({ name: "earn-deposit-eligibility", actorMax: 30, orgMax: 120 }),
   getEarnDepositEligibility
 );
 earn.get(
   "/positions",
   requireAction("earn.read"),
+  validateQuery(
+    (c) =>
+      getAuth(c).authType === "clerk"
+        ? earnDashboardPositionsQuerySchema
+        : earnPositionsQuerySchema,
+    invalidFields
+  ),
   meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
   listEarnPositions
 );
 earn.get(
   "/positions/:positionId",
   requireAction("earn.read"),
-  validateParams(earnPositionParamsSchema),
+  validateParams(earnPositionParamsSchema, invalidFields),
+  validateQuery(earnPositionQuerySchema, invalidFields),
   meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
   getEarnPosition
 );
 earn.post(
   "/deposit",
   requireAction("earn.execute"),
-  validateBody(prepareEarnDepositSchema),
+  validateBody(prepareEarnDepositSchema, invalidFields),
   authorize(authorizeEarnDeposit),
   idempotent({
     key: "required",
@@ -77,7 +107,7 @@ earn.post(
 earn.post(
   "/withdraw",
   requireAction("earn.execute"),
-  validateBody(prepareEarnWithdrawalSchema),
+  validateBody(prepareEarnWithdrawalSchema, invalidFields),
   authorize(authorizeEarnWithdrawal),
   idempotent({
     key: "required",

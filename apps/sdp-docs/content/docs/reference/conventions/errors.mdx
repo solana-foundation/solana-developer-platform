@@ -20,6 +20,40 @@ A failed request returns an error status and this body. The health checks are th
 - A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
+## Field errors
+
+When a `400 BAD_REQUEST` includes `error.details.errors` as a list of field
+errors, use each `path` to find the input and `reason` to decide how to fix it.
+Nested fields use dots. A path of `$` refers to the whole request.
+Show the `message` to the caller. Its wording can change.
+
+```json
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
+  },
+  "meta": { "requestId": "req_..." }
+}
+```
+
+| Reason | What to check |
+| --- | --- |
+| `invalid_address` | The base58 address must decode to 32 bytes. |
+| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
+| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
+| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
+| `unrecognized_key` | Remove the unknown field. |
+
 ## Statuses
 
 | Status | Means | Common codes |

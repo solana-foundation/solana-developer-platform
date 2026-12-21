@@ -8,12 +8,13 @@ import {
   earnVaultPositionsQuerySchema,
   earnWalletPositionsQuerySchema,
   listEarnStrategiesQuerySchema,
+  solanaAddressFilterSchema,
 } from "@/routes/earn/schemas";
 
 const apyFilter = z
   .string()
   .max(128)
-  .regex(/^\d+(\.\d+)?$/);
+  .regex(/^\d+(\.\d+)?$/, "Use a nonnegative decimal such as 0.05");
 const booleanFlag = z.enum(["true", "false"]).transform((value) => value === "true");
 
 const AFTER_MOVEMENT_IDS =
@@ -44,11 +45,10 @@ const earnDiscoveryQueryObject = listEarnStrategiesQuerySchema
       .max(128)
       .describe("Only strategies from this provider, such as kamino.")
       .optional(),
-    depositMint: z
-      .string()
-      .min(1)
-      .max(64)
-      .describe("Only strategies that take this token mint directly.")
+    depositMint: solanaAddressFilterSchema
+      .describe(
+        "Only strategies that take this token mint directly. Use its base58 Solana address."
+      )
       .optional(),
     minApy: apyFilter
       .describe(
@@ -113,7 +113,7 @@ export const earnPositionsQuerySchema = z
     ownerAddress: withOpenApi(
       earnWalletPositionsQuerySchema.shape.ownerAddress
         .describe(
-          "One owner address's positions, never a custody wallet's. Can't be combined with walletId."
+          "One owner's base58 Solana address. Reads also accept program-derived addresses. Can't be combined with walletId."
         )
         .optional(),
       { param: { example: EARN_OWNER_ADDRESS_EXAMPLE } }

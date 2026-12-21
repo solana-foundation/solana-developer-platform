@@ -22,13 +22,8 @@ import {
   type OperationUpdate,
   type PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
-import {
-  badRequest,
-  conflict,
-  internalError,
-  notFound,
-  partnerDepositLimitExceeded,
-} from "@/lib/errors";
+import { conflict, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 import type { Env } from "@/types/env";
@@ -154,7 +149,7 @@ export class OperationsService {
     if (input.cursor !== undefined) {
       const cursor = decodeKeysetCursor(input.cursor);
       if (cursor === null || !z.string().datetime().safeParse(cursor.value).success)
-        throw badRequest("Invalid operation cursor");
+        throw invalidField("cursor", "invalid_value", "Invalid operation cursor");
       before = { createdAt: cursor.value, id: cursor.id };
     }
     const rows = await this.repository.list(scope, { ...input, limit: limit + 1, before });
@@ -196,12 +191,20 @@ export class OperationsService {
         operation.nextAction?.type === "sign_transaction" &&
         input.signedTransaction === undefined
       )
-        throw badRequest("Sign the prepared transaction before executing this action");
+        throw invalidField(
+          "signedTransaction",
+          "invalid_value",
+          "Sign the prepared transaction before executing this action"
+        );
       if (
         input.signedTransaction !== undefined &&
         operation.nextAction?.type !== "sign_transaction"
       )
-        throw badRequest("This action does not accept a caller-signed transaction");
+        throw invalidField(
+          "signedTransaction",
+          "invalid_value",
+          "This action does not accept a caller-signed transaction"
+        );
       if (
         operation.nextAction?.type !== "sign_transaction" &&
         operation.nextAction?.type !== "submit"

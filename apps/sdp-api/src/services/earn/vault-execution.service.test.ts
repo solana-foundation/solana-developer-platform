@@ -470,11 +470,29 @@ describe("vault execution validation", () => {
         statusCode: 400,
         code: "BAD_REQUEST",
         message: expect.stringContaining(field),
+        details: { errors: [{ path: field, reason: "invalid_signing_address" }] },
       });
       expect(factory.createClusterRpc).not.toHaveBeenCalled();
       expect(simulateSend).not.toHaveBeenCalled();
     }
   );
+
+  it("rejects an invoked owner even with a separate signing fee payer", async () => {
+    const owner = address("11111111111111111111111111111111");
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: planForOwner(owner),
+        owner,
+        fee: { kind: "caller-provided", feePayer: feePayerAddress },
+      })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
+    });
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
 
   it("simulates a caller-provided plan as the named fee payer", async () => {
     const result = await simulateVaultPlan({

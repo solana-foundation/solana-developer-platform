@@ -328,6 +328,22 @@ describe("OpenAPI spec", () => {
     }
   });
 
+  it("documents field errors across public Earn reads, preparations and operations", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    for (const [path, item] of Object.entries(paths)) {
+      for (const method of OPERATION_METHODS) {
+        const operation = item[method];
+        if (!operation?.tags?.includes("Earn")) continue;
+        const error = getJsonSchema(operation.responses["400"]).properties?.error;
+        const field = error?.properties?.details?.properties?.errors?.items;
+        expect(field?.required, path).toEqual(["path", "reason", "message"]);
+        expect(field?.properties?.reason?.enum, path).toEqual(
+          expect.arrayContaining(["invalid_address", "invalid_signing_address"])
+        );
+      }
+    }
+  });
+
   it.each(["index", "api-overview"])("lists every public Earn operation on %s", (page) => {
     const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
     const routes = Object.entries(paths).flatMap(([path, item]) =>

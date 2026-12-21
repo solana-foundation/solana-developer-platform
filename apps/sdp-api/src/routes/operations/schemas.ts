@@ -1,5 +1,6 @@
 import { OPERATION_KINDS, operationStatusFilterSchema } from "@sdp/types/operations";
 import { z } from "zod";
+import { solanaAddressFilterSchema } from "@/routes/earn/schemas";
 
 /** Every lifecycle mutation names an exact prepared operation. */
 export const operationIdParamsSchema = z.object({
@@ -30,11 +31,10 @@ export const operationsListQuerySchema = z
         "Choose an exact status, `active` for unfinished operations including preparations, or `movement` to exclude preparations."
       )
       .optional(),
-    ownerAddress: z
-      .string()
-      .min(32)
-      .max(44)
-      .describe("Include only this owner's operations. Omit to list custody wallet operations.")
+    ownerAddress: solanaAddressFilterSchema
+      .describe(
+        "One owner's base58 Solana address. Reads also accept program-derived addresses. Omit to list custody wallet operations."
+      )
       .optional(),
     walletId: z
       .string()
@@ -80,7 +80,7 @@ export const operationsListQuerySchema = z
       .optional(),
   })
   .strict()
-  .refine(
-    (value) => value.walletId === undefined || value.ownerAddress === undefined,
-    "Choose walletId or ownerAddress"
-  );
+  .refine((value) => value.walletId === undefined || value.ownerAddress === undefined, {
+    path: ["walletId"],
+    message: "Choose walletId or ownerAddress",
+  });
