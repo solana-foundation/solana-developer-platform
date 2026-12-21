@@ -862,6 +862,19 @@ describe("Earn customer balances", () => {
     return { operation, entry, receipt, landed };
   }
 
+  it("shares one signature lookup across two preparations in the same observer batch", async () => {
+    await externalDeposit(false);
+    expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
+    // SKIP LOCKED can split two preparations between concurrent workers.
+    // Only preparations claimed by the same worker share the history read.
+    await observe();
+    await observe();
+    expect(
+      clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
+    ).toHaveLength(1);
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+  });
+
   it.each([false, true])(
     "recovers a finalized owner deposit once (compact and rehashed: %s)",
     async (compact) => {
@@ -870,9 +883,6 @@ describe("Earn customer balances", () => {
       expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
       await Promise.all([observe(), observe()]);
       await observe();
-      expect(
-        clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
-      ).toHaveLength(1);
       // One receipt read, sent to both independent providers.
       expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
       expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
