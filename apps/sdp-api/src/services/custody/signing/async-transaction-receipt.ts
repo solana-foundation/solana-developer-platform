@@ -189,6 +189,7 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
       const context: CustodyFinalizedContext = {
         slot: receipt.slot.toString(),
         blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
+        feeLamports,
       };
       if (corroborated) context.corroborated = true;
       if (evidence === "events" && logs?.length) context.logs = [...logs];

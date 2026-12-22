@@ -40,6 +40,14 @@ export const organizationEntitlementsSchema = z.object({
    */
   earnApiJurisdictionExempt: z.literal(true).optional(),
   /**
+   * An organization SDP's own automation signs in to, such as a canary's
+   * (`private_metadata.sdp.testAutomationOrg`, `true` only). It skips what waits for a person: it
+   * never owes a Terms of Use acceptance, so the dashboard does not hold it and no updated-terms
+   * email reaches it. It never lifts a permission, a limit or a money check, which automation
+   * must meet as a customer does. Removing it in Clerk retires it.
+   */
+  testAutomationOrg: z.literal(true).optional(),
+  /**
    * The `beta` modules this organization may use on a `stable` deployment, its private
    * preview allowlist (`private_metadata.sdp.previewModules` in Clerk). The release channel
    * decides whether a listed module is in preview at all (`isModuleInPrivatePreview`), so an

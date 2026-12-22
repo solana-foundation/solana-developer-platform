@@ -14,6 +14,8 @@ export const ENGLISH_UI_MESSAGES: Record<UiMessageKey, string> = {
   "Shared.SharedComponents.nextPage": "Next page",
   "Shared.SharedComponents.noOptionsAvailable": "No options available.",
   "Shared.SharedComponents.noSearchMatches": "No matches for your search.",
+  "Shared.SharedComponents.onlySearchMatch":
+    "{option} is the only match. Press Enter to select it.",
   "Shared.SharedComponents.openCalendarFor": "Open the calendar for {field}",
   "Shared.SharedComponents.pageOf": "Page {page} of {pageCount}",
   "Shared.SharedComponents.previousPage": "Previous page",

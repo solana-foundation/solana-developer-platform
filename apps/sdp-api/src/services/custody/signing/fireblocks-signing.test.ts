@@ -1625,6 +1625,7 @@ describe("audited custody resolution", () => {
       expect(await input.repository.get(review.attemptId)).toMatchObject({
         verification_status: "verified",
         verified_transaction: wire,
+        finalized_context: { feeLamports: "5000" },
       });
       expect(await holds()).toEqual({ reserved: true, leased: true });
       const entries = await audit();
@@ -1910,6 +1911,7 @@ describe("finalized async custody evidence", () => {
       corroborated: true,
       slot: "50",
       blockTime: "1",
+      feeLamports: "5000",
       logs,
     });
   });
@@ -1936,6 +1938,7 @@ describe("finalized async custody evidence", () => {
       corroborated: true,
       slot: "50",
       blockTime: "1",
+      feeLamports: "5000",
       logs,
     });
     const concurrent = await input.repository.verified(
@@ -1960,7 +1963,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     const verified = await input.repository.get(input.externalId);
     assert.isNotNull(verified);
@@ -1974,7 +1982,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, verified)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     expect(rpc.calls).toHaveLength(reads);
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
@@ -2072,7 +2085,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     expect(rpc.calls.map((call) => call.method)).not.toContain("getMultipleAccounts");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");

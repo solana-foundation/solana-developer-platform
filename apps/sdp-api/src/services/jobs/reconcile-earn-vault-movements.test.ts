@@ -6,11 +6,13 @@ import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash, SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
@@ -26,6 +28,7 @@ import {
 } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
+import { seedEarnAttempt } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -293,7 +296,11 @@ async function ledgerRow(movementId: string) {
  * that rides this service, via the detail read's read-through. Same ledger
  * table, `owner_address` instead of a custody wallet, and a consumed build row.
  */
-async function seedWalletMovement(environment: SdpEnvironment, amountRequested = "1") {
+async function seedWalletMovement(
+  environment: SdpEnvironment,
+  amountRequested = "1",
+  provider: EarnProviderId = "kamino"
+) {
   const projectId = environment === "sandbox" ? PROJECT : `${PROJECT}_production`;
   const repository = createPostgresEarnMovementsRepository(getDb(env));
   const transactionId = `earn_ewt_${crypto.randomUUID()}`;
@@ -302,7 +309,7 @@ async function seedWalletMovement(environment: SdpEnvironment, amountRequested =
     organizationId: ORG,
     projectId,
     environment,
-    provider: "kamino",
+    provider,
     direction: "deposit",
     ownerAddress: "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF",
     vaultAddress: `vault_${crypto.randomUUID()}`,
@@ -324,7 +331,7 @@ async function seedWalletMovement(environment: SdpEnvironment, amountRequested =
     organizationId: ORG,
     projectId,
     environment,
-    provider: "kamino",
+    provider,
     vaultAddress: built.vault_address,
     ownerAddress: built.owner_address,
     shareMint: built.share_mint,
@@ -605,6 +612,160 @@ describe("Kamino deposit receipts", () => {
     expect(
       await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 32 * 60_000 }))
     ).toMatchObject({ claimed: 0 });
+  });
+});
+
+describe("network fees", () => {
+  const finalized = { slot: 1n, confirmations: null, confirmationStatus: "finalized" };
+  const rejected = { InstructionError: [0, "Custom"] };
+
+  /** A wallet deposit submitted from an operation attempt, over the build it consumed. */
+  async function seedSubmittedDeposit(provider: EarnProviderId = "kamino") {
+    const { movement } = await seedWalletMovement("sandbox", "1", provider);
+    const build = await getDb(env).queryOne<{ id: string }>(
+      "SELECT id FROM earn_wallet_transactions WHERE movement_id = ?",
+      [movement.id]
+    );
+    await seedEarnAttempt(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox",
+      id: required(movement.request_id),
+      buildRef: { kind: "earn.strategy_transaction", id: required(build).id },
+    });
+    return movement;
+  }
+
+  const receipt = (movement: { signature: string | null }, err: typeof rejected | null = null) => ({
+    ...landedPayout(movement, OWNER_ADDRESS, "0"),
+    err,
+    fee: 5_001n,
+    blockTime: 1_700_000_000n,
+  });
+
+  const fees = () =>
+    getDb(env).queryMany(
+      "SELECT attempt_id, fee_payer, lamports, landed_at FROM operation_attempt_network_fees"
+    );
+
+  it.each([
+    { landing: "settles", provider: "kamino", err: null, status: "finalized" },
+    {
+      landing: "only opens a provider order",
+      provider: "wisdomtree",
+      err: null,
+      status: "confirmed",
+    },
+    { landing: "fails on chain", provider: "kamino", err: rejected, status: "failed" },
+  ] as const)(
+    "records what a transaction paid when it $landing, from the one receipt settlement reads",
+    async ({ provider, err, status }) => {
+      const movement = await seedSubmittedDeposit(provider);
+      getSignatureStatuses.mockResolvedValue([{ ...finalized, err }]);
+      getTransaction.mockResolvedValue(receipt(movement, err));
+
+      await sweep("sandbox");
+      await sweep("sandbox");
+
+      expect(await ledgerRow(movement.id)).toMatchObject({ status });
+      expect(await fees()).toEqual([
+        {
+          attempt_id: movement.request_id,
+          fee_payer: OWNER_ADDRESS,
+          lamports: 5_001,
+          landed_at: new Date(1_700_000_000_000),
+        },
+      ]);
+      expect(getSignatureStatuses).toHaveBeenCalledTimes(1);
+      expect(getTransaction).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("settles without a fee when another account paid, as a custody review can accept", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    const landed = receipt(movement);
+    const accountKeys = [SHARE, ...landed.accountKeys.slice(1)];
+    getTransaction.mockResolvedValue({ ...landed, accountKeys });
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized" });
+    expect(await fees()).toEqual([]);
+  });
+
+  it("records a failure that only history still shows after the blockhash expired", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([null]);
+    finalizedHeightIs(101);
+    historyAtFinalizedSlotIs(null);
+    getTransaction.mockResolvedValue(receipt(movement, rejected));
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "failed" });
+    expect(await fees()).toMatchObject([{ attempt_id: movement.request_id, lamports: 5_001 }]);
+    expect(getTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a known execution result, since a receipt without metadata reads as zero", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    getTransaction.mockResolvedValue({
+      ...receipt(movement),
+      executionResultKnown: false,
+      fee: 0n,
+    });
+
+    await sweep("sandbox");
+    expect(await fees()).toEqual([]);
+
+    getTransaction.mockResolvedValue(receipt(movement));
+    await sweep("sandbox");
+    expect(await fees()).toMatchObject([{ lamports: 5_001 }]);
+  });
+
+  it("dates the fee when the amount repair reads the receipt again", async () => {
+    const movement = await seedSubmittedDeposit("veda");
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    // An incomplete first read: no block time and no token balances.
+    getTransaction.mockResolvedValue({
+      ...receipt(movement),
+      blockTime: null,
+      tokenBalancesKnown: false,
+    });
+    await sweep("sandbox");
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized", shares_out: null });
+    expect(await fees()).toMatchObject([{ lamports: 5_001, landed_at: null }]);
+
+    getTransaction.mockResolvedValue(receipt(movement));
+    await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }));
+    expect(await fees()).toMatchObject([
+      { lamports: 5_001, landed_at: new Date(1_700_000_000_000) },
+    ]);
+  });
+
+  it("settles and logs when the fee cannot be written", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    getTransaction.mockResolvedValue(receipt(movement));
+    const insert = vi
+      .spyOn(networkFees, "insertNetworkFee")
+      .mockRejectedValue(new Error("connection terminated"));
+    onTestFinished(() => insert.mockRestore());
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized" });
+    expect(logEvent).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_network_fee_write_failed",
+        attempt_id: movement.request_id,
+        organization_id: ORG,
+        lamports: "5001",
+      })
+    );
   });
 });
 

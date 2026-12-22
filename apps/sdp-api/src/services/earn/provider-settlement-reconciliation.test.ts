@@ -5,8 +5,10 @@ import { GENESIS_HASH_BY_CLUSTER, SPL_TOKEN_PROGRAMS } from "@sdp/types/well-kno
 import { getBase58Decoder } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { insertNetworkFee } from "@/db/repositories/earn-network-fees.repository";
 import { getLogger } from "@/runtime/logger";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
+import { seedEarnAttempt } from "@/test/helpers/earn";
 import {
   WISDOMTREE_ORDER_FUND as fund,
   seedOpenWisdomTreeOrder,
@@ -14,6 +16,7 @@ import {
 } from "@/test/helpers/earn-provider-orders";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { reconcileEarnProviderOrders } from "./provider-settlement.service";
 
@@ -137,9 +140,14 @@ async function scenario(direction: EarnMovementDirection) {
           result: sourceVisible
             ? {
                 slot: 41,
+                blockTime: 1_789_999_000,
                 transaction: {
                   signatures: [SOURCE],
-                  message: { accountKeys: [], instructions: [], recentBlockhash: OWNER },
+                  message: {
+                    accountKeys: [{ pubkey: OWNER, signer: true, writable: true }],
+                    instructions: [],
+                    recentBlockhash: OWNER,
+                  },
                 },
                 meta: { err: null, fee: 5000, preBalances: [], postBalances: [] },
               }
@@ -312,6 +320,38 @@ describe("WisdomTree through shared provider reconciliation", () => {
     flow.deliver();
     await flow.poll();
     expect(await flow.read()).toMatchObject({ status: "finalized", shares_out: "2.5" });
+  });
+  it("dates the order's fee from the source read that orders the two legs", async () => {
+    const flow = await scenario("deposit");
+    const db = getDb(env);
+    const movement = required(await flow.read());
+    const attemptId = required(movement.request_id);
+    const build = await db.queryOne<{ id: string }>(
+      "SELECT id FROM earn_wallet_transactions WHERE movement_id = ?",
+      [movement.id]
+    );
+    await seedEarnAttempt(db, {
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "production",
+      id: attemptId,
+      buildRef: { kind: "earn.strategy_transaction", id: required(build).id },
+    });
+    await insertNetworkFee(db, {
+      attemptId,
+      organizationId: ORG,
+      lamports: "5000",
+      feePayer: OWNER,
+      blockTime: null,
+    });
+    flow.deliver();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized" });
+    expect(
+      await db.queryMany(
+        "SELECT attempt_id, lamports, landed_at FROM operation_attempt_network_fees"
+      )
+    ).toEqual([{ attempt_id: attemptId, lamports: 5_000, landed_at: new Date(1_789_999_000_000) }]);
   });
   it("keeps unavailable source history pending and settles once it is visible", async () => {
     const flow = await scenario("deposit");

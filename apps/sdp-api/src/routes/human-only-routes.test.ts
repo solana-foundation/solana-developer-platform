@@ -21,6 +21,7 @@ const HUMAN_ONLY_ROUTES = new Set([
   "GET /v1/organizations/:orgId/mainnet-access",
   "POST /v1/organizations/:orgId/mainnet-access",
   "POST /v1/organizations/:orgId/mainnet-access/notify",
+  "POST /v1/organizations/:orgId/terms-acceptance",
 ]);
 
 function humanOnlyRoutes(): string[] {
@@ -72,6 +73,7 @@ describe("human-only routes", () => {
       "POST /v1/organizations/:orgId/feedback",
       "POST /v1/organizations/:orgId/mainnet-access",
       "POST /v1/organizations/:orgId/mainnet-access/notify",
+      "POST /v1/organizations/:orgId/terms-acceptance",
       "POST /v1/projects/:projectId/api-keys",
       "PUT /v1/members/me/alert-emails",
     ]);

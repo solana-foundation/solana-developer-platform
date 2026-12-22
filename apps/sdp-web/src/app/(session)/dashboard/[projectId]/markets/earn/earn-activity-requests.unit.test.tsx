@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  type Operation,
+  type OperationSource,
+} from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -83,16 +87,24 @@ const positions = [
   position("reserve-position", "reserve", "Reserve vault"),
 ];
 
-const wallet: EarnFundingWallet = {
-  id: "cwlt_treasury",
-  walletId: "provider-treasury",
-  publicKey: "Treasury111111111111111111111111111111111111",
-  label: "Treasury",
-  purpose: null,
-  status: "active",
-  isRuntimeExecutionAllowed: true,
-  balances: [],
-};
+function fundingWallet(id: string, label: string, publicKey: string): EarnFundingWallet {
+  return {
+    id,
+    walletId: `provider-${id}`,
+    publicKey,
+    label,
+    purpose: null,
+    status: "active",
+    isRuntimeExecutionAllowed: true,
+    balances: [],
+  };
+}
+const wallets = [
+  fundingWallet("cwlt_treasury", "Treasury", "Treasury111111111111111111111111111111111111"),
+  fundingWallet("cwlt_ops", "Operations", "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"),
+];
+/** The customer the API knows by reference; any other wallet it knows by address alone. */
+const CUSTOMER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 function deposit(
   id: string,
@@ -150,6 +162,23 @@ const delivered: NonNullable<Operation["result"]> = {
   settlementOutcome: "delivered",
 };
 
+/** A completed deposit into the reserve from one wallet. */
+function depositFrom(
+  source: OperationSource,
+  id: string,
+  minute: number,
+  status: Operation["status"] = "completed"
+): Operation {
+  return deposit(id, status, minute, {
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "reserve",
+      source,
+      amount: { mint: USDC, value: "100" },
+    },
+  });
+}
+
 /** What the API holds. Each test starts from the same project. */
 const server: { operations: Operation[] } = { operations: [] };
 
@@ -159,6 +188,31 @@ function strategyOf(operation: Operation): string | undefined {
   const { positionId } = operation.intent;
   const vault = positions.find(({ id }) => id === positionId)?.providerReference;
   return [treasury, reserve].find(({ providerReference }) => providerReference === vault)?.id;
+}
+
+/** Whose each position is, as the API knows it: the ones the page reads, and one it never has. */
+const walletByPosition = new Map([
+  ...positions.map(({ id, custodyWalletId }) => [id, custodyWalletId] as const),
+  ["position-never-read", "cwlt_ops"],
+]);
+
+/** The wallet behind an operation, which the API stores before SDP records a movement. */
+function sourceOf(operation: Operation): OperationSource {
+  if (operation.intent.kind === "earn.deposit") return operation.intent.source;
+  const { positionId } = operation.intent;
+  const walletId = walletByPosition.get(positionId);
+  if (walletId === undefined) throw new Error(`No wallet holds position ${positionId}`);
+  return { walletId };
+}
+
+function matchesWallet(operation: Operation, query: URLSearchParams): boolean {
+  const source = sourceOf(operation);
+  const walletId = query.get("walletId");
+  const ownerAddress = query.get("ownerAddress");
+  return (
+    (walletId === null || ("walletId" in source && source.walletId === walletId)) &&
+    (ownerAddress === null || ("ownerAddress" in source && source.ownerAddress === ownerAddress))
+  );
 }
 
 function matchesStatus(operation: Operation, status: string | null): boolean {
@@ -183,9 +237,8 @@ function answer(path: string): Response {
     .filter(
       (operation) =>
         (query.get("scope") === "all" ||
-          (query.get("scope") === "customers") ===
-            (operation.intent.kind === "earn.deposit" &&
-              "ownerAddress" in operation.intent.source)) &&
+          (query.get("scope") === "customers") === "ownerAddress" in sourceOf(operation)) &&
+        matchesWallet(operation, query) &&
         (ids === undefined || ids.includes(operation.id)) &&
         matchesStatus(operation, query.get("status")) &&
         (query.get("kind") === null || operation.kind === query.get("kind")) &&
@@ -198,27 +251,20 @@ function answer(path: string): Response {
     operations: matching.slice(start, end),
     nextCursor: end < matching.length ? String(end) : null,
   };
-  if (!data.operations.some((op) => op.id === "external")) return Response.json({ data });
-  const ownerWallets = {
-    external: {
-      address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-      externalId: "customer_12345",
-    },
-  };
-  return Response.json({ data: { ...data, ownerWallets } });
+  const owned = data.operations.flatMap((operation) => {
+    const source = sourceOf(operation);
+    if (!("ownerAddress" in source)) return [];
+    const externalId = source.ownerAddress === CUSTOMER ? "customer_12345" : undefined;
+    return [[operation.id, { address: source.ownerAddress, externalId }] as const];
+  });
+  if (owned.length === 0) return Response.json({ data });
+  return Response.json({ data: { ...data, ownerWallets: Object.fromEntries(owned) } });
 }
 
 /** Completed deposits into the reserve, newer than every treasury row: they fill a page. */
 function reserveHistory(count: number): Operation[] {
   return Array.from({ length: count }, (_, index) =>
-    deposit(`reserve-${index}`, "completed", 10 + index, {
-      intent: {
-        kind: "earn.deposit",
-        strategyId: "reserve",
-        source: { walletId: "cwlt_treasury" },
-        amount: { mint: USDC, value: "100" },
-      },
-    })
+    depositFrom({ walletId: "cwlt_treasury" }, `reserve-${index}`, 10 + index)
   );
 }
 
@@ -284,7 +330,7 @@ function Activity() {
         positions={positions}
         shelf={[treasury, reserve]}
         strategies={[treasury, reserve]}
-        wallets={[wallet]}
+        wallets={wallets}
       />
       {reviewing ? (
         <EarnOperationReviewModal
@@ -324,6 +370,15 @@ async function renderActivity() {
       await user.click(screen.getByRole("menuitemradio", { name: option }));
       await advance(0);
     },
+    /** Opens Filter, pastes text into its Wallet search and presses Enter. */
+    pasteWallet: async (text: string) => {
+      await user.click(screen.getByRole("button", { name: /^Filter/ }));
+      await advance(0);
+      await user.click(screen.getByRole("textbox", { name: "Name or address" }));
+      await user.paste(text);
+      await user.keyboard("{Enter}");
+      await advance(0);
+    },
     /** Opens Filter and clears the one filter set: its Any is the one unchecked. */
     clear: async () => {
       await user.click(screen.getByRole("button", { name: /^Filter/ }));
@@ -347,14 +402,7 @@ beforeEach(() => {
     withdrawal("leaving", "settling", 5),
     deposit("landed", "completed", 4, { result: delivered }),
     withdrawal("reserve-leaving", "settling", 3, "reserve-position"),
-    deposit("reserve-landed", "completed", 2, {
-      intent: {
-        kind: "earn.deposit",
-        strategyId: "reserve",
-        source: { walletId: "cwlt_treasury" },
-        amount: { mint: USDC, value: "100" },
-      },
-    }),
+    depositFrom({ walletId: "cwlt_treasury" }, "reserve-landed", 2),
   ];
   transport = vi
     .spyOn(dashboardFetchModule, "dashboardRequest")
@@ -380,7 +428,7 @@ function addCustomerDeposit() {
       intent: {
         kind: "earn.deposit",
         strategyId: "reserve",
-        source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
+        source: { ownerAddress: CUSTOMER },
         amount: { mint: USDC, value: "3" },
       },
     })
@@ -391,8 +439,7 @@ describe("Activity requests", () => {
   it("opens an Earn customer in place and preserves the filtered Activity entry for Back", async () => {
     flags.earn = true;
     addCustomerDeposit();
-    const from =
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&scope=customers&activitySearch=customer_12345";
+    const from = `/dashboard/prj_test_sandbox/markets/earn?tab=movements&scope=customers&activityWallet=${CUSTOMER}`;
     window.history.replaceState(null, "", from);
     await renderActivity();
     const customer = screen.getAllByRole("link", { name: "customer_12345" })[0];
@@ -400,9 +447,9 @@ describe("Activity requests", () => {
     const params = new URLSearchParams(window.location.search);
     expect(params.get("tab")).toBe("customers");
     expect(params.get("scope")).toBe("customers");
-    expect(params.get("activitySearch")).toBe("customer_12345");
+    expect(params.get("activityWallet")).toBe(CUSTOMER);
     expect(params.get("customers")).toBe("all");
-    expect(params.get("customer")).toBe("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
+    expect(params.get("customer")).toBe(CUSTOMER);
     window.history.back();
     await advance(20);
     expect(window.location.pathname + window.location.search).toBe(from);
@@ -433,9 +480,7 @@ describe("Activity requests", () => {
         const customer = document.querySelector(
           'tr[data-earn-movement-id="external"] a[href*="tab=customers"]'
         );
-        expect(customer?.getAttribute("href")).toContain(
-          "customer=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
-        );
+        expect(customer?.getAttribute("href")).toContain(`customer=${CUSTOMER}`);
         expect(
           document.querySelector('tr[data-earn-movement-id="external"] a[href*="/wallets/"]')
         ).toBeNull();
@@ -575,6 +620,134 @@ describe("Activity requests", () => {
     expect(newRequests()).toEqual([]);
     expect(rowIds()).toEqual(["old-exit"]);
     expect(rowText("old-exit")).toContain("Withdrawn");
+  });
+
+  it("finds a wallet's movements past the first page, and its work SDP has not recorded", async () => {
+    server.operations = [
+      ...reserveHistory(60),
+      withdrawal("ops-leaving", "settling", 1, "position-never-read"),
+      depositFrom({ walletId: "cwlt_ops" }, "ops-landed", 0),
+    ];
+    const { choose } = await renderActivity();
+    // The feed's newest page is all Treasury's, and nothing on this row says whose it is.
+    expect(rowIds()).not.toContain("ops-landed");
+    newRequests();
+
+    await choose("Operations 7xKXtg…osgAsU");
+    expect(newRequests()).toEqual([
+      "?status=active&walletId=cwlt_ops",
+      "?status=movement&walletId=cwlt_ops",
+    ]);
+    expect(rowIds()).toEqual(["ops-leaving", "ops-landed"]);
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual(FEED_POLL);
+    expect(rowIds()).toEqual(["ops-leaving", "ops-landed"]);
+
+    // The other wallet is another question, never the last one's answer.
+    await choose("Treasury Treasu…111111");
+    expect(newRequests()).toEqual([
+      "?status=active&walletId=cwlt_treasury",
+      "?status=movement&walletId=cwlt_treasury",
+    ]);
+    expect(rowIds()).toHaveLength(25);
+    expect(rowIds()).not.toContain("ops-leaving");
+  });
+
+  it("opens on the wallet its URL names with that wallet's reads alone", async () => {
+    server.operations.push(depositFrom({ walletId: "cwlt_ops" }, "ops-landed", 1));
+    window.history.replaceState(null, "", "/?tab=movements&activityWallet=cwlt_ops");
+    await renderActivity();
+    expect(newRequests()).toEqual(
+      [
+        ...FEED_POLL,
+        "?status=active&walletId=cwlt_ops",
+        "?status=movement&walletId=cwlt_ops",
+      ].sort()
+    );
+    expect(rowIds()).toEqual(["ops-landed"]);
+  });
+
+  it("narrows one wallet's movements by the filters beside it", async () => {
+    server.operations.push(depositFrom({ walletId: "cwlt_ops" }, "ops-landed", 1));
+    const { choose } = await renderActivity();
+    await choose("Operations 7xKXtg…osgAsU");
+    newRequests();
+
+    await choose("Deposited");
+    expect(newRequests()).toEqual([
+      "?kind=earn.deposit&status=active&walletId=cwlt_ops",
+      "?kind=earn.deposit&status=completed&walletId=cwlt_ops",
+    ]);
+    expect(rowIds()).toEqual(["ops-landed"]);
+    await choose("Withdrawing");
+    // The feed holds every active row, so only their wallet is asked for.
+    expect(newRequests()).toEqual(["?kind=earn.withdraw&status=active&walletId=cwlt_ops"]);
+    expect(rowIds()).toEqual([]);
+  });
+
+  it("finds a customer's wallet past the first page by its pasted address", async () => {
+    const other = "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH";
+    server.operations = [
+      ...Array.from({ length: 60 }, (_, index) =>
+        depositFrom({ ownerAddress: other }, `other-${index}`, 1 + index)
+      ),
+      depositFrom({ ownerAddress: CUSTOMER }, "customers-first", 0),
+    ];
+    const { pasteWallet } = await renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "Customers" }));
+    await advance(0);
+    expect(rowIds()).toHaveLength(25);
+    newRequests();
+
+    await pasteWallet(` ${CUSTOMER}\n`);
+    expect(newRequests()).toEqual([`?ownerAddress=${CUSTOMER}&scope=customers&status=movement`]);
+    expect(rowIds()).toEqual(["customers-first"]);
+    expect(rowText("customers-first")).toContain("customer_12345");
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual(FEED_POLL);
+  });
+
+  it("drops a wallet as the asset owner changes, since the API refuses one of another's", async () => {
+    server.operations.push(depositFrom({ ownerAddress: CUSTOMER }, "external", 8));
+    const { choose } = await renderActivity();
+    await choose("Treasury Treasu…111111");
+    newRequests();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Customers" }));
+    await advance(0);
+    expect(newRequests()).toEqual(["?scope=customers&status=movement"]);
+    await choose("customer_12345 9WzDXw…YtAWWM");
+    expect(newRequests()).toEqual([`?ownerAddress=${CUSTOMER}&scope=customers&status=movement`]);
+
+    // Organization's own answer is still in the browser's cache, unfiltered again.
+    fireEvent.click(screen.getByRole("radio", { name: "Organization" }));
+    await advance(0);
+    expect(newRequests()).toEqual([]);
+    expect(rowIds()).toEqual([
+      "depositing",
+      "leaving",
+      "landed",
+      "reserve-leaving",
+      "reserve-landed",
+    ]);
+  });
+
+  it("asks All for a custody wallet by its id, though its address was pasted", async () => {
+    server.operations.push(
+      depositFrom({ walletId: "cwlt_ops" }, "ops-landed", 1),
+      depositFrom({ ownerAddress: CUSTOMER }, "external", 8)
+    );
+    const { pasteWallet } = await renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await advance(0);
+    newRequests();
+
+    await pasteWallet("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+    expect(newRequests()).toEqual(["?scope=all&status=movement&walletId=cwlt_ops"]);
+    expect(rowIds()).toEqual(["ops-landed"]);
+    await pasteWallet(CUSTOMER);
+    expect(newRequests()).toEqual([`?ownerAddress=${CUSTOMER}&scope=all&status=movement`]);
+    expect(rowIds()).toEqual(["external"]);
   });
 
   it("lets a filtered read land while the feed polls around it", async () => {

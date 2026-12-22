@@ -14,6 +14,8 @@ export const earnQueryKeys = {
   ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
   movementOlderPages: () => "dashboard-earn-movement-older-pages",
+  /** The customer wallets Activity's rows have named (`useEarnActivityOwners`), never a read. */
+  activityOwners: () => "dashboard-earn-activity-owners",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",
   latestMovementHistory: () => "dashboard-earn-latest-movement-history",
@@ -28,14 +30,18 @@ export const earnQueryKeys = {
       filter.kind ?? "",
       filter.status,
       filter.strategyId ?? "",
+      filter.walletId ?? "",
+      filter.ownerAddress ?? "",
       filter.word ?? "",
     ] as const,
-  /** A strategy's active work, re-read whenever the feed's active set changes. */
+  /** A strategy's or wallet's active work, re-read whenever the feed's active set changes. */
   movementActive: (filter: EarnMovementActiveFilter, activeIds: readonly string[]) =>
     [
       MOVEMENT_ACTIVE_KEY,
       filter.kind ?? "",
-      filter.strategyId,
+      filter.strategyId ?? "",
+      filter.walletId ?? "",
+      filter.ownerAddress ?? "",
       [...activeIds].sort().join(","),
     ] as const,
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,

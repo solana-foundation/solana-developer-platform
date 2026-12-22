@@ -1819,7 +1819,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda."
+            "description": "Lists strategies and rates. `sourceKind=rwa` includes Veda's mainnet PRIME vaults. Check `fundable` and `capabilities.deposit`. Veda skips the [mainnet TVL floor](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size)."
           }
         },
         {

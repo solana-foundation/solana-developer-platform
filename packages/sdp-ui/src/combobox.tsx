@@ -15,8 +15,10 @@ import { Badge, type BadgeVariant } from "./badge";
 import { cn } from "./cn";
 import { useUiTranslations } from "./i18n";
 import { Input } from "./input";
+import { isComposing } from "./is-composing";
 import { Label } from "./label";
 import { Modal } from "./modal";
+import { searchOptions } from "./option-search";
 import { usePortalContainer } from "./portal-container";
 
 export type ComboboxSize = "md" | "lg" | "xl";
@@ -132,38 +134,8 @@ function emptyStateLabel({
   return emptyLabel ?? t("Shared.SharedComponents.noOptionsAvailable");
 }
 
-/**
- * The options the search text leaves, plus the caller's typed-value option when the text makes
- * one that the list does not already carry.
- *
- * @param options - Every option.
- * @param query - The search text as typed.
- * @param searchable - Whether the list filters at all.
- * @param queryOption - Derives an option from the trimmed search text, if the caller has one.
- * @returns The options to list, in order.
- */
-function filterComboboxOptions(
-  options: readonly ComboboxOption[],
-  query: string,
-  searchable: boolean,
-  queryOption: ComboboxProps["queryOption"]
-): readonly ComboboxOption[] {
-  const trimmed = query.trim();
-  const needle = trimmed.toLowerCase();
-  const base =
-    !searchable || !needle
-      ? options
-      : options.filter((option) =>
-          `${option.label} ${option.description ?? ""}`.toLowerCase().includes(needle)
-        );
-  if (!queryOption || !trimmed) {
-    return base;
-  }
-  const extra = queryOption(trimmed);
-  if (extra === null || base.some((option) => option.value === extra.value)) {
-    return base;
-  }
-  return [...base, extra];
+function comboboxSearchText({ label, description }: ComboboxOption): string {
+  return [label, description].join(" ");
 }
 
 /**
@@ -196,7 +168,7 @@ function useComboboxState({
   );
 
   const filtered = useMemo(
-    () => filterComboboxOptions(options, query, searchable, queryOption),
+    () => (searchable ? searchOptions(options, query, comboboxSearchText, queryOption) : options),
     [options, query, searchable, queryOption]
   );
 
@@ -433,6 +405,7 @@ function ComboboxSearch({
           value={query}
           onChange={(e) => onQueryChange(e.currentTarget.value)}
           onKeyDown={(e) => {
+            if (isComposing(e)) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setActiveIndex((current) =>

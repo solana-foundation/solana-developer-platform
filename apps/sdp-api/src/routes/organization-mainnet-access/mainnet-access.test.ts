@@ -206,6 +206,16 @@ describe("Organization mainnet access (HOO-2427)", () => {
     await clearKVStores(env);
   });
 
+  it("records the acceptance sent with a request, so the dashboard does not ask again", async () => {
+    expect((await post(SUBMISSION)).status).toBe(201);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT terms_version, accepted_by_user_id FROM organization_terms_acceptances WHERE organization_id = ?",
+        [ORGANIZATION_ID]
+      )
+    ).toEqual([{ terms_version: SDP_TERMS.version, accepted_by_user_id: TEST_USER.id }]);
+  });
+
   it("starts not requested and available, with the alias to contact", async () => {
     const response = await get();
     expect(response.status).toBe(200);

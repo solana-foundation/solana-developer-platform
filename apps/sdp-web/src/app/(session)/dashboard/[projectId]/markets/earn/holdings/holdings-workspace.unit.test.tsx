@@ -1281,6 +1281,31 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(liveRow()).queryByRole("link", { name: "Withdraw" })).toBeNull();
   });
 
+  it.each([
+    ["fulfillable", "Withdrawal pending100.00 USDC"],
+    ["expired_cancelable", "Withdrawal expired100.00 USDC"],
+    ["cancelling", "CancellingWaiting for provider settlement"],
+    ["closed_or_unknown", "Withdrawal pendingChecking outcome"],
+  ] as const)("says where a %s withdrawal request stands", async (status, reads) => {
+    renderWorkspace();
+    const exit = testPendingWithdrawal({ id: "live-exit" }, "solver_queue");
+    await publishFeed([
+      leaving("live", {
+        ...exit,
+        cancelRequestedAt: status === "cancelling" ? "2026-11-25T00:00:00Z" : null,
+        result: exit.result && {
+          ...exit.result,
+          withdrawalRequest: {
+            status,
+            paymentCanStartAt: "2026-11-18T00:00:00Z",
+            sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+          },
+        },
+      }),
+    ]);
+    expect(liveStatus()).toBe(reads);
+  });
+
   it("reads a top-up on the position it adds to before SDP records it", async () => {
     renderWorkspace();
     const topUp = failedDeposit({

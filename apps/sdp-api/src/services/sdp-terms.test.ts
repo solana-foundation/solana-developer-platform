@@ -11,10 +11,12 @@ import { describe, expect, it } from "vitest";
 const TERMS_TEXT_BY_VERSION = {
   "2026-10-placeholder": "8451f2301632842f33337452d6be2c6041e492c48c031b8b831b227f1e005574",
   "2026-11-03": "f35a5d370dc6b4466844a0b237d8f91ccec0cd86c1f7988330bffa559588c17a",
+  "2026-12-22": "72e69443d1ce5a32d0f7ce185c9f083464d23bd3cc3e885f554356e3d24a6075",
 } as const satisfies Record<string, string>;
 
 function textHash(): string {
-  const { version: _version, ...text } = SDP_TERMS;
+  // The date it is enforced from is set or moved without changing what anyone accepts.
+  const { version: _version, enforcedFrom: _enforcedFrom, ...text } = SDP_TERMS;
   return createHash("sha256").update(JSON.stringify(text)).digest("hex");
 }
 
@@ -24,6 +26,11 @@ describe("SDP Terms and Conditions", () => {
       version: SDP_TERMS.version,
       hash: new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION)).get(SDP_TERMS.version),
     });
+  });
+
+  it("is enforced from a UTC instant, or not yet", () => {
+    const { enforcedFrom } = SDP_TERMS;
+    if (enforcedFrom !== null) expect(new Date(enforcedFrom).toISOString()).toBe(enforcedFrom);
   });
 
   it("reads every line of the source text into a section", () => {

@@ -1,12 +1,19 @@
+import { isTermsAcceptanceEnforced } from "@sdp/types/mainnet-access";
 import { INVITATION_EXPIRED_REASON, ORGANIZATION_SUSPENDED_REASON } from "@sdp/types/organizations";
 import type { ReactNode } from "react";
 import { z } from "zod";
+import { TermsAcceptanceScreen } from "@/app/(session)/accept-terms/terms-acceptance-screen";
 import { AuthPageShell } from "@/components/auth-page-shell";
 import {
   type OrganizationRefusal,
   SelectExistingOrganizationPanel,
 } from "@/components/select-existing-organization-panel";
-import { requestMemberRole, SdpApiResponseError } from "@/lib/sdp-api";
+import { termsAcceptanceGate } from "@/flags";
+import {
+  requestMemberRole,
+  requestOrganizationOwingTerms,
+  SdpApiResponseError,
+} from "@/lib/sdp-api";
 import { getSdpAuth } from "@/lib/sdp-auth";
 
 const refusalBodySchema = z.object({
@@ -67,6 +74,14 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         <SelectExistingOrganizationPanel refusal={admission} />
       </AuthPageShell>
     );
+  }
+
+  if (
+    isTermsAcceptanceEnforced(new Date()) &&
+    (await termsAcceptanceGate()) &&
+    (await requestOrganizationOwingTerms())
+  ) {
+    return <TermsAcceptanceScreen />;
   }
 
   return children;
