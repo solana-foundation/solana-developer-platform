@@ -48,6 +48,7 @@ import {
 } from "@/routes/earn/handlers/vault-position-hydration";
 import {
   collectAllEarnPositionRows,
+  countsInSummary,
   type EarnPositionHolding,
   summarizeEarnPositions,
 } from "@/routes/earn/position-summary";
@@ -72,6 +73,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { customerHistory } from "./customer-history";
+import { earnCustomerTotals } from "./customer-totals";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
 import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
@@ -269,6 +271,7 @@ function positionSummary(
   const entries = [...unique.values()];
   for (const holding of unavailable) entries.push({ holding, claims: [null] });
   const scope = entries.map((entry) => entry.holding);
+  const counted = scope.filter((holding) => countsInSummary(live.get(holding.id)));
   const unknownCostBasisPositionCount = scope.filter(
     (holding) => holding.costBasisKnown === false
   ).length;
@@ -293,7 +296,11 @@ function positionSummary(
   );
   return {
     ...summary,
-    customerHistory,
+    customerHistory: query.includeOwnerAddresses ? customerHistory : undefined,
+    customerTotals:
+      customerHistory === undefined
+        ? undefined
+        : earnCustomerTotals(customerHistory.positions, counted, live, summary.totalsByStrategy),
     costBasisCoverage: unknownCostBasisPositionCount > 0 ? "unknown" : "complete",
     unknownCostBasisPositionCount,
     totalsByStrategy: summary.totalsByStrategy.map((strategy) => ({
@@ -489,7 +496,7 @@ async function loadEarnPositions(
       discoverAll: query.discover,
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
-    if (query.includeCustomerRoutes && query.includeOwnerAddresses) {
+    if (query.includeCustomerRoutes) {
       const result = await customerHistory(
         getDb(c.env),
         repo,
