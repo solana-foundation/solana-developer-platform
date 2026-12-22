@@ -29,7 +29,8 @@ If preparation returns `400 BAD_REQUEST`, check
 prompting the wallet to sign.
 
 For `insufficient_sol`, `details.payer` identifies who pays the network fee
-or account rent. For `owner`, fund the owner's wallet. For `feePayer`, fund
+or account rent. Check that the fee payer is a signing wallet before sending SOL.
+For `owner`, fund the owner's wallet. For `feePayer`, fund
 the separate address in `details.feePayer`. When present, `details.shortfall`
 is the additional SOL needed for the account creation that failed.
 
@@ -37,13 +38,15 @@ For `insufficient_token_balance`, check `details.mint`. On a swap deposit
 this is the token the owner pays with. Try a smaller amount or send that
 token to the wallet. If `details.cause` is `missing_token_account`, fund
 the owner's token account before retrying. An unidentified account error
-alone doesn't establish that the owner lacks funds.
+alone doesn't establish that the owner lacks funds. A provider can also detect
+a missing account or low balance before simulation. In that case, `details.simulation`
+is absent.
 
-```json title="Missing funding account"
+```json title="Missing token account"
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "The wallet has no USDC funding account. Send USDC to the wallet and retry.",
+    "message": "This wallet has no USDC token account. Send USDC to the wallet and try again.",
     "details": {
       "reason": "insufficient_token_balance",
       "cause": "missing_token_account",

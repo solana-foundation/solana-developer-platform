@@ -84,8 +84,8 @@ export function vaultRequestMemo(kind: VaultMemoKind, requestId: string, compact
   // program key included) and the compact one 66. A second fee-payer signer
   // (a caller's partner wallet, or SDP's sponsor with its rent prefund) can
   // push a plan that fits with the owner paying past Solana's 1232-byte
-  // limit: a sponsored first Veda queue request is 1248 bytes with the full
-  // binding and 1163 with the compact one. Preserve the idempotency binding in
+  // limit: a sponsored first Veda queue request is 1290 bytes with the full
+  // binding and 1205 with the compact one. Preserve the idempotency binding in
   // a short cryptographic form when a caller explicitly asks for the compact
   // retry: 132 bits remains far beyond the collision budget for transaction
   // intents.

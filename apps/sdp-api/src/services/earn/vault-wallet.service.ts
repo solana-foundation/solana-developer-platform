@@ -277,10 +277,14 @@ export class WithdrawalTokenShortfall extends AppError {
  * Normalize a provider build failure, shared by both directions: a refused
  * amount is the CALLER's 400; anything else stays the provider's own error.
  */
-function rethrowProviderBuildFailure(error: unknown, operation: string): never {
+function rethrowProviderBuildFailure(
+  error: unknown,
+  operation: string,
+  directDepositMint?: string
+): never {
   if (error instanceof AppError && error.code === "BAD_REQUEST") throw error;
   getLogger().error({ error }, `${operation}: build failed`);
-  rethrowVaultProviderFailure(error);
+  rethrowVaultProviderFailure(error, directDepositMint);
 }
 
 /**
@@ -583,7 +587,7 @@ export async function buildWalletDepositTransaction(
       ) {
         throw depositIneligible(client.provider, input.ownerAddress);
       }
-      rethrowProviderBuildFailure(error, "wallet deposit");
+      rethrowProviderBuildFailure(error, "wallet deposit", swapLeg ? undefined : input.tokenMint);
     }
 
     if (plan.cluster !== cluster) {

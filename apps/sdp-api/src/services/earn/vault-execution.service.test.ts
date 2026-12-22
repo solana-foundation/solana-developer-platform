@@ -542,12 +542,23 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
-  describe.each(["kamino", "veda"] as const)("%s deposit funding", (provider) => {
-    const veda = vedaDeployment("devnet");
-    if (!veda) throw new Error("Missing Veda devnet deployment");
-    const program =
-      provider === "kamino" ? KAMINO_DEVNET_KVAULT_PROGRAM_ID : veda.vaultProgramAddress;
-    const name = provider === "kamino" ? "user_token_ata" : "user_ata";
+  const veda = vedaDeployment("devnet");
+  if (!veda) throw new Error("Missing Veda devnet deployment");
+  describe.each([
+    {
+      provider: "kamino",
+      program: KAMINO_DEVNET_KVAULT_PROGRAM_ID,
+      name: "user_token_ata",
+      slot: 6,
+    },
+    { provider: "veda", program: veda.vaultProgramAddress, name: "user_ata", slot: 5 },
+    {
+      provider: "jupiter_lend",
+      program: JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"],
+      name: "depositor_token_account",
+      slot: 1,
+    },
+  ])("$provider deposit funding", ({ provider, program, name, slot }) => {
     const mint = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
     const source = async () =>
       (
@@ -558,13 +569,12 @@ describe("vault execution validation", () => {
         })
       )[0];
     async function simulate(ata: Address, fundingMint: string = mint) {
-      const slot = provider === "kamino" ? 6 : 5;
       const accounts: EarnVaultTransactionPlan["instructions"][number]["accounts"] = Array.from(
-        { length: slot + 1 },
+        { length: Math.max(5, slot + 1) },
         () => ({ address: TOKEN_PROGRAM_ADDRESS, role: AccountRole.READONLY })
       );
       accounts[0] = { address: ownerAddress, role: AccountRole.WRITABLE_SIGNER };
-      accounts[1] = { address: feePayerAddress, role: AccountRole.WRITABLE };
+      accounts[2] = { address: feePayerAddress, role: AccountRole.WRITABLE };
       accounts[3] = { address: mint, role: AccountRole.READONLY };
       accounts[slot] = { address: ata, role: AccountRole.WRITABLE };
       const assetIdentity = { ...plan.assetIdentity, depositTokenMint: mint };

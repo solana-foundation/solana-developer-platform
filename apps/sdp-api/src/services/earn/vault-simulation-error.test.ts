@@ -99,7 +99,7 @@ describe("describeVaultSimulationError", () => {
     // older runtimes a non-system payer: the copy must hold for both.
     const wallet = describeVaultSimulationError("InvalidAccountForFee", walletPays);
     expect(wallet.message).toBe(
-      "the wallet cannot pay the network fee. Send SOL to the wallet and retry."
+      "the wallet cannot pay the network fee. Check that the fee payer is a signing wallet and has enough SOL for fees. Then try again."
     );
     expect(wallet.raw).toBe('"InvalidAccountForFee"');
     expect(wallet.fault).toBe("caller");
@@ -114,7 +114,9 @@ describe("describeVaultSimulationError", () => {
     expect(partner.message).toContain(
       `the provided fee payer (${partnerFeePayer}) cannot pay the network fee`
     );
-    expect(partner.message).toContain("Fund the fee payer and retry.");
+    expect(partner.message).toContain(
+      "Check that the fee payer is a signing wallet and has enough SOL for fees. Then try again."
+    );
     expect(partner.fault).toBe("caller");
 
     const neutral = describeVaultSimulationError("InvalidAccountForFee");

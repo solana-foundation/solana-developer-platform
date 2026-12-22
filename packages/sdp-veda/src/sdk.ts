@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
+import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
 import {
   DEPOSIT_CAP_EXCEEDED,
   EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS,
@@ -23,7 +24,7 @@ import {
   findQueueStatePda,
   findQueueWithdrawAssetPda,
   findUserWithdrawStatePda,
-  parseLifecycleEvents,
+  parseTransactionLifecycleEvents,
   VedaSdkError,
 } from "@vedatech/svm-sdk";
 import { z } from "zod";
@@ -1593,113 +1594,72 @@ export async function readVedaQueuedWithdrawalRequest(
   return { requestAddress: input.request, status: request.status, request };
 }
 
-/** Decode queue lifecycle logs without allowing the SDK's Kit-7 types to escape. */
+/** Veda emits requests in logs and solver fills through Anchor event CPIs. */
 export function parseVedaWithdrawalLifecycleEvents(
-  logs: readonly string[] | null | undefined,
+  receipt: EarnVaultQueuedWithdrawalReceipt,
   scales: VedaWithdrawalLifecycleScales
 ): readonly VedaWithdrawalLifecycleEvent[] {
   const shareDecimals = mintDecimals(scales.shareDecimals, "share decimals");
   const assetDecimals = mintDecimals(scales.assetDecimals, "asset decimals");
-  const trustedLogs = lifecycleLogsEmittedByProgram(logs, String(scales.queueProgramAddress));
-  return parseLifecycleEvents(trustedLogs).flatMap(
-    (event: Kit7): VedaWithdrawalLifecycleEvent[] => {
-      switch (event.kind) {
-        case "withdrawalRequested":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              shares: formatAtomic(BigInt(event.shares), shareDecimals),
-              assets: formatAtomic(BigInt(event.assets), assetDecimals),
-              creationTimestamp: BigInt(event.creationTime).toString(),
-              maturityTimestamp: BigInt(event.maturityTime).toString(),
-              deadlineTimestamp: BigInt(event.deadline).toString(),
-            },
-          ];
-        case "withdrawalCancelled":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              sharesReturned: formatAtomic(BigInt(event.sharesReturned), shareDecimals),
-              cancelledAt: BigInt(event.cancelledAt).toString(),
-            },
-          ];
-        case "withdrawalFulfilled":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              sharesBurned: formatAtomic(BigInt(event.sharesBurned), shareDecimals),
-              assetsPaid: formatAtomic(BigInt(event.assetsPaid), assetDecimals),
-              vaultAssetsOut: formatAtomic(BigInt(event.vaultAssetsOut), assetDecimals),
-              excessReturned: formatAtomic(BigInt(event.excessReturned), assetDecimals),
-              fulfilledAt: BigInt(event.fulfilledAt).toString(),
-            },
-          ];
-        default:
-          return [];
-      }
+  return parseTransactionLifecycleEvents(
+    // SAFETY: Kit 7.1 returns the same JSON keys and instruction data the
+    // SDK reads with Kit 7.0. Earn drops the address brands at its boundary.
+    receipt as Parameters<typeof parseTransactionLifecycleEvents>[0],
+    [scales.queueProgramAddress]
+  ).flatMap((event): VedaWithdrawalLifecycleEvent[] => {
+    switch (event.kind) {
+      case "withdrawalRequested":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            shares: formatAtomic(BigInt(event.shares), shareDecimals),
+            assets: formatAtomic(BigInt(event.assets), assetDecimals),
+            creationTimestamp: BigInt(event.creationTime).toString(),
+            maturityTimestamp: BigInt(event.maturityTime).toString(),
+            deadlineTimestamp: BigInt(event.deadline).toString(),
+          },
+        ];
+      case "withdrawalCancelled":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            sharesReturned: formatAtomic(BigInt(event.sharesReturned), shareDecimals),
+            cancelledAt: BigInt(event.cancelledAt).toString(),
+          },
+        ];
+      case "withdrawalFulfilled":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            sharesBurned: formatAtomic(BigInt(event.sharesBurned), shareDecimals),
+            assetsPaid: formatAtomic(BigInt(event.assetsPaid), assetDecimals),
+            vaultAssetsOut: formatAtomic(BigInt(event.vaultAssetsOut), assetDecimals),
+            excessReturned: formatAtomic(BigInt(event.excessReturned), assetDecimals),
+            fulfilledAt: BigInt(event.fulfilledAt).toString(),
+          },
+        ];
+      default:
+        return [];
     }
-  );
-}
-
-/**
- * Anchor's event parser accepts any `Program data:` line and cannot know which
- * program emitted it. Preserve only lines emitted while the configured queue
- * program is the active invocation frame; otherwise a later transaction that
- * merely mentions a closed request PDA could forge a terminal-looking event.
- */
-function lifecycleLogsEmittedByProgram(
-  logs: readonly string[] | null | undefined,
-  expectedProgram: string
-): readonly string[] {
-  if (!logs) return [];
-  const invocationStack: string[] = [];
-  const trusted: string[] = [];
-  for (const log of logs) {
-    const invocation = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[(\d+)\]$/.exec(log);
-    if (invocation) {
-      const depth = Number(invocation[2]);
-      if (!Number.isSafeInteger(depth) || depth < 1 || depth > invocationStack.length + 1) {
-        invocationStack.length = 0;
-        continue;
-      }
-      invocationStack.length = depth - 1;
-      invocationStack.push(invocation[1] ?? "");
-      continue;
-    }
-
-    const completion = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) (?:success|failed:.*)$/.exec(log);
-    if (completion) {
-      if (invocationStack.at(-1) !== completion[1]) {
-        invocationStack.length = 0;
-      } else {
-        invocationStack.pop();
-      }
-      continue;
-    }
-
-    if (log.startsWith("Program data: ") && invocationStack.at(-1) === expectedProgram) {
-      trusted.push(log);
-    }
-  }
-  return trusted;
+  });
 }
 
 function queuedRequestView(

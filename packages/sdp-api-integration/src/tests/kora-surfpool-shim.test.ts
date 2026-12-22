@@ -17,7 +17,7 @@ import {
 } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import { RUN_INTEGRATION_TESTS } from "#/helpers/integration";
-import { requireKoraEndpoint } from "#/helpers/kora";
+import { DEVNET_KORA_TOKENS, requireKoraEndpoint } from "#/helpers/kora";
 import { env } from "#env-impl";
 
 const { DVP_SWAP_PROGRAM_PROGRAM_ADDRESS, KoraAdapter, KoraClient } = apiTestSupport;
@@ -26,6 +26,13 @@ const koraSurfpoolShim = (env as { KORA_SURFPOOL_SHIM?: string }).KORA_SURFPOOL_
 const MEMO_PROGRAM_ADDRESS = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as Address;
 
 describe.skipIf(koraSurfpoolShim !== "true" || !RUN_INTEGRATION_TESTS)("Kora Surfpool shim", () => {
+  it("serves the devnet mint policy in fee-payment order", async () => {
+    const { rpcUrl } = requireKoraEndpoint();
+    const client = new KoraClient({ rpcUrl });
+    const { tokens } = await client.getSupportedTokens();
+    expect(tokens).toEqual(DEVNET_KORA_TOKENS);
+  });
+
   it("fee-payer signs, through the regular Kora adapter, a transaction the cluster confirms", async () => {
     const { rpcUrl } = requireKoraEndpoint();
     const adapter = new KoraAdapter({

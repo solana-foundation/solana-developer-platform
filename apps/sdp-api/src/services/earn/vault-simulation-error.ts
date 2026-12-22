@@ -639,7 +639,7 @@ function describeVerdictBody(
       case "InvalidAccountForFee":
         return {
           refusal: solRefusal(fee),
-          message: `${feePayerNoun} cannot pay the network fee. ${feeRemedy}`,
+          message: `${feePayerNoun} cannot pay the network fee. ${feeFault === "sponsor" ? feeRemedy : "Check that the fee payer is a signing wallet and has enough SOL for fees. Then try again."}`,
           fault: feeFault,
           ...feeCause,
         };

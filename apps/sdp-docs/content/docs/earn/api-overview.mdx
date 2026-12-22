@@ -42,10 +42,10 @@ unfamiliar, show `error.message`. Avoid matching message text or simulation logs
 
 | Reason | What to do |
 | --- | --- |
-| `insufficient_sol` | Fund the payer for network fees or account rent. Check `details.payer` before asking the owner for SOL. |
+| `insufficient_sol` | Check that `details.payer` identifies a signing wallet with enough SOL for fees or account rent. |
 | `insufficient_token_balance` | Fund the owner's account for `details.mint` or reduce the deposit. |
 | `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
-| `withdrawal_limit_exceeded` | Request less or withdraw the whole position. |
+| `withdrawal_limit_exceeded` | For an intermediate withdrawal, keep the mint and request less. For shares or a token amount, request less or [withdraw all shares](/docs/earn/withdrawals#withdrawal-limits). |
 | `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
 | `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
 

@@ -666,16 +666,32 @@ export type EarnVaultQueuedWithdrawalRequestLookup =
       request: EarnVaultQueuedWithdrawalRequest;
     };
 
-/**
- * Provider-neutral input for decoding one finalized transaction's queued-exit
- * lifecycle logs. The provider owns the trusted program/configuration used to
- * authenticate those logs; the reconciler supplies only durable request
- * identity and mint scales.
- */
+/** Finalized JSON receipt fields needed to identify log and inner instruction emitters. */
+export interface EarnVaultQueuedWithdrawalReceipt {
+  transaction: { message: { accountKeys: readonly string[] } };
+  meta: {
+    err: unknown;
+    logMessages?: readonly string[] | null;
+    loadedAddresses?: { writable: readonly string[]; readonly: readonly string[] };
+    innerInstructions?:
+      | readonly {
+          instructions: readonly { programIdIndex: number | bigint; data: string }[];
+        }[]
+      | null;
+  };
+}
+
+export interface EarnVaultQueuedWithdrawalLifecycleResult {
+  events: readonly EarnVaultQueuedWithdrawalLifecycleEvent[];
+  /** A missing event rules out a close only when all emission paths were readable. */
+  conclusive: boolean;
+}
+
 export interface EarnVaultQueuedWithdrawalLifecycleInput {
   providerReference: string;
   requestAddress: string;
-  logs: readonly string[] | null;
+  receipt: EarnVaultQueuedWithdrawalReceipt;
+  logsReadable: boolean;
   shareDecimals: number;
   assetDecimals: number;
 }
@@ -1121,14 +1137,14 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
     input: EarnVaultQueuedWithdrawalRequestInputByAddress
   ): Promise<EarnVaultQueuedWithdrawalRequestLookup>;
   /**
-   * Authenticate and decode finalized lifecycle logs using this provider's
+   * Authenticate and decode finalized lifecycle events using this provider's
    * own program/configuration. Required with the queue capability so the
    * durable reconciler never imports or branches on a concrete provider.
    */
   decodeQueuedWithdrawalLifecycleEvents(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalLifecycleInput
-  ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]>;
+  ): Promise<EarnVaultQueuedWithdrawalLifecycleResult>;
 }
 
 /**

@@ -592,7 +592,8 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
         deadlineTimestamp: "1793045408",
       },
     });
-    expect(digest(repeat)).toBe("f0abf874f3e5c1fb0bc664815c4dda74aa72cafafbdbc2eca3a8273ce9e37a7a");
+    // SDK 0.1.0 also creates the queue’s asset ATA idempotently.
+    expect(digest(repeat)).toBe("b6005c92db81813783d19fb1de4a95000f7537d45a6911e0ce7e1134bd431ffc");
     await assertFireblocksProposal(repeat, REPEAT_OWNER);
 
     // A first request also creates the holder's withdraw state; a sponsored
@@ -623,12 +624,12 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
       accepted: { shares: "0.000001" },
     });
     expect(digest(sponsored)).toBe(
-      "bcd7e783f04ef7fa0c6b505ba93a205f392c10cc2c6fd57d5a875cd0979729d2"
+      "efd0688b3d085486f17d43e53593eb2fb537950e771c80e67c996f2c72215b60"
     );
-    // Sponsor-paid, it leaves 135 of the packet's 1232 bytes for SDP's request
+    // Sponsor-paid, it leaves 93 of the packet's 1232 bytes for SDP's request
     // binding: the compact memo (66) fits, the full one (151) doesn't. The API
     // pins this plan in `apps/sdp-api/src/test/fixtures/veda-sponsored-first-queue-request.ts`.
-    expect(compiledBytes(sponsored, SPONSOR)).toBe(1097);
+    expect(compiledBytes(sponsored, SPONSOR)).toBe(1139);
   });
 
   it("reads a durable request at finality in 9 requests cold and 2 warm", async () => {

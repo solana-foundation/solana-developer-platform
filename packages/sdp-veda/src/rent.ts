@@ -4,7 +4,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
 /**
  * Rent attribution for the associated token accounts a Veda plan creates.
  *
- * `@vedatech/svm-sdk` (0.1.0-alpha.1) hardcodes the OWNER as the funding payer
+ * `@vedatech/svm-sdk` (0.1.0) hardcodes the OWNER as the funding payer
  * of every ATA it creates idempotently — its `DepositInput` carries no payer
  * knob at all. The Earn contract says otherwise: when the API resolves
  * sponsorship, `rentPayer` names the sponsor and the provider must charge

@@ -61,6 +61,28 @@ describe("rethrowVaultProviderFailure", () => {
     ).toThrow(expect.objectContaining({ statusCode: 400, details: { reason } }));
   });
 
+  it("requires a direct deposit and the proven source mint before attributing a shortfall", () => {
+    const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const error = Object.assign(
+      new TestProviderError("DEPOSIT_REFUSED", "Missing deposit source"),
+      {
+        depositShortfall: { kind: "missing_token_account", mint },
+      }
+    );
+    expect(() => rethrowVaultProviderFailure(error, mint)).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        details: { reason: "insufficient_token_balance", mint, cause: "missing_token_account" },
+      })
+    );
+    expect(() => rethrowVaultProviderFailure(error)).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        details: { reason: "provider_refused" },
+      })
+    );
+  });
+
   it("carries a provider refusal's own sentence to the caller", () => {
     expect(() =>
       rethrowVaultProviderFailure(

@@ -2,6 +2,11 @@
 // biome-ignore-all lint/security/noSecrets: This local-only test shim contains public Solana program IDs, not secrets.
 import http from "node:http";
 import {
+  SOL_MINT,
+  VEDA_DEVNET_USDC_SHARE_MINT,
+  WELL_KNOWN_TOKENS,
+} from "@sdp/types/well-known-tokens";
+import {
   createKeyPairFromBytes,
   getBase58Codec,
   getBase64Codec,
@@ -16,15 +21,14 @@ const solanaRpcUrl = process.env.SOLANA_RPC_URL ?? "http://127.0.0.1:8899";
 const solanaRpcTimeoutMs = Number.parseInt(process.env.KORA_SHIM_RPC_TIMEOUT_MS ?? "120000", 10);
 const privateKey = process.env.SIGNER_PRIVATE_KEY;
 
-// Mirrors `allowed_tokens` in infra/kora/kora.toml, in the same order: wrapped
-// SOL first (the fee-payment adapter takes `tokens[0]` as the fee token), then
-// every devnet Earn deposit mint. vault-sponsorship-allowlist.test.ts asserts
-// the two lists are identical, so edit them together (PRO-1962).
+// Match the devnet policy in infra/kora/kora.toml. The fee adapter uses
+// the first mint for fee payment.
 const HARNESS_ALLOWED_TOKENS = [
-  "So11111111111111111111111111111111111111112", // Wrapped SOL (fee token, keep first)
-  "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", // USDC (devnet)
-  "4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7", // USDG (devnet, Token-2022)
-  "CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM", // PYUSD (devnet, Token-2022)
+  SOL_MINT,
+  WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+  WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
+  WELL_KNOWN_TOKENS.PYUSD.mints.devnet.address,
+  VEDA_DEVNET_USDC_SHARE_MINT,
 ];
 
 if (!privateKey) {
@@ -182,9 +186,10 @@ function getConfig() {
       // objects are intentionally treated as unsafe by managed admission.
       fee_payer_policy: {
         system: {
-          allow_transfer: false,
+          // Match devnet rent funding so admission reserves the full cap.
+          allow_transfer: true,
           allow_assign: false,
-          allow_create_account: false,
+          allow_create_account: true,
           allow_allocate: false,
           nonce: {
             allow_initialize: false,
@@ -222,7 +227,7 @@ function getConfig() {
           allow_thaw_account: false,
         },
       },
-      max_allowed_lamports: 10_000_000,
+      max_allowed_lamports: 9_900_000,
       max_signatures: 10,
       price: { type: "free" },
       price_source: "Mock",

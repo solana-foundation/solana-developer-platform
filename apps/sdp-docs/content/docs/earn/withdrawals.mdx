@@ -47,14 +47,16 @@ the supported range or precision returns `400 BAD_REQUEST`.
 ## Withdrawal limits
 
 For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
-When `withdrawal_limit_exceeded` identifies a request above the owner's
-balance, withdraw less or use `amount.kind` of `all`.
+For `withdrawal_limit_exceeded` on an intermediate withdrawal, keep the same
+mint and reduce the amount. For shares or a token amount, request less or
+withdraw all shares with `amount.kind` of `all`. When you hold both shares
+and an intermediate token, `all` selects the shares first.
 
 ```json title="Withdrawal above the position value"
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Withdrawal exceeds the live strategy token value. Withdraw less or choose all.",
+    "message": "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
     "details": { "reason": "withdrawal_limit_exceeded" }
   },
   "meta": { "requestId": "req_example" }
@@ -63,7 +65,8 @@ balance, withdraw less or use `amount.kind` of `all`.
 
 A vault can close instant withdrawals or its queue even when the owner
 holds enough shares. For `withdrawal_route_unavailable`, check `details.routes`
-for other open exits. An empty list means no exit is currently open. For `insufficient_sol`, [fund the payer](/docs/earn/deposits#funding-errors).
+for other open exits. An empty list means SDP couldn't confirm another open
+route for this amount. For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
 For `provider_refused`, show `error.message`.
 
 A balance shows what the position is worth. Fees, available funds and

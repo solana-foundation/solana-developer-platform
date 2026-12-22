@@ -92,7 +92,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
     ? {
         fees,
         missingAccount: preparationExample(
-          "The wallet has no USDC funding account. Send USDC to the wallet and retry.",
+          "This wallet has no USDC token account. Send USDC to the wallet and try again.",
           {
             reason: reasons.tokens,
             mint: EARN_DEVNET_USDC_MINT,
@@ -101,7 +101,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
           }
         ),
         balance: preparationExample(
-          "The wallet has too little USDC. Fund the wallet or deposit a smaller amount.",
+          "This wallet doesn't have enough USDC. Deposit a smaller amount or add more USDC.",
           {
             reason: reasons.tokens,
             mint: EARN_DEVNET_USDC_MINT,
@@ -119,7 +119,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
     : {
         fees,
         balance: preparationExample(
-          "Withdrawal exceeds the live strategy token value. Withdraw less or choose all.",
+          "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
           {
             reason: reasons.withdrawalLimit,
           }
@@ -129,7 +129,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
 }
 
 export const preparationRefusals =
-  " For `insufficient_sol`, check `details.payer`. For `provider_refused`, show `error.message`. See [preparation errors](/docs/earn/api-overview#preparation-errors).";
+  " `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).";
 
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(

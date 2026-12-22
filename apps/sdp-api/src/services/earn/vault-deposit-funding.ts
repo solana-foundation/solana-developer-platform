@@ -1,5 +1,4 @@
 import type { EarnVaultDepositSource } from "@sdp/earn/types";
-import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   type AccountMeta,
@@ -26,6 +25,7 @@ import {
   type SimulationInstruction,
   simulationTrace,
 } from "./sponsored-swap";
+import { fundingRefusal } from "./vault-refusals";
 import {
   instructionFailure,
   rpcIndex,
@@ -172,16 +172,11 @@ export async function depositFundingFailure(input: {
   if (!token) return;
   const tokenProgram = address(SPL_TOKEN_PROGRAMS[token.tokenProgram]);
   const [ata] = await findAssociatedTokenPda({ owner, mint: address(mint), tokenProgram });
-  const reason = EARN_PREPARATION_REFUSAL.tokens;
   if (detail.Custom === 3012) {
     if (!input.depositSource) return;
     const message = resolveSimulationMessage(input.transaction, input.lookupTables);
     if (!message || !missingInput(input.depositSource, message, outer, ata, logs)) return;
-    return {
-      refusal: { reason, mint, cause: "missing_token_account" },
-      message: `The wallet has no ${token.symbol} funding account. Send ${token.symbol} to the wallet and retry.`,
-      standalone: true,
-    };
+    return fundingRefusal(mint, token.symbol, "missing_token_account");
   }
 
   // Custom 1 has a different meaning in every program. Require the failed
@@ -200,9 +195,5 @@ export async function depositFundingFailure(input: {
     )
   )
     return;
-  return {
-    refusal: { reason, mint },
-    message: `The wallet has too little ${token.symbol}. Fund the wallet or deposit a smaller amount.`,
-    standalone: true,
-  };
+  return fundingRefusal(mint, token.symbol, "insufficient_balance");
 }

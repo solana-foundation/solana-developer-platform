@@ -32,6 +32,7 @@ import type {
 import { readStamp } from "@sdp/rpc/read-context";
 import { INSUFFICIENT_WITHDRAWAL_LIQUIDITY } from "@sdp/types/earn";
 import {
+  JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
   type JupiterLendMarket,
 } from "@sdp/types/jupiter-lend-programs";
@@ -462,6 +463,13 @@ export class JupiterLendVaultDirectClient
         { cause: error }
       );
     }
+  }
+
+  /** The owner's input in the SDK's deposit_with_min_amount_out instruction. */
+  depositSource(cluster: SolanaCluster) {
+    const programAddress = JUPITER_LEND_EARN_PROGRAM_IDS[cluster];
+    if (!programAddress) return undefined;
+    return { programAddress, name: "depositor_token_account", slot: 1 };
   }
 
   async buildVaultDeposit(
