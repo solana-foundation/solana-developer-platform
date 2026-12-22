@@ -261,7 +261,7 @@ describe("EarnRepository (postgres)", () => {
   });
 
   describe("stored cluster ids across the mainnet rename", () => {
-    it("stores a mainnet-beta write as mainnet (0320) and reads it back", async () => {
+    it("stores a mainnet-beta write as mainnet (0334) and reads it back", async () => {
       const db = getDb(env);
       const input = strategyInput({
         provider: "kamino",
@@ -279,7 +279,7 @@ describe("EarnRepository (postgres)", () => {
             .first<{ host_cluster: string }>()
         )?.host_cluster;
       expect(await stored("earn_strategies", "id", strategy.id)).toBe("mainnet");
-      // The seeded 0261 override was rewritten by 0320.
+      // The seeded 0261 override was rewritten by 0334.
       expect(
         await stored("earn_strategy_title_overrides", "provider_reference", input.providerReference)
       ).toBe("mainnet");
