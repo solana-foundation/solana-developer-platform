@@ -30,27 +30,69 @@ describe("OpenAPI response delivery", () => {
     expect((await response.json()).openapi).toBe("3.0.3");
   });
 
-  it("lists production as its server when no public origin is configured", async () => {
+  it("keeps local development first without a public origin", async () => {
     const response = await openapi.request("/", {}, stableEnv);
     const { servers } = await response.json();
+    expect(servers[0].url).toBe("http://localhost:8787");
     expect(servers).toContainEqual({
       url: "https://sdp-api.solana.com",
       description: "Production",
     });
   });
 
-  it("lists this deployment as its server, never production", async () => {
-    const devnetEnv = {
-      SDP_RELEASE_CHANNEL: "beta",
-      PUBLIC_API_ORIGIN: "https://sdp-api-devnet.solana.com/",
-    } as Env;
-    const response = await openapi.request("/", {}, devnetEnv);
-    const { servers } = await response.json();
-    expect(servers).toContainEqual({
-      url: "https://sdp-api-devnet.solana.com",
-      description: "This deployment",
-    });
-    expect(JSON.stringify(servers)).not.toContain("https://sdp-api.solana.com");
+  it.each([
+    ["stable", "https://sdp-api.solana.com", "https://platform.solana.com"],
+    ["beta", "https://sdp-api-devnet.solana.com", "https://platform-devnet.solana.com"],
+    ["experimental", "https://api.example.com", "https://docs.example.com"],
+    ["experimental", "http://localhost:8787", "http://localhost:3000"],
+  ])("lists the configured %s origin %s first", async (channel, api, dashboard) => {
+    const response = await openapi.request(
+      "/",
+      { headers: { Host: "untrusted.example", "X-Forwarded-Host": "untrusted.example" } },
+      {
+        SDP_RELEASE_CHANNEL: channel,
+        PUBLIC_API_ORIGIN: `${api}/`,
+        FRONTEND_URL: `${dashboard}/`,
+      } as Env
+    );
+    const { servers, info, paths } = await response.json();
+    expect(servers[0].url).toBe(api);
+    expect(servers.slice(1)).not.toContainEqual(expect.objectContaining({ url: api }));
+    if (api !== "https://sdp-api.solana.com") {
+      expect(JSON.stringify(servers)).not.toContain("https://sdp-api.solana.com");
+    }
+    expect(info.description).toContain(`${dashboard}/docs/reference/conventions/rate-limits`);
+    expect(paths["/v1/wallets"].get.responses["429"].headers).toHaveProperty("Retry-After");
+  });
+
+  it("keeps docs links and cache validators separate for the same API origin", async () => {
+    const env = { ...stableEnv, PUBLIC_API_ORIGIN: "https://api.example.com" };
+    const first = await openapi.request(
+      "/",
+      {},
+      { ...env, FRONTEND_URL: "https://one.example.com" }
+    );
+    const second = await openapi.request(
+      "/",
+      {},
+      { ...env, FRONTEND_URL: "https://two.example.com" }
+    );
+    expect(second.headers.get("etag")).not.toBe(first.headers.get("etag"));
+    expect((await second.json()).info.description).toContain("https://two.example.com/docs/");
+  });
+
+  it("defaults to sandbox docs for the devnet origin even on a different channel", async () => {
+    const response = await openapi.request(
+      "/",
+      {},
+      {
+        ...stableEnv,
+        PUBLIC_API_ORIGIN: "https://sdp-api-devnet.solana.com/",
+      }
+    );
+    const { info, servers } = await response.json();
+    expect(servers[0].url).toBe("https://sdp-api-devnet.solana.com");
+    expect(info.description).toContain("https://platform-devnet.solana.com/docs/");
   });
 
   it("returns 304 for a matching document validator", async () => {

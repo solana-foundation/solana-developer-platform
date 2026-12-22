@@ -104,6 +104,10 @@ function backoff(attempt: number, seconds = 0): Promise<void> {
 Reuse the same credential, path, query, body and key. Recipient order in
 a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 
+SDP sends `Idempotent-Replayed: true` only when it returns a saved response
+or recovers the answer from the original record. A replay can be an error.
+For an in-flight key, `Retry-After` gives the minimum wait in whole seconds.
+
 | What happened | What to do |
 | --- | --- |
 | The response was saved | Expect the original status and body with `Idempotent-Replayed: true`. Read the resource with `GET` for its current state. |

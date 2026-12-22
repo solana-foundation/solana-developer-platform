@@ -19,16 +19,6 @@ export const optionalIdempotencyHeaders = z.object({
 });
 
 /**
- * For routes where the header is the ONLY accepted idempotency source and the
- * runtime refuses a request without it (the vault and wallet money
- * movers). Marking it optional here would let a generated client omit a header
- * the API 400s on.
- */
-export const requiredIdempotencyHeaders = z.object({
-  "Idempotency-Key": idempotencyKeyHeaderSchema,
-});
-
-/**
  * How a route's `idempotent({ key, serverErrors, recovery })` step behaves
  * (ADR 0009), restated for its OpenAPI header. `spec.test.ts` checks that every
  * route's documented header matches the mode and recovery its chain declares.
@@ -88,20 +78,25 @@ function describeServerErrorRetry(mode: IdempotencyDocumentation): string {
     : "A `5xx` replays the original error. Check the outcome before using a new key.";
 }
 
+/** Keep the route's replay policy with its request schema, out of the published JSON. */
+export const idempotencyPolicies = z.registry<IdempotencyDocumentation>();
+
 /**
- * Request headers for a `stable` route whose chain mounts `idempotent()`
+ * Request headers for a route whose chain mounts `idempotent()`
  * (ADR 0009): required when the route moves money, optional otherwise. Routes
  * outside `stable` that keep their own key handling use
- * `optionalIdempotencyHeaders` or `requiredIdempotencyHeaders`.
+ * `optionalIdempotencyHeaders`.
  */
 export function declaredIdempotencyHeaders(declared: IdempotencyDocumentation) {
   const description = idempotencyKeyDescription(declared);
-  return z.object({
-    "Idempotency-Key":
-      declared.key === "required"
-        ? idempotencyKeyHeaderSchema.openapi({ description })
-        : idempotencyKeyHeaderSchema.optional().openapi({ description }),
-  });
+  return z
+    .object({
+      "Idempotency-Key":
+        declared.key === "required"
+          ? idempotencyKeyHeaderSchema.openapi({ description })
+          : idempotencyKeyHeaderSchema.optional().openapi({ description }),
+    })
+    .register(idempotencyPolicies, declared);
 }
 
 /** Keep route-specific recovery steps beside the status they apply to. */

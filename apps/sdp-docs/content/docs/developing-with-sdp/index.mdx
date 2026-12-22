@@ -22,7 +22,13 @@ An environment belongs to the **project**, not to individual requests. Every ten
 
 A key's format doesn't name its environment; the project it belongs to does. Each host keeps its own accounts, organizations, and keys, so a sandbox key works only against `sdp-api-devnet.solana.com`.
 
-Both environments expose the same route shapes. Build and test against your sandbox project, then move to production with a production project's API key and the production API URL. [Go to mainnet](/docs/guides/go-to-mainnet) covers requesting access and setting up your production wallets and API key.
+Fetch `/openapi.json` from the API host for your project. The first server
+(`servers[0].url`) in a hosted spec is that deployment's API origin.
+The sandbox can offer routes that production doesn't support yet.
+
+Before going live, check your routes in the production spec and switch both
+the API URL and the project key. [Go to mainnet](/docs/guides/go-to-mainnet)
+covers requesting access and setting up your production wallets and API key.
 
 ## Response conventions
 

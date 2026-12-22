@@ -283,6 +283,34 @@ function requestBodySection(body: ApiRequestBody): string[] {
   return lines;
 }
 
+/** Describe each header once, listing statuses only when it applies to a subset. */
+function responseHeaderSection(responses: ApiResponse[]): string[] {
+  type Header = NonNullable<ApiResponse["headers"]>[number];
+  const groups = new Map<string, { header: Header; statuses: string[] }>();
+  for (const { headers, status } of responses) {
+    for (const header of headers ?? []) {
+      // Keep distinct definitions of the same header separate.
+      const key = JSON.stringify(header);
+      const group = groups.get(key) ?? { header, statuses: [] };
+      group.statuses.push(status);
+      groups.set(key, group);
+    }
+  }
+  if (groups.size === 0) return [];
+  const lines = ["## Response headers", ""];
+  for (const { header, statuses } of groups.values()) {
+    const scope =
+      statuses.length === responses.length
+        ? ""
+        : `May appear on ${statuses.map(codeSpan).join(", ")}.`;
+    const description = [scope, header.description].filter(Boolean).join(" ");
+    lines.push(
+      ...fieldLines(codeSpan(header.name), header.required, header.schema, description || null, 0)
+    );
+  }
+  return lines;
+}
+
 function statusText(status: string): string {
   const text = STATUS_CODES[status];
   if (text === undefined) throw new Error(`No reason phrase for HTTP status ${status}`);
@@ -401,6 +429,7 @@ export function renderOperation(operation: ApiOperation): string {
   lines.push(...parameterSections(operation.parameters));
   if (operation.requestBody !== null) lines.push(...requestBodySection(operation.requestBody));
   lines.push(...responsesSection(operation.responses));
+  lines.push(...responseHeaderSection(operation.responses));
   lines.push("<ApiPanel>", "", "## Example request", "", ...sampleFences(operation));
   const examples = exampleResponseFences(operation.responses);
   if (examples.length > 0) lines.push("## Example responses", "", ...examples);

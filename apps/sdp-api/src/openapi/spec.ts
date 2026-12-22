@@ -19,12 +19,13 @@ import {
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import {
   isCustodyProviderInReleaseChannel,
+  resolveSdpReleaseChannel,
   SDP_MODULES,
   SDP_RELEASE_CHANNELS,
   type SdpModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
-import { DEFAULT_SDP_API_URL, DEFAULT_SDP_DOCS_URL } from "@sdp/types/site";
+import { DEFAULT_SDP_API_URL, resolveSdpDeploymentUrls } from "@sdp/types/site";
 import type { OpenAPIObject } from "openapi3-ts/oas30";
 import { z } from "zod";
 import {
@@ -35,6 +36,7 @@ import {
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import { routeActionKey } from "@/routes/route-actions";
 import { routeOwnerOf } from "@/routes/route-modules";
+import type { Env } from "@/types/env";
 import { registerAdminPaths } from "./paths/admin";
 import { registerApiKeyPaths } from "./paths/api-keys";
 import { registerAssetProfilePaths } from "./paths/asset-profiles";
@@ -57,6 +59,7 @@ import {
   pruneUnpublishedValues,
   publishedModules,
 } from "./release-channel-values";
+import { registerResponseHeaders } from "./response-headers";
 import routeActionsJson from "./route-actions.generated.json";
 
 const EARN_TAG_DESCRIPTION =
@@ -122,11 +125,12 @@ export type PublicOpenApiDocumentOptions = {
    */
   releaseChannel: SdpReleaseChannel;
   /**
-   * The serving deployment's public API origin (`PUBLIC_API_ORIGIN`). The document lists it as
-   * its server in place of production's, so a client on devnet calls devnet. Omitted, as for
-   * the committed document, the server is production's.
+   * The configured public origin is the default server. Without one, local
+   * development keeps localhost first and production as an alternative.
    */
   apiOrigin?: string;
+  /** The dashboard's docs base, including /docs. */
+  docsUrl?: string;
 };
 
 /**
@@ -297,14 +301,27 @@ function describeActionRefusals(document: OpenAPIObject): void {
   }
 }
 
+function serversFor(apiOrigin?: string) {
+  const local = { url: "http://localhost:8787", description: "Local development" };
+  const production = { url: DEFAULT_SDP_API_URL, description: "Production" };
+  if (!apiOrigin) return [local, production];
+  if (apiOrigin === local.url) return [local];
+  return [
+    apiOrigin === production.url ? production : { url: apiOrigin, description: "This deployment" },
+    local,
+  ];
+}
+
 function createDocument({
   publicOnly,
   releaseChannel,
-  apiOrigin = DEFAULT_SDP_API_URL,
+  apiOrigin,
+  docsUrl = resolveSdpDeploymentUrls({ apiUrl: apiOrigin }).docsUrl,
 }: {
   publicOnly: boolean;
   releaseChannel?: SdpReleaseChannel;
   apiOrigin?: string;
+  docsUrl?: string;
 }): OpenAPIObject {
   const registry = new OpenAPIRegistry();
 
@@ -317,6 +334,7 @@ function createDocument({
     registerAllPaths(registry);
   }
 
+  registerResponseHeaders(registry);
   const generator = new OpenApiGeneratorV3(
     releaseChannel === undefined
       ? registry.definitions
@@ -333,21 +351,12 @@ function createDocument({
             "Public OpenAPI spec generated from supported API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract.",
             "X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset (Unix seconds) describe the API quota with the fewest requests left after this request. Ties favor the smaller limit. On a quota rejection they describe the quota that refused the request. Wait at least Retry-After seconds before retrying.",
             "The edge can reject requests before the API runs. A 403, 404 or 429 can arrive without JSON or X-Request-ID. Report X-Cloud-Trace-Id when available.",
-            `For a 429, follow [Handling a 429](${DEFAULT_SDP_DOCS_URL}/reference/conventions/rate-limits#handling-a-429) to decide which requests to pause and when to retry.`,
+            `For a 429, follow [Handling a 429](${docsUrl}/reference/conventions/rate-limits#handling-a-429) to decide which requests to pause and when to retry.`,
           ].join("\n\n")
         : "Production-only OpenAPI spec generated from API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract.",
     },
     tags: publicOnly ? PUBLIC_OPENAPI_TAGS : OPENAPI_TAGS,
-    servers: [
-      {
-        url: "http://localhost:8787",
-        description: "Local development",
-      },
-      {
-        url: apiOrigin,
-        description: apiOrigin === DEFAULT_SDP_API_URL ? "Production" : "This deployment",
-      },
-    ],
+    servers: serversFor(apiOrigin),
   });
   describeActionRefusals(document);
   if (!publicOnly || releaseChannel === undefined) {
@@ -362,12 +371,8 @@ export function createOpenApiDocument(): OpenAPIObject {
   return createDocument({ publicOnly: false });
 }
 
-/**
- * `PUBLIC_API_ORIGIN` as an origin, or undefined when it is unset or not an http(s) URL. A
- * deployment without one documents production's server, as before.
- */
-export function publicApiOriginOf(env: { PUBLIC_API_ORIGIN?: string }): string | undefined {
-  const configured = env.PUBLIC_API_ORIGIN?.trim();
+function configuredOrigin(value?: string): string | undefined {
+  const configured = value?.trim();
   if (!configured) return undefined;
   try {
     const url = new URL(configured);
@@ -377,13 +382,23 @@ export function publicApiOriginOf(env: { PUBLIC_API_ORIGIN?: string }): string |
   }
 }
 
-export function createPublicOpenApiDocument(options: PublicOpenApiDocumentOptions): OpenAPIObject {
-  const { releaseChannel, apiOrigin } = options;
-  return createDocument({
-    publicOnly: true,
-    releaseChannel,
+/** Both discovery routes use deployment configuration, never a request's Host header. */
+export function publicDocumentOptions(
+  env: Pick<Env, "PUBLIC_API_ORIGIN" | "FRONTEND_URL" | "SDP_RELEASE_CHANNEL">
+) {
+  const apiOrigin = configuredOrigin(env.PUBLIC_API_ORIGIN);
+  const frontend = configuredOrigin(env.FRONTEND_URL);
+  return {
+    releaseChannel: resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
     apiOrigin,
-  });
+    docsUrl: frontend
+      ? `${frontend}/docs`
+      : resolveSdpDeploymentUrls({ apiUrl: apiOrigin }).docsUrl,
+  };
+}
+
+export function createPublicOpenApiDocument(options: PublicOpenApiDocumentOptions): OpenAPIObject {
+  return createDocument({ ...options, publicOnly: true });
 }
 
 /**

@@ -145,6 +145,16 @@ export const apiResponseBodySchema = z.discriminatedUnion("kind", [
 export const apiResponseSchema = z.object({
   status: z.string().regex(/^[1-5]\d\d$/),
   description: z.string(),
+  headers: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        required: z.boolean(),
+        description: z.string().nullable(),
+        schema: apiSchemaSchema,
+      })
+    )
+    .optional(),
   body: apiResponseBodySchema,
 });
 
