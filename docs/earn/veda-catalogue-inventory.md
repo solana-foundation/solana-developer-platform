@@ -9,11 +9,9 @@ other integrators' vaults on SDP's shelf; the addresses come from
 confirmed. This report is what the chain says about each of them, and what that
 turned into.
 
-**Every row is `defi`, and no row carries a curator.** A Veda vault reaches
-strategies through pre-approved CPI digests, so what it might hold is not what
-its state establishes — and `rwa` is the one classification an integrator
-filters on to find real-world backing. Both fields return when Veda publishes
-something that establishes them.
+**Yield source follows the vault.** Veda confirmed that USDC PRIME and OUSD
+PRIME provide exposure to Figure PRIME. Both mainnet vaults are `rwa`. The
+devnet Test Vault is `defi`. No row carries a curator.
 
 **No row carries an APY.** One reading of an exchange rate is not a rate of
 return, so the catalogue reports none and the dashboard renders "—" rather than

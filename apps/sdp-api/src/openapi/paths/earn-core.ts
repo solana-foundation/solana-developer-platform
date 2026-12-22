@@ -54,7 +54,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.",
+      "Lists strategies and rates. Use `sourceKind=rwa` to find real-world assets, including Veda’s mainnet PRIME vaults. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.",
     request: {
       query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
     },

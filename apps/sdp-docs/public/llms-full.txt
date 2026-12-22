@@ -1761,6 +1761,11 @@ lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
+`sourceKind` describes where the yield comes from. On mainnet,
+`provider=veda&sourceKind=rwa` returns USDC PRIME and OUSD PRIME. Both
+vaults provide exposure to Figure PRIME. The devnet Test Vault uses
+`sourceKind=defi`.
+
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
@@ -37483,7 +37488,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.
+Use `sourceKind=rwa` to find real-world assets, including Veda’s mainnet PRIME vaults. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
