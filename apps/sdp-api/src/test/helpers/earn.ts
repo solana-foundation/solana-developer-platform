@@ -242,6 +242,7 @@ export async function seedEarnCustomerPosition(
 
 interface EarnCustomerWatchSeed {
   instrument: EarnCustomerInstrument;
+  strategyId: string;
   preparedAt: string;
   status: EarnCustomerRouteStatus;
   observedHolding: boolean;
@@ -255,6 +256,7 @@ export async function seedEarnCustomerWatch(
 ): Promise<void> {
   const input: EarnCustomerWatchSeed = {
     instrument: EARN_CUSTOMER_VAULT,
+    strategyId: "uncatalogued_strategy",
     preparedAt: "2026-02-01T00:00:00.000Z",
     status: "active",
     observedHolding: true,
@@ -266,13 +268,14 @@ export async function seedEarnCustomerWatch(
        (build_id, organization_id, project_id, environment, owner_address, strategy_id, provider,
         vault_address, token_mint, share_mint, last_valid_block_height, status, prepared_at,
         observed_holding)
-     VALUES (?, ?, ?, ?, ?, 'uncatalogued_strategy', ?, ?, ?, ?, 100, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, ?)`,
     [
       `earn_build_${crypto.randomUUID()}`,
       scope.organizationId,
       scope.projectId,
       scope.environment,
       ownerAddress,
+      input.strategyId,
       provider,
       vaultAddress,
       tokenMint,

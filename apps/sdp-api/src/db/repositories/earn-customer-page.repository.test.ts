@@ -1,3 +1,5 @@
+import { EARN_CUSTOMER_VIEWS } from "@sdp/types/earn-core";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import {
@@ -10,7 +12,11 @@ import {
 } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { type EarnCustomerPageQuery, listEarnCustomerPage } from "./earn-customer-page.repository";
+import {
+  type EarnCustomerPageQuery,
+  listEarnCustomerMembership,
+  listEarnCustomerPage,
+} from "./earn-customer-page.repository";
 import type { OperationScope } from "./operations.repository";
 
 const ALICE = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
@@ -21,6 +27,9 @@ const ERIN = "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY";
 
 const CLOSED_AT = "2026-06-01T00:00:00.000Z";
 const OTHER_VAULT = { ...EARN_CUSTOMER_VAULT, vaultAddress: "other-vault" };
+const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+const USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+const SIBLING_PROJECT_ID = "prj_customer_page_production";
 
 let scope: OperationScope;
 
@@ -176,7 +185,7 @@ describe("listEarnCustomerPage", () => {
   it.each<{ from: string; foreignScope: () => Promise<OperationScope> }>([
     {
       from: "another project of the organization",
-      foreignScope: async () => ({ ...scope, projectId: "prj_customer_page_production" }),
+      foreignScope: async () => ({ ...scope, projectId: SIBLING_PROJECT_ID }),
     },
     {
       from: "another organization",
@@ -204,5 +213,69 @@ describe("listEarnCustomerPage", () => {
       customers: [{ ownerAddress: ALICE, status: "closed" }],
     });
     expect(await list({ search: "foreign" })).toEqual({ total: 0, customers: [] });
+  });
+});
+
+describe("listEarnCustomerMembership", () => {
+  it("counts the same wallets per view and strategy as the customers list", async () => {
+    await open(ALICE);
+    await submitWithdrawal(await exited(BOB));
+    await exited(CAROL);
+    await exited(DAVE);
+    await watch(DAVE, { instrument: { ...OTHER_VAULT, tokenMint: USDG } });
+    await seedEarnCustomerPosition(env, { ...scope, projectId: SIBLING_PROJECT_ID }, ERIN);
+
+    const { wallets, strategies } = await listEarnCustomerMembership(getDb(env), scope);
+    expect(
+      wallets.sort((left, right) => left.ownerAddress.localeCompare(right.ownerAddress))
+    ).toEqual([
+      { ownerAddress: ALICE, status: "active" },
+      { ownerAddress: BOB, status: "active" },
+      { ownerAddress: CAROL, status: "closed" },
+      { ownerAddress: DAVE, status: "active" },
+    ]);
+    const vault = {
+      provider: "veda",
+      providerReference: "customer-vault",
+      label: "Customer holding",
+      tokenMint: USDC,
+    };
+    const other = {
+      provider: "veda",
+      providerReference: "other-vault",
+      label: "other-vault",
+      tokenMint: USDG,
+    };
+    expect(strategies).toEqual({
+      active: [
+        { ...vault, walletCount: 2 },
+        { ...other, walletCount: 1 },
+      ],
+      closed: [{ ...vault, walletCount: 1 }],
+      all: [
+        { ...vault, walletCount: 4 },
+        { ...other, walletCount: 1 },
+      ],
+    });
+
+    const viewTotals = { active: 3, closed: 1, all: 4 };
+    for (const view of EARN_CUSTOMER_VIEWS) {
+      expect((await list({ view })).total, view).toBe(viewTotals[view]);
+      const listed = [];
+      for (const strategy of [vault, other]) {
+        const { total } = await list({ view, strategy });
+        if (total > 0) listed.push({ ...strategy, walletCount: total });
+      }
+      expect(strategies[view], view).toEqual(listed);
+    }
+  });
+
+  it("refuses a strategy whose holdings carry two token mints", async () => {
+    await open(ALICE);
+    await open(BOB, { instrument: { ...EARN_CUSTOMER_VAULT, tokenMint: USDG } });
+    await expect(listEarnCustomerMembership(getDb(env), scope)).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+      message: expect.stringContaining("2 token mints"),
+    });
   });
 });

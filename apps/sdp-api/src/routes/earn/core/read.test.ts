@@ -19,6 +19,7 @@ import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositorie
 import { app } from "@/index";
 import { encodeKeysetCursor } from "@/lib/keyset-cursor";
 import {
+  earnCustomersResponseSchema,
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
@@ -38,6 +39,7 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
   seedEarnCustomerPosition,
+  seedEarnCustomerWatch,
 } from "@/test/helpers/earn";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
@@ -2058,26 +2060,33 @@ describe("Earn position earnings", () => {
     });
   });
 
-  it("totals each Customers view by what its wallets hold live, without the ledger history", async () => {
-    await seedSettledHistory({ reference: "held-vault", deposit: "4", walletId: null });
-    await seedEarnCustomerPosition(env, scope(), TEST_SOLANA_ADDRESSES.wallet1, {
-      instrument: {
-        provider: "veda",
-        vaultAddress: "emptied-vault",
-        tokenMint: TOKEN,
-        shareMint: SHARE,
-      },
-      deposit: { status: "finalized", amount: "3" },
-    });
+  const EMPTY_HOLDING = { shares: "0", withdrawableShares: "0", tokenValue: "0" };
+  const instrument = (vaultAddress: string, tokenMint: string) => ({
+    provider: "veda" as const,
+    vaultAddress,
+    tokenMint,
+    shareMint: SHARE,
+  });
+
+  function answerVault(reference: string, answered: Partial<EarnVaultPositionSnapshot> | Error) {
     const answer = required(readVaultPositions.getMockImplementation());
     readVaultPositions.mockImplementation(async (...args: Parameters<typeof answer>) => {
       const snapshots: EarnVaultPositionSnapshot[] = await answer(...args);
-      return snapshots.map((snapshot) =>
-        snapshot.providerReference === "emptied-vault"
-          ? { ...snapshot, shares: "0", withdrawableShares: "0", tokenValue: "0" }
-          : snapshot
-      );
+      return snapshots.map((snapshot) => {
+        if (snapshot.providerReference !== reference) return snapshot;
+        if (answered instanceof Error) throw answered;
+        return { ...snapshot, ...answered };
+      });
     });
+  }
+
+  it("counts a tracked holding the read just closed as closed, without the ledger history", async () => {
+    await seedSettledHistory({ reference: "held-vault", deposit: "4", walletId: null });
+    await seedEarnCustomerPosition(env, scope(), TEST_SOLANA_ADDRESSES.wallet1, {
+      instrument: instrument("emptied-vault", TOKEN),
+      deposit: { status: "finalized", amount: "3" },
+    });
+    answerVault("emptied-vault", EMPTY_HOLDING);
     const response = await getAsDashboard(
       "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true"
     );
@@ -2090,10 +2099,70 @@ describe("Earn position earnings", () => {
         earned: [{ tokenMint: TOKEN, value: "6" }],
         strategies: [{ providerReference: "held-vault", walletCount: 1 }],
       },
-      closed: { walletCount: 1, deposits: [{ tokenMint: TOKEN, value: "3" }] },
+      closed: {
+        walletCount: 1,
+        deposits: [{ tokenMint: TOKEN, value: "3" }],
+        strategies: [{ providerReference: "emptied-vault", walletCount: 1 }],
+      },
       all: { walletCount: 2, deposits: [{ tokenMint: TOKEN, value: "7" }] },
     });
     expect(summary).not.toHaveProperty("customerHistory");
+  });
+
+  it("counts the active wallets the customers list shows when an open holding reads empty or unread", async () => {
+    const { wallet1: emptied, wallet2: unread } = TEST_SOLANA_ADDRESSES;
+    const usdg = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    await seedSettledHistory({ reference: "held-vault", deposit: "4", walletId: null });
+    const strategy = await seedStrategy("emptied-watch", { depositMints: [usdg] });
+    await seedEarnCustomerWatch(env, scope(), emptied, {
+      instrument: instrument("emptied-watch", usdg),
+      strategyId: strategy.id,
+    });
+    answerVault("emptied-watch", { ...EMPTY_HOLDING, tokenMint: usdg });
+    await seedEarnCustomerPosition(env, scope(), unread, {
+      instrument: instrument("unread-vault", pyusd),
+      deposit: { status: "finalized", amount: "3" },
+    });
+    answerVault("unread-vault", new Error("provider unavailable"));
+
+    const response = await getAsDashboard(
+      "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true"
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.summary.customerTotals).toMatchObject({
+      active: {
+        walletCount: 3,
+        deposits: [
+          { tokenMint: pyusd, value: "3" },
+          { tokenMint: TOKEN, value: "4" },
+        ],
+        earned: [
+          { tokenMint: pyusd, value: null },
+          { tokenMint: usdg, value: null },
+          { tokenMint: TOKEN, value: "6" },
+        ],
+        strategies: [
+          { providerReference: "emptied-watch", walletCount: 1 },
+          { providerReference: "held-vault", walletCount: 1 },
+          { providerReference: "unread-vault", walletCount: 1 },
+        ],
+      },
+      closed: { walletCount: 0, strategies: [] },
+    });
+
+    const customers = await getAsDashboard("customers?view=active");
+    expect(customers.status).toBe(200);
+    const { data } = earnCustomersResponseSchema.parse(await customers.json());
+    expect(data.total).toBe(3);
+    expect(
+      Object.fromEntries(
+        data.customers.map((customer) => [
+          customer.ownerAddress,
+          customer.positions.map((position) => position.tokenValue),
+        ])
+      )
+    ).toEqual({ [OWNER]: ["10"], [emptied]: [], [unread]: [undefined] });
   });
 
   it("leaves every summary total null while cost basis coverage is unknown", async () => {
