@@ -138,7 +138,8 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
   const held = pagesKey === null ? undefined : older.get(pagesKey);
   // A new first page invalidates its cursors. Keep the current read on
   // focus while browsing or fetching older pages, until an explicit refresh.
-  const refreshOnReturn = filter?.scope && !held && paging?.key !== pagesKey;
+  const loadingOlder = paging?.key === pagesKey && paging.stage === "loading";
+  const refreshOnReturn = filter?.scope && !held && !loadingOlder;
   const { data, error, isValidating } = useSWR(
     key,
     async (): Promise<EarnMovementHistoryPages | undefined> => {
