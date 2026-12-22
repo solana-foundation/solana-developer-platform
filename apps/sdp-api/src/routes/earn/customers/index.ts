@@ -1,8 +1,8 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type {
-  EarnCoreSummaryPosition,
-  EarnCustomerStatus,
-  EarnCustomersResponse,
+import {
+  EARN_CUSTOMER_STATUS_HOLDS_POSITIONS,
+  type EarnCoreSummaryPosition,
+  type EarnCustomersResponse,
 } from "@sdp/types/earn-core";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { z } from "zod";
@@ -11,7 +11,7 @@ import { listEarnCustomerPage } from "@/db/repositories/earn-customer-page.repos
 import { listActiveCustomerRoutes } from "@/db/repositories/earn-customer-routes.repository";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
-import { forbidden, internalError } from "@/lib/errors";
+import { forbidden } from "@/lib/errors";
 import { invalidFields } from "@/lib/field-errors";
 import { success } from "@/lib/response";
 import { meteredQuota } from "@/middleware/metered-quota";
@@ -29,19 +29,6 @@ import {
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import type { Env } from "@/types/env";
 import { earnCustomersQuerySchema } from "./schemas";
-
-function mayHoldPositions(status: EarnCustomerStatus): boolean {
-  switch (status) {
-    case "active":
-      return true;
-    case "closed":
-      return false;
-    default: {
-      const exhaustive: never = status;
-      throw internalError(`Unhandled Earn customer status: ${String(exhaustive)}`);
-    }
-  }
-}
 
 async function readEarnCustomers(
   c: AppContext,
@@ -67,7 +54,7 @@ async function readEarnCustomers(
   if (page.customers.length === 0) return { ...response, customers: [] };
   const owners = page.customers.map((customer) => customer.ownerAddress);
   const holders = page.customers
-    .filter((customer) => mayHoldPositions(customer.status))
+    .filter((customer) => EARN_CUSTOMER_STATUS_HOLDS_POSITIONS[customer.status])
     .map((customer) => customer.ownerAddress);
   const repo = createPostgresEarnMovementsRepository(db);
   const routes = holders.length > 0 ? await listActiveCustomerRoutes(db, scope, holders) : [];
