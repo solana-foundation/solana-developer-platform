@@ -19,6 +19,7 @@ import { ListToolbar } from "@sdp/ui/list-toolbar";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import { isAddress } from "@solana/kit";
 import Link from "next/link";
 import { useEffect, useMemo, useRef } from "react";
 import { z } from "zod";
@@ -27,7 +28,6 @@ import {
   scopedHref,
   useActivityScope,
 } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
-import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
 import {
   EarnMovementsSkeleton,
   EarnTableSkeleton,
@@ -225,7 +225,7 @@ function EarnActivityToolbar({
   const noWalletLabel = (text: string) => {
     if (scope !== "customers" && !custodyWallets) return t("Shared.SharedComponents.loading");
     // Organization lists its own wallets, so an address that is none of them may be a customer's.
-    return scope === "organization" && walletOptions.length > 0 && BASE58_ADDRESS_PATTERN.test(text)
+    return scope === "organization" && walletOptions.length > 0 && isAddress(text)
       ? t("DashboardEarn.activity.walletNotOrganization")
       : undefined;
   };

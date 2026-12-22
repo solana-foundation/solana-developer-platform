@@ -77,6 +77,10 @@ describe("readEarnActivityParams", () => {
     expect(read(earnActivityParams({ wallet: CUSTOMER })).retired).toEqual(retired);
     const inCustomers = read(earnActivityParams({ wallet: TREASURY }), { scope: "customers" });
     expect(inCustomers.retired).toEqual(retired);
+    // Nor does it take an address cut short, however often it is asked.
+    const cutShort = { activityWallet: CUSTOMER.ownerAddress.slice(0, 42) };
+    expect(read(cutShort, { scope: "customers" }).retired).toEqual(retired);
+    expect(read(cutShort, { scope: "all" }).retired).toEqual(retired);
   });
 
   it("waits for the list that says whether the Filter offers what the URL names", () => {

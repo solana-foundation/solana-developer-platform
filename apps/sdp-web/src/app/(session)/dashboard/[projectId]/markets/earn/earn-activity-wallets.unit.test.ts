@@ -14,6 +14,8 @@ const TREASURY = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
 const OPERATIONS = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const ACME = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const UNNAMED = "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH";
+/** Copied short: long enough to look like an address, and refused by the API as one. */
+const CUT_SHORT = UNNAMED.slice(0, 42);
 
 function fundingWallet(id: string, label: string | null, publicKey: string): EarnFundingWallet {
   return {
@@ -87,8 +89,9 @@ describe("pastedActivityWallet", () => {
   it("makes a customer wallet of a whole address, and of nothing less", () => {
     expect(pastedActivityWallet(UNNAMED, "customers", wallets)?.value).toBe(UNNAMED);
     expect(pastedActivityWallet(UNNAMED, "all", wallets)?.value).toBe(UNNAMED);
-    expect(pastedActivityWallet(UNNAMED.slice(0, 31), "all", wallets)).toBeNull();
-    expect(pastedActivityWallet(`${UNNAMED.slice(0, 42)}0O`, "all", wallets)).toBeNull();
+    for (const text of [CUT_SHORT, UNNAMED.slice(0, 31), `${CUT_SHORT}0O`]) {
+      expect(pastedActivityWallet(text, "all", wallets)).toBeNull();
+    }
   });
 
   it("leaves a custody wallet's address to that wallet, where the scope lists it", () => {
@@ -132,6 +135,7 @@ describe("earnActivityWallet", () => {
         .map(({ value }) => earnActivityWallet(value));
     expect(wallet("acme")).toEqual([{ ownerAddress: TREASURY }]);
     expect(wallet("Treasury")).toEqual([{ walletId: "cwlt_treasury" }]);
+    expect(earnActivityWallet(CUT_SHORT)).toEqual({ walletId: CUT_SHORT });
   });
 });
 

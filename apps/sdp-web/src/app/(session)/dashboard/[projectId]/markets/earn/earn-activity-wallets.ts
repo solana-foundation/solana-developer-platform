@@ -1,7 +1,7 @@
 import type { OperationSource } from "@sdp/types/operations";
 import type { ActivityScope, ActivityWallet } from "@sdp/types/unified-transactions";
 import type { FilterMenuSearchOption } from "@sdp/ui/filter-menu";
-import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
+import { isAddress } from "@solana/kit";
 import type { IdentityTarget } from "@/components/dashboard-identity";
 import { shortenMarketAddress } from "./earn-format";
 import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
@@ -50,10 +50,11 @@ export function earnActivityWalletValue(wallet: OperationSource): string {
 
 /**
  * The wallet a Filter value names. An address is always a customer's: one address can be a custody
- * wallet's too, and that wallet goes by its id.
+ * wallet's too, and that wallet goes by its id. The API reads an address by this same check, and
+ * refuses text that only looks like one.
  */
 export function earnActivityWallet(value: string): OperationSource {
-  return BASE58_ADDRESS_PATTERN.test(value) ? { ownerAddress: value } : { walletId: value };
+  return isAddress(value) ? { ownerAddress: value } : { walletId: value };
 }
 
 /**
@@ -119,7 +120,7 @@ export function pastedActivityWallet(
   scope: ActivityScope,
   wallets: readonly EarnFundingWallet[] | undefined
 ): FilterMenuSearchOption | null {
-  if (scope === "organization" || !BASE58_ADDRESS_PATTERN.test(text)) return null;
+  if (scope === "organization" || !isAddress(text)) return null;
   const isCustodyOrUnread = !wallets || wallets.some(({ publicKey }) => publicKey === text);
   if (scope === "all" && isCustodyOrUnread) return null;
   return walletOption(text, shortenMarketAddress(text), text);

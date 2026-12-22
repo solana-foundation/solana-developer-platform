@@ -148,10 +148,11 @@ carries it. No read lists every customer, so the cache keeps those named
 (`useEarnActivityOwners`) for a return to the tab, and any other is found by
 pasting its address. One address can be a custody wallet's and a customer's at
 once, so a custody wallet goes by its id and an address always names a customer
-(`earnActivityWallet`). The list finds a custody wallet by its address, so All
-offers a pasted one as a customer's only once the wallets are read
-(`pastedActivityWallet`). In Organization any other address says to switch to
-All.
+(`earnActivityWallet`). Test for one with `isAddress`, as the API does: it
+answers 400 to an address cut short, on every retry. The list finds a custody
+wallet by its address, so All offers a pasted one as a customer's only once the
+wallets are read (`pastedActivityWallet`). In Organization any other address says
+to switch to All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
