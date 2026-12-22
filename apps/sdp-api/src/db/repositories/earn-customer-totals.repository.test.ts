@@ -33,6 +33,9 @@ const LAST_INSTANT = "2026-03-08 23:59:59.999";
 const DAY_AFTER = "2026-03-09T00:00:00.000Z";
 const WEEKEND = { from: "2026-03-07", to: "2026-03-08" };
 
+/** A queued withdrawal its customer cancelled: it paid nothing out. */
+const CANCELLED = { status: "cancelled", fulfilled_at: null, cancelled_at: SETTLED };
+
 type Row = Record<string, string | number | boolean | null>;
 type Holding = Awaited<ReturnType<typeof seedHolding>>;
 
@@ -199,6 +202,7 @@ describe("customer settlement totals", () => {
     await seedRequest("veda-queue-only", veda, "0.9");
     await seedRequest("veda-queue-unvalued", veda, null);
     await seedRequest("veda-open", veda, null, { status: "pending", fulfilled_at: null });
+    await seedRequest("veda-cancelled", veda, null, CANCELLED);
 
     // An import with no deposit counts once a watch has seen its holding.
     const imported = await seedHolding("import", "pyusd");
@@ -432,6 +436,12 @@ describe("customer network fees", () => {
     await seedRequest("queued", veda, "1");
     await seedPayout("queued", veda, "1");
     await seedAction("request", "queued");
+    // A cancelled withdrawal landed twice: when it was requested and when it was cancelled.
+    await seedRequest("cancelled", veda, null, CANCELLED);
+    for (const action of ["request", "cancel"]) {
+      await seedAttempt(`cancelled-${action}`, quote);
+      await seedAction(`cancelled-${action}`, "cancelled", { action });
+    }
     // Releasing a redemption writes neither a movement nor an action.
     await seedAttempt("release", quote, scope, { kind: "earn.queued_transaction", id: "release" });
     const db = getDb(env);
@@ -456,9 +466,9 @@ describe("customer network fees", () => {
       consumed_at: LAST_INSTANT,
       release_finalized_at: LAST_INSTANT,
     });
-    expect(await networkFees(WEEKEND)).toEqual({ "quoted network_wallet": ["0.000015", 3] });
+    expect(await networkFees(WEEKEND)).toEqual({ "quoted network_wallet": ["0.000025", 5] });
     expect(await networkFees({ from: WEEKEND.to })).toEqual({
-      "quoted network_wallet": ["0.00001", 2],
+      "quoted network_wallet": ["0.00002", 4],
     });
   });
 
