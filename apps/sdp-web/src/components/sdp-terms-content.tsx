@@ -1,5 +1,6 @@
 import { SDP_TERMS, type SdpTermsBlock, sdpTermsRuns } from "@sdp/types/mainnet-access";
 import { cn } from "@sdp/ui/cn";
+import type { ReactNode } from "react";
 
 /** Heading levels for a section and its subsections, so the text nests under its host's own heading. */
 type HeadingLevels = { section: "h2" | "h4"; subsection: "h3" | "h5" };
@@ -77,14 +78,13 @@ function TermsText({ text }: { text: string }) {
         {run.text}
       </strong>
     ) : (
-      // biome-ignore lint/suspicious/noArrayIndexKey: runs of one fixed string never reorder.
-      <LinkedText key={index} text={run.text} />
+      linkAddresses(run.text)
     )
   );
 }
 
-/** Plain terms text with its web addresses, such as the Privacy Policy's, as links. */
-function LinkedText({ text }: { text: string }) {
+/** Splits plain terms text into nodes, with its web addresses, such as the Privacy Policy's, as links. */
+function linkAddresses(text: string): ReactNode[] {
   return text.split(/(https:\/\/[^\s)]*[^\s).,;])/).map((part, index) =>
     index % 2 === 1 ? (
       <a
