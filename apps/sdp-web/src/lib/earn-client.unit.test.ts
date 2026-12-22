@@ -297,6 +297,15 @@ describe("Earn core client", () => {
     ]);
   });
 
+  it.each([{ type: "select_option", unexpected: true }, { type: "unknown" }])(
+    "rejects malformed or unknown actions %j",
+    async (nextAction) => {
+      const row = { ...operation(), nextAction };
+      const client = createEarnClient(async () => Response.json({ data: { operation: row } }));
+      await expect(client.operation(row.id)).rejects.toThrow();
+    }
+  );
+
   it("reads legacy approvals when the API omits custody deadlines", async () => {
     const row = operation();
     row.status = "awaiting_signature";

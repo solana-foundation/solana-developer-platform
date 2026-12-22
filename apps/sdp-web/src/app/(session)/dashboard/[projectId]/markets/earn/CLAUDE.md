@@ -141,10 +141,11 @@ checks a provider:
 - **Positions and the feed agree before either shows.** First paint waits for
   both (`listingUnread`). A read keeps the feed answer it began under, and one
   that catches a withdrawal the feed has yet to report keeps the position's last
-  copy (`isReadAheadOfFeed`). Without a trusted earlier read, withhold the
-  total during cancellation so returned funds cannot count twice. A feed
-  that never answered fails the positions read (`useHoldingsBalances`): totals
-  are withheld, exits stay open, and `retryFailedReads` reads the feed again.
+  copy (`isReadAheadOfFeed`). If the first feed reports a pending withdrawal
+  after a wallet read began, withhold its total and read again. Without a trusted
+  earlier read, withhold the total during cancellation so returned funds cannot
+  count twice. If the feed fails, `useHoldingsBalances` withholds totals and
+  keeps exits open. `retryFailedReads` reads the feed again.
 - **One withdrawal is one row.** The operation that cancels it is never a
   movement of its own (`isEarnMovement`): the withdrawal reads Withdrawal
   pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set

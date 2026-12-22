@@ -761,15 +761,26 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
     read,
     earnVaultPositionsRefreshInterval
   );
-  // A read that began before the feed answered takes that first answer, never a later one.
+  // A wallet read begun before the feed answered may still include the withdrawn
+  // funds. Wait for a fresh read before adding anything the provider now holds.
   const [firstExits, setFirstExits] = useState(exits);
   if (firstExits === undefined && exits !== undefined) setFirstExits(exits);
-  const newest = useMemo(() => {
-    if (!data) return undefined;
-    const positions = data.positions.map((position) => withPendingExit(position, firstExits));
-    const uncertain = hasUnpricedReturn(positions, firstExits);
-    return { ...data, positions, summary: uncertain ? undefined : data.summary };
+  const overlappingRead = useMemo(() => {
+    if (!data || !firstExits?.pending.size) return undefined;
+    let overlap = false;
+    const positions = data.positions.map((position) => {
+      if (position.pendingExit !== undefined || !firstExits.pending.has(position.id))
+        return position;
+      overlap = true;
+      return { ...position, pendingExit: {} };
+    });
+    return overlap ? { ...data, positions, summary: undefined } : undefined;
   }, [data, firstExits]);
+  const needsRefresh = overlappingRead !== undefined && exits !== undefined;
+  useEffect(() => {
+    if (needsRefresh) void mutate();
+  }, [needsRefresh, mutate]);
+  const newest = overlappingRead ?? data;
   const [history, setHistory] = useState<readonly EarnVaultPositionsRead[]>([]);
   useEffect(() => {
     if (newest) {
