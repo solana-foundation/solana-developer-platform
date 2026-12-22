@@ -1,7 +1,4 @@
-import {
-  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
-  type EarnVaultWithdrawalRequestStatus,
-} from "@sdp/types/earn";
+import { EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
 import {
   isTerminalOperationStatus,
   MOVEMENT_OPERATION_STATUSES,
@@ -14,6 +11,7 @@ import { translateEnglish } from "@/test/i18n";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { earnMovementAmount } from "./earn-movement-amount";
 import { isEarnMovement } from "./earn-movement-status";
+import { requestPastWaiting } from "./earn-withdrawal-recovery";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const USDG = requiredWellKnownMint("USDG", "mainnet-beta");
@@ -24,19 +22,6 @@ const SHARES = "Share1111111111111111111111111111111111111";
 const IN_FLIGHT = MOVEMENT_OPERATION_STATUSES.filter(
   (status) => !isTerminalOperationStatus(status)
 );
-
-/** Whether each provider request can still be paid, and so keeps what its route quoted. */
-const STILL_PAYABLE = {
-  creating: true,
-  pending: true,
-  fulfillable: true,
-  expired_cancelable: false,
-  cancelling: false,
-  closed_or_unknown: false,
-  fulfilled: false,
-  cancelled: false,
-  failed: false,
-} as const satisfies Record<EarnVaultWithdrawalRequestStatus, boolean>;
 
 type Result = NonNullable<Operation["result"]>;
 type Ask = Extract<Operation["intent"], { kind: "earn.withdraw" }>["amount"];
@@ -177,27 +162,22 @@ describe("earnMovementAmount", () => {
   );
 
   it.each(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
-    "estimates a payout on a %s request only while it can still be paid",
-    (request) => {
-      const waiting = (ask: Ask) =>
-        amountOf(
-          withdrawal(
-            {
-              status: "settling",
-              resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
-              terms: { ...noTerms, estimate: { mint: USDC, value: "25.8" } },
-              result: settled(null, {
-                settlementOutcome: null,
-                withdrawalRequest: {
-                  status: request,
-                  paymentCanStartAt: null,
-                  sharesRecoverableAfter: null,
-                },
-              }),
-            },
-            ask
-          )
+    "estimates a payout on a %s request only while its quote stands",
+    (status) => {
+      const requestedPayout = (ask: Ask) =>
+        withdrawal(
+          {
+            status: "settling",
+            resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
+            terms: { ...noTerms, estimate: { mint: USDC, value: "25.8" } },
+            result: settled(null, {
+              settlementOutcome: null,
+              withdrawalRequest: { status, paymentCanStartAt: null, sharesRecoverableAfter: null },
+            }),
+          },
+          ask
         );
+      const estimate = { figure: "$25.80", note: "Estimate", spokenNote: "25.80 USDC" };
       const asked: [Ask, ReturnType<typeof amountOf>][] = [
         [{ kind: "all" }, { figure: "All holdings", note: "Requested" }],
         [
@@ -218,11 +198,9 @@ describe("earnMovementAmount", () => {
         ],
       ];
       for (const [ask, requested] of asked) {
-        expect(waiting(ask)).toEqual(
-          STILL_PAYABLE[request]
-            ? { figure: "$25.80", note: "Estimate", spokenNote: "25.80 USDC" }
-            : requested
-        );
+        const operation = requestedPayout(ask);
+        const isQuoted = requestPastWaiting(operation) === undefined;
+        expect(amountOf(operation)).toEqual(isQuoted ? estimate : requested);
       }
     }
   );

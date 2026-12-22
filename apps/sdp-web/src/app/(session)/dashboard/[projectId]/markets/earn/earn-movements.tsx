@@ -11,7 +11,6 @@ import { cn } from "@sdp/ui/cn";
 import {
   FilterMenu,
   FilterMenuOptions,
-  type FilterMenuSearchOption,
   FilterMenuSearchOptions,
   type FilterMenuSection,
 } from "@sdp/ui/filter-menu";
@@ -49,6 +48,7 @@ import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
+  type EarnActivityOwners,
   earnActivityWallet,
   earnActivityWalletOptions,
   earnActivityWalletValue,
@@ -82,7 +82,7 @@ import {
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
-import { PROVIDER_REQUEST_WORDS, providerRequestState } from "./earn-withdrawal-recovery";
+import { PROVIDER_REQUEST_WORDS, requestPastWaiting } from "./earn-withdrawal-recovery";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -100,7 +100,8 @@ const DIRECTION_LABELS = {
 
 /** One Activity row, worked out once per read. */
 interface EarnActivityRow {
-  operation: EarnMovement;
+  /** `activityWallet` names a customer's wallet, with its external ID once it has one. */
+  operation: EarnMovement & { activityWallet?: ActivityWallet };
   asset: EarnStrategyAsset | undefined;
   direction: string;
   /** What it moved money in (`earnMovementHolding`), undefined when no read has it. */
@@ -123,8 +124,8 @@ function movementReason(
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
-    const request = providerRequestState(operation) ?? "waiting";
-    return request === "waiting"
+    const request = requestPastWaiting(operation);
+    return request === undefined
       ? t(`DashboardEarn.core.status.${operation.status}` as const)
       : t(PROVIDER_REQUEST_WORDS[request]);
   }
@@ -149,7 +150,7 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 }
 
 function earnActivityRow<Strategy extends EarnStrategy>(
-  operation: EarnMovement & { activityWallet?: ActivityWallet },
+  operation: EarnActivityRow["operation"],
   { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
@@ -190,16 +191,17 @@ function earnActivityRow<Strategy extends EarnStrategy>(
 /** Filter (Direction, Status, Strategy, Wallet). */
 function EarnActivityToolbar({
   onQueryChange,
+  owners,
   query,
   strategyOptions,
-  walletOptions,
   wallets,
   walletsFailed,
 }: {
   onQueryChange: (change: EarnMovementQuery) => void;
+  /** The customer wallets rows have named. */
+  owners: EarnActivityOwners;
   query: EarnMovementQuery;
   strategyOptions: readonly { value: string; label: string }[];
-  walletOptions: readonly FilterMenuSearchOption[];
 } & Pick<EarnMovementsProps, "wallets" | "walletsFailed">) {
   const t = useTranslations();
   const locale = useLocale();
@@ -214,6 +216,10 @@ function EarnActivityToolbar({
     })).sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, t]);
   const wallet = query.wallet && earnActivityWalletValue(query.wallet);
+  const walletOptions = useMemo(
+    () => earnActivityWalletOptions({ scope, wallets, owners, picked: wallet, locale }),
+    [locale, owners, scope, wallet, wallets]
+  );
   // A failed read leaves no custody wallet to wait for.
   const custodyWallets = wallets ?? (walletsFailed ? [] : undefined);
   const noWalletLabel = (text: string) => {
@@ -1030,10 +1036,6 @@ function EarnMovementList({
     const byId = new Map(shelf?.map(({ id, name }) => [id, { value: id, label: name }] as const));
     return [...byId.values()].sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, shelf]);
-  const walletOptions = useMemo(
-    () => earnActivityWalletOptions({ scope, wallets, owners, picked: query.wallet, locale }),
-    [locale, owners, query.wallet, scope, wallets]
-  );
 
   if (!feedRead && !feed.error) return <EarnMovementsSkeleton />;
 
@@ -1055,9 +1057,9 @@ function EarnMovementList({
       {feedRead && !nothingYet ? (
         <EarnActivityToolbar
           onQueryChange={(change) => changeQuery({ ...query, ...change })}
+          owners={owners}
           query={query}
           strategyOptions={strategyOptions}
-          walletOptions={walletOptions}
           wallets={wallets}
           walletsFailed={walletsFailed}
         />

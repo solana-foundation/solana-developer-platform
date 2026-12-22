@@ -81,6 +81,33 @@ export function providerRequestState(operation: Operation): ProviderRequestState
   }
 }
 
+/**
+ * Where a provider request stands once it no longer waits to be paid. What its route quoted no
+ * longer stands then, so Activity says what was requested, and gives this state as the reason.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The state, or undefined while the quote stands: the request still waits to be paid, or
+ *   the operation waits on none.
+ */
+export function requestPastWaiting(
+  operation: Operation
+): Exclude<ProviderRequestState, "waiting"> | undefined {
+  const state = providerRequestState(operation);
+  switch (state) {
+    case undefined:
+    case "waiting":
+      return undefined;
+    case "ready":
+    case "checking":
+    case "returning":
+      return state;
+    default: {
+      const exhaustive: never = state;
+      throw new Error(`Unhandled provider request state: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /** A provider request whose payment window ended unpaid, dated by the end of that window. */
 export type ExpiredWithdrawalRequest = OperationWithdrawalRequest & {
   sharesRecoverableAfter: string;

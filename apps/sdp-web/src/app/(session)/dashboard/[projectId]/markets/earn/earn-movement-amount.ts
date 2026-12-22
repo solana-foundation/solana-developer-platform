@@ -11,7 +11,7 @@ import {
   movementSettlement,
   movementTokenAmount,
 } from "./earn-movement-status";
-import { providerRequestState } from "./earn-withdrawal-recovery";
+import { requestPastWaiting } from "./earn-withdrawal-recovery";
 import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
 /** A movement's amount as Activity states it (`earnMovementAmount`). */
@@ -57,8 +57,8 @@ function statedTokenAmount(operation: EarnMovement): { mint: string; value: stri
 
 /**
  * A USD stablecoin's amount in dollars, over its token amount. The design draws no line for USDC,
- * which the row's mark shows and never says aloud, so there only a screen reader gets it. The mark
- * of a payout swap shows the token it leaves, so its line stays.
+ * which the row's mark shows and never says aloud, so there only a screen reader gets it. Until a
+ * payout swap pays, its mark shows the token it leaves, so the line naming the one it pays stays.
  */
 function dollarAmount(
   amount: { mint: string; value: string },
@@ -134,7 +134,7 @@ export function earnMovementAmount(
   context: EarnMovementAmountContext
 ): EarnMovementAmount {
   if (isPayoutPending(operation)) {
-    return (providerRequestState(operation) ?? "waiting") === "waiting"
+    return requestPastWaiting(operation) === undefined
       ? pendingPayoutAmount(operation, context)
       : requestedWithdrawalAmount(operation, context);
   }

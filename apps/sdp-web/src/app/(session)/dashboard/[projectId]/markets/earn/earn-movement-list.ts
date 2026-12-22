@@ -8,6 +8,7 @@ import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { EarnOperationsQuery } from "@/lib/earn-client";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { earnActivityWallet, earnActivityWalletValue } from "./earn-activity-wallets";
+import { movementSource } from "./earn-funding-wallets";
 import {
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
@@ -233,18 +234,13 @@ export function matchesEarnMovementHistory(
 }
 
 /**
- * The strategy and wallet a row names itself, where it does: a deposit's, or what SDP recorded for
- * a withdrawal. One not yet recorded names neither, so the list asks the API instead.
+ * The strategy a row names itself, where it does: a deposit's, or the one SDP recorded for a
+ * withdrawal. A withdrawal not yet recorded names none, so the list asks the API instead.
  */
-function namedHolding(
-  operation: Pick<Operation, "intent" | "result">
-): { strategyId?: string; source: OperationSource } | null {
-  return operation.intent.kind === "earn.deposit" ? operation.intent : operation.result;
-}
-
-function isSameWallet(left: OperationSource, right: OperationSource): boolean {
-  if ("walletId" in left) return "walletId" in right && left.walletId === right.walletId;
-  return "ownerAddress" in right && left.ownerAddress === right.ownerAddress;
+function namedStrategyId(operation: Pick<Operation, "intent" | "result">): string | undefined {
+  return operation.intent.kind === "earn.deposit"
+    ? operation.intent.strategyId
+    : operation.result?.strategyId;
 }
 
 /**
@@ -265,10 +261,12 @@ export function matchesEarnMovementQuery(
 ): boolean {
   if (!matchesEarnMovementHistory(operation, query)) return false;
   if (listedIds.has(operation.id)) return true;
-  const named = namedHolding(operation);
+  // Without its position, a withdrawal not yet recorded names no wallet either.
+  const source = movementSource(operation, undefined);
+  const wallet = source && earnActivityWalletValue(source);
   return (
-    (query.strategyId === undefined || named?.strategyId === query.strategyId) &&
-    (query.wallet === undefined || (named !== null && isSameWallet(named.source, query.wallet)))
+    (query.strategyId === undefined || namedStrategyId(operation) === query.strategyId) &&
+    (query.wallet === undefined || wallet === earnActivityWalletValue(query.wallet))
   );
 }
 

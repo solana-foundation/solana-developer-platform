@@ -85,17 +85,17 @@ created, in UTC as its header says, so everyone reads the same time off the list
 Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
 face value, by its mint, with its token amount beneath, an estimate's and a
 request's included. A USDC line goes to a screen reader alone where the row's
-mark shows USDC; a payout swap's mark shows the token it leaves, so the one it
-pays is always written out. A withdrawal under way shows its route's quote marked
-Estimate, or Set when paid over what was requested where the provider quotes
-none. Once its provider request can no longer be paid, or SDP is still checking
-how it closed (`providerRequestState`), it never shows that quote: Amount states
-what was requested, marked Requested, and the row's reason is the record's word
-for the request (Shares ready, Returning shares, Checking the outcome). A token
-with no USD price keeps its own units and says so: SDP records no
-price from the time of a movement, so never value one at today's. Recent
-activity, Needs action and the strategy record keep token amounts
-(`formatMovementTickerAmount`).
+mark shows USDC; until a payout swap pays, its mark shows the token it leaves,
+so its estimate writes out the one it pays. A withdrawal under way shows its
+route's quote marked Estimate, or Set when paid over what was requested where
+the provider quotes none. Once its provider request can no longer be paid, or
+SDP is still checking how it closed, it never shows that quote. One switch
+decides (`requestPastWaiting`): Amount states what was requested, marked
+Requested, and the row's reason is the record's word for the request (Shares
+ready, Returning shares, Checking the outcome). A token with no USD price keeps
+its own units and says so: SDP records no price from the time of a movement, so
+never value one at today's. Recent activity, Needs action and the strategy
+record keep token amounts (`formatMovementTickerAmount`).
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
