@@ -225,7 +225,7 @@ function registerPublicPaths(registry: OpenAPIRegistry) {
   registerIntegrationPaths(registry);
   registerIssuancePaths(registry);
   registerPaymentsPaths(registry);
-  registerTransactionsPaths(registry);
+  registerTransactionsPaths(registry, true);
   registerCounterpartyPaths(registry);
   registerAssetProfilePaths(registry);
 }

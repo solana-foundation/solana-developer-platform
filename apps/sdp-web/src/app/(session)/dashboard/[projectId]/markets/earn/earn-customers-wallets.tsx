@@ -27,6 +27,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   CUSTOMER_HOLDING_SEPARATOR,
@@ -92,6 +93,7 @@ export function CustomerWalletAddress({
   className?: string;
 }) {
   const t = useTranslations();
+  const { pushSearchParams } = useDashboardUrlState();
   const [status, setStatus] = useState<CopyStatus>("idle");
   const copiedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
@@ -101,9 +103,15 @@ export function CustomerWalletAddress({
 
   return (
     <span className={cn("flex min-w-0 items-center gap-1", className)}>
-      <span className="min-w-[10ch] truncate tabular-nums" title={address}>
+      <button
+        type="button"
+        onClick={() => pushSearchParams({ customer: address })}
+        className="min-w-[10ch] truncate tabular-nums underline decoration-border-strong underline-offset-4 hover:decoration-current"
+        title={address}
+        aria-label={address}
+      >
         {truncateMiddle(address, 4, 4)}
-      </span>
+      </button>
       <Button
         aria-label={t("DashboardMarkets.customers.copyAddress", { address })}
         // The design-system button sizes itself inline from `--button-height-sm` (28px), which
@@ -271,6 +279,7 @@ function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
           <span className="text-xs text-secondary tabular-nums">
             <RecordFacts
               facts={[
+                row.reference,
                 strategyNames(row),
                 row.positionCount === undefined ? undefined : positions(row.positionCount),
               ]}
@@ -309,6 +318,11 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
             <TableRow key={row.address}>
               <TableCell className={cn(WALLET_CELL, "font-medium")}>
                 <CustomerWalletAddress address={row.address} />
+                {row.reference && (
+                  <span className="block truncate text-meta text-secondary" title={row.reference}>
+                    {row.reference}
+                  </span>
+                )}
               </TableCell>
               <TableCell className={cn(WALLET_CELL, "truncate")} title={strategyNames(row)}>
                 {strategyNames(row)}
@@ -327,21 +341,14 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
   );
 }
 
-export function CustomersByWallet({
-  wallets,
-  strategies,
-  defaultStrategyId,
-}: {
-  wallets: readonly CustomerWalletRow[];
-  strategies: readonly CustomerStrategyRow[];
-  defaultStrategyId: string | undefined;
-}) {
-  const t = useTranslations();
-  const compact = useCompactViewport();
+/** The portfolio owns the list state so a visit to a wallet keeps the reader's place. */
+export function useCustomerWalletList(
+  wallets: readonly CustomerWalletRow[],
+  strategies: readonly CustomerStrategyRow[]
+) {
   const [query, setQuery] = useState<WalletQuery>({ search: "" });
   const [pageSize, setPageSize] = useState<number>(WALLET_PAGE_SIZES[0]);
-  const filter = query.strategyId === undefined ? defaultStrategyId : query.strategyId;
-  const strategy = strategies.find((row) => row.id === filter);
+  const strategy = strategies.find((row) => row.id === query.strategyId);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
@@ -352,16 +359,43 @@ export function CustomersByWallet({
     return wallets.filter(
       (row) =>
         (strategy === undefined || row.strategies.some(({ id }) => id === strategy.id)) &&
-        (!address || row.address.toLowerCase().includes(address))
+        (!address ||
+          row.address.toLowerCase().includes(address) ||
+          row.reference?.toLowerCase().includes(address))
     );
   }, [wallets, strategy, search]);
-  const { page, pageCount, visible, reset, setPage } = usePagedList(matched, pageSize);
-  const narrowed = strategy !== undefined || search.trim() !== "";
-  const held = useHeldHeight(narrowed);
+  const pagination = usePagedList(matched, pageSize);
   const updateQuery = (change: Partial<WalletQuery>) => {
     setQuery((current) => ({ ...current, ...change }));
-    reset();
+    pagination.reset();
   };
+  const resize = (size: number) => {
+    setPageSize(size);
+    pagination.reset();
+  };
+  const showAll = (strategyId?: string) => {
+    setQuery({ search: "", strategyId });
+    resize(WALLET_PAGE_SIZES[0]);
+  };
+  return {
+    strategy,
+    options,
+    search,
+    updateQuery,
+    showAll,
+    pageSize,
+    resize,
+    pagination,
+    canResize: matched.length > WALLET_PAGE_SIZES[0],
+  };
+}
+
+export function CustomersByWallet({ list }: { list: ReturnType<typeof useCustomerWalletList> }) {
+  const t = useTranslations();
+  const compact = useCompactViewport();
+  const { strategy, options, search, updateQuery, pageSize, resize, canResize, pagination } = list;
+  const { page, pageCount, visible, setPage } = pagination;
+  const held = useHeldHeight(strategy !== undefined || search.trim() !== "");
 
   return (
     <>
@@ -389,15 +423,8 @@ export function CustomersByWallet({
           />
         }
       >
-        {matched.length > WALLET_PAGE_SIZES[0] ? (
-          <RowsPerPageSelect
-            onChange={(size) => {
-              setPageSize(size);
-              reset();
-            }}
-            sizes={WALLET_PAGE_SIZES}
-            value={pageSize}
-          />
+        {canResize ? (
+          <RowsPerPageSelect onChange={resize} sizes={WALLET_PAGE_SIZES} value={pageSize} />
         ) : null}
         <SearchInput
           aria-label={t("DashboardMarkets.customers.searchWalletLabel")}

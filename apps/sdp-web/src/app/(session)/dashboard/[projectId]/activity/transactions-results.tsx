@@ -25,8 +25,10 @@ import { formatDateTime } from "@/lib/date-format";
 import { transactionHref } from "@/lib/payments-routes";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { scopedHref } from "./activity-scope";
 import { useTransactionFilters } from "./transaction-filters-context";
 import { kindLabel, useTransactionStatus } from "./transaction-status";
+import { walletLabelOf } from "./transaction-wallet";
 import type { TransactionsPageResult } from "./transactions-page.data";
 import { useCursorPagination } from "./use-cursor-pagination";
 
@@ -34,9 +36,11 @@ export function TransactionsResults({
   result,
   issuedTokensByMint,
   counterpartyNames,
+  showModule,
   updating = false,
 }: {
   result: TransactionsPageResult;
+  showModule: boolean;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   counterpartyNames: ReadonlyMap<string, string>;
   /** SDP is still recording deposits, so the page may grow: never a final empty state. */
@@ -64,6 +68,8 @@ export function TransactionsResults({
         </p>
       ) : null}
       <TransactionsTable
+        showModule={showModule}
+        scope={filters.scope}
         transactions={result.transactions}
         issuedTokensByMint={issuedTokensByMint}
         counterpartyNames={counterpartyNames}
@@ -79,16 +85,56 @@ export function TransactionsResults({
   );
 }
 
+/** Global Activity separates the module from the movement. Other lists keep their contact. */
+function activityLabels(
+  t: ReturnType<typeof useTranslations>,
+  transaction: UnifiedTransaction,
+  showModule: boolean,
+  counterpartyNames: ReadonlyMap<string, string>,
+  wallet: string | null
+) {
+  if (showModule) {
+    const movement =
+      transaction.module === "earn"
+        ? t(
+            transaction.kind === "deposit"
+              ? "DashboardEarn.activity.deposit"
+              : "DashboardEarn.activity.withdrawal"
+          )
+        : kindLabel(t, transaction);
+    return {
+      movement,
+      detail: t(`DashboardPayments.transactions.modules.${transaction.module}`),
+      mobileParty: wallet,
+    };
+  }
+  const { counterpartyId } = transaction;
+  const contact =
+    counterpartyId === null
+      ? null
+      : (counterpartyNames.get(counterpartyId) ?? shortenAddress(counterpartyId));
+  return {
+    movement: kindLabel(t, transaction),
+    detail: contact,
+    mobileParty: contact ?? (transaction.module === "earn" ? wallet : null),
+  };
+}
+
 /**
  * Transactions as the ledger lists them, one row each, every row opening its transaction page.
  * The Transactions page and Home's Recent activity draw the same rows.
  */
 export function TransactionsTable({
+  scope,
+  showModule = false,
   transactions,
   issuedTokensByMint,
   receiptTokenMints,
   counterpartyNames,
 }: {
+  /** Global Activity distinguishes movements with the same name across modules. */
+  showModule?: boolean;
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   transactions: readonly UnifiedTransaction[];
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** Earn receipt tokens the surface already knows (a wallet's own holdings): never marked unknown. */
@@ -102,7 +148,7 @@ export function TransactionsTable({
   const statusOf = useTransactionStatus();
   const router = useRouter();
   const open = (transaction: UnifiedTransaction) =>
-    router.push(href(transactionHref(transaction.id)));
+    router.push(href(scopedHref(transactionHref(transaction.id), scope ?? "organization")));
   return (
     <div className="overflow-x-auto -mx-3">
       <Table className="rounded-none border-0 md:min-w-[47.5rem]">
@@ -112,13 +158,17 @@ export function TransactionsTable({
               {t("DashboardPayments.transactions.status")}
             </TableHead>
             <TableHead className={PAYMENTS_TABLE_HEAD}>
-              {t("DashboardPayments.transactions.type")}
+              {showModule
+                ? t("DashboardEarn.activity.movement")
+                : t("DashboardPayments.transactions.type")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "text-right")}>
               {t("DashboardPayments.transactions.amount")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
-              {t("DashboardPayments.transactions.contact")}
+              {showModule
+                ? t("DashboardPayments.transactions.type")
+                : t("DashboardPayments.transactions.contact")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, "hidden md:table-cell")}>
               {t("DashboardPayments.transactions.wallet")}
@@ -136,15 +186,14 @@ export function TransactionsTable({
                 ? null
                 : resolveTokenByMint(transaction.token, issuedTokensByMint);
             const token = resolved?.tokenName ?? null;
-            const contact =
-              transaction.counterpartyId === null
-                ? null
-                : (counterpartyNames.get(transaction.counterpartyId) ??
-                  shortenAddress(transaction.counterpartyId));
-            const wallet =
-              transaction.custodyWalletId === null
-                ? null
-                : (transaction.custodyWalletLabel ?? shortenAddress(transaction.custodyWalletId));
+            const wallet = walletLabelOf(transaction);
+            const { movement, detail, mobileParty } = activityLabels(
+              t,
+              transaction,
+              showModule,
+              counterpartyNames,
+              wallet
+            );
             return (
               <TableRow
                 key={`${transaction.module}:${transaction.id}`}
@@ -170,11 +219,17 @@ export function TransactionsTable({
                     "whitespace-normal text-secondary md:whitespace-nowrap"
                   )}
                 >
-                  {kindLabel(t, transaction)}
-                  {/* On a phone the contact and date sit here, so twin rows still differ, and
-                      they wrap so the amount stays on screen. */}
-                  {contact ? (
-                    <span className="block text-meta text-tertiary md:hidden">{contact}</span>
+                  {movement}
+                  {/* Keep both module and wallet visible when their columns collapse. */}
+                  {showModule && detail ? (
+                    <span className="block wrap-anywhere text-meta text-secondary md:hidden">
+                      {detail}
+                    </span>
+                  ) : null}
+                  {mobileParty ? (
+                    <span className="block wrap-anywhere text-meta text-tertiary md:hidden">
+                      {mobileParty}
+                    </span>
                   ) : null}
                   <span className="block text-meta text-tertiary md:hidden">
                     {formatDateTime(locale, timeZone, transaction.createdAt)}
@@ -209,16 +264,16 @@ export function TransactionsTable({
                     PAYMENTS_TABLE_CELL,
                     "hidden max-w-48 truncate text-primary md:table-cell"
                   )}
-                  title={contact ?? undefined}
+                  title={detail ?? undefined}
                 >
-                  {contact ?? <span className="text-tertiary">—</span>}
+                  {detail ?? <span className="text-tertiary">—</span>}
                 </TableCell>
                 <TableCell
                   className={cn(
                     PAYMENTS_TABLE_CELL,
                     "hidden max-w-44 truncate text-secondary md:table-cell"
                   )}
-                  title={wallet ?? undefined}
+                  title={transaction.activityWallet?.address ?? wallet ?? undefined}
                 >
                   {wallet ?? <span className="text-tertiary">—</span>}
                 </TableCell>

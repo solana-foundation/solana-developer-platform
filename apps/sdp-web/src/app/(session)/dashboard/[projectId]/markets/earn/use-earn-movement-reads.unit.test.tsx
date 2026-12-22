@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
@@ -38,7 +38,7 @@ const REFRESHED: OperationsPage = {
 let read: MockInstance<typeof earnDashboardClient.operations>;
 
 /** The filtered history under the dashboard's SWR config, with the read stamp's refresh. */
-function renderHistory() {
+function renderHistory(filter: EarnMovementHistoryFilter = FILTER) {
   const cache = new Map();
   return renderHook(
     ({ filter }: { filter: EarnMovementHistoryFilter }) => {
@@ -49,9 +49,18 @@ function renderHistory() {
       };
     },
     {
-      initialProps: { filter: FILTER },
+      initialProps: { filter },
       wrapper: ({ children }: { children: ReactNode }) => (
-        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+        <SWRConfig
+          value={{
+            ...DASHBOARD_SWR_CONFIG,
+            focusThrottleInterval: 0,
+            dedupingInterval: 0,
+            provider: () => cache,
+          }}
+        >
+          {children}
+        </SWRConfig>
       ),
     }
   );
@@ -70,6 +79,26 @@ afterEach(() => {
 });
 
 describe("useEarnMovementHistory paging", () => {
+  it.each(["customers", "all"] as const)(
+    "keeps older %s pages on focus until an explicit refresh",
+    async (scope) => {
+      read.mockResolvedValueOnce(NEWEST).mockResolvedValueOnce(OLDER).mockResolvedValue(REFRESHED);
+      const { result } = renderHistory({ ...FILTER, scope });
+      await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+      await act(() => result.current.history.loadMore());
+      expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
+      await act(async () => {
+        fireEvent.focus(window);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
+      await act(() => result.current.refresh());
+      expect(result.current.history.operations?.[0].id).toBe("deposit-new");
+      expect(result.current.history.hasMore).toBe(true);
+    }
+  );
+
   it("clears a failed Load more once a refresh reads the newest page, even unchanged", async () => {
     read
       .mockResolvedValueOnce(NEWEST)

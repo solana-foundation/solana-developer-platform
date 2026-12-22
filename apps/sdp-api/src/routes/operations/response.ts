@@ -1,11 +1,11 @@
 import {
+  type dashboardOperationsPageSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationFeature,
   type OperationResponse,
   operationFeatures,
-  type operationsPageSchema,
   splitOperationQuote,
   withAdvertisedKeys,
 } from "@sdp/types/operations";
@@ -53,7 +53,7 @@ function dashboardOperation(
  */
 export function operationSuccess(
   c: AppContext,
-  data: OperationResponse | z.infer<typeof operationsPageSchema>,
+  data: OperationResponse | z.infer<typeof dashboardOperationsPageSchema>,
   status: 200 | 202 = 200
 ) {
   if (getAuth(c).authType !== "clerk") return success(c, data, status);

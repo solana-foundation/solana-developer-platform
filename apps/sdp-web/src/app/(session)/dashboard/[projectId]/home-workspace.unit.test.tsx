@@ -21,7 +21,7 @@ const USDC_MINT = wellKnownMint("USDC", "devnet") ?? "";
 const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 /** The cache entry Recent activity reads, as the Transactions page would for the same query. */
 const RECENT_TRANSACTIONS_KEY = unstable_serialize(
-  paymentsQueryKeys.transactions({ query: "limit=10" })
+  paymentsQueryKeys.transactions({ query: "limit=10&scope=organization" })
 );
 
 const mocks = vi.hoisted(() => {

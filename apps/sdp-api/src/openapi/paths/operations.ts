@@ -11,6 +11,7 @@ import {
   operationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
 import {
+  dashboardOperationsListQuerySchema,
   emptyOperationBodySchema,
   operationIdParamsSchema,
   operationsListQuerySchema,
@@ -46,7 +47,10 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     summary: "List operations",
     description:
       "Lists deposits and withdrawals, newest first. By default, you see only custody wallets. Pass `ownerAddress` for an external wallet's [activity](/docs/earn/balances#activity).",
-    request: { headers: readHeaders, query: operationsListQuerySchema },
+    request: {
+      headers: readHeaders,
+      query: publicOnly ? operationsListQuerySchema : dashboardOperationsListQuerySchema,
+    },
     responses: {
       200: {
         description:

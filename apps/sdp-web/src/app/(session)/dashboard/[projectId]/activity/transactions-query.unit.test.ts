@@ -52,7 +52,9 @@ describe("transaction filter query", () => {
   });
 
   it("keeps a supported page size and drops the default or an unsupported one", () => {
-    expect(transactionsApiQuery(parseTransactionFilters({ pageSize: "50" }, ALL))).toBe("limit=50");
+    expect(transactionsApiQuery(parseTransactionFilters({ pageSize: "50" }, ALL))).toBe(
+      "limit=50&scope=organization"
+    );
     expect(parseTransactionFilters({ pageSize: "25" }, ALL)).not.toHaveProperty("pageSize");
     expect(parseTransactionFilters({ pageSize: "7" }, ALL)).not.toHaveProperty("pageSize");
     expect(
@@ -77,7 +79,7 @@ describe("transaction filter query", () => {
       "module=earn&counterpartyId=cpty_42&from=2026-07-01&to=2026-07-18&cursor=second&cursors=first"
     );
     expect(toTransactionsApiQuery(filters, 100).toString()).toBe(
-      "limit=100&module=earn&counterpartyId=cpty_42&createdAtFrom=2026-07-01T00%3A00%3A00.000Z&createdAtTo=2026-07-18T23%3A59%3A59.999Z&cursor=second"
+      "limit=100&scope=organization&module=earn&counterpartyId=cpty_42&createdAtFrom=2026-07-01T00%3A00%3A00.000Z&createdAtTo=2026-07-18T23%3A59%3A59.999Z&cursor=second"
     );
   });
 

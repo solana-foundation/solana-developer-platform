@@ -114,3 +114,43 @@ shows how to sign and submit.
 ### Withdrawals
 
 <ApiExample operation="prepare-earn-withdrawal" language="ts" />
+
+## Review customer activity
+
+In the dashboard, **Activity** and **Earn → Activity** open on **Organization**.
+Select **Customers** for external owners or **All** to see both. Sending
+funds from treasury to a customer and receiving them back are organization
+transfers. A deposit or withdrawal signed by that customer stays with the
+customer even if you sponsor the network fee. The Activity CSV follows
+the selected filters.
+
+In **Earn → Customers**, use **Active** for current holdings and pending
+payouts, **Closed** for wallets with a past holding and no remaining
+position or pending payout, or **All** for both. A returning wallet
+appears once. Select a wallet under **By wallet** or **By strategy** to
+see its strategies, settled amounts by deposit token and operation history.
+
+To link a wallet to your own records, include an optional `"externalId": "customer_12345"`
+alongside `source` in the `POST /v1/earn/deposit` request.
+Use 1 to 128 letters, digits, underscores or hyphens. Keep names, emails and
+other personal details in your system.
+
+If the wallet has no ID, dashboard members with `earn.manage` can also
+open the wallet in **Earn → Customers** and choose **Add reference**.
+Check the ID before saving. The first ID supplied through either the dashboard
+or an accepted deposit preparation is permanent for this wallet in this
+project and environment. SDP audits dashboard assignments.
+
+Repeat the same ID or omit it on later deposits. A different ID returns 409.
+A preparation alone does not add a wallet to Customers. You can search for
+the ID even after the wallet exits.
+
+The summary follows the selected wallet view. Estimated APY weights current
+rates by open position value. A closed wallet has no current APY. The dollar
+figures count supported USD stablecoins at face value. Other assets keep
+their token units on the detail page. Each operation retains its token amount.
+
+Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
+or a failed operation can appear in history without changing those totals.
+A balance can include funds deposited outside SDP. Estimated earnings
+are unavailable when SDP cannot reconcile the balance with its records.

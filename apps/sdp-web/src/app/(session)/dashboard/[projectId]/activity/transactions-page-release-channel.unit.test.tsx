@@ -102,7 +102,7 @@ describe("transactions page on the stable channel", () => {
       const transactionsReads = requestedPaths.filter((path) =>
         path.startsWith("/v1/transactions")
       );
-      expect(transactionsReads, module).toEqual(["/v1/transactions?limit=25"]);
+      expect(transactionsReads, module).toEqual(["/v1/transactions?limit=25&scope=organization"]);
     }
   });
 });

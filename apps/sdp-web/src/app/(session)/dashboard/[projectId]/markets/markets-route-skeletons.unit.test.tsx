@@ -108,16 +108,17 @@ describe("Earn tab skeletons", () => {
     expect(html).not.toContain("max-w-[90rem]");
   });
 
-  it("draws Activity as its toolbar over the table's five columns, the stamp its refresh", () => {
+  it("draws Activity as its toolbar over the table's six columns, the stamp its refresh", () => {
     const html = renderToStaticMarkup(<EarnMovementsPageSkeleton />);
 
     expect(html).toContain('data-loading-layout="earn-movements"');
+    expect(html).toContain("data-loading-activity-scope");
     expect(html).toContain('data-earn-loading="movements"');
     expect(html).toContain(HOLDINGS_MOVEMENTS_BODY);
     // Filter and search hold their places, so the table does not drop when the list loads.
     expect(html).toContain(HOLDINGS_MOVEMENTS_TOOLBAR);
     expect(html).toContain(HOLDINGS_MOVEMENTS_SEARCH);
-    expect(occurrences(html, "<th ")).toBe(5);
+    expect(occurrences(html, "<th ")).toBe(6);
     expect(occurrences(html, "<tr ")).toBe(5);
     // The tab row's read stamp is the list's refresh, so no button holds a place here.
     expect(html).not.toContain("h-[var(--button-height-md)]");
