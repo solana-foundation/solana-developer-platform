@@ -24,8 +24,8 @@ export function quotedSwapRate(input: string, quotedOutput: string): string | un
 
 /**
  * The terms' description, unless it only repeats the prepared route's name: the Route row names
- * the route and a queue's terms, so the description shows only when it says more, such as a
- * release's consent or an older queue's label.
+ * the route and a queue's terms, so the description shows only when it says more, such as an
+ * older queue's label.
  */
 export function reviewDescription(operation: Operation): string | undefined {
   const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;

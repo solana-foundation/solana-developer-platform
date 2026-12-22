@@ -366,7 +366,7 @@ function RecentMovementRow({
         </Link>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block truncate" tone={status.tone}>
+        <StatusText className="block whitespace-normal" tone={status.tone}>
           {word}
         </StatusText>
       </TableCell>
@@ -378,7 +378,7 @@ function RecentMovementRow({
               {name}
             </span>
             {/* On a phone the status column drops out, so the word reads here. */}
-            <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
+            <StatusText className="block whitespace-normal @2xl:hidden" tone={status.tone}>
               {word}
             </StatusText>
           </span>
@@ -559,23 +559,10 @@ function EarnMarketsOverview({
   const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions, wallets, walletsError } = balances;
-  const {
-    error: feedError,
-    historyExpanded,
-    operations,
-    retry: retryOperations,
-  } = useEarnOperations();
+  const { error: feedError, historyExpanded, operations } = useEarnOperations();
 
-  const hero = resolveMarketsHeroState({
-    readStage,
-    allocation,
-    movements: { operations, failed: Boolean(feedError) },
-  });
+  const hero = resolveMarketsHeroState({ readStage, allocation, operations });
   const tiles = marketsOverviewTiles({ earn: true, dvp, canWrite, zero: hero === "zero" });
-  const retry = () => {
-    void retryFailedReads();
-    if (operations === undefined && feedError) void retryOperations();
-  };
   const feedAnswered = operations !== undefined || Boolean(feedError);
 
   return (
@@ -589,7 +576,7 @@ function EarnMarketsOverview({
             earned={earnedUsd}
             earnedPending={earnedPending}
             hero={hero}
-            onRetry={retry}
+            onRetry={() => void retryFailedReads()}
             positions={positions}
             refreshing={balancesRefreshing}
             strategies={shelf.strategies}

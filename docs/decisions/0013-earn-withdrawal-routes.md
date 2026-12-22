@@ -44,10 +44,13 @@ fund holder could no longer redeem at par while a market swap was open.
    route. A route the caller names that's closed answers 400 with its reason;
    SDP never swaps in another. `selectStrategyWithdrawal` is the one place this
    is decided.
-5. **Recoveries are never picked for the caller.** Recovering expired escrow
-   and releasing a pending Hastra redemption pay nothing, so a withdrawal with
-   one on record answers `select_option`, as before, and a recovery is reviewed
-   alone.
+5. **A recovery is how a withdrawal is cancelled, never a way to withdraw.**
+   Recovering expired escrow and releasing a pending Hastra redemption pay
+   nothing, so `/withdraw` never offers one. While an operation says
+   `canCancel`, `POST /v1/operations/{id}/cancel` prepares the recovery for that
+   withdrawal as a new operation, reviewed and submitted like any other.
+   (Amended 2026-12-22. Until then a withdrawal with a recovery on record
+   answered `select_option`.)
 6. **Routes join by capability, never provider name.** A provider joins an
    existing route by implementing its capability. A new kind of route adds one
    table row and its planner branch.

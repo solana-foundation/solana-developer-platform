@@ -10,16 +10,18 @@ import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
+import { InfoHint } from "@sdp/ui/info-hint";
 import { Modal } from "@sdp/ui/modal";
+import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText } from "@sdp/ui/status-text";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import Link from "next/link";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { custodyApprovalView, useCustodyApprovalWindow } from "./earn-custody-approval";
 import {
@@ -40,11 +42,13 @@ import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import {
   deliveredAmount,
   depositInputAmount,
+  earnMovementKindKey,
+  isPendingExit,
   movementRecoveryRoute,
   movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
-import { durableKey, operationKeys } from "./earn-operation-keys";
+import { sendOperationAction } from "./earn-operation-keys";
 import {
   type EarnReviewRenewal,
   quotedSwapRate,
@@ -52,14 +56,9 @@ import {
   reviewDescription,
 } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
-import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
-import {
-  EarnWithdrawalOpenRoutes,
-  EarnWithdrawalRoutePicker,
-  EarnWithdrawalRouteRow,
-} from "./earn-withdrawal-routes";
-import { useAutoPrepare, usePreparedOperation } from "./use-earn-prepared-operation";
+import { cancelsRedemption, earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
+import { EarnWithdrawalRoutePicker, EarnWithdrawalRouteRow } from "./earn-withdrawal-routes";
 
 /**
  * A movement's review, kept current from the shared feed: Activity opens it in
@@ -71,53 +70,54 @@ import { useAutoPrepare, usePreparedOperation } from "./use-earn-prepared-operat
 /** Renew a reviewed custody transaction while the user is still on Review. */
 const REVIEW_REFRESH_MS = 25_000;
 
-/** Send one version-bound action under its retained retry key. */
-function sendOperationAction(
-  operation: Operation,
-  action: "submit" | "cancel" | "refresh",
-  optionId: string | undefined,
-  key: string
-): Promise<Operation> {
-  const reviewed = { actionId: operation.actionId, version: operation.version };
-  switch (action) {
-    case "submit":
-      return earnDashboardClient.submit(operation.id, reviewed, key);
-    case "cancel":
-      return earnDashboardClient.cancel(operation.id, key);
-    case "refresh":
-      return earnDashboardClient.refresh(
-        operation.id,
-        optionId ? { ...reviewed, optionId } : reviewed,
-        key
-      );
-    default: {
-      const unknownAction: never = action;
-      throw new Error(`Unknown operation action: ${unknownAction}`);
-    }
-  }
-}
-
-/** The dialog's title and the strategy it moves money in, focused as it opens. */
-function EarnReviewDialogFrame({
-  title,
+/**
+ * A movement still under way, opened from its Activity row: its review, kept current from the
+ * shared feed. Activity draws no review of its own.
+ *
+ * @param props.operation - The movement as the feed last read it, or the operation cancelling it.
+ * @param props.rowId - The movement its Activity row lists, which takes focus back on close.
+ * @param props.name - What it moves money in, as the row names it.
+ * @param props.provider - The provider to credit on a deposit review.
+ * @param props.shareMint - The strategy's share mint, so amounts in it read as shares.
+ * @param props.canAct - Whether the member may act on it. A member who cannot write gets the
+ *   review and Close: no submission, refresh, route choice or cancellation.
+ * @param props.cancelHref - Where a withdrawal its provider holds is cancelled (`earnCancelHref`).
+ * @returns The review dialog.
+ */
+export function EarnOperationReviewModal({
+  operation,
+  position,
+  rowId,
   name,
-  focusKey,
-  fallbackValue,
+  provider,
+  shareMint,
+  canAct,
+  cancelHref,
   onClose,
-  children,
+  onUpdated,
 }: {
-  title: string;
+  operation: Operation;
+  position?: EarnVaultPosition;
+  rowId: string;
   name: string | undefined;
-  focusKey: string;
-  fallbackValue: string;
+  provider?: string;
+  shareMint: string | undefined;
+  canAct: boolean;
+  cancelHref?: string;
   onClose: () => void;
-  children: ReactNode;
+  onUpdated?: (operation: Operation) => void;
 }) {
+  const t = useTranslations();
+  const title = t(
+    movementRecoveryRoute(operation) === undefined
+      ? earnMovementKindKey(operation)
+      : "DashboardEarn.core.cancelWithdrawal"
+  );
   const focusRef = useModalFocus({
-    focusKey,
+    focusKey: rowId,
     initialFocusSelector: "[data-modal-focus-target]",
     fallbackAttribute: "data-earn-activity-row",
-    fallbackValue,
+    fallbackValue: rowId,
   });
   return (
     <Modal {...EARN_TRANSACTION_MODAL_FRAME} isOpen ariaLabel={title} onClose={onClose}>
@@ -131,155 +131,20 @@ function EarnReviewDialogFrame({
             {title}
           </h2>
           {name ? <p className="mt-2 break-words text-body text-secondary">{name}</p> : null}
-          {children}
+          <EarnOperationReview
+            key={operation.id}
+            operation={operation}
+            position={position}
+            onUpdated={onUpdated}
+            onDone={onClose}
+            cancelHref={cancelHref}
+            canAct={canAct}
+            shareMint={shareMint}
+            provider={provider}
+          />
         </div>
       </div>
     </Modal>
-  );
-}
-
-/**
- * A movement still under way, opened from its Activity row: its review, kept current from the
- * shared feed. Activity draws no review of its own.
- *
- * @param props.operation - The movement as the row read it.
- * @param props.name - What it moves money in, as the row names it.
- * @param props.provider - The provider to credit on a deposit review.
- * @param props.shareMint - The strategy's share mint, so amounts in it read as shares.
- * @param props.canAct - Whether the member may act on it. A member who cannot write gets the
- *   review and Close: no submission, refresh, route choice, cancellation or recovery.
- * @param props.onRecover - Opens the recovery of a position whose shares a provider request
- *   holds (`reviewRecoveryPosition`); absent offers no recovery.
- * @returns The review dialog.
- */
-export function EarnOperationReviewModal({
-  operation,
-  position,
-  name,
-  provider,
-  shareMint,
-  canAct,
-  onClose,
-  onRecover,
-  onUpdated,
-}: {
-  operation: Operation;
-  position?: EarnVaultPosition;
-  name: string | undefined;
-  provider?: string;
-  shareMint: string | undefined;
-  canAct: boolean;
-  onClose: () => void;
-  onRecover?: () => void;
-  onUpdated?: (operation: Operation) => void;
-}) {
-  const t = useTranslations();
-  const title = t(
-    operation.kind === "earn.deposit" ? "DashboardEarn.core.deposit" : "DashboardEarn.core.withdraw"
-  );
-  return (
-    <EarnReviewDialogFrame
-      title={title}
-      name={name}
-      focusKey={operation.id}
-      fallbackValue={operation.id}
-      onClose={onClose}
-    >
-      <EarnOperationReview
-        operation={operation}
-        position={position}
-        onUpdated={onUpdated}
-        onDone={onClose}
-        onRecover={canAct ? onRecover : undefined}
-        canAct={canAct}
-        shareMint={shareMint}
-        provider={provider}
-      />
-    </EarnReviewDialogFrame>
-  );
-}
-
-/**
- * Recovery options, pressed in a movement's review: the withdrawal of All from the position
- * whose shares a provider request holds, prepared as the dialog opens, then its review. SDP
- * answers with the recovery beside any exit still open (`select_option`), and nothing moves
- * until the member picks one and submits it; a refusal says why and offers the exits still open.
- *
- * @param props.position - The position the shares return to.
- * @param props.fromOperationId - The movement whose review offered it, whose Activity row takes
- *   focus back when the dialog closes.
- * @param props.name - What it moves money in, as the review named it.
- * @param props.provider - The strategy's provider.
- * @param props.shareMint - The strategy's share mint, so the shares read as shares.
- * @returns The recovery dialog.
- */
-export function EarnWithdrawalRecoveryModal({
-  position,
-  fromOperationId,
-  name,
-  provider,
-  shareMint,
-  onClose,
-  onUpdated,
-}: {
-  position: EarnVaultPosition;
-  fromOperationId: string;
-  name: string | undefined;
-  provider: string | undefined;
-  shareMint: string | undefined;
-  onClose: () => void;
-  onUpdated?: (operation: Operation) => void;
-}) {
-  const t = useTranslations();
-  const workspace = useOptionalDashboardWorkspace();
-  const preparation = usePreparedOperation(onUpdated);
-  const { prepared, busy, failure, run, update } = preparation;
-  const request = (route?: Parameters<typeof earnWithdrawalRecoveryRequest>[2]) =>
-    earnWithdrawalRecoveryRequest(workspace?.selectedProjectId, position, route);
-  useAutoPrepare(() => {
-    const { fingerprint, intent } = request();
-    return run(fingerprint, intent);
-  });
-  return (
-    <EarnReviewDialogFrame
-      title={t("DashboardEarn.core.withdraw")}
-      name={name}
-      focusKey={prepared?.id ?? `recover:${position.id}`}
-      fallbackValue={fromOperationId}
-      onClose={onClose}
-    >
-      {prepared ? (
-        <EarnOperationReview
-          operation={prepared}
-          position={position}
-          onUpdated={update}
-          onDone={onClose}
-          canAct
-          shareMint={shareMint}
-          provider={provider}
-        />
-      ) : (
-        <div className="mt-5 space-y-4" aria-live="polite">
-          {busy ? <EarnOperationPending reason={t("DashboardEarn.core.preparing")} live /> : null}
-          {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
-          {failure?.openRoutes ? (
-            <EarnWithdrawalOpenRoutes
-              routes={failure.openRoutes}
-              busy={busy}
-              onChoose={(route) => {
-                const { fingerprint, intent } = request(route);
-                void run(fingerprint, intent);
-              }}
-            />
-          ) : null}
-          <div className="flex justify-end pt-4">
-            <Button variant="secondary" onClick={onClose}>
-              {t("DashboardEarn.core.close")}
-            </Button>
-          </div>
-        </div>
-      )}
-    </EarnReviewDialogFrame>
   );
 }
 
@@ -345,7 +210,7 @@ export function EarnOperationReview({
   position,
   onUpdated,
   onDone,
-  onRecover,
+  cancelHref,
   canAct,
   shareMint,
   provider,
@@ -355,8 +220,8 @@ export function EarnOperationReview({
   onUpdated?: (operation: Operation) => void;
   /** Closes the dialog hosting this review. */
   onDone?: () => void;
-  /** Offers Recovery options beside Close while accepted work waits (`EarnOperationReviewModal`). */
-  onRecover?: () => void;
+  /** Where a withdrawal its provider holds is cancelled (`EarnOperationReviewModal`). */
+  cancelHref?: string;
   /**
    * Whether the member may act on it. Only then does a custody review renew its terms while it
    * shows, and only then are its actions and route choices drawn.
@@ -416,7 +281,7 @@ export function EarnOperationReview({
           renewalStage={review.renewalStage}
           onAction={review.act}
           onDone={onDone}
-          onRecover={onRecover}
+          cancelHref={cancelHref}
         />
       ) : (
         <EarnReviewClose onDone={onDone} />
@@ -448,10 +313,11 @@ interface EarnOperationActionButtonProps {
 
 function EarnOperationActions({
   onDone,
-  onRecover,
+  cancelHref,
   ...actions
-}: EarnOperationActionButtonProps & { onDone?: () => void; onRecover?: () => void }) {
+}: EarnOperationActionButtonProps & { onDone?: () => void; cancelHref?: string }) {
   const t = useTranslations();
+  const href = useProjectHref();
   const { operation } = actions;
   if (isEarnOperationTerminal(operation)) {
     return onDone ? (
@@ -466,20 +332,21 @@ function EarnOperationActions({
       </div>
     ) : null;
   }
-  if (
-    operation.status !== "prepared" &&
-    !operation.canCancel &&
-    operation.nextAction?.type !== "submit"
-  ) {
-    // Accepted work with nothing left to decide: the dialog can close while it carries on. A
-    // provider request holding every share, or one that ended unpaid, can be recovered from here.
+  const pendingExit = isPendingExit(operation);
+  // Only work that hasn't reached its provider stops from here. Taking back what the provider
+  // holds is a transaction of its own, reviewed on the strategy's page.
+  const cancelsHere = operation.canCancel && !pendingExit;
+  if (operation.status !== "prepared" && !cancelsHere && operation.nextAction?.type !== "submit") {
+    // Accepted work with nothing left to decide: the dialog can close while it carries on.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
         <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
         <div className="flex shrink-0 gap-3">
-          {onRecover ? (
-            <Button variant="secondary" onClick={onRecover}>
-              {t("DashboardEarn.core.recoveryOptions")}
+          {cancelHref && pendingExit && operation.canCancel ? (
+            <Button asChild variant="secondary">
+              <Link href={href(cancelHref)} onClick={onDone}>
+                {t("DashboardEarn.core.cancelWithdrawal")}
+              </Link>
             </Button>
           ) : null}
           <Button variant="secondary" onClick={onDone}>
@@ -508,7 +375,12 @@ function EarnOperationActionButtons({
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
         <Button variant="secondary" loading={busy} onClick={() => void onAction("cancel")}>
-          {t("DashboardEarn.core.cancel")}
+          {t(
+            // Stopping a cancellation leaves its withdrawal as it was.
+            movementRecoveryRoute(operation) === undefined
+              ? "DashboardEarn.core.cancel"
+              : "DashboardEarn.core.keepWithdrawal"
+          )}
         </Button>
       ) : null}
       {canRefresh ? (
@@ -531,6 +403,39 @@ function EarnOperationActionButtons({
   );
 }
 
+/** What cancelling returns, with the conversion details available on demand. */
+export function EarnCancelNote({ operation }: { operation: Operation }) {
+  const t = useTranslations();
+  return (
+    <p className="text-body text-pretty text-secondary">
+      {earnCancelNote(operation, t)}
+      {cancelsRedemption(operation) ? (
+        <>
+          {" "}
+          <InfoHint className="align-text-bottom" text={t("DashboardEarn.core.wYldsHelp")} />
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+function EarnReviewNote({ operation }: { operation: Operation }) {
+  const route = movementRecoveryRoute(operation);
+  switch (route) {
+    case "recover_expired_escrow":
+    case "release_current_redemption":
+      return <EarnCancelNote operation={operation} />;
+    case undefined: {
+      const description = reviewDescription(operation);
+      return description ? <p className="text-body text-secondary">{description}</p> : null;
+    }
+    default: {
+      const exhaustive: never = route;
+      throw new Error(`Unhandled recovery route: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /** Once an operation ends, its quote no longer applies. */
 function EarnReviewSummary({
   operation,
@@ -542,10 +447,9 @@ function EarnReviewSummary({
   shareMint: string | undefined;
 }) {
   if (isEarnOperationTerminal(operation)) return <EarnSettlement operation={operation} />;
-  const description = reviewDescription(operation);
   return (
     <>
-      {description ? <p className="text-body text-secondary">{description}</p> : null}
+      <EarnReviewNote operation={operation} />
       <EarnOperationTerms operation={operation} position={position} shareMint={shareMint} />
     </>
   );
@@ -556,36 +460,23 @@ function EarnSettlement({ operation }: { operation: Operation }) {
   const t = useTranslations();
   const locale = useLocale();
   const settlement = movementSettlement(operation);
+  if (settlement === null) return null;
   let label: MessageKey;
   let value: string | undefined;
-  switch (settlement) {
-    case null:
-      return null;
-    case "released":
-      return <p className="text-body text-secondary">{t("DashboardEarn.outcome.releasedNote")}</p>;
-    case "recoveryUnknown":
-      label = "DashboardEarn.outcome.recoveryConfirmed";
-      break;
-    case "returned": {
-      label = "DashboardEarn.core.returned";
-      const shares = returnedShares(operation);
-      if (shares !== undefined) value = formatShareAmount(shares, locale, t, "review");
-      break;
-    }
-    case "earn.deposit":
-    case "earn.withdraw": {
-      label =
-        settlement === "earn.deposit"
-          ? "DashboardEarn.movementStatus.deposited"
-          : "DashboardEarn.core.delivered";
-      const amount = deliveredAmount(operation);
-      if (amount) value = formatReviewTokenQuantity(amount, locale, "review");
-      break;
-    }
-    default: {
-      const exhaustive: never = settlement;
-      throw new Error(`Unhandled settlement: ${String(exhaustive)}`);
-    }
+  if (settlement === "returned") {
+    const shares = returnedShares(operation);
+    // With no returned amount to state, the sentence says what a cancellation left instead.
+    if (shares === undefined)
+      return <p className="text-body text-secondary">{earnCancelledNote(operation, t)}</p>;
+    label = "DashboardEarn.core.returned";
+    value = formatShareAmount(shares, locale, t, "review");
+  } else {
+    label =
+      operation.kind === "earn.deposit"
+        ? "DashboardEarn.movementStatus.deposited"
+        : "DashboardEarn.core.delivered";
+    const amount = deliveredAmount(operation);
+    if (amount) value = formatReviewTokenQuantity(amount, locale, "review");
   }
   return (
     <DetailList variant="summary">
@@ -599,7 +490,8 @@ function EarnSettlement({ operation }: { operation: Operation }) {
 /**
  * The terms under review. A deposit reads as what it buys: the swap when it pays in another
  * token, the shares it gets, the tolerance it was prepared at and the fewest shares it accepts.
- * A withdrawal keeps its proceeds rows.
+ * A withdrawal keeps its proceeds rows. A cancellation pays nothing, so it states only what comes
+ * back, where its route says how much.
  */
 function EarnOperationTerms({
   operation,
@@ -612,11 +504,10 @@ function EarnOperationTerms({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const recovery = movementRecoveryRoute(operation);
-  const requestedAmount = requestedOperationAmount(operation, shareMint, locale, t);
+  const cancels = movementRecoveryRoute(operation) !== undefined;
   return (
     <DetailList variant="summary">
-      {recovery !== "release_current_redemption" ? (
+      {cancels ? null : (
         <DetailRow
           fit="figure"
           label={t(
@@ -625,23 +516,22 @@ function EarnOperationTerms({
               : "DashboardEarn.core.requested"
           )}
         >
-          {requestedAmount}
+          {requestedOperationAmount(operation, shareMint, locale, t)}
         </DetailRow>
-      ) : null}
+      )}
       <EarnSwapRow operation={operation} />
       <EarnWithdrawalRouteRow operation={operation} />
-      {operation.nextAction?.type !== "select_option" &&
-      recovery !== "release_current_redemption" ? (
+      {cancels && operation.terms.estimate === null ? null : (
         <EarnEstimateRow operation={operation} shareMint={shareMint} />
-      ) : null}
-      {!recovery ? <EarnOperationLimits operation={operation} shareMint={shareMint} /> : null}
+      )}
+      {cancels ? null : <EarnOperationLimits operation={operation} shareMint={shareMint} />}
       <EarnPayoutSwapRows operation={operation} shareMint={shareMint} />
       <EarnOperationCosts operation={operation} position={position} />
     </DetailList>
   );
 }
 
-/** Recovery returns held assets without quoting a minimum payout. */
+/** The tolerance a deposit was prepared at, and the least the quote accepts. */
 function EarnOperationLimits({
   operation,
   shareMint,
@@ -851,21 +741,54 @@ export function EarnPayoutSwapRows({
 export function EarnOperationCosts({
   operation,
   position,
+  walletName,
 }: {
+  walletName?: string;
   operation: Operation;
   position?: EarnVaultPosition;
 }) {
   const t = useTranslations();
   const providerSetsFee = useProviderSetsFee(operation, position);
-  if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
+      <EarnNetworkFee
+        fees={operation.terms.fees}
+        providerSetsFee={providerSetsFee}
+        walletName={walletName}
+      />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
           {t("DashboardEarn.core.accountRentSeparate")}
         </DetailRow>
       ) : null}
+    </>
+  );
+}
+
+/** A figure's place while SDP prepares it, drawn over a blank line of its text to take its room. */
+export function EarnFigurePending() {
+  return (
+    <div className="relative">
+      {"\u00a0"}
+      <SkeletonBlock className="absolute inset-y-0.5 right-0 w-24" />
+    </div>
+  );
+}
+
+/** The cost rows' place while SDP prepares, so the terms land without moving the page. */
+export function EarnOperationCostsPending() {
+  const t = useTranslations();
+  return (
+    <>
+      <DetailRow fit="figure" label={t("DashboardEarn.core.networkFee")}>
+        <EarnFigurePending />
+        <span aria-hidden="true" className="block text-meta">
+          {"\u00a0"}
+        </span>
+      </DetailRow>
+      <DetailRow fit="wrap" label={t("DashboardEarn.core.accountRent")}>
+        {t("DashboardEarn.core.accountRentSeparate")}
+      </DetailRow>
     </>
   );
 }
@@ -1019,18 +942,23 @@ function networkFeePayerLabel(kind?: string): MessageKey | undefined {
 function EarnNetworkFee({
   fees,
   providerSetsFee,
+  walletName,
 }: {
+  walletName?: string;
   fees: Operation["terms"]["fees"];
   providerSetsFee: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const walletPayer = walletName
+    ? t("DashboardEarn.core.walletPaidFee", { wallet: walletName })
+    : t("DashboardEarn.core.walletPaysNetworkFee");
   if (fees === null && providerSetsFee) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
         <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
-        <span className="block text-meta text-secondary">
-          {t("DashboardEarn.core.walletPaysNetworkFee")}
+        <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">
+          {walletPayer}
         </span>
       </DetailRow>
     );
@@ -1039,9 +967,13 @@ function EarnNetworkFee({
   const payer = networkFeePayerLabel(networkFee?.kind);
   if (networkFee !== undefined && payer !== undefined) {
     return (
-      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
-        <span className="block tabular-nums">{formatFeeTokenQuantity(networkFee, locale)}</span>
-        <span className="block text-meta text-secondary">{t(payer)}</span>
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
+        <span className="block whitespace-nowrap tabular-nums">
+          {formatFeeTokenQuantity(networkFee, locale)}
+        </span>
+        <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">
+          {networkFee.kind === OPERATION_NETWORK_FEE_KIND.wallet ? walletPayer : t(payer)}
+        </span>
       </DetailRow>
     );
   }
@@ -1157,16 +1089,7 @@ function useEarnOperationActions(
     setPressing(!background);
     setFailure(undefined);
     try {
-      const fingerprint = JSON.stringify([
-        operation.id,
-        action,
-        operation.actionId,
-        operation.version,
-        optionId,
-      ]);
-      const key = durableKey(fingerprint);
-      const updated = await sendOperationAction(operation, action, optionId, key);
-      if (action !== "submit") operationKeys.release(fingerprint, key);
+      const updated = await sendOperationAction(operation, action, optionId);
       if (updated.version < (latestOperation.current?.version ?? 0)) return;
       onUpdated?.(updated);
       await update(updated);

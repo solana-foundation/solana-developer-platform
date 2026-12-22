@@ -126,6 +126,14 @@ describe("earnMovementReads", () => {
       active: null,
       never: false,
     });
+    for (const word of [
+      "depositPending",
+      "withdrawalPending",
+      "withdrawalExpired",
+      "cancelling",
+    ] as const) {
+      expect(earnMovementReads(query({ word })).history).toBeNull();
+    }
     // A strategy or wallet still needs the API to say which active work is its own.
     expect(earnMovementReads(query({ word: "depositing", strategyId: "strategy" }))).toEqual({
       history: null,
@@ -144,9 +152,7 @@ describe("earnMovementReads", () => {
     ["depositFailed", "earn.deposit", "failed"],
     ["expired", undefined, "failed"],
     ["withdrawn", "earn.withdraw", "completed"],
-    ["recovered", "earn.withdraw", "completed"],
     ["withdrawalFailed", "earn.withdraw", "failed"],
-    ["sharesReturned", "earn.withdraw", "cancelled"],
     ["cancelled", undefined, "cancelled"],
   ])("reads %s history from the stored status it shares", (word, kind, status) => {
     expect(earnMovementReads(query({ word }))).toEqual({

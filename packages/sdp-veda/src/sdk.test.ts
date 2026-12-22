@@ -1742,6 +1742,21 @@ describe("buildVedaQueuedWithdrawalCancelPlan", () => {
       request: REQUEST,
     });
     expect(plan.accepted).toEqual({ shares: "2.5" });
+    // The live request comes back with it, so a caller that checks it reads nothing again.
+    expect(mocks.vault.getWithdrawalRequest).toHaveBeenCalledTimes(1);
+    expect(plan.request).toEqual({
+      requestAddress: REQUEST,
+      vault: VAULT,
+      owner: OWNER,
+      nonce: "3",
+      assetMint: address(USDC_DEVNET),
+      shares: "2.5",
+      assets: "2.4875",
+      creationTimestamp: "1800000000",
+      maturityTimestamp: "1800000060",
+      deadlineTimestamp: "1800000180",
+      status: "expiredCancelable",
+    });
   });
 
   it("refuses a closed request without constructing a cancellation", async () => {

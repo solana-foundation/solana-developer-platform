@@ -10,8 +10,7 @@ import { testEarnOperation } from "@/test/earn-operations";
 import { translateEnglish } from "@/test/i18n";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { earnMovementAmount } from "./earn-movement-amount";
-import { isEarnMovement } from "./earn-movement-status";
-import { requestPastWaiting } from "./earn-withdrawal-recovery";
+import { isEarnMovement, requestPastWaiting } from "./earn-movement-status";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const USDG = requiredWellKnownMint("USDG", "mainnet-beta");
@@ -57,16 +56,6 @@ const settled = (
   settlementOutcome: "delivered",
   ...overrides,
 });
-
-const recovery = (mechanism: string): Operation["terms"]["options"] => [
-  {
-    id: `${mechanism}:request`,
-    label: "Recover",
-    settlement: "instant",
-    estimatedSeconds: null,
-    mechanism,
-  },
-];
 
 describe("earnMovementAmount", () => {
   it("values a proven debit or payout at face value, and signs it", () => {
@@ -205,6 +194,19 @@ describe("earnMovementAmount", () => {
     }
   );
 
+  it("estimates by the amount SDP observed on the request, over the quote before it", () => {
+    const result = settled(null, {
+      settlementOutcome: null,
+      requestAmount: { mint: USDC, value: "25.5" },
+    });
+    const terms = { ...noTerms, estimate: { mint: USDC, value: "25.8" } };
+    expect(amountOf(withdrawal({ status: "settling", terms, result }))).toEqual({
+      figure: "$25.50",
+      note: "Estimate",
+      spokenNote: "25.50 USDC",
+    });
+  });
+
   it.each<[Ask, string]>([
     [{ kind: "all" }, "All holdings requested"],
     [{ kind: "shares", value: "12.5" }, "12.50 shares requested"],
@@ -265,26 +267,21 @@ describe("earnMovementAmount", () => {
     }
   );
 
-  it("gives no dollars to returned shares, a recovery or an unproven delivery", () => {
-    const shares = { mint: SHARES, value: "10" };
+  it("gives no dollars to returned shares or an unproven delivery", () => {
     const ask: Ask = { kind: "token", mint: USDC, value: "100" };
-    const returned = settled(shares, { settlementOutcome: "cancelled" });
-    expect(amountOf(withdrawal({ status: "cancelled", result: returned }, ask))).toEqual({
-      figure: "10.00 shares",
-    });
-    const escrow = {
-      ...noTerms,
-      inputAmount: shares,
-      estimate: shares,
-      options: recovery("recover_expired_escrow"),
-    };
-    expect(amountOf(withdrawal({ status: "settling", terms: escrow }, ask))).toEqual({
-      figure: "10.00 shares",
-    });
-    const release = { ...noTerms, options: recovery("release_current_redemption") };
-    expect(amountOf(withdrawal({ status: "settling", terms: release }, ask))).toEqual({
-      figure: "—",
-    });
+    const cancelled = (settledAmount: Result["settledAmount"]) =>
+      amountOf(
+        withdrawal(
+          {
+            status: "cancelled",
+            result: settled(settledAmount, { settlementOutcome: "cancelled" }),
+          },
+          ask
+        )
+      );
+    expect(cancelled({ mint: SHARES, value: "10" })).toEqual({ figure: "10.00 shares" });
+    // Where SDP can't prove what came back, it reads what was asked, as its other lists do.
+    expect(cancelled(null)).toEqual({ figure: "$100.00", spokenNote: "100.00 USDC" });
     expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual({ figure: "—" });
     expect(amountOf(deposit())).toEqual({ figure: "—" });
   });

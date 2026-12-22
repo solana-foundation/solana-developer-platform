@@ -262,18 +262,6 @@ export class EmbeddedYieldClient {
     return coreOperationSchema.parse(data.operation);
   }
 
-  async refreshOperation(
-    id: string,
-    action: { actionId: string; version: number; optionId?: string },
-    idempotencyKey: string
-  ): Promise<EarnOperation> {
-    const data = await this.request<{ operation: unknown }>(
-      `/v1/operations/${encodeURIComponent(id)}/refresh`,
-      { method: "POST", body: action, idempotencyKey }
-    );
-    return coreOperationSchema.parse(data.operation);
-  }
-
   async cancelOperation(
     id: string,
     idempotencyKey: string
