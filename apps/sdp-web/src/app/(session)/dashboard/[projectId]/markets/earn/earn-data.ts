@@ -832,6 +832,14 @@ export function useEarnWalletPositionSummary({
   };
 }
 
+const DASHBOARD_DEDUPE_MS = 10_000;
+
+function customersPoll(refreshInterval: number | undefined) {
+  return refreshInterval !== undefined && refreshInterval < DASHBOARD_DEDUPE_MS
+    ? { refreshInterval, dedupingInterval: Math.floor(refreshInterval / 2) }
+    : { refreshInterval };
+}
+
 export function useEarnCustomers(
   query: EarnCustomersQuery | null,
   { refreshInterval }: { refreshInterval: number | undefined }
@@ -844,7 +852,7 @@ export function useEarnCustomers(
     query === null
       ? null
       : async () => ({ read, customers: await earnDashboardClient.customers(query) }),
-    { refreshInterval, keepPreviousData: true }
+    { ...customersPoll(refreshInterval), keepPreviousData: true }
   );
   return {
     customers: data?.customers,
