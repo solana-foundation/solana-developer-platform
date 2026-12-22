@@ -1,6 +1,6 @@
 import { ALERT_EMAIL_TOPICS } from "@sdp/types/admin-alerts";
 import { COUNTRY_CODES } from "@sdp/types/countries";
-import { MAINNET_ACCESS_STATES } from "@sdp/types/mainnet-access";
+import { MAINNET_ACCESS_STATES, SDP_TERMS } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_STATUSES, ORGANIZATION_TIERS } from "@sdp/types/organizations";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { z } from "zod";
@@ -316,7 +316,10 @@ export const requestMainnetAccessRequestSchema = requestMainnetAccessSchemaBase.
       "The organization's self-declared jurisdiction (its primary registered geography for business) and the SDP Terms and Conditions version the admin read and accepted. Optionally, the requester's contact at the Solana Foundation (`foundationContactEmail`, an `@solana.org` address, stored lowercased) and up to 150 characters on what the organization is building (`useCase`); omit either, or send null, when there is none. Both go to the reviewer with the request and grant nothing.",
     example: {
       countryCode: "US",
-      termsVersion: "2026-10-placeholder",
+      // The route only records the current published terms version
+      // (`mainnet-access.service.ts` refuses any other), so the example must
+      // name it rather than a placeholder a caller would copy and get a 400.
+      termsVersion: SDP_TERMS.version,
       acceptTerms: true,
       foundationContactEmail: "jo.bd@solana.org",
       useCase: "Stablecoin payouts for freelancers in Southeast Asia",
