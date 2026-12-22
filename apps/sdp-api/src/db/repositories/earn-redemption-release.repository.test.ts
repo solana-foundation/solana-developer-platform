@@ -897,6 +897,31 @@ describe("current redemption release storage", () => {
       await expect(claimUnproven()).resolves.toEqual([]);
     });
 
+    it("allows archival without changing, reusing or restoring the proof", async () => {
+      await unprovenRelease();
+      await prove("request_signature_historical_A");
+      const db = getDb(env);
+      await expect(
+        db.execute(
+          `UPDATE earn_redemption_release_proofs
+           SET status = 'archived', creation_signature = 'replacement'
+           WHERE transaction_id = 'release_1'`
+        )
+      ).rejects.toThrow("release proof is immutable");
+      await db.execute(
+        "UPDATE earn_redemption_release_proofs SET status = 'archived' WHERE transaction_id = 'release_1'"
+      );
+      await expect(claimUnproven()).resolves.toEqual([]);
+      await expect(
+        queues().findSupersedingRedemptionRelease({ ...scope, withdrawalRequestId: "historical_A" })
+      ).resolves.toMatchObject({ cancelsRequest: null });
+      await expect(
+        db.execute(
+          "UPDATE earn_redemption_release_proofs SET status = 'active' WHERE transaction_id = 'release_1'"
+        )
+      ).rejects.toThrow("release proof is immutable");
+    });
+
     it("projects an earlier worker's release as unproven until history answers", async () => {
       await unprovenRelease();
       await expect(

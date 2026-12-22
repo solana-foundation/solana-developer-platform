@@ -1913,7 +1913,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}",
-            "description": "Returns an operation's status, next action and settlement result. Poll after submitting and follow [the next action](https://platform.solana.com/docs/earn/integration-details#next-actions). For a closed withdrawal with an unknown outcome, [keep polling](https://platform.solana.com/docs/earn/withdrawals#track-a-queued-request). Don't resubmit while settlement is pending."
+            "description": "Returns status and settlement details. Follow [the next action](https://platform.solana.com/docs/earn/integration-details#next-actions). If a withdrawal is unresolved, [keep polling](https://platform.solana.com/docs/earn/withdrawals#track-a-queued-request) without resubmitting."
           }
         },
         {

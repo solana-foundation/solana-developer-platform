@@ -39707,13 +39707,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Get an operation
 Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
-> Returns an operation's status, next action and settlement result.
+> Returns status and settlement details.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/operations/{operationId}`
 
-Poll after submitting and follow [the next action](/docs/earn/integration-details#next-actions). For a closed withdrawal with an unknown outcome, [keep polling](/docs/earn/withdrawals#track-a-queued-request). Don't resubmit while settlement is pending.
+Follow [the next action](/docs/earn/integration-details#next-actions). If a withdrawal is unresolved, [keep polling](/docs/earn/withdrawals#track-a-queued-request) without resubmitting.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 

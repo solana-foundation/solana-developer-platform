@@ -69,7 +69,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     operationId: "getOperation",
     summary: "Get an operation",
     description:
-      "Returns an operation's status, next action and settlement result. Poll after submitting and follow [the next action](/docs/earn/integration-details#next-actions). For a closed withdrawal with an unknown outcome, [keep polling](/docs/earn/withdrawals#track-a-queued-request). Don't resubmit while settlement is pending.",
+      "Returns status and settlement details. Follow [the next action](/docs/earn/integration-details#next-actions). If a withdrawal is unresolved, [keep polling](/docs/earn/withdrawals#track-a-queued-request) without resubmitting.",
     request: { headers: readHeaders, params: operationIdParamsSchema },
     responses: {
       200: {

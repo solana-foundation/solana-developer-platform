@@ -1,4 +1,9 @@
-import type { Operation } from "@sdp/types/operations";
+import {
+  NON_MOVEMENT_OPERATION_STATUSES,
+  OPERATION_STATUSES,
+  type Operation,
+  TERMINAL_OPERATION_STATUSES,
+} from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import {
   testCancellation,
@@ -59,7 +64,7 @@ describe("cancellationUnderWay", () => {
     const withdrawal = testPendingWithdrawal();
     const cancellation = testCancellation(withdrawal);
     expect(cancellationUnderWay(withdrawal, [cancellation, withdrawal])).toBe(cancellation);
-    for (const status of ["prepared", "completed", "failed", "cancelled"] as const) {
+    for (const status of [...NON_MOVEMENT_OPERATION_STATUSES, ...TERMINAL_OPERATION_STATUSES]) {
       const other = testCancellation(withdrawal, { status });
       expect(cancellationUnderWay(withdrawal, [other, withdrawal])).toBeUndefined();
     }
@@ -183,8 +188,10 @@ describe("earnExitsUnderWay", () => {
     expect(pending([testCancellation(withdrawal), withdrawal])).toEqual({
       "position-1": { tokenValue: "100" },
     });
-    for (const status of ["prepared", "submitted", "completed", "cancelled", "failed"] as const) {
-      expect(pending([testPendingWithdrawal({ status })])).toEqual({});
+    for (const status of OPERATION_STATUSES) {
+      expect(pending([testPendingWithdrawal({ status })])).toEqual(
+        status === "settling" ? { "position-1": { tokenValue: "100" } } : {}
+      );
     }
     // One that closed with an outcome SDP is still checking may already be paid.
     const checking = testUnpaidWithdrawal();

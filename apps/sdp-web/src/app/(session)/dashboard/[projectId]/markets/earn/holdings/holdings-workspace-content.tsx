@@ -11,7 +11,7 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { EarnSectionReveal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import type { EarnCustodyPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import {
@@ -845,8 +845,38 @@ function partitionListedPositions(
  * The one exit open in place on Strategies, for rows with no record page. A row's verb toggles
  * its own, and closing hands focus back to it.
  */
-function useHoldingsOpenExit() {
+function useHoldingsOpenExit(
+  listed: ReturnType<typeof partitionListedPositions>,
+  operations: readonly Operation[] | undefined,
+  ready: boolean
+) {
   const [open, setOpen] = useState<HoldingsOpenExit | null>(null);
+  const canWrite = useCanWrite();
+  const cancel = useDashboardSearchParam(EARN_ACTION_PARAMS.cancel);
+  const positionId = useDashboardSearchParam(EARN_POSITION_PARAM);
+
+  // The URL opens a section once, after both reads answer. Keep that request
+  // selected when the feed refreshes or the link leaves the URL.
+  useEffect(() => {
+    if (!ready || (cancel === null && positionId === null)) return;
+    if (cancel !== null) {
+      const withdrawal = operations?.find((item) => item.id === cancel);
+      if (canWrite && withdrawal && canCancelWithdrawal(withdrawal)) {
+        const exit = linkedCancellation(listed, withdrawal);
+        if (exit) setOpen(exit);
+      }
+    } else if (positionId !== null) {
+      const balance = document.getElementById(balanceId(positionId));
+      if (!balance) return;
+      balance.focus({ preventScroll: true });
+      balance.scrollIntoView?.({ block: "center" });
+    }
+    replaceDashboardSearchParams({
+      [EARN_ACTION_PARAMS.cancel]: null,
+      [EARN_POSITION_PARAM]: null,
+    });
+  }, [ready, cancel, positionId, listed, operations, canWrite]);
+
   const toggle = useCallback((exit: HoldingsOpenExit) => {
     setOpen((current) =>
       current !== null &&
@@ -865,57 +895,28 @@ function useHoldingsOpenExit() {
     }
     setOpen(null);
   }, [open]);
-  return { open, setOpen, toggle, close };
+  return { open, toggle, close };
 }
 
 function balanceId(positionId: string): string {
   return `earn-balance-${positionId}`;
 }
 
-/** Resolve one link after the positions and feed arrive. Never substitute another withdrawal. */
-function usePositionLink(
+/** Match the selected request even when its strategy has left the shelf. */
+function linkedCancellation(
   listed: ReturnType<typeof partitionListedPositions>,
-  operations: readonly Operation[] | undefined,
-  ready: boolean,
-  open: (exit: HoldingsOpenExit) => void
-) {
-  const canWrite = useCanWrite();
-  const cancel = useDashboardSearchParam(EARN_ACTION_PARAMS.cancel);
-  const positionId = useDashboardSearchParam(EARN_POSITION_PARAM);
-  const follow = useEffectEvent(() => {
-    if (cancel !== null) {
-      const withdrawal = operations?.find((item) => item.id === cancel);
-      if (canWrite && withdrawal && canCancelWithdrawal(withdrawal)) {
-        const matches = (position: EarnCustodyPosition) =>
-          isWithdrawalPosition(withdrawal, position.id);
-        const retired = listed.retired.find(matches);
-        const position = retired ?? listed.active.find(matches);
-        if (position)
-          open({
-            source: "cancel",
-            table: retired ? "retired-positions" : "positions",
-            position,
-            withdrawal,
-          });
-      }
-    } else if (positionId !== null) {
-      const balance = document.getElementById(balanceId(positionId));
-      if (!balance) return;
-      balance.focus({ preventScroll: true });
-      balance.scrollIntoView?.({ block: "center" });
-    }
-    replaceDashboardSearchParams({
-      [EARN_ACTION_PARAMS.cancel]: null,
-      [EARN_POSITION_PARAM]: null,
-    });
-  });
-  const target =
-    positionId === null
-      ? undefined
-      : [...listed.active, ...listed.retired].find((item) => item.id === positionId);
-  useEffect(() => {
-    if (ready && (cancel !== null || target !== undefined)) follow();
-  }, [ready, cancel, target]);
+  withdrawal: Operation
+): HoldingsOpenExit | undefined {
+  const matches = (position: EarnCustodyPosition) => isWithdrawalPosition(withdrawal, position.id);
+  const retired = listed.retired.find(matches);
+  const position = retired ?? listed.active.find(matches);
+  if (!position) return undefined;
+  return {
+    source: "cancel",
+    table: retired ? "retired-positions" : "positions",
+    position,
+    withdrawal,
+  };
 }
 
 interface EarnHoldingsWorkspaceContentProps
@@ -995,13 +996,11 @@ export function EarnHoldingsWorkspaceContent({
     () => partitionListedPositions(positions, balanceOf, allocation.offShelfPositionIds, inFlight),
     [allocation.offShelfPositionIds, balanceOf, inFlight, positions]
   );
-  const exits = useHoldingsOpenExit();
   const [exitPending, setExitPending] = useState(false);
-  usePositionLink(
+  const exits = useHoldingsOpenExit(
     listed,
     operations,
-    !positionsLoading && positions !== undefined && operations !== undefined && !exitPending,
-    exits.setOpen
+    !positionsLoading && positions !== undefined && operations !== undefined && !exitPending
   );
   const walletName = useCallback(
     (walletId: string) => holdingsWalletName(walletById, walletId),

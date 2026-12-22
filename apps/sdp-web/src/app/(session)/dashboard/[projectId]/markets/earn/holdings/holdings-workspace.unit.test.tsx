@@ -2130,6 +2130,12 @@ describe("EarnHoldingsWorkspace", () => {
       expect(cancel).toHaveBeenCalledExactlyOnceWith("older", expect.any(String))
     );
     expect(window.location.search).toBe("");
+    // A feed refresh must not reopen the link or switch to the newer request.
+    await publishFeed([newest, { ...older }]);
+    expect(
+      within(section("No longer offered")).getByRole("region", { name: "Cancel withdrawal" })
+    ).toBeTruthy();
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("focuses the wallet balance from a cancellation receipt and shows the wallet on phones", async () => {

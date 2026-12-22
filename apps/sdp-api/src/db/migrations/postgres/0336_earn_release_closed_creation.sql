@@ -3,7 +3,8 @@
 CREATE TABLE earn_redemption_release_proofs (
     transaction_id text PRIMARY KEY,
     organization_id text NOT NULL,
-    creation_signature text NOT NULL CHECK (length(creation_signature) > 0)
+    creation_signature text NOT NULL CHECK (length(creation_signature) > 0),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived'))
 );
 
 ALTER TABLE earn_redemption_release_proofs ENABLE ROW LEVEL SECURITY;
@@ -19,6 +20,12 @@ ALTER TABLE earn_redemption_release_proofs ADD CONSTRAINT earn_release_proof_bui
 CREATE FUNCTION sdp_earn_release_proof_immutable() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF OLD.status = 'active' AND NEW.status = 'archived'
+       AND (NEW.transaction_id, NEW.organization_id, NEW.creation_signature)
+           IS NOT DISTINCT FROM (OLD.transaction_id, OLD.organization_id, OLD.creation_signature)
+    THEN
+        RETURN NEW;
+    END IF;
     RAISE EXCEPTION 'Redemption release proof is immutable';
 END;
 $$;

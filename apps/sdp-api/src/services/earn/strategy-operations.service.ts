@@ -201,9 +201,29 @@ function projectWithdrawalRequest(
   };
 }
 
+/** Only a proven match establishes cancellation. Without a release, use the request itself. */
+function releasedRequestStatus(
+  status: EarnVaultWithdrawalRequestStatus,
+  cancelsRequest: boolean | null | undefined
+): EarnVaultWithdrawalRequestStatus {
+  switch (cancelsRequest) {
+    case undefined:
+      return status;
+    case true:
+      return "cancelled";
+    case false:
+    case null:
+      return "closed_or_unknown";
+    default: {
+      const exhaustive: never = cancelsRequest;
+      throw internalError(`Unknown release outcome: ${String(exhaustive)}`);
+    }
+  }
+}
+
 // Older workers could mark the request a release closed as superseded.
 // Only that specific failure is safe to correct before the repair runs.
-function isProvenCancellation(
+function repairsSupersededFailure(
   operation: Operation,
   cancelsRequest: boolean | null | undefined
 ): boolean {
@@ -250,8 +270,7 @@ async function projectQueuedOperation(
         })
       : null;
   const superseded = release?.cancelsRequest === false;
-  const requestStatus =
-    release === null ? request.status : release.cancelsRequest ? "cancelled" : "closed_or_unknown";
+  const requestStatus = releasedRequestStatus(request.status, release?.cancelsRequest);
   const progress = superseded
     ? { status: "failed" as const, waitingFor: null, outcome: null }
     : queuedRequestProgress(requestStatus, operation.status);
@@ -266,7 +285,7 @@ async function projectQueuedOperation(
         code: request.failure_code ?? "TRANSACTION_FAILED",
         message: request.failure_reason ?? "Withdrawal request failed",
       };
-  const repaired = isProvenCancellation(operation, release?.cancelsRequest);
+  const repaired = repairsSupersededFailure(operation, release?.cancelsRequest);
   const projected = repaired ? "cancelled" : projectedOperationStatus(operation.status, status);
   const observedAt = release?.finalizedAt ?? request.updated_at;
   const cancelRequestedAt = release?.cancelsRequest

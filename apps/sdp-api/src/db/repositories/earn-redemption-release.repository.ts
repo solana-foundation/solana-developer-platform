@@ -58,7 +58,8 @@ export const FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `EXISTS (
 )`;
 
 const RELEASE_PROOF_JOIN = `earn_redemption_release_proofs proof
-  ON proof.transaction_id = release.id AND proof.organization_id = release.organization_id`;
+  ON proof.transaction_id = release.id AND proof.organization_id = release.organization_id
+    AND proof.status = 'active'`;
 
 /**
  * When a finalized release gave back exactly this request's intermediate, as an instant, else
@@ -531,6 +532,7 @@ export function createCurrentRedemptionReleaseRepository(
              AND withdrawal_request_id IS NULL AND operation_only
              AND consumed_attempt_id IS NOT NULL
              AND release_finalized_at IS NOT NULL
+             -- An archived proof still reserves its transaction. Never recreate it.
              AND NOT EXISTS (SELECT 1 FROM earn_redemption_release_proofs proof
                WHERE proof.transaction_id = release.id AND proof.organization_id = release.organization_id)
              AND release_creation_signature IS NOT NULL AND release_amount IS NOT NULL

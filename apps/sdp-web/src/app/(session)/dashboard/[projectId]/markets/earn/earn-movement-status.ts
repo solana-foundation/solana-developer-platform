@@ -369,11 +369,8 @@ export function movementRecoveryRoute(operation: Pick<Operation, "nextAction" | 
 
 /**
  * A movement's word, from its kind, status, route, cancellation and error code, never from which
- * result fields happen to be present. Work SDP moves reads Depositing or Withdrawing. Work its
- * provider holds reads Deposit pending or Withdrawal pending, and Cancelling while a withdrawal
- * is taken back. A transaction SDP proved never ran before it expired reads Expired. Each word
- * reads in its status's tone (`EARN_OPERATION_STATUS_TONE`) but Expired: nothing left the wallet,
- * so it reads plain.
+ * result fields happen to be present. An expired transaction moved nothing and
+ * reads neutral. An expired withdrawal needs attention to restore the shares.
  *
  * @param operation - The movement (`isEarnMovement`).
  * @returns Its word and tone.
@@ -393,18 +390,16 @@ export function earnMovementStatus(
       if (deposit) word = "depositPending";
       else if (isCancellingExit(operation)) word = "cancelling";
       else if (!isPendingExit(operation)) word = "withdrawing";
-      else
-        word =
-          operation.result?.withdrawalRequest?.status === "expired_cancelable"
-            ? "withdrawalExpired"
-            : "withdrawalPending";
+      else if (operation.result?.withdrawalRequest?.status === "expired_cancelable")
+        return { word: "withdrawalExpired", tone: "attention" };
+      else word = "withdrawalPending";
       break;
     case "completed":
       word = deposit ? "deposited" : "withdrawn";
       break;
     case "failed":
-      if (failedByExpiry(operation)) word = "expired";
-      else word = deposit ? "depositFailed" : "withdrawalFailed";
+      if (failedByExpiry(operation)) return { word: "expired", tone: "neutral" };
+      word = deposit ? "depositFailed" : "withdrawalFailed";
       break;
     case "cancelled":
       word = "cancelled";
@@ -414,15 +409,7 @@ export function earnMovementStatus(
       throw new Error(`Unhandled operation status: ${String(exhaustive)}`);
     }
   }
-  return {
-    word,
-    tone:
-      word === "withdrawalExpired"
-        ? "attention"
-        : word === "expired"
-          ? "neutral"
-          : EARN_OPERATION_STATUS_TONE[operation.status],
-  };
+  return { word, tone: EARN_OPERATION_STATUS_TONE[operation.status] };
 }
 
 /**
