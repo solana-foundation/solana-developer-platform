@@ -930,12 +930,24 @@ describe("OpenAPI spec", () => {
     }
   });
 
-  it("gives the docs the rate limits the API enforces, the same on every channel", () => {
+  it("publishes general limits everywhere and Earn budgets only on Earn channels", () => {
     for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
-      expect(createPublicSurfaceManifest(releaseChannel).rateLimits).toEqual({
+      const { modules, rateLimits } = createPublicSurfaceManifest(releaseChannel);
+      expect(rateLimits).toEqual({
         windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
         perApiKey: API_KEY_MAX_REQUESTS,
         unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
+        metered: modules.includes("earn")
+          ? [
+              { operation: expect.stringMatching(/position reads/), actorMax: 30, orgMax: 120 },
+              { operation: expect.stringMatching(/eligibility/), actorMax: 30, orgMax: 120 },
+              {
+                operation: expect.stringMatching(/deposit preparation and deposit refresh/),
+                actorMax: 60,
+                orgMax: 240,
+              },
+            ]
+          : [],
       });
     }
   });

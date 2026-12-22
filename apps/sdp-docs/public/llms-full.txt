@@ -240,7 +240,7 @@ curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
-The `Bearer` prefix is optional; the header also accepts the bare key.
+The `Bearer` prefix is optional and case-insensitive. Requests with the same API key share one rate limit regardless of how you capitalize the prefix. The key itself is case-sensitive, so send it exactly as issued.
 
 Each key carries three independent controls: grants, a wallet scope, and an IP allowlist. Together they give the key exactly the access its integration needs.
 
@@ -293,7 +293,8 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 
 A key without the action a signature needs is refused with `INSUFFICIENT_PERMISSIONS` and `error.details.action`, exactly as at the route.
 
-Each key is rate limited by its tier. [Rate limits](/docs/reference/conventions/rate-limits) lists the limits.
+Each key has a general request limit. Some operations also have per-key and
+organization quotas. See [Rate limits](/docs/reference/conventions/rate-limits).
 
 See [Manage API Keys](/docs/developing-with-sdp/manage-api-keys) for creating, rotating, and revoking keys.
 
@@ -381,8 +382,9 @@ SDP checks the scope each time it signs, together with the key's grants and whet
   Otherwise SDP returns `wallet_out_of_scope` before saving the change.
 
 For a key with `execute`, the dashboard defaults to **Selected wallets**.
-Leave it empty for owner-signed transactions. Add the wallets your
-provider should sign with, or choose **All wallets** for the project.
+Leave it empty, or choose **No wallets**, for owner-signed transactions.
+Add the wallets your provider should sign with, or choose **All wallets**
+for the project.
 
 ## Recurring payments outlive the key
 
@@ -412,7 +414,7 @@ create a new schedule with an active recipient.
 2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
-   - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
+   - **Access**: **All wallets**, **Selected wallets**, or **No wallets**. **No wallets**, like an empty selection, permits no SDP wallet signing.
 
    ![Key details step of the new API key page](/images/getting-started/api-key-create.png)
 
@@ -835,14 +837,14 @@ Source: https://platform.solana.com/docs/reference/conventions/rate-limits
 
 > Distinguish API quotas from shared IP limits and decide when to retry a 429.
 
-Two limits can stop the same request. The edge checks traffic from your
-public IP address before the API checks your key. A key can have requests
-left when the edge starts returning `429`.
+The edge checks traffic from your public IP address before the API checks
+your key. A key can have requests left when the edge or an operation's
+own quota starts returning `429`.
 
 ## API quotas
 
-Under `/v1`, requests with an API key count against that key's tier (keys
-start on `standard`). Requests without a key count against the caller's IP
+Under `/v1`, requests with an API key count against that key's general
+limit across operations. Requests without a key count against the caller's IP
 address. Outside `/v1`, the public API counts requests by IP even if you
 send a key. Health checks and a few other public routes skip this API limit.
 
@@ -851,17 +853,42 @@ send a key. Health checks and a few other public routes skip this API limit.
 | An API key | 100 |
 | No API key, per IP address | 20 |
 
-Some operations also limit requests per key or signed-in member and per
-organization. They can return `429` before you reach the tier limit.
+Some operations also have two quotas. One applies to each actor (an API
+key or a signed-in member). The other covers all actors in the organization,
+across projects. Another key can use the last request in that shared quota.
+The general limit still applies, so requests to other endpoints can also
+leave you with fewer calls.
 
-If SDP can't read its counters, these operations return `503`. Other
-responses can omit the rate limit headers.
+This table covers Earn operations only. Each row has its own pair of quotas. Operations in the same row share both limits.
+
+| Requests per minute | Per key or member | Per organization |
+| --- | --- | --- |
+| Earn position reads (list and detail) | 30 | 120 |
+| Standalone Earn deposit eligibility checks | 30 | 120 |
+| Earn deposit preparation and deposit refresh | 60 | 240 |
+
+SDP checks the general limit first, then the actor, then the organization.
+If a check refuses the request, earlier checks still count it. If SDP can't
+read the operation's counters, it returns `503`. Other responses can omit
+the rate limit headers.
+
+## Reading the headers
+
+The three headers describe one quota. On success, SDP reports the quota
+with the fewest requests left. If two have the same number left, SDP
+reports the smaller limit. On an API quota `429`, the headers describe
+the quota that refused the request.
 
 | Header | Means |
 | --- | --- |
-| `X-RateLimit-Limit` | Requests allowed per API window |
-| `X-RateLimit-Remaining` | Requests left in this API window |
-| `X-RateLimit-Reset` | When this API window ends, in Unix seconds |
+| `X-RateLimit-Limit` | Requests allowed per window for that quota |
+| `X-RateLimit-Remaining` | Estimated requests left after this call, rounded down |
+| `X-RateLimit-Reset` | End of the current counting window, in Unix seconds |
+
+For example, if your key has 12 requests left and the organization has 2,
+the headers show the organization's limit, 2 remaining and its reset time.
+SDP counts a declining share of the previous window, so the full allowance
+may take longer to return. On a `429`, use `Retry-After` to decide when to retry.
 
 ## Shared IP limits
 
@@ -1433,7 +1460,9 @@ Source: https://platform.solana.com/docs/earn/api-overview
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-Send `Authorization: Bearer <key>` on every request. Use `earn.read` to
+Send `Authorization: Bearer <key>` on every request. The [`Bearer` prefix](/docs/developing-with-sdp/authentication) is case-insensitive. Keep the key exactly as issued.
+
+Use `earn.read` to
 read, `earn.execute` to prepare, submit or refresh, and `earn.manage` to
 cancel. Execute and Manage both include Read.
 
@@ -2957,6 +2986,19 @@ with at least two answering. With only one, the operation stays pending.
 
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
+
+## Request quotas
+
+Listing positions and reading a single position share a quota. Standalone
+deposit eligibility checks have their own. Preparing a deposit and
+refreshing it share a third quota. Preparing or refreshing a withdrawal
+doesn't use the deposit quota. All requests still count toward the general
+limit, including replays that skip preparation.
+
+Check the [per-key and organization limits](/docs/reference/conventions/rate-limits#api-quotas)
+when planning polling and refreshes. On a quota `429`, wait for
+[`Retry-After`](/docs/reference/conventions/rate-limits#handling-a-429)
+before retrying with the same key and body.
 
 ## Field errors
 
@@ -36570,7 +36612,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -36910,7 +36952,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -37652,7 +37694,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn deposit preparation and deposit refresh have a combined limit of 60 requests per minute per key or member and 240 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -41853,7 +41895,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn deposit preparation and deposit refresh have a combined limit of 60 requests per minute per key or member and 240 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 

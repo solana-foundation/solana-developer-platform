@@ -117,9 +117,11 @@ describe("Clerk auth request cache", () => {
       });
     });
 
+    const requestWithScheme = (scheme: string) =>
+      app.request("/v1/protected", { headers: { Authorization: `${scheme} ${token}` } }, env);
     return {
-      request: () =>
-        app.request("/v1/protected", { headers: { Authorization: `Bearer ${token}` } }, env),
+      request: () => requestWithScheme("Bearer"),
+      requestWithScheme,
       cachedPayloads: () => ({ before: cachedBeforeAuth, after: cachedAfterAuth }),
     };
   }
@@ -171,20 +173,23 @@ describe("Clerk auth request cache", () => {
     });
   });
 
-  it("reuses a cached Clerk JWT across rate limiting and auth in one request", async () => {
-    const { request, cachedPayloads } = await createProtectedApp(cachedUserPayload());
+  it.each(["Bearer", "bEaReR"])(
+    "reuses a cached Clerk JWT across rate limiting and auth with %s",
+    async (scheme) => {
+      const { requestWithScheme, cachedPayloads } = await createProtectedApp(cachedUserPayload());
 
-    const res = await request();
+      const res = await requestWithScheme(scheme);
 
-    expect(res.status).toBe(200);
-    const cached = cachedPayloads();
-    assert(cached.before !== undefined);
-    expect(cached.after).toBe(cached.before);
-    expect(await res.json()).toEqual({
-      organizationId: TEST_ORG.id,
-      email: TEST_USER.email,
-    });
-  });
+      expect(res.status).toBe(200);
+      const cached = cachedPayloads();
+      assert(cached.before !== undefined);
+      expect(cached.after).toBe(cached.before);
+      expect(await res.json()).toEqual({
+        organizationId: TEST_ORG.id,
+        email: TEST_USER.email,
+      });
+    }
+  );
 
   it("counts Clerk dashboard requests against a per-user per-org limit", async () => {
     const { request } = await createProtectedApp(cachedUserPayload());

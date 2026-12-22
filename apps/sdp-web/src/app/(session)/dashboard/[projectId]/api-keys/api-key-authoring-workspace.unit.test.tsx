@@ -212,6 +212,26 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
       },
     ]);
   });
+
+  it("sends No wallets as Selected with no wallet ids, dropping the ticked ones", async () => {
+    const fetchMock = answerCreated();
+    const user = await openNamedKey();
+    await pick(user, "Wallet access", "Selected wallets");
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+    await pick(user, "Wallet access", "No wallets");
+    await user.click(createButton());
+
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend",
+        grants: DEVELOPER_GRANTS,
+        walletScope: "selected",
+        walletIds: [],
+        expiresAt: "2026-05-30T12:00:00.000Z",
+      },
+    ]);
+  });
 });
 
 describe("ApiKeyAuthoringWorkspace saving", () => {

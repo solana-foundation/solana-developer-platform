@@ -10,6 +10,7 @@ import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   dashboardOperationsListQuerySchema,
   emptyOperationBodySchema,
@@ -97,7 +98,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses(
       [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
-      action === "submit" ? "signedTransaction" : "operationId"
+      action === "submit" ? "signedTransaction" : "operationId",
+      action === "refresh" ? EARN_QUOTAS.deposit : undefined
     );
     if (action === "submit") {
       errors[400].description +=

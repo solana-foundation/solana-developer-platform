@@ -87,6 +87,7 @@ import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
+import { RATE_LIMIT_WINDOW_MS } from "@/middleware/rate-limit";
 import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import { encodeDiscoveredEarnPositionLocator } from "@/routes/earn/core/discovered-position";
 import * as admission from "@/routes/earn/handlers/admission";
@@ -144,7 +145,7 @@ import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { clearKVStores } from "@/test/mocks/kv";
+import { clearKVStores, seedRateLimit } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
 // Seeded rows stand in for confirmed figures: the metrics refresh coverage
@@ -3103,22 +3104,33 @@ describe("Earn core operation HTTP flow", () => {
     expect(check).not.toHaveBeenCalled();
   });
 
-  it("meters wallet eligibility reads before querying the provider", async () => {
+  it("meters eligibility separately from position reads before querying the provider", async () => {
+    const start = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS) * RATE_LIMIT_WINDOW_MS;
+    vi.spyOn(Date, "now").mockReturnValue(start + 30_000);
     const walletId = await seedOperationCustodyWallet("eligibility_quota");
     const check = vi
       .spyOn(depositEligibility, "readVaultDepositEligibility")
       .mockResolvedValue({ eligible: true });
-    for (let count = 0; count < 30; count += 1) {
-      const response = await request(
-        `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
-      );
-      expect(response.status, await response.clone().text()).toBe(200);
-    }
-    const response = await request(
-      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`;
+    await seedRateLimit(
+      env,
+      `metered:earn-deposit-eligibility:org:${tenant.org.id}:key:${apiKey.id}`,
+      29
     );
+
+    const last = await request(path);
+    expect(last.status, await last.clone().text()).toBe(200);
+    expect(last.headers.get("X-RateLimit-Limit")).toBe("30");
+    expect(last.headers.get("X-RateLimit-Remaining")).toBe("0");
+    const response = await request(path);
     expect(response.status).toBe(429);
-    expect(check).toHaveBeenCalledTimes(30);
+    expect(response.headers.get("Retry-After")).toBe("30");
+    expect(check).toHaveBeenCalledTimes(1);
+
+    const positions = await request("earn/positions");
+    expect(positions.status, await positions.clone().text()).toBe(200);
+    expect(positions.headers.get("X-RateLimit-Limit")).toBe("30");
+    expect(positions.headers.get("X-RateLimit-Remaining")).toBe("29");
   });
 
   it("hides under-$10M mainnet vaults and refuses new deposits while retaining withdrawals", async () => {
@@ -3673,7 +3685,14 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
-  it("meters deposit refreshes while withdrawal selection remains available", async () => {
+  it("shares the deposit quota with refreshes while withdrawal selection remains available", async () => {
+    const start = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS) * RATE_LIMIT_WINDOW_MS;
+    const now = vi.spyOn(Date, "now").mockReturnValue(start + 30_000);
+    await seedRateLimit(
+      env,
+      `metered:earn-provider-read:org:${tenant.org.id}:key:${apiKey.id}`,
+      59
+    );
     const walletId = await seedOperationCustodyWallet("refresh_quota");
     const deposit = await readOperation(
       await request(
@@ -3683,54 +3702,45 @@ describe("Earn core operation HTTP flow", () => {
         "prepare-metered-refresh"
       )
     );
-    const quota = vi
-      .spyOn(meteredQuota, "enforceMeteredQuota")
-      .mockRejectedValue(new AppError("RATE_LIMITED", "Provider-read quota exceeded"));
-    try {
-      const response = await request(
-        `operations/${deposit.id}/refresh`,
-        "POST",
-        { actionId: deposit.actionId, version: deposit.version },
-        "metered-deposit-refresh"
-      );
-      expect(response.status, await response.clone().text()).toBe(429);
-      expect(quota).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        name: "earn-provider-read",
-        actorMax: 60,
-        orgMax: 240,
-      });
-      expect(mocks.build).toHaveBeenCalledTimes(1);
+    const response = await request(
+      `operations/${deposit.id}/refresh`,
+      "POST",
+      { actionId: deposit.actionId, version: deposit.version },
+      "metered-deposit-refresh"
+    );
+    expect(response.status, await response.clone().text()).toBe(429);
+    expect(response.headers.get("X-RateLimit-Limit")).toBe("60");
+    expect(response.headers.get("X-RateLimit-Remaining")).toBe("0");
+    expect(response.headers.get("Retry-After")).toBe("30");
+    expect(mocks.build).toHaveBeenCalledTimes(1);
 
-      mocks.withdrawalChoices = true;
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+    mocks.withdrawalChoices = true;
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
          kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
          VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
-      );
-      const withdrawal = await readOperation(
-        await request(
-          "earn/withdraw",
-          "POST",
-          { positionId, amount: { kind: "shares", value: "1" } },
-          "prepare-exit-during-quota"
-        )
-      );
-      expect(withdrawal.nextAction?.type).toBe("submit");
-      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
-      const switched = await request(
-        `operations/${withdrawal.id}/refresh`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    const withdrawal = await readOperation(
+      await request(
+        "earn/withdraw",
         "POST",
-        { actionId: withdrawal.actionId, version: withdrawal.version, optionId: "direct" },
-        "switch-exit-during-quota"
-      );
-      expect(switched.status, await switched.clone().text()).toBe(202);
-      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
-      expect(quota).toHaveBeenCalledTimes(1);
-    } finally {
-      quota.mockRestore();
-    }
+        { positionId, amount: { kind: "shares", value: "1" } },
+        "prepare-exit-during-quota"
+      )
+    );
+    expect(withdrawal.nextAction?.type).toBe("submit");
+    expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
+    const switched = await request(
+      `operations/${withdrawal.id}/refresh`,
+      "POST",
+      { actionId: withdrawal.actionId, version: withdrawal.version, optionId: "direct" },
+      "switch-exit-during-quota"
+    );
+    expect(switched.status, await switched.clone().text()).toBe(202);
+    expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
+    now.mockReturnValue(start + RATE_LIMIT_WINDOW_MS + 30_000);
     clusterRpc.answer("getFeeForMessage", { context: { slot: 41 }, value: 5_021 });
     const retry = await request(
       `operations/${deposit.id}/refresh`,
@@ -3739,6 +3749,8 @@ describe("Earn core operation HTTP flow", () => {
       "metered-deposit-refresh"
     );
     expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(retry.headers.get("X-RateLimit-Limit")).toBe("60");
+    expect(retry.headers.get("X-RateLimit-Remaining")).toBe("29");
     expect(await readOperation(retry)).toMatchObject({
       version: deposit.version + 1,
       terms: {

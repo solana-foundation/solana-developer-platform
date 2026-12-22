@@ -1,8 +1,8 @@
 import type { Context, Next } from "hono";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
+import { extractBearerToken } from "@/lib/bearer-token";
 import {
-  extractBearerToken,
   resolveClerkEmail,
   resolveClerkOrganizationClaims,
   verifyClerkSessionToken,
@@ -13,7 +13,7 @@ import type { Env } from "@/types/env";
 
 export function clerkOnboardingMiddleware() {
   return async (c: Context<{ Bindings: Env }>, next: Next) => {
-    const token = extractBearerToken(c);
+    const token = extractBearerToken(c.req.header("Authorization"));
 
     if (!token) {
       throw unauthorized("Clerk session required");
