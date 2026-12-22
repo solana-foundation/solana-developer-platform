@@ -82,9 +82,10 @@ rules.
 through `getMultipleAccountsInfo` (100 accounts a request) and counts only that
 account, decoded as above. A market's rate and withdrawal liquidity are read
 once per reference, the first time a holding of it has shares. Measured on
-mainnet on 2026-12-22 for the 20 largest holders of each market: 56 and 49 RPC
-requests read per owner, 6 each read together (1 `getMultipleAccounts` plus the
-5 market reads), and one catalogue call per market instead of one per holder.
+mainnet on 2026-12-22 for the 20 largest holders of each market: 53 and 46 RPC
+requests read per owner, 6 and 7 read together (1 `getMultipleAccounts` plus the
+market's 5 or 6 reads), and one catalogue call per market instead of one per
+holder.
 
 ## Amount limits and rounding
 
