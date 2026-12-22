@@ -72,7 +72,6 @@ import {
   deliveredAmount,
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
-  earnInFlightReasonKey,
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
@@ -82,8 +81,10 @@ import {
   returnedShares,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
+import { earnInFlightReasonKey } from "./earn-pending-exit";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
+import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -118,26 +119,29 @@ interface EarnActivityRow {
   address?: string;
 }
 
-/** Where work in flight is, why it failed or why a completed amount is unavailable. */
+/**
+ * Where work in flight is (its cancellation's, while one runs), why it failed, or what it settled
+ * where the amount can't say.
+ */
 function movementReason(
   operation: EarnMovement,
+  operations: readonly Operation[] | undefined,
   t: ReturnType<typeof useTranslations>
 ): string | undefined {
   if (operation.error) return operation.error.message;
-  if (!isEarnOperationTerminal(operation)) return t(earnInFlightReasonKey(operation));
-  if (operation.status !== "completed") return undefined;
+  if (!isEarnOperationTerminal(operation)) {
+    const reason = earnInFlightReasonKey(operation, operations);
+    return reason && t(reason);
+  }
+  if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
   const settlement = movementSettlement(operation);
-  if (settlement === "released") {
-    return t("DashboardEarn.outcome.releasedNote");
-  }
-  if (settlement === "recoveryUnknown") return t("DashboardEarn.outcome.amountUnknown");
-  if (!deliveredAmount(operation) && returnedShares(operation) === undefined) {
-    return t("DashboardEarn.outcome.amountUnknown");
-  }
-  return undefined;
+  if (settlement === "returned") return earnCancelledNote(operation, t);
+  return settlement === "delivered" ? t("DashboardEarn.outcome.amountUnknown") : undefined;
 }
 
 interface EarnActivityReads<Strategy extends EarnStrategy> {
+  /** The shared feed, which holds the operation cancelling a listed withdrawal. */
+  operations: readonly Operation[] | undefined;
   strategies: readonly Strategy[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
@@ -147,7 +151,7 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 
 function earnActivityRow<Strategy extends EarnStrategy>(
   operation: EarnActivityRow["operation"],
-  { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
+  { operations, strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
@@ -177,7 +181,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount: earnMovementAmount(operation, { markMint: asset?.mint, locale, t }),
     status,
-    reason: movementReason(operation, t),
+    reason: movementReason(operation, operations, t),
     wallet,
     walletTarget,
     address,
@@ -503,7 +507,7 @@ function EarnActivityRowView({
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">
-          <StatusText className="block truncate" tone={row.status.tone}>
+          <StatusText className="block whitespace-normal" tone={row.status.tone}>
             {row.status.label}
           </StatusText>
           {row.reason ? (
@@ -514,7 +518,7 @@ function EarnActivityRowView({
         </span>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block truncate" tone={row.status.tone}>
+        <StatusText className="block whitespace-normal" tone={row.status.tone}>
           {row.status.label}
         </StatusText>
         {row.reason ? (
@@ -918,11 +922,16 @@ function useEarnActivityRows(
       history.operations ?? [],
       linked
     );
-    return loaded
-      .filter(isEarnMovement)
-      .map((operation) =>
-        earnActivityRow(operation, { strategies, positions, walletById, locale, t })
-      );
+    return loaded.filter(isEarnMovement).map((operation) =>
+      earnActivityRow(operation, {
+        operations: feed.operations,
+        strategies,
+        positions,
+        walletById,
+        locale,
+        t,
+      })
+    );
   }, [
     scope,
     feed.ended,

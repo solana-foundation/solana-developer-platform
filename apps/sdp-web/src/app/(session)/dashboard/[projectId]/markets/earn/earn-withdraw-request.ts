@@ -6,8 +6,11 @@ import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
-import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
-import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
+import {
+  isEarnMovementInFlight,
+  isWithdrawalPosition,
+  movementTokenAmount,
+} from "./earn-movement-status";
 
 /**
  * A withdrawal's request: what it can take from one position, worked out with exact decimals from
@@ -71,9 +74,6 @@ export const earnWithdrawMaxSchema = z.object({
 });
 
 export type EarnWithdrawMax = z.infer<typeof earnWithdrawMaxSchema>;
-
-// Recovery asks for the whole position even when no shares are currently free.
-const MAX_ALL = { kind: "all" } as const;
 
 /**
  * Max for a limit: the amount the field shows, and what is sent for it.
@@ -225,7 +225,7 @@ export interface EarnWithdrawRequestInput {
   /** The amount typed, in the limit's unit (`EarnWithdrawLimit.unit`). */
   readonly amount: string;
   /** What Max asked for (`earnWithdrawMax`); any edit to the amount clears it. */
-  readonly max: EarnWithdrawMax | typeof MAX_ALL | undefined;
+  readonly max: EarnWithdrawMax | undefined;
   readonly unit: EarnWithdrawUnit;
   readonly slippageBps: number | undefined;
   /** The exit taken after the one SDP tried was refused; SDP picks the route otherwise. */
@@ -305,36 +305,6 @@ export function earnWithdrawalRequest(
     ...(payoutMint === undefined ? [] : [payoutMint]),
   ]);
   return { intent, fingerprint };
-}
-
-/**
- * The withdrawal that returns a position's set-aside shares: All, which is the only amount SDP
- * offers a recovery for. SDP answers with the recovery beside any exit still open
- * (`select_option`), and nothing moves until one is picked.
- *
- * @param projectId - The project the request runs in.
- * @param position - The position the shares return to.
- * @param route - An exit taken after SDP refused the one it tried.
- * @param policy - The same default as Max for any instant exit offered beside recovery.
- * @returns The intent and its fingerprint.
- */
-export function earnWithdrawalRecoveryRequest(
-  projectId: string | undefined,
-  position: Pick<
-    EarnVaultPosition,
-    "custodyWalletId" | "id" | "parIntermediate" | "provider" | "tokenMint"
-  >,
-  route?: EarnWithdrawalExitRouteId,
-  policy?: EarnStrategy["withdrawalSlippage"]
-) {
-  return earnWithdrawalRequest(projectId, position, {
-    source: "shares",
-    amount: "",
-    max: MAX_ALL,
-    unit: "token",
-    slippageBps: defaultWithdrawalSlippageBps(position.provider, policy),
-    route,
-  });
 }
 
 /**

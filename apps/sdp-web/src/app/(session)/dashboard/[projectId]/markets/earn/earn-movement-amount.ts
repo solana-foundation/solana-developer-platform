@@ -6,10 +6,10 @@ import {
   formatMovementTickerAmount,
   isEarnMovementInFlight,
   movementAmountSign,
-  movementRecoveryRoute,
   movementTokenAmount,
+  requestPastWaiting,
 } from "./earn-movement-status";
-import { requestPastWaiting } from "./earn-withdrawal-recovery";
+import { pendingExitQuote } from "./earn-pending-exit";
 import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
 /** A movement's amount as Activity states it (`earnMovementAmount`). */
@@ -30,15 +30,6 @@ interface EarnMovementAmountContext {
   t: (key: MessageKey, values?: TranslationValues) => string;
 }
 
-/** A withdrawal still on its way out. A recovery pays nothing, so it never is one. */
-function isPayoutPending(operation: EarnMovement): boolean {
-  return (
-    operation.kind === "earn.withdraw" &&
-    isEarnMovementInFlight(operation) &&
-    movementRecoveryRoute(operation) === undefined
-  );
-}
-
 /**
  * A USD stablecoin's amount in dollars, over its token amount. The design draws no line for USDC,
  * which the row's mark shows and never says aloud, so there only a screen reader gets it. Until a
@@ -57,13 +48,13 @@ function dollarAmount(
   return { figure, note: certainty === undefined ? tokens : `${certainty}\n${tokens}` };
 }
 
-/** A withdrawal still on its way out: what its route quoted, or what was asked where none did. */
+/** A withdrawal still on its way out: what it is set to pay, or what was asked where none says. */
 function pendingPayoutAmount(
   operation: EarnMovement,
   context: EarnMovementAmountContext
 ): EarnMovementAmount {
   const { locale, t } = context;
-  const quote = operation.terms.payout?.quotedOutput ?? operation.terms.estimate;
+  const quote = operation.terms.payout?.quotedOutput ?? pendingExitQuote(operation);
   if (!quote) {
     const amount = formatMovementTickerAmount(operation, locale, t);
     return {
@@ -82,8 +73,8 @@ function pendingPayoutAmount(
 }
 
 /**
- * What a withdrawal asked for, once its provider request stops waiting to be paid: its shares are
- * coming back or SDP is checking how it closed, so what its route quoted no longer stands.
+ * What a withdrawal asked for, once it no longer waits to be paid: it expired, it is being
+ * cancelled or SDP is checking how its request closed, so what it was set to pay no longer stands.
  */
 function requestedWithdrawalAmount(
   operation: EarnMovement,
@@ -105,9 +96,9 @@ function requestedWithdrawalAmount(
  * A movement's amount as Activity states it: in dollars where SDP can stand behind them. A USD
  * stablecoin counts at face value, by its mint, as every Earn total counts it. Any other token
  * keeps its own units: SDP records no price from the time of a movement, and today's would restate
- * what was paid. A withdrawal under way shows what its route quoted as an estimate, or that the
- * amount is set when paid where the provider quotes none, and only what was requested once its
- * provider request stops waiting to be paid. Only a proven debit or credit is signed.
+ * what was paid. A withdrawal under way shows what it is set to pay as an estimate, or that the
+ * amount is set when paid where the provider quotes none, and only what was requested once it no
+ * longer waits to be paid. Only a proven debit or credit is signed.
  *
  * @param operation - The movement (`isEarnMovement`).
  * @param context - The token the row's mark shows, the viewer's locale and the translator.
@@ -117,7 +108,7 @@ export function earnMovementAmount(
   operation: EarnMovement,
   context: EarnMovementAmountContext
 ): EarnMovementAmount {
-  if (isPayoutPending(operation)) {
+  if (operation.kind === "earn.withdraw" && isEarnMovementInFlight(operation)) {
     return requestPastWaiting(operation) === undefined
       ? pendingPayoutAmount(operation, context)
       : requestedWithdrawalAmount(operation, context);

@@ -1,9 +1,14 @@
+import { type VaultDepositShortfall, vaultDepositShortfall } from "@sdp/earn/errors";
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
+import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import { type AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { VaultDeadlineExceededError } from "./vault-deadline";
+import type { VaultSimulationVerdict } from "./vault-simulation-error";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
 /**
@@ -34,6 +39,8 @@ import type { VaultFeeMode } from "./vault-sponsorship";
  */
 const VAULT_PROVIDER_ERROR_ANSWERS = {
   INVALID_AMOUNT: "refused",
+  DEPOSIT_LIMIT_EXCEEDED: "refused",
+  WITHDRAWAL_LIMIT_EXCEEDED: "refused",
   DEPOSIT_REFUSED: "refused",
   WITHDRAW_REFUSED: "refused",
   REDEMPTION_REFUSED: "refused",
@@ -76,11 +83,13 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
 }
 
 /**
- * Whether the provider refused this exact request (`refused` above), which the
- * withdrawal planner reads as one route being closed rather than unreadable.
+ * Preserve the provider refusal through route selection. An unreadable
+ * exit has no refusal and stays on the retryable infrastructure path.
  */
-export function isVaultProviderRefusal(cause: unknown): cause is Error {
-  return vaultProviderFailure(cause)?.answer === "refused";
+export function vaultProviderRefusal(cause: unknown) {
+  const failure = vaultProviderFailure(cause);
+  if (failure?.answer !== "refused") return null;
+  return { message: failure.message, reason: providerRefusalReason(failure.code) };
 }
 
 /**
@@ -98,6 +107,59 @@ function isVaultProviderUnavailable(error: unknown): boolean {
   );
 }
 
+/** Normalize only errors the provider has already identified as business refusals. */
+function providerRefusalReason(code: VaultProviderErrorCode) {
+  switch (code) {
+    case "DEPOSIT_LIMIT_EXCEEDED":
+      return EARN_PREPARATION_REFUSAL.depositLimit;
+    case "WITHDRAWAL_LIMIT_EXCEEDED":
+      return EARN_PREPARATION_REFUSAL.withdrawalLimit;
+    default:
+      return EARN_PREPARATION_REFUSAL.provider;
+  }
+}
+
+const depositEvidence = z.object({ depositShortfall: vaultDepositShortfall });
+
+/** Provider preflight and simulation give the same remedy for the same funding account. */
+export function fundingRefusal(
+  mint: string,
+  symbol: string,
+  kind: VaultDepositShortfall["kind"]
+): Required<Pick<VaultSimulationVerdict, "refusal" | "message" | "standalone">> {
+  const reason = EARN_PREPARATION_REFUSAL.tokens;
+  if (kind === "missing_token_account") {
+    return {
+      refusal: { reason, mint, cause: kind },
+      message: `This wallet has no ${symbol} token account. Send ${symbol} to the wallet and try again.`,
+      standalone: true,
+    };
+  }
+  return {
+    refusal: { reason, mint },
+    message: `This wallet doesn't have enough ${symbol}. Deposit a smaller amount or add more ${symbol}.`,
+    standalone: true,
+  };
+}
+
+/** Swap outputs aren't accounts the owner must fund. Require the direct input mint. */
+function confirmedShortfall(error: unknown, mint: string) {
+  const result = depositEvidence.safeParse(error);
+  if (!result.success || result.data.depositShortfall.mint !== mint) return;
+  const token = WELL_KNOWN_TOKEN_BY_MINT.get(mint);
+  if (token) return fundingRefusal(mint, token.symbol, result.data.depositShortfall.kind);
+}
+
+/**
+ * The one answer when a withdrawal can't be taken back right now: it was paid or closed, its
+ * window hasn't passed, another cancellation has it, or its provider refused (in `message`).
+ */
+export function withdrawalNotCancellable(
+  message = "This withdrawal can't be cancelled now. SDP keeps tracking its outcome."
+): AppError {
+  return conflict(message, { reason: "operation_not_cancellable" });
+}
+
 /**
  * Convert the provider-neutral vault error vocabulary into the public API
  * contract. Provider refusals are caller-fixable 400s. An unreadable vault
@@ -105,16 +167,19 @@ function isVaultProviderUnavailable(error: unknown): boolean {
  * infrastructure failure, so it is a retryable 503 with no provider, RPC or
  * swap internals exposed to the caller.
  */
-export function rethrowVaultProviderFailure(error: unknown): never {
+export function rethrowVaultProviderFailure(error: unknown, directDepositMint?: string): never {
   const failure = vaultProviderFailure(error);
   if (failure?.answer === "refused") {
-    throw badRequest(failure.message);
+    if (failure.code === "DEPOSIT_REFUSED" && directDepositMint) {
+      const shortfall = confirmedShortfall(error, directDepositMint);
+      if (shortfall) throw badRequest(shortfall.message, shortfall.refusal);
+    }
+    throw badRequest(failure.message, { reason: providerRefusalReason(failure.code) });
   }
   if (failure?.answer === "stale") {
-    // The PDA was present when the caller selected it but may close before the
-    // cancellation build. Treat that race as stale state, not an API outage or
-    // an internal failure; the caller should refresh request history.
-    throw conflict(failure.message);
+    // The provider paid or closed the request before SDP recorded it, so the
+    // outcome is on its way: neither an outage nor the caller's mistake.
+    throw withdrawalNotCancellable();
   }
   if (isVaultProviderUnavailable(error)) {
     const causes = new Set<Error>();

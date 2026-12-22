@@ -84,10 +84,10 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   and the cluster's Kora URL on both the API and operation worker. For local
   devnet, `pnpm kora:local:up` supplies `KORA_DEVNET_URL` through
   `.secrets/kora-local/api.env`. Fund the local signer with devnet SOL for
-  network fees and account rent. The harness runs the deployed image
-  (`f0377c0`) with `transfer_hook_policy = "allow_all"` for sign-only PYUSD
-  and USDG movements. The Kora live smoke test checks the deployed devnet
-  program and token allowlists.
+  network fees and account rent. The harness pins Kora v3.1.0. Sign-only
+  movements of PYUSD, USDG and Veda Test Vault shares need both
+  `transfer_hook_policy = "allow_all"` and the mint in `allowed_tokens`.
+  The Kora live smoke test checks the deployed devnet program and token lists.
 - Mainnet tests use six additional flags, all off by default. Jupiter Lend
   requires `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED`. Its funding swaps also
   require `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED`. Kamino funding swaps
@@ -152,24 +152,23 @@ Submit authorizes only that exact reviewed transaction. A withdrawal prepares
 the best open route itself, instant before delayed, from the one route table
 `EARN_WITHDRAWAL_ROUTES` (`@sdp/types/earn-withdrawal-routes`, ADR 0013).
 `terms.selectedOptionId` names it and `terms.options` lists the other open routes. The
-request's `route`, or an advertised `optionId` on refresh, names another;
-`select_option` remains only while a recovery waits for the caller. Later
+request's `route`, or an advertised `optionId` on refresh, names another. Later
 refreshes omit `optionId` and retain the route. If it is unavailable, fail
 instead of choosing another route.
 Refresh is preparation-only and requires safe replacement before any submit
-acceptance. Once accepted, refresh and cancellation return `409 CONFLICT`;
-track the original outcome. Definitive signing rejection or proven nonexecution
+acceptance. Once accepted, refresh returns `409 CONFLICT`; track the original
+outcome. Definitive signing rejection or proven nonexecution
 is terminal `failed`. A retry then starts a new deposit/withdrawal request with
 a new idempotency key. Timeout, provider uncertainty and absent RPC history
 never justify another operation or post-submit refresh.
 
-`canCancel` is the authoritative state capability, not a route permission.
-It is false after any accepted submit in the operation's history and while an
-exposed owner transaction outcome is unknown. Consumers
-must not infer cancellation from status or wallet kind. Public `/cancel`
-abandons only safe preparation. Provider signing cleanup for permission loss
-or expiry remains private worker safety; there is no public queued-withdrawal
-cancellation after submit.
+`canCancel` is the authoritative state capability, not a route permission, and
+`/cancel` is the one way to cancel. It abandons a safe preparation, asks a
+custody provider to drop a pending approval, or, once an earn provider holds the
+withdrawal, prepares a second operation that takes it back (ADR 0013). It is
+false while an exposed owner transaction outcome is unknown. Consumers must not
+infer cancellation from status, provider or wallet kind. Provider signing
+cleanup for permission loss or expiry remains private worker safety.
 
 Compose funding swaps and deposits in one atomic transaction, sized to the
 swap's guaranteed minimum output. The

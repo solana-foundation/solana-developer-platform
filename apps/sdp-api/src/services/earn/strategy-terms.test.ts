@@ -36,6 +36,22 @@ describe("strategy execution amounts", () => {
     expect(() => strategyOutputFloor("1", 6, 501)).toThrow("slippageBps");
   });
 
+  it("distinguishes an oversized withdrawal from unavailable vault liquidity", () => {
+    expect(() =>
+      strategySharesForTokenAmount({
+        shares: "3",
+        tokenValue: "10",
+        tokenAmount: "10.000001",
+        shareDecimals: 6,
+      })
+    ).toThrow(
+      expect.objectContaining({
+        code: "BAD_REQUEST",
+        details: { reason: "withdrawal_limit_exceeded" },
+      })
+    );
+  });
+
   it("sizes token withdrawals with exact integer division", () => {
     expect(
       strategySharesForTokenAmount({

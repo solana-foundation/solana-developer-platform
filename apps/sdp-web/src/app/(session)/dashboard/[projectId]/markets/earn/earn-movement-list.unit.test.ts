@@ -107,10 +107,19 @@ describe("readEarnActivityParams", () => {
     expect(read(linked)).toEqual({ ...whole, query: {}, page: 1, landing: true });
   });
 
-  it("ignores a direction, a status or a page it does not know", () => {
+  it("reads a field that does not parse as if it were absent", () => {
     const unknown = { activityKind: "earn.swap", activityStatus: "lost" };
-    for (const activityPage of ["0", "-2", "1.5", "two", "1e400"]) {
+    for (const activityPage of ["", "0", "-2", "1.5", "two", "1e400", "9007199254740993"]) {
       expect(read({ ...unknown, activityPage })).toEqual({ ...whole, query: {}, page: 1 });
+    }
+    // No wallet's id is empty or longer than the API takes, so neither waits for the wallets.
+    for (const activityWallet of ["", "w".repeat(257)]) {
+      const unreadable = { activityStrategy: "", activityWallet };
+      expect(read(unreadable, { shelf: undefined, wallets: undefined })).toEqual({
+        ...whole,
+        query: {},
+        page: 1,
+      });
     }
   });
 });
@@ -126,6 +135,14 @@ describe("earnMovementReads", () => {
       active: null,
       never: false,
     });
+    for (const word of [
+      "depositPending",
+      "withdrawalPending",
+      "withdrawalExpired",
+      "cancelling",
+    ] as const) {
+      expect(earnMovementReads(query({ word })).history).toBeNull();
+    }
     // A strategy or wallet still needs the API to say which active work is its own.
     expect(earnMovementReads(query({ word: "depositing", strategyId: "strategy" }))).toEqual({
       history: null,
@@ -144,9 +161,7 @@ describe("earnMovementReads", () => {
     ["depositFailed", "earn.deposit", "failed"],
     ["expired", undefined, "failed"],
     ["withdrawn", "earn.withdraw", "completed"],
-    ["recovered", "earn.withdraw", "completed"],
     ["withdrawalFailed", "earn.withdraw", "failed"],
-    ["sharesReturned", "earn.withdraw", "cancelled"],
     ["cancelled", undefined, "cancelled"],
   ])("reads %s history from the stored status it shares", (word, kind, status) => {
     expect(earnMovementReads(query({ word }))).toEqual({

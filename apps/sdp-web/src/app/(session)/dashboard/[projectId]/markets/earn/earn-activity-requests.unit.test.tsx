@@ -332,6 +332,7 @@ function Activity() {
           name="Treasury USDC"
           onClose={() => setReviewing(null)}
           operation={reviewing}
+          rowId={reviewing.id}
           canAct
           shareMint={undefined}
         />
@@ -519,11 +520,11 @@ describe("Activity requests", () => {
     expect(newRequests()).toEqual(FEED_POLL);
   });
 
-  it("answers Withdrawing from the feed's active set without a read of its own", async () => {
+  it("answers Withdrawal pending from the feed's active set without a read of its own", async () => {
     const { choose } = await renderActivity();
     newRequests();
 
-    await choose("Withdrawing");
+    await choose("Withdrawal pending");
     expect(rowIds()).toEqual(["leaving", "reserve-leaving"]);
     expect(newRequests()).toEqual([]);
     await advance(POLL_MS);

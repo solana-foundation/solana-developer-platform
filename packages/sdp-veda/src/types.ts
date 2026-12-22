@@ -301,6 +301,11 @@ export interface VedaQueuedWithdrawalRequest {
   status: Exclude<VedaQueuedWithdrawalRequestStatus, "closedOrUnknown">;
 }
 
+/** A cancellation and the live request it takes back, both from one read. */
+export interface VedaQueuedWithdrawalCancelPlan extends VedaInstructionPlan {
+  request: VedaQueuedWithdrawalRequest;
+}
+
 export type VedaQueuedWithdrawalRequestLookup =
   | {
       requestAddress: Address;
@@ -315,7 +320,7 @@ export type VedaQueuedWithdrawalRequestLookup =
 
 /** Trusted queue identity and mint scales used to decode lifecycle events. */
 export interface VedaWithdrawalLifecycleScales {
-  /** Only `Program data:` emitted by this exact program is eligible. */
+  /** Only logs and event CPIs from this queue program are eligible. */
   queueProgramAddress: Address;
   shareDecimals: number;
   assetDecimals: number;
