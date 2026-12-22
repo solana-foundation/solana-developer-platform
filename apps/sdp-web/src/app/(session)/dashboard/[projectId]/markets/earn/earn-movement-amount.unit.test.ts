@@ -1,4 +1,7 @@
-import { EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import {
   isTerminalOperationStatus,
   MOVEMENT_OPERATION_STATUSES,
@@ -22,8 +25,7 @@ const IN_FLIGHT = MOVEMENT_OPERATION_STATUSES.filter(
   (status) => !isTerminalOperationStatus(status)
 );
 
-type OpenRequestStatus = (typeof EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)[number];
-/** Whether each open provider request can still be paid, and so keeps what its route quoted. */
+/** Whether each provider request can still be paid, and so keeps what its route quoted. */
 const STILL_PAYABLE = {
   creating: true,
   pending: true,
@@ -31,7 +33,10 @@ const STILL_PAYABLE = {
   expired_cancelable: false,
   cancelling: false,
   closed_or_unknown: false,
-} as const satisfies Record<OpenRequestStatus, boolean>;
+  fulfilled: false,
+  cancelled: false,
+  failed: false,
+} as const satisfies Record<EarnVaultWithdrawalRequestStatus, boolean>;
 
 type Result = NonNullable<Operation["result"]>;
 type Ask = Extract<Operation["intent"], { kind: "earn.withdraw" }>["amount"];
@@ -171,7 +176,7 @@ describe("earnMovementAmount", () => {
     }
   );
 
-  it.each(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
+  it.each(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
     "estimates a payout on a %s request only while it can still be paid",
     (request) => {
       const waiting = (ask: Ask) =>

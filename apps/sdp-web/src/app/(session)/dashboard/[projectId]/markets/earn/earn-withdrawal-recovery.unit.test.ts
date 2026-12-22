@@ -1,9 +1,15 @@
+import {
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import {
   earnWithdrawalPositionIds,
   firstRecoverableWithdrawal,
   isWithdrawalPosition,
+  type ProviderRequestState,
+  providerRequestState,
   reviewRecoveryPosition,
 } from "./earn-withdrawal-recovery";
 
@@ -44,6 +50,39 @@ const deposit = operation({
     source: { walletId: "wallet" },
     amount: { mint: "usdc", value: "1" },
   },
+});
+
+describe("providerRequestState", () => {
+  const STATES = {
+    creating: "waiting",
+    pending: "waiting",
+    fulfillable: "waiting",
+    expired_cancelable: "ready",
+    cancelling: "returning",
+    closed_or_unknown: "checking",
+    fulfilled: "checking",
+    cancelled: "checking",
+    failed: "checking",
+  } as const satisfies Record<EarnVaultWithdrawalRequestStatus, ProviderRequestState>;
+  const requested = operation({ resourceRef: { kind: "earn.withdrawal_request", id: "request" } });
+
+  it.each(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
+    "says where a %s request stands while its withdrawal settles",
+    (status) => {
+      const result = requested.result && {
+        ...requested.result,
+        withdrawalRequest: { status, paymentCanStartAt: null, sharesRecoverableAfter: null },
+      };
+      expect(providerRequestState({ ...requested, result })).toBe(STATES[status]);
+      expect(providerRequestState({ ...requested, result, status: "completed" })).toBeUndefined();
+    }
+  );
+
+  it("waits on a request SDP has not observed, and on none where the operation has none", () => {
+    expect(providerRequestState(requested)).toBe("waiting");
+    expect(providerRequestState(operation({}))).toBeUndefined();
+    expect(providerRequestState(deposit)).toBeUndefined();
+  });
 });
 
 describe("earnWithdrawalPositionIds", () => {

@@ -219,8 +219,9 @@ Withdrawal requests lists the strategy's custody requests only
 (`providerRequestState`, which Activity reads too: `result.withdrawalRequest.status`,
 never a deadline against the clock): Shares
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
-(from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
-promises neither payment nor return), Returning shares (`cancelling`), then
+(from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, or an end
+its withdrawal has not reached, neither of which promises payment or return),
+Returning shares (`cancelling`), then
 Shares returned. A ready request offers a member who can write Get shares back,
 which opens the withdraw section in place: it adopts the route choice already
 waiting on its position (`earnRouteChoicesByPosition`), else prepares All as it
