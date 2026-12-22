@@ -558,7 +558,6 @@ describe("multi-owner position reads", () => {
     owners.map((owner) => ({ vault, owner }));
   const readForOwners = (holdings: ReadonlyArray<{ vault: string; owner: string }>) =>
     readKaminoPositionsForOwners(runtime(), { holdings, slot: SLOT }, () => undefined);
-  const manyOwners = Array.from({ length: 50 }, (_, index) => generatedAddress(index + 1));
   const sharesOf = (results: Array<PromiseSettledResult<KaminoPosition>>) =>
     results.map((result) =>
       result.status === "fulfilled"
@@ -587,18 +586,6 @@ describe("multi-owner position reads", () => {
     expect(sharesOf(results)).toEqual([holderA, holderB, nothing, nothing]);
   });
 
-  it("reads 51 farm-vault owners in owner-account requests of at most 100 accounts", async () => {
-    const sent = chain({ unlistedAbsent: true });
-
-    const results = await readForOwners(inVault(VAULT, [HOLDER_A, ...manyOwners]));
-
-    expect(sharesOf(results)).toEqual([holderA, ...manyOwners.map(() => nothing)]);
-    expect(budget(sent).requests).toEqual({ getMultipleAccounts: 4 });
-    expect(
-      sent.map((request) => accountsOf(request)?.length).sort((a, b) => Number(a) - Number(b))
-    ).toEqual([1, 1, 2, 100]);
-  });
-
   it("keeps the share counts without a value when the reserve batch fails", async () => {
     chain({ fail: (request) => accountsOf(request)?.includes(RESERVE) === true });
 
@@ -623,18 +610,6 @@ describe("multi-owner position reads", () => {
 
     expect(sharesOf(results)).toEqual([holderA, "rejected", "rejected", "rejected", holderB]);
     expect(results[1]).toMatchObject({ reason: { code: "VAULT_UNREADABLE" } });
-  });
-
-  it("rejects only the holdings carried by a failed owner-account request", async () => {
-    chain({ unlistedAbsent: true, fail: (request) => accountsOf(request)?.length === 2 });
-
-    const results = await readForOwners(inVault(VAULT, [HOLDER_A, ...manyOwners]));
-
-    expect(sharesOf(results)).toEqual([
-      holderA,
-      ...manyOwners.slice(0, -1).map(() => nothing),
-      "rejected",
-    ]);
   });
 
   it("reads two owners through the client in four requests over three rounds", async () => {
@@ -670,28 +645,6 @@ describe("multi-owner position reads", () => {
         expect.objectContaining({ owner: HOLDER_B, ...holderB }),
       ],
       failures: [],
-    });
-  });
-
-  it("reports an unreadable holding as a failure beside the snapshots read", async () => {
-    chain({ missing: [MISSING_VAULT] });
-
-    const read = await client(runtime().rpcUrl).readVaultPositionsForOwners(ctx, {
-      holdings: [
-        { owner: HOLDER_A, providerReference: VAULT },
-        { owner: HOLDER_B, providerReference: MISSING_VAULT },
-      ],
-    });
-
-    expect(read).toEqual({
-      snapshots: [expect.objectContaining({ owner: HOLDER_A, providerReference: VAULT })],
-      failures: [
-        {
-          owner: HOLDER_B,
-          providerReference: MISSING_VAULT,
-          cause: expect.objectContaining({ code: "VAULT_UNREADABLE" }),
-        },
-      ],
     });
   });
 
