@@ -1,6 +1,7 @@
 import type { Context, Next } from "hono";
 import { routePath } from "hono/route";
 import { presentsApiKey } from "@/lib/api-key-format";
+import { extractBearerToken, looksLikeJwt } from "@/lib/bearer-token";
 import { BoundedLruMap } from "@/lib/bounded-lru";
 import { verifyClerkJwtForRequest } from "@/lib/clerk-token";
 import { getClientIp } from "@/lib/client-ip";
@@ -105,33 +106,6 @@ export const CLERK_USER_MAX_REQUESTS = 600;
  */
 function getWindowKey(identifier: string, windowStart: number): string {
   return `ratelimit:${identifier}:${windowStart}`;
-}
-
-/**
- * Extracts the token from a `Bearer <token>` Authorization header.
- *
- * @param c - Request context.
- * @returns The token without the Bearer prefix, or null when the header is
- *   absent or uses another scheme.
- */
-function extractBearerToken(c: Context<{ Bindings: Env }>): string | null {
-  const authHeader = c.req.header("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return null;
-  }
-
-  return authHeader.slice(7);
-}
-
-/**
- * Checks whether a token has the three-segment shape of a JWT. Shape only —
- * no verification.
- *
- * @param token - Bearer token to inspect.
- * @returns True when the token has exactly three dot-separated segments.
- */
-function looksLikeJwt(token: string): boolean {
-  return token.split(".").length === 3;
 }
 
 /**
@@ -510,7 +484,7 @@ export function skipRateLimitPaths(...paths: string[]) {
     }
 
     const authenticatedPath = matchesFreePath(c.req.path, AUTHENTICATED_PATHS);
-    const bearerToken = extractBearerToken(c);
+    const bearerToken = extractBearerToken(c.req.header("Authorization"));
     if (
       authenticatedPath &&
       bearerToken &&

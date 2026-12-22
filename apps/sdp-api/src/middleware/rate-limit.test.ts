@@ -3,9 +3,15 @@ import { getDb } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { app } from "@/index";
 import { generateSfApiKey } from "@/lib/api-key-format";
+import { getAuth } from "@/lib/auth";
 import { rateLimited } from "@/lib/errors";
 import * as organizationAccess from "@/lib/organization-access";
-import { apiKeyFloodGuardFallback, authMiddleware, optionalAuth } from "@/middleware/auth";
+import {
+  apiKeyFloodGuardFallback,
+  authMiddleware,
+  optionalAuth,
+  unifiedAuthMiddleware,
+} from "@/middleware/auth";
 import {
   ANONYMOUS_MAX_REQUESTS,
   API_KEY_MAX_REQUESTS,
@@ -204,13 +210,31 @@ describe("Rate limiting", () => {
       expect(body.error.code).toBe("RATE_LIMITED");
     });
 
-    it("does not cap keyed requests at the anonymous limit", async () => {
+    it("shares the authenticated key and its quota across Bearer scheme casings", async () => {
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, TEST_CLIENT_IP, 20);
+      await seedRateLimit(env, TEST_CLIENT_IP, ANONYMOUS_MAX_REQUESTS);
+      const mini = middlewareTestApp("store");
+      mini.use("*", skipRateLimitPaths(), unifiedAuthMiddleware());
+      mini.get("/v1/identity", (c) => c.json({ keyId: getAuth(c).apiKeyId }));
 
-      const res = await keyedRequest();
+      const schemes = ["Bearer", "bearer", "BEARER", "bEaReR"];
+      for (const scheme of schemes) {
+        const res = await mini.request(
+          "/v1/identity",
+          {
+            headers: {
+              Authorization: `${scheme} ${TEST_API_KEY.raw}`,
+              "x-forwarded-for": TEST_CLIENT_IP,
+            },
+          },
+          env
+        );
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ keyId: keyCounter });
+      }
 
-      expect(res.status).not.toBe(429);
+      expect(await readRateLimitCount(env, keyCounter)).toBe(schemes.length);
+      expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(schemes.length);
     });
 
     it("caps /pay at the anonymous limit when it presents an API key", async () => {

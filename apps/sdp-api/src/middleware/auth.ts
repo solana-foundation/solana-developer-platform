@@ -24,6 +24,7 @@ import {
   rememberThrottled,
 } from "@/lib/api-key-refusal-cache";
 import type { WalletAccess } from "@/lib/auth";
+import { extractBearerToken, looksLikeJwt } from "@/lib/bearer-token";
 import { getClientIp } from "@/lib/client-ip";
 import { AppError } from "@/lib/errors";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
@@ -83,23 +84,6 @@ function runAsAuthenticatedKey(
   return runWithTenantDatabaseIdentity({ organizationId: key.organizationId }, () =>
     runAsMoneyPrincipal({ kind: "api_key", apiKeyId: key.id }, next)
   );
-}
-
-function extractBearerToken(c: Context<{ Bindings: Env }>): string | null {
-  const authHeader = c.req.header("Authorization");
-  if (!authHeader) {
-    return null;
-  }
-
-  if (!authHeader.startsWith("Bearer ")) {
-    return null;
-  }
-
-  return authHeader.slice(7);
-}
-
-function looksLikeJwt(token: string): boolean {
-  return token.split(".").length === 3;
 }
 
 function writeLastUsed(db: DatabaseClient, keyId: string): Promise<void> {
@@ -349,7 +333,7 @@ export function unifiedAuthMiddleware() {
       return await authMw(c, next);
     }
 
-    const bearerToken = extractBearerToken(c);
+    const bearerToken = extractBearerToken(c.req.header("Authorization"));
 
     if (bearerToken) {
       // Non-JWT bearer tokens should still be treated as API keys
