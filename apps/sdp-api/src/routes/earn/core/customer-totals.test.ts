@@ -1,18 +1,30 @@
 import type { CustomerLedger } from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
+import type { EarnCustomerMembership } from "@/db/repositories/earn-customer-page.repository";
 import { earnCustomerTotals } from "./customer-totals";
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+
+const membership: EarnCustomerMembership = {
+  wallets: [
+    { ownerAddress: "live", status: "active" },
+    { ownerAddress: "pending", status: "active" },
+    { ownerAddress: "watched", status: "active" },
+    { ownerAddress: "closed", status: "closed" },
+    { ownerAddress: "untracked", status: "closed" },
+  ],
+  strategies: { active: [], closed: [], all: [] },
+};
 
 function record(overrides: Partial<CustomerLedger> & Pick<CustomerLedger, "id">): CustomerLedger {
   return {
     tracked: true,
     ownerAddress: "closed",
     provider: "veda",
-    providerReference: "vault-a",
-    label: "Vault A",
+    providerReference: "vault",
+    label: "Vault",
     tokenMint: USDC,
     deposits: "0",
     withdrawals: "0",
@@ -24,38 +36,11 @@ function record(overrides: Partial<CustomerLedger> & Pick<CustomerLedger, "id">)
   };
 }
 
-const vaultB = { providerReference: "vault-b", label: "Vault B" };
-const vaultC = { providerReference: "vault-c", label: "Vault C", tokenMint: USDG };
-
-function strategyTotal(providerReference: string, label: string, tokenMint: string) {
-  const counts = { walletCount: 1, positionCount: 1 };
-  const token = { tokenMint, unavailablePositionCount: 0, costBasis: null, earned: null };
-  return {
-    provider: "veda",
-    providerReference,
-    label,
-    ...counts,
-    totalsByToken: [{ ...token, ...counts }],
-  };
-}
-
-const live = {
-  id: "live",
-  ownerAddress: "live",
-  provider: "veda",
-  providerReference: "vault-a",
-  tokenMint: USDC,
-};
-const watched = {
-  id: "watched",
-  ownerAddress: "watched",
-  provider: "veda",
-  providerReference: "vault-c",
-  tokenMint: USDG,
-};
+const live = { id: "live", ownerAddress: "live", tokenMint: USDC };
+const watched = { id: "watched", ownerAddress: "watched", tokenMint: USDG };
 
 describe("earnCustomerTotals", () => {
-  it("totals each view over its own wallets, mint by mint", () => {
+  it("sums each view over its member wallets, mint by mint", () => {
     const totals = earnCustomerTotals(
       [
         record({ id: "live", ownerAddress: "live", deposits: "10", withdrawals: "2", earned: "1" }),
@@ -67,16 +52,29 @@ describe("earnCustomerTotals", () => {
           pending: true,
         }),
         record({ id: "exit-a", deposits: "5", withdrawals: "6", earned: "1" }),
-        record({ id: "exit-b", ...vaultB, deposits: null, withdrawals: "3", earned: "-0.25" }),
-        record({ id: "exit-c", ...vaultC, deposits: "7", withdrawals: "7.5", earned: "0.5" }),
+        record({ id: "exit-b", deposits: null, withdrawals: "3", earned: "-0.25" }),
+        record({
+          id: "exit-c",
+          tokenMint: USDG,
+          deposits: "7",
+          withdrawals: "7.5",
+          earned: "0.5",
+        }),
         record({
           id: "untracked",
-          ...vaultC,
           ownerAddress: "untracked",
+          tokenMint: USDG,
           tracked: false,
           deposits: null,
           withdrawals: null,
           earned: null,
+        }),
+        record({
+          id: "unlisted",
+          ownerAddress: "unlisted",
+          deposits: "100",
+          withdrawals: "100",
+          earned: "100",
         }),
       ],
       [live, watched],
@@ -92,15 +90,8 @@ describe("earnCustomerTotals", () => {
           },
         ],
       ]),
-      [strategyTotal("vault-a", "Vault A", USDC), strategyTotal("vault-c", "Vault C", USDG)]
+      membership
     );
-    const strategy = (name: "A" | "B" | "C", tokenMint: string, walletCount: number) => ({
-      provider: "veda",
-      providerReference: `vault-${name.toLowerCase()}`,
-      label: `Vault ${name}`,
-      tokenMint,
-      walletCount,
-    });
     expect(totals).toEqual({
       active: {
         walletCount: 3,
@@ -110,7 +101,7 @@ describe("earnCustomerTotals", () => {
           { tokenMint: USDG, value: null },
           { tokenMint: USDC, value: null },
         ],
-        strategies: [strategy("A", USDC, 2), strategy("C", USDG, 1)],
+        strategies: [],
         parIntermediatePositionCount: 1,
       },
       closed: {
@@ -127,7 +118,7 @@ describe("earnCustomerTotals", () => {
           { tokenMint: USDG, value: null },
           { tokenMint: USDC, value: "0.75" },
         ],
-        strategies: [strategy("A", USDC, 1), strategy("B", USDC, 1), strategy("C", USDG, 2)],
+        strategies: [],
         parIntermediatePositionCount: 0,
       },
       all: {
@@ -144,7 +135,7 @@ describe("earnCustomerTotals", () => {
           { tokenMint: USDG, value: null },
           { tokenMint: USDC, value: null },
         ],
-        strategies: [strategy("A", USDC, 3), strategy("C", USDG, 3), strategy("B", USDC, 1)],
+        strategies: [],
         parIntermediatePositionCount: 1,
       },
     });
@@ -162,9 +153,9 @@ describe("earnCustomerTotals", () => {
   ])("withholds earnings in the mint of $reason only", ({ records, holdings }) => {
     const settled = [
       record({ id: "settled", earned: "1" }),
-      record({ id: "other", ...vaultC, earned: "2" }),
+      record({ id: "other", tokenMint: USDG, earned: "2" }),
     ];
-    const totals = earnCustomerTotals([...settled, ...records], holdings, new Map(), []);
+    const totals = earnCustomerTotals([...settled, ...records], holdings, new Map(), membership);
     expect(totals.all.earned).toEqual([
       { tokenMint: USDG, value: "2" },
       { tokenMint: USDC, value: null },
