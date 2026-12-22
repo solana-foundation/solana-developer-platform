@@ -1226,6 +1226,9 @@ return an existing operation. See [deposit limits](/docs/earn/deposits#project-l
 }
 ```
 
+If preparation returns `400`, check the [funding error](/docs/earn/deposits#funding-errors)
+before asking the owner to sign.
+
 Review `terms` before signing. If someone else owns the wallet, show them
 the terms first. `estimate` is the quoted number of shares. A `null` estimate
 means the quote is unknown. `minimum` is the fewest shares the transaction
@@ -1502,8 +1505,32 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 
 Success responses include `data` and `meta.requestId`. For errors, check
 `error.code` and `error.message`. When present, `error.details` explains
-[deposit refusals](/docs/earn/deposits#prepare) and
+[preparation errors](#preparation-errors) and
 [operation conflicts](/docs/earn/integration-details#refresh-and-cancel).
+
+## Preparation errors
+
+SDP simulates a deposit or withdrawal before returning a transaction to
+sign. If preparation or refresh fails, use `error.details.reason` when
+present. The same reasons apply across providers. If the reason is absent or
+unfamiliar, show `error.message`. Avoid matching message text or simulation logs.
+
+| Reason | What to do |
+| --- | --- |
+| `insufficient_sol` | Check that `details.payer` identifies a signing wallet with enough SOL for fees or account rent. |
+| `insufficient_token_balance` | Fund the owner's account for `details.mint` or reduce the deposit. |
+| `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
+| `withdrawal_limit_exceeded` | For an intermediate withdrawal, keep the mint and request less. For shares or a token amount, request less or [withdraw all shares](/docs/earn/withdrawals#withdrawal-limits). |
+| `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
+| `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
+
+For `409 CONFLICT` with `deposit_ineligible`, check
+[wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer.
+
+These reasons cover common refusals. See [deposits](/docs/earn/deposits#funding-errors)
+and [withdrawals](/docs/earn/withdrawals#withdrawal-limits) for examples and
+other limits. A provider outage can return `503` and an SDP fee sponsor
+failure can return `500`. Neither asks the owner to fund the wallet.
 
 ## How the calls fit together
 
@@ -1893,11 +1920,48 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `sponsorFees` | Set to `true` for [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee) with an owner address. Omit `feePayer` and leave the sponsor signature empty. |
 | `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
 
+### Funding errors
+
+If preparation returns `400 BAD_REQUEST`, check
+[`error.details.reason`](/docs/earn/api-overview#preparation-errors) before
+prompting the wallet to sign.
+
+For `insufficient_sol`, `details.payer` identifies who pays the network fee
+or account rent. Check that the fee payer is a signing wallet before sending SOL.
+For `owner`, fund the owner's wallet. For `feePayer`, fund
+the separate address in `details.feePayer`. When present, `details.shortfall`
+is the additional SOL needed for the account creation that failed.
+
+For `insufficient_token_balance`, check `details.mint`. On a swap deposit
+this is the token the owner pays with. Try a smaller amount or send that
+token to the wallet. If `details.cause` is `missing_token_account`, fund
+the owner's token account before retrying. An unidentified account error
+alone doesn't establish that the owner lacks funds. A provider can also detect
+a missing account or low balance before simulation. In that case, `details.simulation`
+is absent.
+
+```json title="Missing token account"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This wallet has no USDC token account. Send USDC to the wallet and try again.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "cause": "missing_token_account",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":3012}]}",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+    }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
+
 ### Amount and capacity
 
 Use the funding token's precision. For example, USDC takes up to six decimal
 places. Preparation returns `400 BAD_REQUEST` if the amount is out of range
-or the provider refuses it.
+or the provider refuses it. For `deposit_limit_exceeded`, reduce the amount
+or wait for vault capacity. For `provider_refused`, show `error.message`.
 
 - Kamino checks the amount after vault fees and share rounding. The minimum
   deposit and remaining capacity can change between requests.
@@ -1914,7 +1978,8 @@ SDP builds one v1 transaction instead when the deposit fits v1.
 Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
 A program-derived address or a program the transaction invokes can't sign.
 Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
-`invalid_signing_address`. Correct the named address before retrying.
+`invalid_signing_address`. Correct the named address or omit an invalid
+`feePayer` to let the owner pay.
 If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 
 ### Funding swaps
@@ -2388,6 +2453,29 @@ the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Withdrawal limits
 
+For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
+For `withdrawal_limit_exceeded` on an intermediate withdrawal, keep the same
+mint and reduce the amount. For shares or a token amount, request less or
+withdraw all shares with `amount.kind` of `all`. When you hold both shares
+and an intermediate token, `all` selects the shares first.
+
+```json title="Withdrawal above the position value"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+    "details": { "reason": "withdrawal_limit_exceeded" }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
+
+A vault can close instant withdrawals or its queue even when the owner
+holds enough shares. For `withdrawal_route_unavailable`, check `details.routes`
+for other open exits. An empty list means SDP couldn't confirm another open
+route for this amount. For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
+For `provider_refused`, show `error.message`.
+
 A balance shows what the position is worth. Fees, available funds and
 withdrawal limits affect what you can take out now.
 
@@ -2495,6 +2583,7 @@ custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
 An external owner and any separate `feePayer` must be signing wallets.
+A program the transaction invokes cannot pay its fees.
 If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address` on `positionId`, check who owns the position.
 For an invalid `feePayer`, use a signing wallet or omit the field to let
@@ -2732,6 +2821,7 @@ confirms that the transaction never landed.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the signing wallet's address as `source.ownerAddress`.
+   For `400 BAD_REQUEST`, use the [preparation reason](/docs/earn/api-overview#preparation-errors) to choose the next step.
    If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
    wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
    changes before retrying.
@@ -39468,7 +39558,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Omit `feePayer` for `transaction_too_large`. Check `source.ownerAddress`, `amount.mint`, precision and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `insufficient_token_balance`, fund `details.mint` (including `missing_token_account`). For `deposit_limit_exceeded`, deposit less. `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).
 
   - **`error`** · `object` · required
 
@@ -39811,6 +39901,74 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
           "message": "Use a decimal amount such as 10.5"
         }
       ]
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 fees"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Vault deposit simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+    "details": {
+      "reason": "insufficient_sol",
+      "payer": "owner",
+      "simulation": "\"AccountNotFound\""
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 missing account"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This wallet has no USDC token account. Send USDC to the wallet and try again.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "cause": "missing_token_account",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":3012}]}"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 balance"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This wallet doesn't have enough USDC. Deposit a smaller amount or add more USDC.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":1}]}"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 capacity"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This deposit exceeds the vault cap. Try a smaller amount or wait for capacity.",
+    "details": {
+      "reason": "deposit_limit_exceeded",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":7062}]}"
     }
   },
   "meta": {
@@ -40398,7 +40556,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (`no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Omit `feePayer` for `transaction_too_large`. For `withdrawal_limit_exceeded`, reduce the amount. Keep intermediate mints unchanged. For shares or tokens, consider [all shares](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, check `details.routes`. For `payout_swap_unavailable`, withdraw the deposit token. Check `details.cause` (`no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`). `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).
 
   - **`error`** · `object` · required
 
@@ -40747,6 +40905,38 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "message": "Use a decimal amount such as 10.5"
         }
       ]
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 fees"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Vault withdrawal simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+    "details": {
+      "reason": "insufficient_sol",
+      "payer": "owner",
+      "simulation": "\"AccountNotFound\""
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 balance"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+    "details": {
+      "reason": "withdrawal_limit_exceeded"
     }
   },
   "meta": {
@@ -43721,7 +43911,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). The selected route may have closed. Without `optionId`, refresh keeps the current route.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). The selected route may have closed. Without `optionId`, refresh keeps the current route. `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).
 
   - **`error`** · `object` · required
 

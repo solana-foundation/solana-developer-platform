@@ -89,6 +89,9 @@ return an existing operation. See [deposit limits](/docs/earn/deposits#project-l
 }
 ```
 
+If preparation returns `400`, check the [funding error](/docs/earn/deposits#funding-errors)
+before asking the owner to sign.
+
 Review `terms` before signing. If someone else owns the wallet, show them
 the terms first. `estimate` is the quoted number of shares. A `null` estimate
 means the quote is unknown. `minimum` is the fewest shares the transaction
