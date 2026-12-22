@@ -56,6 +56,15 @@ Rent-exempt minimums come from `getMinimumBalanceForRentExemption` where the
 build uses them, kept 10 minutes per (cluster, endpoint digest, size) and never
 on failure. `resetHastraReadCaches()` is the test seam for both memories.
 
+Many owners are one read (`readVaultPositionsForOwners`): the validated state
+once, then each owner's PRIME and wYLDS associated accounts, 50 owners per
+`getMultipleAccounts` (`readOwnerHoldings`). It counts what the single read
+counts, PRIME in the associated account and the wYLDS there not delegated to
+an open request (`parIntermediate`), and a holding with neither reads as zero.
+A failed owner request fails only its own holdings. Mainnet, 2026-12-22
+(`verify:earn-owner-batch`): the 20 largest PRIME holders went from 40
+requests and 2.6 s to 2 requests and 0.4 s, every snapshot identical.
+
 ## Money movement
 
 - Deposit is one transaction: USDC -> wYLDS (`vault-mint.deposit`) -> PRIME
