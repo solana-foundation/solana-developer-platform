@@ -26,7 +26,6 @@ import { internalError } from "@/lib/errors";
 import { isEarnEnabled } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
-import { recordNetworkFee } from "./network-fees";
 import {
   ContradictedOwnerReceipt,
   PendingOwnerReceipt,
@@ -225,12 +224,7 @@ export async function observeOwnerTransactions(env: Env) {
     });
     // A copied memo must not shadow the actual transaction further back.
     if (!verified) return step.rejected;
-    const attemptId = await recordOwnerTransaction(env, scan, built, verified);
-    await recordNetworkFee(
-      env,
-      { id: attemptId, organizationId: scan.organization_id },
-      receipt.parsed
-    );
+    await recordOwnerTransaction(env, scan, built, verified, receipt.parsed);
     return null;
   });
   const errors = [];

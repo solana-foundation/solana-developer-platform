@@ -35,8 +35,11 @@ type BuildInput = Parameters<
   ReturnType<typeof createPostgresEarnWalletTransactionsRepository>["create"]
 >[0];
 
-/** An attempt over a direct build whose payer the case names. */
-async function seedDirectAttempt(payer: Partial<BuildInput> = {}) {
+/** An attempt over a direct build, with whatever the case changes on it. */
+async function seedDirectAttempt(
+  build: Partial<BuildInput> = {},
+  kind = "earn.strategy_transaction"
+) {
   await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
     ...scope,
     id: "build",
@@ -52,13 +55,9 @@ async function seedDirectAttempt(payer: Partial<BuildInput> = {}) {
     createsShareAccount: false,
     unsignedTransaction: "AQ==",
     lastValidBlockHeight: "100",
-    ...payer,
+    ...build,
   });
-  await seedEarnAttempt(getDb(env), {
-    ...scope,
-    id: ATTEMPT,
-    buildRef: { kind: "earn.strategy_transaction", id: "build" },
-  });
+  await seedEarnAttempt(getDb(env), { ...scope, id: ATTEMPT, buildRef: { kind, id: "build" } });
 }
 
 const landed = (overrides: Partial<LandedNetworkFee> = {}): LandedNetworkFee => ({
@@ -161,6 +160,8 @@ describe("network fees", () => {
   it("leaves a fee undated until a later read has the block time", async () => {
     await seedDirectAttempt();
     await insertNetworkFee(getDb(env), landed({ blockTime: null }));
+    // A second read without a date has nothing to add, so it leaves the row alone.
+    expect(await insertNetworkFee(getDb(env), landed({ blockTime: null }))).toBe(0);
     expect(await fees()).toMatchObject([{ lamports: 5_000, landed_at: null }]);
 
     // Only the date is still open. The fee stays the first one read.
@@ -179,6 +180,16 @@ describe("network fees", () => {
         insertNetworkFee(db, landed())
       )
     ).toBe(0);
+    expect(await fees()).toEqual([]);
+  });
+
+  it.each([
+    { differs: "kind", build: {}, kind: "earn.queued_transaction" },
+    { differs: "project", build: { projectId: "prj_network_fees_production" } },
+    { differs: "environment", build: { environment: "production" } },
+  ] as const)("takes no payer from a build of another $differs", async (mismatch) => {
+    await seedDirectAttempt(mismatch.build, "kind" in mismatch ? mismatch.kind : undefined);
+    expect(await insertNetworkFee(getDb(env), landed())).toBe(0);
     expect(await fees()).toEqual([]);
   });
 

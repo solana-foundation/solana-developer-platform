@@ -20,13 +20,16 @@ export function insertNetworkFee(db: DatabaseExecutor, fee: LandedNetworkFee): P
     // MATERIALIZED keeps the build lookup on its primary key. Inlined, the JSON operator is not
     // leakproof and row security would scan both build tables.
     `WITH attempt AS MATERIALIZED (
-       SELECT id, organization_id, project_id, environment, build_ref ->> 'id' AS build_id
+       SELECT id, organization_id, project_id, environment,
+              build_ref ->> 'kind' AS build_kind, build_ref ->> 'id' AS build_id
          FROM operation_attempts WHERE id = ? AND organization_id = ?
      ), build AS (
-       SELECT id, organization_id, custody_wallet_id, owner_address, fee_mode, fee_payer
+       SELECT 'earn.strategy_transaction' AS kind, id, organization_id, project_id, environment,
+              custody_wallet_id, owner_address, fee_mode, fee_payer
          FROM earn_wallet_transactions
        UNION ALL
-       SELECT id, organization_id, custody_wallet_id, owner_address, fee_mode, fee_payer
+       SELECT 'earn.queued_transaction', id, organization_id, project_id, environment,
+              custody_wallet_id, owner_address, fee_mode, fee_payer
          FROM earn_wallet_withdrawal_request_transactions
      )
      INSERT INTO operation_attempt_network_fees
@@ -37,10 +40,13 @@ export function insertNetworkFee(db: DatabaseExecutor, fee: LandedNetworkFee): P
             build.fee_mode, COALESCE(build.fee_payer, build.owner_address), ?::bigint,
             to_timestamp(?::double precision)
        FROM attempt
-       JOIN build ON build.id = attempt.build_id
+       JOIN build ON build.kind = attempt.build_kind AND build.id = attempt.build_id
                  AND build.organization_id = attempt.organization_id
+                 AND build.project_id = attempt.project_id
+                 AND build.environment = attempt.environment
      ON CONFLICT (attempt_id) DO UPDATE SET landed_at = EXCLUDED.landed_at
-       WHERE operation_attempt_network_fees.landed_at IS NULL`,
+       WHERE operation_attempt_network_fees.landed_at IS NULL
+         AND EXCLUDED.landed_at IS NOT NULL`,
     [fee.attemptId, fee.organizationId, fee.lamports, fee.blockTime]
   );
 }

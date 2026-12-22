@@ -232,7 +232,10 @@ Things that will bite:
   the block time yet, and only a later read fills it. `recordNetworkFee`
   (`../../services/earn/network-fees.ts`) writes it from the receipt settlement
   already read. A new settlement path passes its receipt there and never reads
-  one for the fee. It is reporting only: a failed write logs
+  one for the fee. Call it before settlement commits, so a crash in between
+  reads the receipt again. A path that never reads it twice, like the owner
+  scan, calls `recordNetworkFeeWithin` in the settling transaction instead. It
+  is reporting only: a failed write logs
   `sdp_api_earn_network_fee_write_failed`, settlement carries on, and nothing
   that moves money reads the table. Known gaps: anything that landed before
   0323, an owner's own broadcast or a custody execution that failed on chain, a

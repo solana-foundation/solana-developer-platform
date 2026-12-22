@@ -65,6 +65,7 @@ import {
   createPostgresEarnMovementsRepository,
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
   type EarnVaultWithdrawalRequestRow,
@@ -969,6 +970,50 @@ describe("Earn customer balances", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("commits an owner transaction's fee together with its settlement", async () => {
+    const { operation } = await externalDeposit(false);
+    const write = networkFees.insertNetworkFee;
+    const committedStatus: unknown[] = [];
+    vi.spyOn(networkFees, "insertNetworkFee").mockImplementation(async (tx, fee) => {
+      const written = await write(tx, fee);
+      // Another connection sees only what has committed, so a crash here loses neither.
+      committedStatus.push(
+        await getDb(env).queryOne("SELECT status FROM operations WHERE id = ?", [operation.id])
+      );
+      return written;
+    });
+
+    await observe();
+
+    expect(committedStatus).toEqual([{ status: "prepared" }]);
+    expect(await recordedFees()).toMatchObject([{ operation_id: operation.id, lamports: 5_000 }]);
+  });
+
+  it("settles an owner transaction whose fee cannot be written", async () => {
+    const { operation } = await externalDeposit(false);
+    const events = vi.spyOn(moneyPathEvents, "logEvent");
+    // A real statement error, which aborts the settlement unless a savepoint contains it.
+    vi.spyOn(networkFees, "insertNetworkFee").mockImplementation((tx) =>
+      tx.execute("SELECT 1 / 0")
+    );
+
+    await observe();
+
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "completed",
+    });
+    expect(await recordedFees()).toEqual([]);
+    expect(events).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_network_fee_write_failed",
+        organization_id: tenant.org.id,
+        lamports: "5000",
+      })
+    );
+  });
 
   async function externalWithdrawal() {
     await externalDeposit(false);

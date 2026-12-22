@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { TransactionReceipt } from "@sdp/rpc/solana";
 import { EARN_OWNER_RECEIPT_STATUSES } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
@@ -42,6 +43,7 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
 import type { Env } from "@/types/env";
 import { verifyEarnTransactionSubmission } from "./async-custody";
+import { recordNetworkFeeWithin } from "./network-fees";
 import {
   OPERATION_WORKER_BOUNDARY_MS,
   type OperationWorkerBudget,
@@ -500,22 +502,22 @@ async function recordStrategyTransaction(
 /**
  * Serialize with /submit after verification. Both transitions, the position,
  * build consumption and the finalized movement commit together. No execution
- * request, dispatch or intermediate sendable movement can become visible.
- *
- * @returns The attempt it recorded, or null when /submit owns the execution or the scan is stale.
+ * request, dispatch or intermediate sendable movement can become visible. The
+ * scan never reads this receipt again, so its network fee commits here too.
  */
 export async function recordOwnerTransaction(
   env: Env,
   scan: OwnerTransactionScan,
   built: EarnWalletTransactionRow,
-  verified: VerifiedOwnerTransaction
-): Promise<string | null> {
+  verified: VerifiedOwnerTransaction,
+  receipt: TransactionReceipt["parsed"]
+) {
   const scope = {
     organizationId: scan.organization_id,
     projectId: scan.project_id,
     environment: scan.environment,
   };
-  return getDb(env).transaction(async (tx) => {
+  await getDb(env).transaction(async (tx) => {
     const current = await tx.queryOne(
       `UPDATE operations SET owner_scan_status = 'completed'
         WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
@@ -535,7 +537,7 @@ export async function recordOwnerTransaction(
         built.id,
       ]
     );
-    if (!current) return null;
+    if (!current) return;
     const db = asTransactionalClient(tx);
     const operations = createOperationsRepository(db);
     const claim = await operations.claimAction(scope, scan.id, {
@@ -546,7 +548,7 @@ export async function recordOwnerTransaction(
     // A concurrent /submit owns execution even before its worker starts.
     if (attempt.executionRequestedAt !== null || attempt.signedTransaction !== null) {
       await operations.release(scope, claim);
-      return null;
+      return;
     }
     if (
       operation.nextAction?.type !== "sign_transaction" ||
@@ -577,6 +579,10 @@ export async function recordOwnerTransaction(
     await operations.transition(scope, claim, { ...result, status: "submitted" });
     await operations.transition(scope, claim, { ...result, status: "completed" });
     await operations.release(scope, claim);
-    return attempt.id;
+    await recordNetworkFeeWithin(
+      tx,
+      { id: attempt.id, organizationId: scope.organizationId },
+      receipt
+    );
   });
 }

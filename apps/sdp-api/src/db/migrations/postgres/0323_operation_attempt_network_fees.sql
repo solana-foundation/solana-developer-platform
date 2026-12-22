@@ -1,7 +1,8 @@
 -- What each landed transaction paid the network, from the receipt settlement
 -- already reads. An attempt signs one transaction, so it has at most one row. No
--- row means the fee is unknown, never zero. Beside operation_attempts, not on it,
--- for the reason 0320 gives.
+-- row means the fee is unknown, never zero. Its own table because it is reporting
+-- data: a fee write never updates the attempt row settlement works on, and the
+-- period index never slows operation_attempts.
 CREATE TABLE operation_attempt_network_fees (
     attempt_id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL,
