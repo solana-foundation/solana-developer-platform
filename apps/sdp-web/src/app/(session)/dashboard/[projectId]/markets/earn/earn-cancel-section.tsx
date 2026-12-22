@@ -12,6 +12,7 @@ import { EarnActionSection } from "./earn-action-section";
 import { formatReviewAmount } from "./earn-format";
 import { sendOperationAction } from "./earn-operation-keys";
 import {
+  EarnCancelNote,
   EarnFigurePending,
   EarnOperationCosts,
   EarnOperationCostsPending,
@@ -23,7 +24,7 @@ import {
   useEarnSectionOperation,
 } from "./earn-transaction-section";
 import type { EarnWithdrawStrategy } from "./earn-withdraw-summary";
-import { cancelsRedemption, earnCancelNote } from "./earn-withdrawal-route-copy";
+import { cancelsRedemption } from "./earn-withdrawal-route-copy";
 import { useAutoPrepare } from "./use-earn-prepared-operation";
 import { useEarnSubmissionHandoff } from "./use-earn-submission-handoff";
 
@@ -94,16 +95,14 @@ export function EarnCancelSection({
     <EarnActionSection
       actions={
         <EarnSectionActions
-          closeLabel={t("DashboardEarn.core.close")}
+          closeLabel={t("DashboardEarn.core.keepWithdrawal")}
           onClose={onClose}
           onRetry={() => void prepare()}
           section={section}
           submitLabel={title}
         />
       }
-      fields={
-        <p className="text-body text-pretty text-secondary">{earnCancelNote(withdrawal, t)}</p>
-      }
+      fields={<EarnCancelNote operation={withdrawal} />}
       framed={framed}
       headingRef={headingRef}
       kind="cancel"
@@ -133,7 +132,9 @@ export function EarnCancelSection({
           <DetailRow fit="wrap" label={t("DashboardMarkets.treasury.custodyWallet")}>
             {wallet}
           </DetailRow>
-          {operation ? <EarnOperationCosts operation={operation} position={position} /> : null}
+          {operation ? (
+            <EarnOperationCosts operation={operation} position={position} walletName={wallet} />
+          ) : null}
           {operation || failure ? null : <EarnOperationCostsPending />}
         </>
       }

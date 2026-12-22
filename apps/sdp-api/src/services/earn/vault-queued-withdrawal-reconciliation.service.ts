@@ -19,7 +19,7 @@ import {
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { address, type Signature } from "@solana/kit";
+import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
   EARN_RECOVERY_LEASE_SECONDS,
@@ -60,8 +60,10 @@ const PENDING_REQUEST_MAX_POLL_MS = 15 * 60_000;
 const CLOSING_HISTORY_PAGE_SIZE = 1_000;
 const CLOSING_HISTORY_MAX_PAGES = 10;
 const CLOSING_HISTORY_LOOKUP_CONCURRENCY = 8;
-/** How long `currentRedemptionCycle` may take, every read it makes included. */
+/** How long one redemption history check may take, every read it makes included. */
 const REDEMPTION_CYCLE_TIMEOUT_MS = 2_000;
+/** The signatures one check reads. Past them the answer stays unknown. */
+const REDEMPTION_HISTORY_PAGE_SIZE = 16;
 
 type QueueLedger = EarnVaultWithdrawalRequestsRepository;
 type RequestedLifecycleEvent = Extract<
@@ -1552,21 +1554,17 @@ export async function findClosingEventInHistoryPage(
   });
 }
 
-/**
- * A Hastra PDA contains no creation time or nonce. Identify the live cycle
- * by its latest authenticated creation, including same-amount replacements.
- * Confirmed history sees newer activity; an unfinalized receipt postpones use.
- */
-export async function currentRedemptionCycle(
-  env: Env,
-  client: Pick<EarnVaultParRedemptionProvider, "decodeParRedemptionLifecycleEvents">,
-  request: Pick<
-    ParLifecycleContext,
-    "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
-  >,
-  owner: string,
-  amount: string
-): Promise<{ signature: string; createdAt: string; amount: string; mint: string } | null> {
+type ParRedemptionDecoder = Pick<
+  EarnVaultParRedemptionProvider,
+  "decodeParRedemptionLifecycleEvents"
+>;
+type ParRedemptionAddress = Pick<
+  ParLifecycleContext,
+  "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
+>;
+
+/** One cluster client and one deadline for a redemption history check. */
+function redemptionHistoryReads() {
   const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   const abortSignal = AbortSignal.timeout(REDEMPTION_CYCLE_TIMEOUT_MS);
   // Typed like any RPC deadline, so a slow node answers a retryable 503 and never a 500.
@@ -1576,18 +1574,23 @@ export async function currentRedemptionCycle(
         ? new RpcTimeoutError(REDEMPTION_CYCLE_TIMEOUT_MS, { cause })
         : cause;
     });
-  // Check a small, bounded slice before exposing an effect. A busy address
-  // with no readable creation in that slice needs a fresh review later.
-  const history = await inTime(
-    rpc
-      .getSignaturesForAddress(address(request.request_address), {
-        commitment: "confirmed",
-        limit: 16,
-      })
-      .send({ abortSignal })
-  );
+  return { rpc, abortSignal, inTime };
+}
+
+/**
+ * The newest authenticated lifecycle event in `history`, which is newest first. A receipt
+ * without complete logs is unknown evidence and throws; finding none proves nothing.
+ */
+async function newestParEvent(
+  env: Env,
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
+  history: readonly RawSignatureInfo[],
+  { rpc, abortSignal, inTime }: ReturnType<typeof redemptionHistoryReads>
+): Promise<{ signature: string; event: EarnVaultParRedemptionLifecycleEvent } | null> {
   for (const entry of history) {
     if (entry.err !== null) continue;
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- newest first, stopping at the first authenticated event.
     const observation = await inTime(
       transactionObservation(rpc, entry.signature, undefined, abortSignal)
     );
@@ -1605,19 +1608,85 @@ export async function currentRedemptionCycle(
     const event = events
       .filter((candidate) => candidate.requestAddress === request.request_address)
       .at(-1);
-    if (event)
-      return event.kind === "redemptionRequested" &&
-        event.owner === owner &&
-        event.intermediateAmount === amount
-        ? {
-            signature: entry.signature,
-            amount,
-            mint: event.intermediateMint,
-            createdAt: epochSecondsIso(event.occurredAt),
-          }
-        : null;
+    if (event) return { signature: entry.signature, event };
   }
   return null;
+}
+
+/**
+ * A Hastra PDA contains no creation time or nonce. Identify the live cycle
+ * by its latest authenticated creation, including same-amount replacements.
+ * Confirmed history sees newer activity; an unfinalized receipt postpones use.
+ */
+export async function currentRedemptionCycle(
+  env: Env,
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
+  owner: string,
+  amount: string
+): Promise<{ signature: string; createdAt: string; amount: string; mint: string } | null> {
+  const reads = redemptionHistoryReads();
+  // Check a small, bounded slice before exposing an effect. A busy address
+  // with no readable creation in that slice needs a fresh review later.
+  const history = await reads.inTime(
+    reads.rpc
+      .getSignaturesForAddress(address(request.request_address), {
+        commitment: "confirmed",
+        limit: REDEMPTION_HISTORY_PAGE_SIZE,
+      })
+      .send({ abortSignal: reads.abortSignal })
+  );
+  const newest = await newestParEvent(env, client, request, history, reads);
+  return newest !== null &&
+    newest.event.kind === "redemptionRequested" &&
+    newest.event.owner === owner &&
+    newest.event.intermediateAmount === amount
+    ? {
+        signature: newest.signature,
+        amount,
+        mint: newest.event.intermediateMint,
+        createdAt: epochSecondsIso(newest.event.occurredAt),
+      }
+    : null;
+}
+
+/**
+ * The creation a finalized release closed. Hastra reuses the owner's request address with no
+ * nonce, so only its history says: the newest authenticated event before the release has to be
+ * a creation by this owner of the amount the release gave back. Null proves nothing either way.
+ */
+export async function releasedRedemptionCreation(
+  env: Env,
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
+  release: {
+    signature: string;
+    owner: string;
+    amount: string;
+    /** The creation the owner consented to, already authenticated for this owner and amount. */
+    reviewedCreation: string | null;
+  }
+): Promise<string | null> {
+  const reads = redemptionHistoryReads();
+  const history = await reads.inTime(
+    reads.rpc
+      .getSignaturesForAddress(address(request.request_address), {
+        commitment: "finalized",
+        before: transactionSignature(release.signature),
+        limit: REDEMPTION_HISTORY_PAGE_SIZE,
+      })
+      .send({ abortSignal: reads.abortSignal })
+  );
+  // Nothing succeeded between the reviewed creation and the release, so it closed that one.
+  if (history.find((entry) => entry.err === null)?.signature === release.reviewedCreation)
+    return release.reviewedCreation;
+  const newest = await newestParEvent(env, client, request, history, reads);
+  return newest !== null &&
+    newest.event.kind === "redemptionRequested" &&
+    newest.event.owner === release.owner &&
+    newest.event.intermediateAmount === release.amount
+    ? newest.signature
+    : null;
 }
 
 export async function findClosingParEventInHistoryPage(

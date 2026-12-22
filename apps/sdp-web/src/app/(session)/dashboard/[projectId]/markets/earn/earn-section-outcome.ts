@@ -274,11 +274,15 @@ export function earnWithdrawOutcome(
   if (!isEarnMovement(operation) || isCancellingExit(operation) || settlement === "returned")
     return earnCancelOutcome(operation, context);
   const { word } = earnMovementStatus(operation);
-  if (word === "withdrawalPending") {
+  if (word === "withdrawalPending" || word === "withdrawalExpired") {
     // The request is on record: the provider pays it later, on its own schedule.
     return {
       tone: "landed",
-      title: t("DashboardEarn.outcome.requested"),
+      title: t(
+        word === "withdrawalExpired"
+          ? "DashboardEarn.movementStatus.withdrawalExpired"
+          : "DashboardEarn.outcome.requested"
+      ),
       note: requestedNote(operation, context),
     };
   }

@@ -122,8 +122,8 @@ export function cancellableWithdrawal(
 }
 
 /**
- * What a pending withdrawal pays, in the strategy's own token: the amount it asked for in that
- * token, as every list shows it, else its quote.
+ * What to show as requested in the strategy's token. Only the quote values the holding, since
+ * the provider can deduct a discount.
  *
  * @param withdrawal - An operation from the shared feed.
  * @returns The amount, null while its provider sets it as it pays.
@@ -137,7 +137,7 @@ export function pendingExitAmount(withdrawal: Operation): Operation["terms"]["es
 /** What it counts for: unknown once it closed with no outcome yet, since it may be paid already. */
 function pendingValue(withdrawal: Operation): string | undefined {
   const closed = withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown";
-  return closed ? undefined : pendingExitAmount(withdrawal)?.value;
+  return closed ? undefined : withdrawal.terms.estimate?.value;
 }
 
 /**

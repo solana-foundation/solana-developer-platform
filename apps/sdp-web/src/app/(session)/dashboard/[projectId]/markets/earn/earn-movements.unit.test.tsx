@@ -385,7 +385,7 @@ describe("Activity rows", () => {
     cancelled.terms.inputAmount = { mint: SHARES, value: "9.999065" };
     feed.operations = [cancelled];
     renderActivity();
-    expect(row("cancelled").textContent).toContain("The shares are back in the position.");
+    expect(row("cancelled").textContent).toContain("Your shares have been restored.");
     expect(row("cancelled").textContent).not.toContain("9.999065");
   });
 
@@ -649,9 +649,7 @@ describe("Activity states", () => {
     feed.error = new Error("Read unavailable");
     renderActivity();
     expect(rowIds()).toEqual(["current"]);
-    expect(
-      screen.getByText("Status could not be refreshed. Showing the last known state.")
-    ).toBeDefined();
+    expect(screen.getByText("Couldn’t refresh. Showing the last known status.")).toBeDefined();
   });
 
   it("clamps the URL once rows arrive and never jumps past the next loaded rows", () => {

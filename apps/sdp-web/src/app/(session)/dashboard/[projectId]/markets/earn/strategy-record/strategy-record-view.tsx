@@ -1571,7 +1571,7 @@ const REQUEST_STATE_TONES = {
 } as const satisfies Record<StrategyRecordRequestState, StatusTone>;
 
 const REQUEST_STATE_WORDS = {
-  ready: "DashboardEarn.needsYou.kindWithdrawalNotPaid",
+  ready: "DashboardEarn.movementStatus.withdrawalExpired",
   waiting: "DashboardEarn.movementStatus.withdrawalPending",
   checking: "DashboardMarkets.strategyRecord.requestChecking",
   returning: "DashboardEarn.movementStatus.cancelling",
@@ -1585,7 +1585,6 @@ const REQUEST_STATE_WORDS = {
 function requestLine(
   state: StrategyRecordRequestState,
   values: { provider: string; wallet: string; date: string | undefined },
-  canCancel: boolean,
   t: Translate
 ): string {
   const { provider, wallet, date } = values;
@@ -1595,14 +1594,9 @@ function requestLine(
         ? t("DashboardMarkets.strategyRecord.requestWaitingFromBody", { provider, wallet, date })
         : t("DashboardMarkets.strategyRecord.requestWaitingBody", { provider, wallet });
     case "ready":
-      if (canCancel) {
-        return date
-          ? t("DashboardMarkets.strategyRecord.requestReadyBody", { wallet, date })
-          : t("DashboardMarkets.strategyRecord.requestReadyUndatedBody", { wallet });
-      }
       return date
-        ? t("DashboardMarkets.strategyRecord.requestReadyViewerBody", { wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestReadyViewerUndatedBody", { wallet });
+        ? t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date })
+        : wallet;
     case "checking":
       return t("DashboardMarkets.strategyRecord.requestCheckingBody", { provider, wallet });
     case "returning":
@@ -1610,7 +1604,7 @@ function requestLine(
     case "returned":
       return date
         ? t("DashboardMarkets.strategyRecord.requestReturnedBody", { wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestReturnedUndatedBody", { wallet });
+        : wallet;
     default: {
       const exhaustive: never = state;
       throw new Error(`Unhandled request state: ${String(exhaustive)}`);
@@ -1671,7 +1665,10 @@ function StrategyRecordRequests({
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
-                {requestLine(state, { provider, wallet, date }, cancel !== undefined, t)}
+                {requestLine(state, { provider, wallet, date }, t)}
+                {state === "ready" && cancel ? (
+                  <span className="block">{t("DashboardEarn.queuedWithdraw.recoveryReady")}</span>
+                ) : null}
               </span>
               {cancel && cancels.length > 1 ? (
                 <span className="mt-2 justify-self-start @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-1 @2xl:mt-0 @2xl:self-center @2xl:justify-self-end">

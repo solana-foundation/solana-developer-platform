@@ -11,7 +11,7 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { EarnSectionReveal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import type { EarnCustodyPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import {
@@ -39,6 +39,7 @@ import {
   earnInFlightMovementByPosition,
   earnMovementStatus,
   earnTopUpPosition,
+  isWithdrawalPosition,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -47,6 +48,7 @@ import {
   useNetEarningsStat,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import {
+  canCancelWithdrawal,
   cancellableWithdrawal,
   cancellationUnderWay,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
@@ -81,7 +83,13 @@ import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { EARN_ACTION_PARAMS, earnCancelHref, earnStrategyHref } from "@/lib/earn-routes";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
+import {
+  EARN_ACTION_PARAMS,
+  EARN_POSITION_PARAM,
+  earnCancelHref,
+  earnStrategyHref,
+} from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   awaitsPayoutAmount,
@@ -235,7 +243,7 @@ function positionStatusText(
   const { word, tone } = earnMovementStatus(movement);
   const text = { word: t(`DashboardEarn.movementStatus.${word}` as const), tone };
   // Pending says what it waits on already, so the line under it says how much.
-  if (word === "withdrawalPending" && pendingExit != null) {
+  if ((word === "withdrawalPending" || word === "withdrawalExpired") && pendingExit != null) {
     return {
       ...text,
       reason:
@@ -250,12 +258,14 @@ function positionStatusText(
 }
 
 function HoldingsPositionBalanceCell({
+  positionId,
   formattedBalance,
   parIntermediate,
   status,
   syncing,
   lastVerifiedAt,
 }: {
+  positionId: string;
   formattedBalance: string;
   parIntermediate: EarnCustodyPosition["parIntermediate"];
   status: PositionStatusText;
@@ -314,6 +324,8 @@ function HoldingsPositionBalanceCell({
       <div
         className="flex min-h-5 items-center justify-end"
         data-earn-vault-balance={balanceReadState(syncing, lastVerifiedAt)}
+        id={balanceId(positionId)}
+        tabIndex={-1}
         title={syncing ? syncingLabel : undefined}
       >
         <div className="min-w-0 whitespace-normal wrap-anywhere" data-earn-vault-balance-value>
@@ -640,16 +652,28 @@ function HoldingsPositionsTable({
             const movement = inFlight.get(position.id);
             const status = positionStatusText(movement, position, operations, locale, t);
             const recordStrategyId = recordStrategyIdOf?.(position);
+            const wallet = holdingsWalletName(walletById, position.custodyWalletId);
+            const detail = earnDetailLine([earnProviderLabel(position.provider), asset.symbol]);
             return (
               <EarnStrategyRecordRow
                 asset={asset}
-                detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
+                detail={
+                  <>
+                    <span className="@2xl:hidden" title={wallet}>
+                      {wallet}
+                    </span>
+                    <span className="hidden @2xl:inline" title={detail}>
+                      {detail}
+                    </span>
+                  </>
+                }
                 identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}
                 key={position.id}
                 name={positionDisplayName(position)}
                 strategyId={recordStrategyId}
               >
                 <HoldingsPositionBalanceCell
+                  positionId={position.id}
                   formattedBalance={formatTokenValue(
                     awaitsPayoutAmount(position) ? undefined : balance.value,
                     position.tokenMint,
@@ -671,7 +695,7 @@ function HoldingsPositionsTable({
                     target={{ kind: "wallet", id: position.custodyWalletId }}
                     copyAddress={walletById.get(position.custodyWalletId)?.publicKey}
                   >
-                    {holdingsWalletName(walletById, position.custodyWalletId)}
+                    {wallet}
                   </DashboardIdentity>
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
@@ -841,7 +865,57 @@ function useHoldingsOpenExit() {
     }
     setOpen(null);
   }, [open]);
-  return { open, toggle, close };
+  return { open, setOpen, toggle, close };
+}
+
+function balanceId(positionId: string): string {
+  return `earn-balance-${positionId}`;
+}
+
+/** Resolve one link after the positions and feed arrive. Never substitute another withdrawal. */
+function usePositionLink(
+  listed: ReturnType<typeof partitionListedPositions>,
+  operations: readonly Operation[] | undefined,
+  ready: boolean,
+  open: (exit: HoldingsOpenExit) => void
+) {
+  const canWrite = useCanWrite();
+  const cancel = useDashboardSearchParam(EARN_ACTION_PARAMS.cancel);
+  const positionId = useDashboardSearchParam(EARN_POSITION_PARAM);
+  const follow = useEffectEvent(() => {
+    if (cancel !== null) {
+      const withdrawal = operations?.find((item) => item.id === cancel);
+      if (canWrite && withdrawal && canCancelWithdrawal(withdrawal)) {
+        const matches = (position: EarnCustodyPosition) =>
+          isWithdrawalPosition(withdrawal, position.id);
+        const retired = listed.retired.find(matches);
+        const position = retired ?? listed.active.find(matches);
+        if (position)
+          open({
+            source: "cancel",
+            table: retired ? "retired-positions" : "positions",
+            position,
+            withdrawal,
+          });
+      }
+    } else if (positionId !== null) {
+      const balance = document.getElementById(balanceId(positionId));
+      if (!balance) return;
+      balance.focus({ preventScroll: true });
+      balance.scrollIntoView?.({ block: "center" });
+    }
+    replaceDashboardSearchParams({
+      [EARN_ACTION_PARAMS.cancel]: null,
+      [EARN_POSITION_PARAM]: null,
+    });
+  });
+  const target =
+    positionId === null
+      ? undefined
+      : [...listed.active, ...listed.retired].find((item) => item.id === positionId);
+  useEffect(() => {
+    if (ready && (cancel !== null || target !== undefined)) follow();
+  }, [ready, cancel, target]);
 }
 
 interface EarnHoldingsWorkspaceContentProps
@@ -923,6 +997,12 @@ export function EarnHoldingsWorkspaceContent({
   );
   const exits = useHoldingsOpenExit();
   const [exitPending, setExitPending] = useState(false);
+  usePositionLink(
+    listed,
+    operations,
+    !positionsLoading && positions !== undefined && operations !== undefined && !exitPending,
+    exits.setOpen
+  );
   const walletName = useCallback(
     (walletId: string) => holdingsWalletName(walletById, walletId),
     [walletById]
@@ -944,7 +1024,9 @@ export function EarnHoldingsWorkspaceContent({
         <div className="pt-4">
           <HoldingsExitSection
             exit={exits.open}
-            key={`${exitToggleId(exits.open)}`}
+            key={
+              exits.open.source === "cancel" ? exits.open.withdrawal.id : exitToggleId(exits.open)
+            }
             onClose={exits.close}
             onPendingChange={setExitPending}
             onUpdated={onOperationUpdated}

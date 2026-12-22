@@ -77,8 +77,8 @@ const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
 /**
  * Each by a unique index: the live cancel action, the build a custody approval is holding, or the
  * release that holds a redemption's reused address until it lands or definitely fails. A queue
- * cancellation has none of those until the worker signs it, so a submitted one is read from the
- * operations in flight, a partial index, and only while the request could be cancelled.
+ * cancellation has none of those until the worker signs it, so the first one submitted is read from
+ * the operations in flight, a partial index, and only while the request could be cancelled.
  */
 const CANCEL_REQUESTED_AT_SQL = `COALESCE(
     (SELECT action.created_at FROM earn_vault_withdrawal_request_actions action
@@ -95,7 +95,8 @@ const CANCEL_REQUESTED_AT_SQL = `COALESCE(
         AND lease.occupied
         AND release.organization_id = earn_vault_withdrawal_requests.organization_id
         AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature),
-    (SELECT MIN(attempt.execution_requested_at) FROM operations operation
+    (SELECT sdp_format_timestamp(MIN(sdp_parse_timestamp(attempt.execution_requested_at)))
+      FROM operations operation
       JOIN operation_attempts attempt ON attempt.operation_id = operation.id
         AND attempt.action_id = operation.action_id
         AND attempt.action_version = operation.action_version

@@ -280,6 +280,11 @@ Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
 to show its progress.
 
+An `operator_redemption` also includes this field while its outcome is
+unknown. The status is `closed_or_unknown` and both dates are `null`.
+Keep polling. Leave the position total blank until SDP confirms the outcome.
+Adding the estimate to the wallet balance could count the same funds twice.
+
 | Request status | What it means |
 | --- | --- |
 | `creating` | SDP is waiting to confirm the request was created. |

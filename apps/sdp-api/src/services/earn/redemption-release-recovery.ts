@@ -191,7 +191,11 @@ export async function recoverCurrentRedemptionRelease(
     requireAcceptedRelease(claim.operation, claim.attempt, input);
     const queues = createPostgresEarnVaultWithdrawalRequestsRepository(tx);
     await queues.consumeCurrentRedemptionRelease(accepted);
-    await queues.recordCurrentRedemptionReleaseFinalized(release);
+    // The operator attests the release, not which redemption it closed: the sweep proves that.
+    await queues.recordCurrentRedemptionReleaseFinalized({
+      ...release,
+      closedCreationSignature: null,
+    });
     await claimedOperations.transition(scope, claim, {
       status: "completed",
       nextAction: null,

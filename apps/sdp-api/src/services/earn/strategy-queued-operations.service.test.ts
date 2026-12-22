@@ -477,8 +477,9 @@ describe("the request a reviewed cancellation takes back", () => {
   const seedCancelBuild = (
     id: string,
     names: { withdrawalRequestId: string } | { releaseCreationSignature: string }
-  ) =>
-    createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
+  ) => {
+    const redemption = "releaseCreationSignature" in names;
+    return createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
       id,
       organizationId: tenant.org.id,
       projectId: tenant.project.id,
@@ -487,7 +488,7 @@ describe("the request a reviewed cancellation takes back", () => {
       positionId: position.id,
       action: "cancel",
       operationOnly: true,
-      mechanism: "withdrawalRequestId" in names ? "solver_queue" : "operator_redemption",
+      mechanism: redemption ? "operator_redemption" : "solver_queue",
       ownerAddress: owner,
       vaultAddress: position.vaultAddress,
       tokenMint: position.tokenMint,
@@ -495,13 +496,12 @@ describe("the request a reviewed cancellation takes back", () => {
       requestAddress: "owner_request",
       unsignedTransaction: "AQ==",
       lastValidBlockHeight: "1000",
-      ...("releaseCreationSignature" in names && {
-        shareDecimals: 6,
-        assetDecimals: 6,
-        intermediateMint: "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih",
-      }),
+      shareDecimals: redemption ? 6 : null,
+      assetDecimals: redemption ? 6 : null,
+      intermediateMint: redemption ? "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih" : null,
       ...names,
     });
+  };
   const resolveRequest = (
     reviewed: Parameters<typeof reviewedCancelRequestId>[2],
     from: { projectId?: string; ownerAddress?: string; custodyWalletId?: string } = {}

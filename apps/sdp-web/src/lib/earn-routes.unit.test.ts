@@ -60,7 +60,7 @@ describe("earnStrategyHref", () => {
 describe("earnCancelHref", () => {
   it("opens the withdrawal on its strategy's record, or Strategies once the shelf drops it", () => {
     expect(earnCancelHref("op_1", "strat_1")).toBe("/dashboard/markets/earn/strat_1?cancel=op_1");
-    expect(earnCancelHref("op_1", undefined)).toBe("/dashboard/markets/earn");
+    expect(earnCancelHref("op_1", undefined)).toBe("/dashboard/markets/earn?cancel=op_1");
   });
 });
 

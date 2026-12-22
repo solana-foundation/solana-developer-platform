@@ -550,7 +550,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     ),
 ]);
 
-/** Stored evidence for a solver-queue withdrawal request. */
+/** Recorded progress for a queued withdrawal or an unresolved redemption. */
 const operationWithdrawalRequestSchema = z.strictObject({
   status: z
     .enum(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)
@@ -620,7 +620,9 @@ export const operationSchema = z.strictObject({
         ),
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
-        .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
+        .describe(
+          "Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request."
+        ),
       movementId: identifier
         .optional()
         .describe(

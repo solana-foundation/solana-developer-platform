@@ -575,7 +575,8 @@ it pending; two pooled misses can come from a lagging or pruned backend. An obse
 release is adopted for the same proof. Match the organization, project, environment,
 position, owner, custody source, provider, PDA and mints. Causal row ordering is local bookkeeping, never onchain cycle
 proof. Leave the financial request row unchanged. The request the release
-closed, matched by creation signature, ends its operation `cancelled` with no
+closed, matched by the last authenticated creation before the finalized
+cancellation, ends its operation `cancelled` with no
 settled amount. Any earlier one it covers ends `REDEMPTION_SUPERSEDED` with a
 null outcome too, which stops tracking without proving nonexecution or
 permitting an automatic retry. Covered requests and actions leave background
@@ -585,6 +586,10 @@ delegates. Guarantee no unlocked
 amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
 Keep the existing exact-byte signing and post-submit refresh barriers.
+
+While a redemption is closed with an unknown outcome, the operation returns
+`withdrawalRequest.status: closed_or_unknown` with both dates null. The dashboard
+withholds the total until history proves the outcome.
 
 Manual recovery of a finalized release with unreadable events requires an
 authenticated operator and a second reviewer for the exact request. The

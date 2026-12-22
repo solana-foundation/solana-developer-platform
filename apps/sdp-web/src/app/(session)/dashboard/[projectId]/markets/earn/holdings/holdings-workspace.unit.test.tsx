@@ -49,6 +49,7 @@ import {
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
 import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
+import { useHoldingsSummary } from "./use-holdings-summary";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -694,6 +695,31 @@ function failedDeposit(overrides: Partial<Operation> = {}): Operation {
     error: { code: "FEE_BALANCE", message: "The wallet was short of SOL for the fee." },
     ...overrides,
   };
+}
+
+/** A feed holding `operations` whose every read fails until `answer`. */
+function failingFeed(operations: Operation[]): { answer: () => void } {
+  swrCache = new Map();
+  feed.active = operations;
+  feed.recent = operations;
+  const read = vi
+    .spyOn(earnDashboardClient, "operations")
+    .mockRejectedValue(new Error("Operation history unavailable"));
+  return {
+    answer: () => {
+      read.mockImplementation(async (query) => ({ operations: feedRead(query), nextCursor: null }));
+    },
+  };
+}
+
+/** The retry Markets and a strategy's page offer over the same reads. */
+function RetryReads() {
+  const { retryFailedReads } = useHoldingsSummary();
+  return (
+    <button onClick={() => void retryFailedReads()} type="button">
+      Retry reads
+    </button>
+  );
 }
 
 /** Publishes `operations` as the feed's history, active while not terminal, and has it read. */
@@ -1431,22 +1457,22 @@ describe("EarnHoldingsWorkspace", () => {
     // The API's order, newest first: a balance that changes under an action never moves its row.
     expect(balanceHeader.getAttribute("aria-sort")).toBe("none");
     expect(firstColumn(table)).toEqual([
-      "Retired provider vaultKamino · USDC",
-      "Exited provider vaultKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
     ]);
 
     await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("descending");
     expect(firstColumn(table)).toEqual([
-      "Exited provider vaultKamino · USDC",
-      "Retired provider vaultKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
     ]);
 
     await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("ascending");
     expect(firstColumn(table)).toEqual([
-      "Retired provider vaultKamino · USDC",
-      "Exited provider vaultKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
     ]);
   });
 
@@ -2063,18 +2089,14 @@ describe("EarnHoldingsWorkspace", () => {
     const block = section("1 action required");
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(LIVE_CANCEL_HREF);
-    expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
+    expect(within(row).getAllByText("Withdrawal expired")).toHaveLength(2);
     // Midnight UTC is the prior calendar day for viewers west of UTC.
     const deadline = formatDate(
       "en",
       Intl.DateTimeFormat().resolvedOptions().timeZone,
       "2026-11-25T00:00:00Z"
     );
-    expect(
-      within(row).getByText(
-        `Operating treasury was not paid by ${deadline}. Cancel it to get the shares back.`
-      )
-    ).toBeTruthy();
+    expect(within(row).getByText(`Operating treasury · Expired ${deadline}`)).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
 
     // Cancelling it answers it, so the row leaves as the cancellation is submitted.
@@ -2083,15 +2105,45 @@ describe("EarnHoldingsWorkspace", () => {
     expect(tabCounts.get("strategies")).toBeNull();
   });
 
-  it("opens Strategies for an unpaid withdrawal off the shelf, whose row cancels it in place", async () => {
-    renderWorkspace();
-    await publishFeed([leaving("retired", testUnpaidWithdrawal({ id: "retired-exit" }))]);
-    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn"
+  it("opens the selected expired request when a delisted position has two", async () => {
+    const user = userEvent.setup();
+    const older = leaving("retired", testUnpaidWithdrawal({ id: "older" }));
+    const newest = leaving(
+      "retired",
+      testUnpaidWithdrawal({
+        id: "newest",
+        resourceRef: { kind: "earn.withdrawal_request", id: "another" },
+      })
     );
-    expect(
-      within(section("No longer offered")).getByRole("button", { name: "Cancel withdrawal" })
-    ).toBeTruthy();
+    const cancel = vi
+      .spyOn(earnDashboardClient, "cancel")
+      .mockResolvedValue(testCancellation(older, { status: "prepared" }));
+    window.history.replaceState(null, "", "/dashboard/prj_test_sandbox/markets/earn");
+    renderWorkspace();
+    await publishFeed([newest, older]);
+    const links = within(section("2 actions required")).getAllByRole("link");
+    const link = links.find((item) => item.getAttribute("href")?.endsWith("?cancel=older"));
+    if (!link) throw new Error("Missing the older request");
+    await user.click(link);
+    await within(section("No longer offered")).findByRole("region", { name: "Cancel withdrawal" });
+    await waitFor(() =>
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("older", expect.any(String))
+    );
+    expect(window.location.search).toBe("");
+  });
+
+  it("focuses the wallet balance from a cancellation receipt and shows the wallet on phones", async () => {
+    window.history.replaceState(null, "", "/?position=earn_vault_position_live");
+    renderWorkspace();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(liveRow().querySelector("[data-earn-vault-balance]"))
+    );
+    expect(window.location.search).toBe("");
+    const nameCell = liveRow().cells.item(0);
+    if (!nameCell) throw new Error("Missing position");
+    expect(within(nameCell).getByText("Operating treasury").classList.contains("@2xl:hidden")).toBe(
+      true
+    );
   });
 
   it("counts an unpaid withdrawal past the rows Needs action shows", async () => {
@@ -2161,14 +2213,14 @@ describe("EarnHoldingsWorkspace", () => {
       leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
     ]);
     expect(liveBalance()).toBe("—");
-    expect(liveStatus()).toBe("Withdrawal pendingAmount set when it's paid");
+    expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
     expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
     // Nor does the total leave it out: it is unknown, and says why.
     expect(summaryFigure()).toBe("—");
-    expect(screen.getByLabelText("A pending withdrawal's amount isn't known yet")).toBeTruthy();
+    expect(screen.getByLabelText("Waiting for a withdrawal amount")).toBeTruthy();
     // The strategy's own row says the same, not that a read failed.
     const listed = devnetStrategyRow("Steakhouse USDC")?.textContent;
-    expect(listed).toContain("Amount set when it's paid");
+    expect(listed).toContain("Amount pending");
     expect(listed).not.toContain("Live value unavailable");
   });
 
@@ -2179,7 +2231,7 @@ describe("EarnHoldingsWorkspace", () => {
     ]);
     // The status beside it says there is more to come, which a total has no room to.
     expect(liveBalance()).toBe("125.25 USDC");
-    expect(liveStatus()).toBe("Withdrawal pendingAmount set when it's paid");
+    expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
     expect(summaryFigure()).toBe("—");
     // What is still invested earns its rate either way.
     expect(within(section("In strategies")).getByText("6.2%")).toBeTruthy();
@@ -2229,7 +2281,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(cancel.mock.calls[0]?.[0]).toBe("retired-exit");
 
     // Closing it hands focus back to the row's Cancel, with nothing submitted.
-    await user.click(within(opened).getByRole("button", { name: "Close" }));
+    await user.click(within(opened).getByRole("button", { name: "Keep withdrawal" }));
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
@@ -2256,6 +2308,45 @@ describe("EarnHoldingsWorkspace", () => {
     });
     await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
     expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+  });
+
+  it("withholds every total while the feed has never answered, until a refresh reads it", async () => {
+    const user = userEvent.setup();
+    const { answer } = failingFeed([liveExit()]);
+    renderWorkspace();
+
+    // Only the feed knows about the 100 USDC with the provider, so no figure may leave it out.
+    await waitFor(() => expect(summaryFigure()).toBe("—"));
+    expect(screen.getByRole("button", { name: "A position value could not be read" })).toBeTruthy();
+    expect(screen.queryByText("$125.25")).toBeNull();
+    // The row says its balance is an earlier one, and money out stays open.
+    expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
+    expect(within(liveRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")).toBe(
+      LIVE_WITHDRAW_HREF
+    );
+
+    answer();
+    await user.click(
+      within(tabRow).getByRole("button", { name: /Refresh positions, balances and activity/ })
+    );
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+  });
+
+  it("claims no empty list while the feed has never answered, and Retry reads it again", async () => {
+    const user = userEvent.setup();
+    emptyLivePosition();
+    const { answer } = failingFeed([liveExit()]);
+    render(workspaceElement("strategies", <RetryReads />));
+    await waitFor(() =>
+      expect(section("Active positions").textContent).toContain("Positions could not be loaded")
+    );
+    // A position the shelf no longer lists stays in its own block.
+    expect(section("No longer offered").textContent).toContain("Retired provider vault");
+
+    answer();
+    await user.click(screen.getByRole("button", { name: "Retry reads" }));
+    await waitFor(() => expect(liveStatus()).toBe("Withdrawal pending100.00 USDC"));
   });
 
   it("opens a pending movement's review as its one dialog, named by its holding", async () => {

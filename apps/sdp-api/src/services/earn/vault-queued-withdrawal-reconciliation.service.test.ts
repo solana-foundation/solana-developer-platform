@@ -22,6 +22,7 @@ import {
   projectClosingEvent,
   reconcileAction,
   reconcileParRequest,
+  releasedRedemptionCreation,
   visitOpenRequestsJustInTime,
 } from "./vault-queued-withdrawal-reconciliation.service";
 
@@ -307,6 +308,97 @@ describe("queued withdrawal reconciliation", () => {
       expect(client.decodeParRedemptionLifecycleEvents).not.toHaveBeenCalled();
     }
   );
+
+  describe("which redemption a cancellation closed", () => {
+    const RELEASE = "1".repeat(64);
+    const lifecycle = (kind: "redemptionRequested" | "redemptionCancelled", amount = "3") => ({
+      kind,
+      requestAddress: PAR_REQUEST_ADDRESS,
+      owner: OWNER,
+      intermediateAmount: amount,
+      intermediateMint: INTERMEDIATE_MINT,
+      occurredAt: "1700000000",
+    });
+    function prove(
+      history: Array<{ signature: string; err: string | null }>,
+      events: Array<ReturnType<typeof lifecycle>>
+    ) {
+      clusterRpc.answer("getSignaturesForAddress", history);
+      clusterRpc.respond("getTransaction", ({ params }) => ({
+        result: historicalTransaction(1_700_000_000, null, String(params[0])),
+      }));
+      return inSandboxScope(() =>
+        releasedRedemptionCreation(
+          env,
+          { decodeParRedemptionLifecycleEvents: vi.fn().mockResolvedValue(events) },
+          parRequest(),
+          { signature: RELEASE, owner: OWNER, amount: "3", reviewedCreation: "reviewed" }
+        )
+      );
+    }
+    const receiptReads = () => clusterRpc.calls.filter(({ method }) => method === "getTransaction");
+
+    it("takes the reviewed one when nothing succeeded after it, with no receipt read", async () => {
+      await expect(
+        prove(
+          [
+            { signature: "bounced", err: "AccountNotFound" },
+            { signature: "reviewed", err: null },
+          ],
+          []
+        )
+      ).resolves.toBe("reviewed");
+      expect(receiptReads()).toHaveLength(0);
+      // Kit leaves the default commitment off the wire, so none named means finalized.
+      expect(
+        clusterRpc.requests.find(({ method }) => method === "getSignaturesForAddress")?.params
+      ).toEqual([PAR_REQUEST_ADDRESS, { before: RELEASE, limit: 16 }]);
+    });
+
+    it("names the replacement the cancellation closed instead", async () => {
+      await expect(
+        prove(
+          [
+            { signature: "replacement", err: null },
+            { signature: "reviewed", err: null },
+          ],
+          [lifecycle("redemptionRequested")]
+        )
+      ).resolves.toBe("replacement");
+      // One receipt, read from both providers.
+      expect(receiptReads()).toHaveLength(2);
+    });
+
+    it.each([
+      ["the newest event is a cancellation", [lifecycle("redemptionCancelled")]],
+      ["the newest creation is another amount", [lifecycle("redemptionRequested", "4")]],
+      ["no transaction authenticates an event", []],
+    ])("proves nothing when %s", async (_case, events) => {
+      await expect(prove([{ signature: "later", err: null }], events)).resolves.toBeNull();
+    });
+
+    it("proves nothing from an empty history", async () => {
+      await expect(prove([], [])).resolves.toBeNull();
+    });
+
+    it("throws while the history has no complete logs", async () => {
+      clusterRpc.answer("getSignaturesForAddress", [{ signature: "later", err: null }]);
+      const latest = historicalTransaction(1_700_000_000, null, "later");
+      clusterRpc.respond("getTransaction", () => ({
+        result: { ...latest, meta: { ...latest.meta, logMessages: ["Log truncated"] } },
+      }));
+      await expect(
+        inSandboxScope(() =>
+          releasedRedemptionCreation(
+            env,
+            { decodeParRedemptionLifecycleEvents: vi.fn() },
+            parRequest(),
+            { signature: RELEASE, owner: OWNER, amount: "3", reviewedCreation: null }
+          )
+        )
+      ).rejects.toMatchObject({ code: "RPC_UNAVAILABLE" });
+    });
+  });
 
   describe.each([true, false])("late par submissions with own lease held: %s", (leaseHeld) => {
     it.each([

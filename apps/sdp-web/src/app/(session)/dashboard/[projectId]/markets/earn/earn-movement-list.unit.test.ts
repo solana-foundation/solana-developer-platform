@@ -48,7 +48,12 @@ describe("earnMovementReads", () => {
       active: null,
       never: false,
     });
-    for (const word of ["depositPending", "withdrawalPending", "cancelling"] as const) {
+    for (const word of [
+      "depositPending",
+      "withdrawalPending",
+      "withdrawalExpired",
+      "cancelling",
+    ] as const) {
       expect(earnMovementReads(query({ word })).history).toBeNull();
     }
     // A strategy still needs the API to say which active work is its own.

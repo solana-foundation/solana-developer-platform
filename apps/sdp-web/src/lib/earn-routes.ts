@@ -23,6 +23,9 @@ export type EarnTabId = (typeof EARN_TABS)[number]["id"];
  */
 export const EARN_MOVEMENT_PARAM = "transaction";
 
+/** A cancellation receipt links to the balance of this exact position. */
+export const EARN_POSITION_PARAM = "position";
+
 /** The query parameter that preselects a strategy on the Embed tab. */
 export const EARN_STRATEGY_PARAM = "strategy";
 
@@ -92,9 +95,10 @@ export function earnStrategyHref(
  * @returns The page's href.
  */
 export function earnCancelHref(operationId: string, strategyId: string | undefined): string {
+  const params = { [EARN_ACTION_PARAMS.cancel]: operationId };
   return strategyId === undefined
-    ? earnTabHref("strategies")
-    : earnStrategyHref(strategyId, { [EARN_ACTION_PARAMS.cancel]: operationId });
+    ? earnTabHref("strategies", params)
+    : earnStrategyHref(strategyId, params);
 }
 
 /**

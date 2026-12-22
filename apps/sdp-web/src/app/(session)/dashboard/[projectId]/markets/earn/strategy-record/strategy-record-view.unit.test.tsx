@@ -159,7 +159,10 @@ function positionSummary(
 }
 
 function summary(
-  overrides: { balances?: Partial<SummaryFixture["balances"]> } = {}
+  overrides: {
+    allocation?: Partial<SummaryFixture["allocation"]>;
+    balances?: Partial<SummaryFixture["balances"]>;
+  } = {}
 ): SummaryFixture {
   const shelf = {
     strategies: [strategy()],
@@ -175,6 +178,7 @@ function summary(
       deployedAbsence: undefined,
       offShelfPositionIds: new Set(),
       unrecordedShareMints: new Set(),
+      ...overrides.allocation,
     },
     balances: {
       balancesRefreshing: false,
@@ -215,6 +219,18 @@ function summary(
     shelf,
     listingUnread: false,
   };
+}
+
+/** The summary while the feed has never answered, which fails the positions read. */
+function feedFailedSummary(): SummaryFixture {
+  return summary({
+    allocation: {
+      deployedValue: undefined,
+      deployedAbsence: "unreadable",
+      unrecordedShareMints: undefined,
+    },
+    balances: { positionsError: new Error("Operation history unavailable") },
+  });
 }
 
 function shelves(overrides: Partial<ShelvesFixture> = {}): ShelvesFixture {
@@ -698,10 +714,9 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const ready = request("ready");
-    expect(ready.textContent).toContain("Withdrawal not paid");
-    expect(ready.textContent).toContain(
-      "Not paid to Treasury by Nov 27, 2026. Cancel it to get the shares back, then withdraw again."
-    );
+    expect(band().textContent).toContain("Withdrawal expired");
+    expect(ready.textContent).toContain("Withdrawal expired");
+    expect(ready.textContent).toContain("Treasury · Expired Nov 27, 2026");
     // The header's Cancel is the only one for a lone request.
     expect(within(ready).queryByRole("button")).toBeNull();
     const cancel = headerActions().getByRole("button", { name: "Cancel withdrawal" });
@@ -769,7 +784,7 @@ describe("EarnStrategyRecord", () => {
       expect.any(String)
     );
     await within(section).findByText("Veda can't be read");
-    await user.click(within(section).getByRole("button", { name: "Close" }));
+    await user.click(within(section).getByRole("button", { name: "Keep withdrawal" }));
     expect(screen.queryByRole("region", { name: "Cancel withdrawal" })).toBeNull();
     expect(document.activeElement).toBe(second);
   });
@@ -820,7 +835,7 @@ describe("EarnStrategyRecord", () => {
     mocks.operations = [queuedRequest("expired_cancelable")];
     renderRecord();
 
-    expect(request("ready").textContent).toContain("Cancel it to get the shares back");
+    expect(request("ready").textContent).toContain("Cancel to restore your shares and try again.");
     expect(headerActions().getByRole("button", { name: "Cancel withdrawal" })).toBeTruthy();
   });
 
@@ -831,8 +846,8 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const ready = request("ready");
-    expect(ready.textContent).toContain("Not paid to Treasury by Nov 27, 2026.");
-    expect(ready.textContent).not.toContain("Cancel it");
+    expect(ready.textContent).toContain("Treasury · Expired Nov 27, 2026");
+    expect(ready.textContent).not.toContain("Cancel to restore");
     expect(within(ready).queryByRole("button")).toBeNull();
     expect(headerActions().queryAllByRole("button")).toHaveLength(0);
   });
@@ -845,7 +860,7 @@ describe("EarnStrategyRecord", () => {
     const returning = request("returning");
     expect(returning.textContent).toContain("Cancelling");
     expect(returning.textContent).toContain(
-      "Kamino is closing the request. Nothing is paid to Treasury."
+      "Waiting for Kamino to confirm cancellation for Treasury."
     );
     expect(within(returning).queryByRole("button")).toBeNull();
   });
@@ -856,9 +871,9 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const checking = request("checking");
-    expect(checking.textContent).toContain("Checking the outcome");
+    expect(checking.textContent).toContain("Checking outcome");
     expect(checking.textContent).toContain(
-      "Kamino closed the request. SDP is checking whether it paid Treasury or returned the shares."
+      "Checking whether Kamino paid Treasury or cancelled the withdrawal."
     );
     expect(checking.textContent).not.toContain("Nothing to do");
     expect(within(checking).queryByRole("button")).toBeNull();
@@ -883,9 +898,7 @@ describe("EarnStrategyRecord", () => {
 
     const returned = request("returned");
     expect(returned.textContent).toContain("Cancelled");
-    expect(returned.textContent).toContain(
-      "Back in the position from Treasury. Requested Nov 11, 2026."
-    );
+    expect(returned.textContent).toContain("Treasury · Requested Nov 11, 2026");
     expect(within(returned).queryByRole("button")).toBeNull();
   });
 
@@ -1052,10 +1065,8 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getAllByText("Waiting for settlement")).toHaveLength(2);
   });
 
-  it("states what it can when the feed fails, and reads withheld figures unread", () => {
-    mocks.summary = summary({
-      balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
-    });
+  it("states what it can when the feed fails, and reads every position figure unread", () => {
+    mocks.summary = feedFailedSummary();
     vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
       testEarnOperationsFeed({
         operations: undefined,
@@ -1065,8 +1076,11 @@ describe("EarnStrategyRecord", () => {
     );
     renderRecord();
 
+    // A withdrawal waiting on its provider is only in the feed: its value would be left out unsaid.
     expect(band().textContent).toBe("Active position");
-    expect(screen.getAllByText("Could not read")).toHaveLength(2);
+    expect(screen.getAllByText("Could not read")).toHaveLength(4);
+    expect(screen.queryByText("1,203.92")).toBeNull();
+    expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
   });
 
   it("opens Deployed's allocation on a click or a key press, never on hover", async () => {
@@ -1274,7 +1288,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     expect(screen.getByText("6.2%")).toBeTruthy();
-    expect(screen.getByText("Your position could not be read just now.")).toBeTruthy();
+    expect(screen.getByText("Couldn’t load your position.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(mocks.summary.retryFailedReads).toHaveBeenCalledOnce();
   });
@@ -1312,18 +1326,16 @@ describe("EarnStrategyRecord", () => {
   });
 
   it("shows the record once the feed fails to read, stating what it can", () => {
-    mocks.summary = summary({
-      balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
-    });
     mocks.feed = FEED_READING;
     const view = renderRecord();
     expectRecordSkeleton();
 
+    mocks.summary = feedFailedSummary();
     mocks.feed = { ...FEED_READING, error: new Error("Operation history unavailable") };
     view.rerender(recordElement());
     expectRecordShown();
     expect(band().textContent).toBe("Active position");
-    expect(screen.getAllByText("Could not read")).toHaveLength(2);
+    expect(screen.getAllByText("Could not read")).toHaveLength(4);
   });
 
   it("shows the record once the positions read fails, with Try again", () => {
@@ -1337,7 +1349,7 @@ describe("EarnStrategyRecord", () => {
     view.rerender(recordElement());
     expectRecordShown();
     expect(screen.getByText("6.2%")).toBeTruthy();
-    expect(screen.getByText("Your position could not be read just now.")).toBeTruthy();
+    expect(screen.getByText("Couldn’t load your position.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 

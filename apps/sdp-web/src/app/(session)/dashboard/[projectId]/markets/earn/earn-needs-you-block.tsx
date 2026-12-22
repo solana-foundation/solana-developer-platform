@@ -44,7 +44,7 @@ const NEEDS_YOU_KINDS = {
   deposit_failed: { word: "DashboardEarn.needsYou.kindDepositFailed", tone: "critical" },
   deposit_expired: { word: "DashboardEarn.needsYou.kindDepositExpired", tone: "neutral" },
   withdrawal_not_paid: {
-    word: "DashboardEarn.needsYou.kindWithdrawalNotPaid",
+    word: "DashboardEarn.movementStatus.withdrawalExpired",
     tone: "attention",
   },
 } as const satisfies Record<EarnNeedsYouReason, { word: MessageKey; tone: StatusTone }>;
@@ -83,7 +83,7 @@ function itemReason(
     case "deposit_expired":
       return t("DashboardEarn.needsYou.depositExpired", { wallet });
     case "withdrawal_not_paid":
-      return t("DashboardEarn.needsYou.withdrawalNotPaid", { wallet, date });
+      return t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date });
     default: {
       const exhaustive: never = reason;
       throw new Error(`Unhandled Needs action reason: ${String(exhaustive)}`);

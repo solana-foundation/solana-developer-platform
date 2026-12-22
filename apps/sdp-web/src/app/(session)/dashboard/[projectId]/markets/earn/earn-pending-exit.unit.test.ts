@@ -95,7 +95,7 @@ describe("withWithdrawalsTakenBack", () => {
 });
 
 describe("earnExitsUnderWay", () => {
-  it("counts what each position has pending: what was asked for, else its quote", () => {
+  it("counts the quote even when the displayed request rounds differently", () => {
     // Rounding can quote a hair under what was asked, which every list shows as asked.
     const asked = testPendingWithdrawal({
       id: "asked",
@@ -110,9 +110,53 @@ describe("earnExitsUnderWay", () => {
       },
     });
     expect(pending([asked, testPendingWithdrawal()])).toEqual({
-      "position-1": { tokenValue: "125.5" },
+      "position-1": { tokenValue: "125.499999" },
     });
     expect(earnExitsUnderWay(undefined)).toBeUndefined();
+  });
+
+  it("values equivalent token and share requests at the same discounted quote", () => {
+    const withdrawal = testUnpaidWithdrawal();
+    const quote = { mint: "usdc", value: "99" };
+    const terms = { ...withdrawal.terms, estimate: quote };
+    const asked = { mint: "usdc", value: "100" };
+    const token = testUnpaidWithdrawal({
+      terms,
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position-1",
+        amount: { kind: "token", ...asked },
+      },
+    });
+    const shares = testUnpaidWithdrawal({
+      terms,
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position-1",
+        amount: { kind: "shares", value: "95" },
+      },
+    });
+    expect(pendingExitAmount(token)).toMatchObject(asked);
+    expect(pending([token])).toEqual({ "position-1": { tokenValue: "99" } });
+    expect(pending([shares])).toEqual(pending([token]));
+  });
+
+  it("does not add an unresolved redemption to the tokens already in the wallet", () => {
+    const withdrawal = testPendingWithdrawal({ canCancel: false });
+    if (!withdrawal.result) throw new Error("Expected a redemption");
+    const closed: Operation = {
+      ...withdrawal,
+      result: {
+        ...withdrawal.result,
+        withdrawalRequest: {
+          status: "closed_or_unknown",
+          paymentCanStartAt: null,
+          sharesRecoverableAfter: null,
+        },
+      },
+    };
+    expect(pending([closed])).toEqual({ "position-1": {} });
+    expect(canCancelWithdrawal(closed)).toBe(false);
   });
 
   it("counts a redemption asked in the strategy's own token at what it pays", () => {

@@ -16,7 +16,7 @@ import type {
   SubmitOperation,
 } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
-import { isStoredDeadlineReached } from "@sdp/types/timestamps";
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import {
@@ -177,10 +177,15 @@ function projectedError(
   return isTerminalOperation(operation) ? operation.error : failure;
 }
 
-function projectSolverRequest(
-  request: EarnVaultWithdrawalRequestRow
+function projectWithdrawalRequest(
+  request: EarnVaultWithdrawalRequestRow,
+  unresolved: boolean
 ): OperationWithdrawalRequest | undefined {
-  if (request.mechanism !== "solver_queue") return undefined;
+  if (request.mechanism === "operator_redemption") {
+    return unresolved
+      ? { status: "closed_or_unknown", paymentCanStartAt: null, sharesRecoverableAfter: null }
+      : undefined;
+  }
   // Until creation is observed, the row can still hold the build's provisional dates.
   const observed = request.creation_timestamp !== null;
   return {
@@ -194,6 +199,19 @@ function projectSolverRequest(
         ? epochSecondsIso(request.deadline_timestamp)
         : null,
   };
+}
+
+// Older workers could mark the request a release closed as superseded.
+// Only that specific failure is safe to correct before the repair runs.
+function isProvenCancellation(
+  operation: Operation,
+  cancelsRequest: boolean | null | undefined
+): boolean {
+  return (
+    cancelsRequest === true &&
+    operation.status === "failed" &&
+    operation.error?.code === "REDEMPTION_SUPERSEDED"
+  );
 }
 
 async function projectQueuedOperation(
@@ -231,10 +249,12 @@ async function projectQueuedOperation(
           withdrawalRequestId: requestId,
         })
       : null;
-  const superseded = release !== null && !release.cancelsRequest;
+  const superseded = release?.cancelsRequest === false;
+  const requestStatus =
+    release === null ? request.status : release.cancelsRequest ? "cancelled" : "closed_or_unknown";
   const progress = superseded
     ? { status: "failed" as const, waitingFor: null, outcome: null }
-    : queuedRequestProgress(release === null ? request.status : "cancelled", operation.status);
+    : queuedRequestProgress(requestStatus, operation.status);
   const { status } = progress;
   const failure = superseded
     ? {
@@ -246,6 +266,8 @@ async function projectQueuedOperation(
         code: request.failure_code ?? "TRANSACTION_FAILED",
         message: request.failure_reason ?? "Withdrawal request failed",
       };
+  const repaired = isProvenCancellation(operation, release?.cancelsRequest);
+  const projected = repaired ? "cancelled" : projectedOperationStatus(operation.status, status);
   const observedAt = release?.finalizedAt ?? request.updated_at;
   const cancelRequestedAt = release?.cancelsRequest
     ? release.acceptedAt
@@ -254,9 +276,11 @@ async function projectQueuedOperation(
     ...operation,
     // Request evidence can advance before the operation worker records progress.
     updatedAt:
-      Date.parse(observedAt) > Date.parse(operation.updatedAt) ? observedAt : operation.updatedAt,
-    status: projectedOperationStatus(operation.status, status),
-    nextAction: waitFor(progress),
+      parseStoredTimestamp(observedAt) > parseStoredTimestamp(operation.updatedAt)
+        ? observedAt
+        : operation.updatedAt,
+    status: projected,
+    nextAction: isTerminalOperationStatus(projected) ? null : waitFor(progress),
     // The provider holds this request now, so only its own cancellation counts from here.
     canCancel:
       release === null &&
@@ -264,7 +288,7 @@ async function projectQueuedOperation(
       !isTerminalOperation(operation) &&
       request.status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism],
     cancelRequestedAt,
-    error: projectedError(operation, status === "failed" ? failure : null),
+    error: repaired ? null : projectedError(operation, status === "failed" ? failure : null),
     result: {
       positionId: request.position_id,
       strategyId: strategyId ?? undefined,
@@ -281,8 +305,11 @@ async function projectQueuedOperation(
         release !== null || request.assets_paid === null
           ? null
           : { mint: request.token_mint, value: request.assets_paid },
-      settlementOutcome: progress.outcome,
-      withdrawalRequest: projectSolverRequest(request),
+      settlementOutcome: projected === status ? progress.outcome : null,
+      withdrawalRequest: projectWithdrawalRequest(
+        request,
+        projected === "settling" && requestStatus === "closed_or_unknown"
+      ),
       movementId: request.payout_movement_id ?? undefined,
     },
   };

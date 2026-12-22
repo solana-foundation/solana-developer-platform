@@ -195,14 +195,10 @@ describe("EarnNeedsYouBlock", () => {
     const [unpaidRow, failedRow, expiredRow, unlistedRow] = rows.map((row) => within(row));
     // The kind shows beside the name, or under the amount in a narrow container: one of the two
     // is drawn at a time.
-    expect(unpaidRow?.getAllByText("Withdrawal not paid")).toHaveLength(2);
+    expect(unpaidRow?.getAllByText("Withdrawal expired")).toHaveLength(2);
     expect(unpaidRow?.getByText("Steakhouse USDC")).toBeTruthy();
     expect(unpaidRow?.getByText("200.00 USDC")).toBeTruthy();
-    expect(
-      unpaidRow?.getByText(
-        "On ramp demo was not paid by Sep 12, 2026. Cancel it to get the shares back."
-      )
-    ).toBeTruthy();
+    expect(unpaidRow?.getByText("On ramp demo · Expired Sep 12, 2026")).toBeTruthy();
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
     expect(failedRow?.getAllByText("Deposit failed")).toHaveLength(2);
@@ -226,7 +222,7 @@ describe("EarnNeedsYouBlock", () => {
   it("opens an unpaid request off the shelf on Strategies, where its position is cancelled", () => {
     renderBlock([unpaid("unpaid", "2026-09-12T10:12:00Z")], { strategies: [] });
     const row = within(block("1 action required")).getByRole("link");
-    expect(row.getAttribute("href")).toBe(EARN);
+    expect(row.getAttribute("href")).toBe(`${EARN}?cancel=unpaid`);
     // No shelf strategy matches, so its position's own label names it.
     expect(within(row).getByText("Steakhouse position")).toBeTruthy();
   });
@@ -238,7 +234,7 @@ describe("EarnNeedsYouBlock", () => {
     // A screen reader hears the count with the heading.
     const rows = within(block("Needs action 2 waiting")).getAllByRole("link");
     expect(rows[0]?.textContent).toBe(
-      "Steakhouse USDC200.00 USDCOn ramp demo was not paid by Sep 12, 2026. Cancel it to get the shares back.83d"
+      "Steakhouse USDC200.00 USDCOn ramp demo · Expired Sep 12, 202683d"
     );
     expect(rows[1]?.textContent).toBe(
       "Steakhouse USDC400.00 USDCThe wallet was short of SOL for the fee.22d"
@@ -295,11 +291,7 @@ describe("EarnNeedsYouBlock", () => {
         />
       </EnglishTestI18n>
     );
-    expect(
-      screen.getByText(
-        "Unnamed wallet was not paid by Sep 12, 2026. Cancel it to get the shares back."
-      )
-    ).toBeTruthy();
+    expect(screen.getByText("Unnamed wallet · Expired Sep 12, 2026")).toBeTruthy();
   });
 
   it("draws nothing while nothing waits", () => {

@@ -2083,6 +2083,55 @@ describe("operation settlement projection", () => {
     }
   );
 
+  it.each([false, true])(
+    "withholds the amount while a closed redemption awaits proof (release %s)",
+    async (released) => {
+      queue(released ? "pending" : "closed_or_unknown", "operator_redemption");
+      if (released)
+        mocks.supersedingRelease.mockResolvedValue({
+          acceptedAt: "2026-11-18T00:00:30.000Z",
+          finalizedAt: "2026-11-18T00:01:00.000Z",
+          cancelsRequest: null,
+          signature: "release-signature",
+        });
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        error: null,
+        result: {
+          settledAmount: null,
+          settlementOutcome: null,
+          withdrawalRequest: {
+            status: "closed_or_unknown",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: null,
+          },
+        },
+      });
+    }
+  );
+
+  it.each(["REDEMPTION_SUPERSEDED", "ORIGINAL_FAILURE"])(
+    "only repairs a proven superseded failure before the sweep (%s)",
+    async (code) => {
+      queue("pending", "operator_redemption");
+      claim.operation.status = "failed";
+      claim.operation.error = { code, message: "Earlier worker" };
+      mocks.supersedingRelease.mockResolvedValue({
+        acceptedAt: "2026-11-18T00:00:30.000Z",
+        finalizedAt: "2026-11-18T00:01:00.000Z",
+        cancelsRequest: true,
+        signature: "release-signature",
+      });
+      const repaired = code === "REDEMPTION_SUPERSEDED";
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: repaired ? "cancelled" : "failed",
+        error: repaired ? null : claim.operation.error,
+        result: { settledAmount: null, settlementOutcome: repaired ? "cancelled" : null },
+      });
+    }
+  );
+
   it("ends a redemption as cancelled once its own release finalizes", async () => {
     queue("pending", "operator_redemption");
     const acceptedAt = "2026-11-18T00:00:30.000Z";
@@ -2740,6 +2789,11 @@ describe("projected errors and statuses", () => {
       mocks.withdrawal.mockResolvedValue({
         project_id: scope.projectId,
         status: requestStatus,
+        mechanism: "solver_queue",
+        creation_timestamp: null,
+        maturity_timestamp: null,
+        deadline_timestamp: null,
+        cancel_requested_at: null,
         position_id: "position",
         custody_wallet_id: "wallet",
         owner_address: owner,

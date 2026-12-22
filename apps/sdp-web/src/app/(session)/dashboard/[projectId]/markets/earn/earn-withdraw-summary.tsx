@@ -205,7 +205,7 @@ function DelayedSummary(props: SummaryProps) {
   const lapses =
     earnWithdrawalRouteOf(option)?.id === "solver_queue" ||
     option.fillWindowSeconds !== undefined ||
-    operation.result?.withdrawalRequest !== undefined;
+    operation.result?.withdrawalRequest?.sharesRecoverableAfter != null;
   return (
     <>
       <DetailRow fit="figure" label={t("DashboardEarn.core.estimate")}>

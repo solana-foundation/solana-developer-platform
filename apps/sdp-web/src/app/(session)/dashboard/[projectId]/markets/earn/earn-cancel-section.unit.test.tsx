@@ -92,7 +92,7 @@ const rows = () =>
   );
 
 const cancelButton = () => screen.getByRole("button", { name: /^Cancel withdrawal/ });
-const closeButton = () => screen.getByRole("button", { name: "Close" });
+const closeButton = () => screen.getByRole("button", { name: "Keep withdrawal" });
 
 beforeEach(() => {
   // The section shows the operation it holds; the shared feed's reads are not under test.
@@ -124,9 +124,7 @@ describe("Earn cancel section", () => {
     // Nothing to fill in: the whole section is drawn, waiting only on SDP's figures.
     expect(screen.getByRole("region", { name: "Cancel withdrawal" })).toBeDefined();
     expect(
-      screen.getByText(
-        "Nothing is paid out. The shares go back to this position, and you can withdraw again."
-      )
+      screen.getByText("Your shares will return to this position so you can withdraw again.")
     ).toBeDefined();
     // What comes back is SDP's to say, so its row holds a place until then.
     expect(rows()).toMatchObject({
@@ -147,6 +145,7 @@ describe("Earn cancel section", () => {
     await act(async () => preparation.resolve(prepared(withdrawal)));
     expect(rows()["You get back"]).toBe("95.00 shares");
     expect(rows()["Solana network fee"]).toContain("0.000005 SOL");
+    expect(screen.getByText("Paid by Treasury")).toBeTruthy();
     expect(mocks.onPendingChange).toHaveBeenLastCalledWith(false);
     expect(mocks.submit).not.toHaveBeenCalled();
 
@@ -175,9 +174,10 @@ describe("Earn cancel section", () => {
     renderCancel(withdrawal, "hastra");
     expect(
       await screen.findByText(
-        "No USDC is paid. The money stays in this position as wYLDS, not PRIME, and you can redeem it again in a few minutes."
+        "Your funds will stay in your wallet as wYLDS. You can redeem them for USDC again in a few minutes."
       )
     ).toBeDefined();
+    expect(screen.getByRole("button", { name: /wYLDS.*restore PRIME/ })).toBeTruthy();
     expect(rows()).toMatchObject({ Amount: "100.00 USDC", Wallet: "Treasury" });
     expect(rows()).not.toHaveProperty("You get back");
     await act(async () => {});

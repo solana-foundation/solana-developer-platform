@@ -130,7 +130,7 @@ describe("a withdrawal its provider holds", () => {
     }
     expect(isPendingExit(instant())).toBe(false);
     expect(word(instant())).toBe("withdrawing");
-    expect(word(testUnpaidWithdrawal())).toBe("withdrawalPending");
+    expect(word(testUnpaidWithdrawal())).toBe("withdrawalExpired");
   });
 
   it("reads Cancelling once SDP records its cancellation, until it ends", () => {

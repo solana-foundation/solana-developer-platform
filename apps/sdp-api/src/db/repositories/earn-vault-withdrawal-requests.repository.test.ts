@@ -1915,31 +1915,41 @@ describe("Earn queued withdrawal repository", () => {
         kind: "earn.queued_transaction",
         id: input.walletTransactionId,
       });
-      await db.execute(
-        `INSERT INTO operations (id, organization_id, project_id, environment, kind, status, intent,
-           source, principal, action_principal, request_key, fingerprint, action_id, terms, build_ref)
-         VALUES ('operation_cancel', ?, ?, 'sandbox', 'earn.withdraw', 'prepared',
-           '{"kind":"earn.withdraw"}', '{}', '{}', '{}', 'key', 'fingerprint', 'action', '{}',
-           ?::jsonb)`,
-        [...scope, buildRef]
-      );
+      const prepare = (id: string) =>
+        db.execute(
+          `INSERT INTO operations (id, organization_id, project_id, environment, kind, status, intent,
+             source, principal, action_principal, request_key, fingerprint, action_id, terms, build_ref)
+           VALUES (?, ?, ?, 'sandbox', 'earn.withdraw', 'prepared',
+             '{"kind":"earn.withdraw"}', '{}', '{}', '{}', ?, 'fingerprint', 'action', '{}',
+             ?::jsonb)`,
+          [id, ...scope, `key_${id}`, buildRef]
+        );
+      const submit = async (id: string, at: string) => {
+        await db.execute(
+          `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment,
+             action_id, action_version, principal, build_ref, execution_requested_at)
+           VALUES (?, ?, ?, ?, 'sandbox', 'action', 1, '{}', ?::jsonb, ?)`,
+          [`attempt_${id}`, id, ...scope, buildRef, at]
+        );
+        await db.execute(
+          "UPDATE operations SET status = 'queued', next_check_at = now() WHERE id = ?",
+          [id]
+        );
+      };
+      await prepare("cancel_first");
       await expect(requestedAt()).resolves.toBeNull();
 
       const submittedAt = "2026-12-22T12:00:00.000Z";
-      await db.execute(
-        `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment,
-           action_id, action_version, principal, build_ref, execution_requested_at)
-         VALUES ('attempt_cancel', 'operation_cancel', ?, ?, 'sandbox', 'action', 1, '{}', ?::jsonb,
-           ?)`,
-        [...scope, buildRef, submittedAt]
-      );
-      await db.execute(
-        "UPDATE operations SET status = 'queued', next_check_at = now() WHERE id = 'operation_cancel'"
-      );
+      await submit("cancel_first", "2026-12-22T12:00:00Z");
       await expect(requestedAt()).resolves.toBe(submittedAt);
 
-      // Its signer refused, so the withdrawal can be cancelled again.
-      await db.execute("UPDATE operations SET status = 'failed' WHERE id = 'operation_cancel'");
+      // The first one submitted is under way, by instant: as text, ".500Z" sorts before "Z".
+      await prepare("cancel_second");
+      await submit("cancel_second", "2026-12-22T12:00:00.500Z");
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+
+      // Their signer refused both, so the withdrawal can be cancelled again.
+      await db.execute("UPDATE operations SET status = 'failed' WHERE project_id = ?", [PROJECT]);
       await expect(requestedAt()).resolves.toBeNull();
     });
 

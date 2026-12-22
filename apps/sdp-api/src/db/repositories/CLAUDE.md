@@ -219,7 +219,10 @@ Things that will bite:
   null can come from a lagging or pruned backend. After acceptance, the release
   immutability trigger lets only that write-once marker and finality change.
 - **Finalized releases end tracking, not financial history.** The exact
-  finalized release fence ends the operation it cancelled as `cancelled`, and
+  creation immediately before a cancellation is recorded once in
+  `earn_redemption_release_proofs`. The reviewed creation alone proves nothing.
+  The sweep checks earlier releases and repairs only proven superseded failures.
+  The finalized release ends the operation it cancelled as `cancelled`, and
   any earlier one it covers with `REDEMPTION_SUPERSEDED`; neither claims a
   payout. Their rows keep an open status, so a read asking whether a request is
   still open must also exclude released ones

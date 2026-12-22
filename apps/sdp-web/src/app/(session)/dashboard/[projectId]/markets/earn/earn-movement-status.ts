@@ -33,6 +33,7 @@ export const EARN_MOVEMENT_WORDS = [
   "expired",
   "withdrawing",
   "withdrawalPending",
+  "withdrawalExpired",
   "withdrawn",
   "withdrawalFailed",
   "cancelling",
@@ -378,7 +379,7 @@ export function movementRecoveryRoute(operation: Pick<Operation, "nextAction" | 
  * @returns Its word and tone.
  */
 export function earnMovementStatus(
-  operation: EarnMovement<EarnMovementProgress & Pick<Operation, "error">>
+  operation: EarnMovement<EarnMovementProgress & Pick<Operation, "error" | "result">>
 ): EarnMovementStatusText {
   const deposit = operation.kind === "earn.deposit";
   let word: EarnMovementWord;
@@ -391,7 +392,12 @@ export function earnMovementStatus(
     case "settling":
       if (deposit) word = "depositPending";
       else if (isCancellingExit(operation)) word = "cancelling";
-      else word = isPendingExit(operation) ? "withdrawalPending" : "withdrawing";
+      else if (!isPendingExit(operation)) word = "withdrawing";
+      else
+        word =
+          operation.result?.withdrawalRequest?.status === "expired_cancelable"
+            ? "withdrawalExpired"
+            : "withdrawalPending";
       break;
     case "completed":
       word = deposit ? "deposited" : "withdrawn";
@@ -410,7 +416,12 @@ export function earnMovementStatus(
   }
   return {
     word,
-    tone: word === "expired" ? "neutral" : EARN_OPERATION_STATUS_TONE[operation.status],
+    tone:
+      word === "withdrawalExpired"
+        ? "attention"
+        : word === "expired"
+          ? "neutral"
+          : EARN_OPERATION_STATUS_TONE[operation.status],
   };
 }
 

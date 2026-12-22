@@ -126,6 +126,7 @@ function movementReason(
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
+    if (earnMovementStatus(operation).word === "withdrawalExpired") return undefined;
     const { status } = cancellationUnderWay(operation, operations) ?? operation;
     return t(`DashboardEarn.core.status.${status}` as const);
   }

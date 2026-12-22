@@ -644,19 +644,23 @@ function resolveWalletCoverage({
  */
 export function summarizeHoldingsAllocation({
   positions,
+  positionsFailed = false,
   shareMints,
   shelf,
   wallets,
 }: {
   positions: readonly HoldingsSummaryPosition[] | undefined;
+  /** The positions are an earlier read's: listed where the shelf puts them, in no figure. */
+  positionsFailed?: boolean;
   shareMints: VaultShareMintVocabulary;
   shelf: HoldingsShelfScope;
   wallets: readonly HoldingsAllocationWallet[] | undefined;
 }): HoldingsAllocation {
+  const counted = positionsFailed ? undefined : positions;
   const openByPublicKey =
-    wallets === undefined || positions === undefined
+    wallets === undefined || counted === undefined
       ? undefined
-      : openPositionsByPublicKey(wallets, positions);
+      : openPositionsByPublicKey(wallets, counted);
   const availableCash = availableStableCash(wallets, openByPublicKey, "any");
   const depositableCash =
     shelf.depositMints === undefined
@@ -671,10 +675,10 @@ export function summarizeHoldingsAllocation({
 
   // A holding no position records makes the recorded sum a floor, not a total.
   const certified = unrecordedShareMints !== undefined && unrecordedShareMints.size === 0;
-  const deployed = deployedVaultTotal(onShelfPositions(positions, offShelfPositionIds));
+  const deployed = deployedVaultTotal(onShelfPositions(counted, offShelfPositionIds));
   const deployedValue = certified && deployed.kind === "known" ? deployed.value : undefined;
 
-  const readFailed = positions === undefined || wallets === undefined || someWalletUnreadable;
+  const readFailed = counted === undefined || wallets === undefined || someWalletUnreadable;
   let deployedAbsence: DeployedAbsence | undefined;
   if (deployedValue === undefined) {
     // A certified total can still be absent when a position's value is unknown.

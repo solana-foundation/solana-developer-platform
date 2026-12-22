@@ -66,6 +66,7 @@ const WORD_READS = {
   expired: { status: "failed" },
   withdrawing: { kind: "earn.withdraw", status: "active" },
   withdrawalPending: { kind: "earn.withdraw", status: "active" },
+  withdrawalExpired: { kind: "earn.withdraw", status: "active" },
   withdrawn: { kind: "earn.withdraw", status: "completed" },
   withdrawalFailed: { kind: "earn.withdraw", status: "failed" },
   cancelling: { kind: "earn.withdraw", status: "active" },

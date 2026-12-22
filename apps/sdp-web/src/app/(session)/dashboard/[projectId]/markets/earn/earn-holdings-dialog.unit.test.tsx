@@ -48,7 +48,9 @@ it("links a pending withdrawal's review to where it is cancelled", async () => {
   renderReview(withdrawal, [withdrawal]);
   const cancel = await screen.findByRole("link", { name: "Cancel withdrawal" });
   // No shelf lists its strategy here, so Strategies holds the position.
-  expect(cancel.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn");
+  expect(cancel.getAttribute("href")).toBe(
+    "/dashboard/prj_test_sandbox/markets/earn?cancel=withdrawal-1"
+  );
 });
 
 it("shows the cancellation in a withdrawal's place, so its approval can be acted on", async () => {

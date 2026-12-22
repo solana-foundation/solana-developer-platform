@@ -31,9 +31,11 @@ import type { OperationObservationRpc } from "./operation-observation-rpc";
 import {
   advanceCurrentRedemptionRelease,
   projectCurrentRedemptionRelease,
+  repairRedemptionReleaseOutcomes,
   submitCurrentRedemptionRelease,
 } from "./strategy-redemption-release.service";
 import * as execution from "./vault-execution.service";
+import * as history from "./vault-queued-withdrawal-reconciliation.service";
 
 const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet-beta"];
 const configuredUsdc = wellKnownMint("USDC", "mainnet-beta");
@@ -236,10 +238,45 @@ beforeEach(async () => {
     ...update,
   }));
   vi.spyOn(execution, "broadcastVaultTransaction").mockResolvedValue();
+  vi.spyOn(history, "releasedRedemptionCreation").mockResolvedValue("closed-creation");
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("current Hastra redemption release", () => {
+  it("repairs only proven releases and continues after a failed history read", async () => {
+    const release = {
+      ...build,
+      share_decimals: 6,
+      asset_decimals: 6,
+      release_amount: "50",
+      release_creation_signature: "reviewed",
+      signature: "cancellation",
+    };
+    vi.spyOn(repository, "claimUnprovenRedemptionReleases").mockResolvedValue([
+      { ...release, id: "unavailable" },
+      { ...release, id: "unknown" },
+      release,
+    ]);
+    const record = vi
+      .spyOn(repository, "recordRedemptionReleaseClosedCreation")
+      .mockResolvedValue();
+    const repair = vi.spyOn(repository, "cancelProvenSupersededOperations").mockResolvedValue(1);
+    vi.mocked(history.releasedRedemptionCreation)
+      .mockRejectedValueOnce(new Error("RPC unavailable"))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("replacement");
+    await expect(
+      scoped(() => repairRedemptionReleaseOutcomes(env, scope.environment))
+    ).rejects.toThrow("Redemption release checks failed: 1");
+    expect(record).toHaveBeenCalledExactlyOnceWith({
+      organizationId: scope.organizationId,
+      environment: scope.environment,
+      transactionId: build.id,
+      closedCreationSignature: "replacement",
+    });
+    expect(repair).toHaveBeenCalledExactlyOnceWith({ environment: scope.environment });
+  });
+
   it.each([50_000_000n, 80_000_000n])(
     "releases replacement B after historical A closes, including amount %s",
     async (amount) => {
@@ -353,6 +390,54 @@ describe("current Hastra redemption release", () => {
       expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
     }
   );
+
+  it("records the redemption history proves this cancellation closed", async () => {
+    build.release_creation_signature = "reviewed-creation";
+    await scoped(() =>
+      advanceCurrentRedemptionRelease(env, scope, claim, absence, async () =>
+        receiptWithLogs(cancelledLogs(50_000_000n))
+      )
+    );
+    expect(history.releasedRedemptionCreation).toHaveBeenCalledWith(
+      env,
+      expect.anything(),
+      {
+        environment: "production",
+        vault_address: build.vault_address,
+        request_address: build.request_address,
+        share_decimals: 6,
+        asset_decimals: 6,
+      },
+      {
+        signature: claim.attempt.signature,
+        owner: build.owner_address,
+        amount: "50",
+        reviewedCreation: "reviewed-creation",
+      }
+    );
+    expect(repository.recordCurrentRedemptionReleaseFinalized).toHaveBeenCalledWith(
+      expect.objectContaining({ closedCreationSignature: "closed-creation" })
+    );
+  });
+
+  it("stays settling while history cannot say which redemption it closed", async () => {
+    vi.mocked(history.releasedRedemptionCreation).mockResolvedValue(null);
+    const result = await scoped(() =>
+      advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => receiptWithLogs())
+    );
+    expect(result.status).toBe("settling");
+    expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+  });
+
+  it("records nothing while the history read fails", async () => {
+    vi.mocked(history.releasedRedemptionCreation).mockRejectedValue(new Error("RPC unavailable"));
+    await expect(
+      scoped(() =>
+        advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => receiptWithLogs())
+      )
+    ).rejects.toThrow("RPC unavailable");
+    expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+  });
 
   it("keeps a malformed authenticated mint unresolved", async () => {
     const logs = cancelledLogs(50_000_000n).map((line) => {

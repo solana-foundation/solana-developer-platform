@@ -129,8 +129,9 @@ Every surface follows the same four rules (`earn-pending-exit.ts`), and none
 checks a provider:
 
 - **It still counts.** The shares left the wallet and nothing is paid, so its
-  amount joins the position as `pendingExit` and keeps it open, in Active
-  positions and In strategies alike. A provider that sets the amount when it
+  quoted payout joins the position as `pendingExit`. The amount requested
+  stays on the review. An unresolved closure withholds the total. The position
+  stays in Active positions. A provider that sets the amount when it
   pays leaves `tokenValue` absent. The position's row then keeps what its wallet
   has left and says so (a dash, never zero, once nothing is), while every total
   (`totalEarnVaultHoldings`) is unknown and gives that reason: a total that left
@@ -140,7 +141,9 @@ checks a provider:
 - **Positions and the feed agree before either shows.** First paint waits for
   both (`listingUnread`). A read keeps the feed answer it began under, and one
   that catches a withdrawal the feed has yet to report keeps the position's last
-  copy (`isReadAheadOfFeed`), so money never drops out or counts twice.
+  copy (`isReadAheadOfFeed`), so money never drops out or counts twice. A feed
+  that never answered fails the positions read (`useHoldingsBalances`): totals
+  are withheld, exits stay open, and `retryFailedReads` reads the feed again.
 - **One withdrawal is one row.** The operation that cancels it is never a
   movement of its own (`isEarnMovement`): the withdrawal reads Withdrawal
   pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set
@@ -154,7 +157,8 @@ checks a provider:
   `POST /v1/operations/{id}/cancel` as it opens, says when the withdrawal was
   requested and what comes back (`earnCancelNote`, and the shares only as SDP
   quotes them), and moves nothing until its own press. Everything else links to
-  it (`earnCancelHref`), and a position no shelf lists opens it under the table.
+  it (`earnCancelHref`). A delisted position opens it under the table using the
+  same withdrawal id. A phone shows the wallet below the strategy name.
   A closed position's withdrawal can still be cancelled. Never add a second way
   to cancel or offer a recovery in the withdraw form.
 
@@ -231,7 +235,7 @@ previous earnings from the summary hint, the position and its wallets.
 Withdrawal requests lists the withdrawals the strategy's provider holds, or
 held, for the project's custody wallets (`strategyRecordRequests`), each in the
 state the API last recorded (`result.withdrawalRequest.status`, never a deadline
-against the clock): Withdrawal not paid (`expired_cancelable`, with
+against the clock): Withdrawal expired (`expired_cancelable`, with
 `sharesRecoverableAfter`), Withdrawal pending (from `paymentCanStartAt`),
 Checking the outcome (`closed_or_unknown`, which promises neither payment nor
 return), Cancelling, then Cancelled. The header cancels a lone one; where
@@ -392,7 +396,8 @@ with its message over that reason, even once reads stop. Otherwise, once the
 observer stops reading the work (three reads omitted it) or its reads fail, a
 toast that names no person's step says what the record does (`refreshFailed`)
 instead of loading. Landed, failed or ended is its last toast, on the toaster's
-timer, with View transaction once it landed. Leaving the project dismisses it
+timer. A cancellation links to its wallet's balance on Strategies with View
+position (`?position=`). Other successes link to the transaction. Leaving the project dismisses it
 and closing it ends the watch. A shell that unmounts with none mounted again by
 the next task (the tab left every project) closes every followed toast, since no
 watch is left to finish one, while StrictMode's remount keeps them. While its
@@ -485,7 +490,7 @@ under the Strategies summary and on the Markets overview) lists what waits on a
 person, derived from the operations feed with no store of its own:
 
 - Each custody withdrawal whose provider request ended unpaid
-  (`expired_cancelable`, the record's Withdrawal not paid), so it can be
+  (`expired_cancelable`, the record's Withdrawal expired), so it can be
   cancelled: one row per request whatever came after it on its position, waiting
   since `sharesRecoverableAfter`, which the API sets before a request can
   expire. It leaves once it is being cancelled; an owner wallet's request is its
@@ -499,7 +504,7 @@ it `prepared`, and nothing moved. An unpaid withdrawal opens where it is
 cancelled (`earnCancelHref`). A deposit opens its strategy's record, where
 Deposit is, while a shelf lists the strategy, else its Activity row.
 Strategies heads the block with its count ("2 actions required") and names each
-row's kind (Withdrawal not paid, Deposit failed, Deposit expired)
+row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
 Activity has no Needs action filter. Amounts carry their ticker

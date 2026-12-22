@@ -1,11 +1,13 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { type ExternalToast, toast } from "sonner";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import { useEarnOperation } from "@/lib/earn-operations";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useCustodyApprovalWindow } from "./earn-custody-approval";
 import { earnDepositOutcome, earnWithdrawOutcome } from "./earn-section-outcome";
 import {
@@ -41,7 +43,12 @@ function toastDescription({ note, detail }: EarnSubmissionToast): ReactNode {
   );
 }
 
-function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void): void {
+function showToast(
+  id: string,
+  shown: EarnSubmissionToast,
+  onDismiss: () => void,
+  navigate: (href: string) => void
+): void {
   const { action } = shown;
   const options: ExternalToast = {
     id,
@@ -53,7 +60,8 @@ function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void
           label: action.label,
           onClick: (event) => {
             if (shown.stage !== "final") event.preventDefault();
-            window.open(action.href, "_blank", "noopener,noreferrer");
+            if (action.internal) navigate(action.href);
+            else window.open(action.href, "_blank", "noopener,noreferrer");
           },
         }
       : undefined,
@@ -98,6 +106,8 @@ export function EarnSubmissionToastWatch({
   submission: EarnSubmission;
   projectId: string;
 }) {
+  const router = useRouter();
+  const href = useProjectHref();
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
@@ -139,7 +149,12 @@ export function EarnSubmissionToastWatch({
     markEarnSubmissionMoving(operationId, shown.stage === "moving");
     if (lastShown.current !== key) {
       lastShown.current = key;
-      showToast(toastId, shown, () => endEarnSubmission(operationId));
+      showToast(
+        toastId,
+        shown,
+        () => endEarnSubmission(operationId),
+        (path) => router.push(href(path))
+      );
     }
     if (shown.stage === "final") endEarnSubmission(operationId);
   });

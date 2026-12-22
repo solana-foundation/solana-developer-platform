@@ -10,6 +10,7 @@ import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
+import { InfoHint } from "@sdp/ui/info-hint";
 import { Modal } from "@sdp/ui/modal";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText } from "@sdp/ui/status-text";
@@ -56,7 +57,7 @@ import {
 } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
-import { earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
+import { cancelsRedemption, earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
 import { EarnWithdrawalRoutePicker, EarnWithdrawalRouteRow } from "./earn-withdrawal-routes";
 
 /**
@@ -402,6 +403,22 @@ function EarnOperationActionButtons({
   );
 }
 
+/** What cancelling returns, with the conversion details available on demand. */
+export function EarnCancelNote({ operation }: { operation: Operation }) {
+  const t = useTranslations();
+  return (
+    <p className="text-body text-pretty text-secondary">
+      {earnCancelNote(operation, t)}
+      {cancelsRedemption(operation) ? (
+        <>
+          {" "}
+          <InfoHint className="align-text-bottom" text={t("DashboardEarn.core.wYldsHelp")} />
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 /** Once an operation ends, its quote no longer applies. */
 function EarnReviewSummary({
   operation,
@@ -412,15 +429,15 @@ function EarnReviewSummary({
   position?: EarnVaultPosition;
   shareMint: string | undefined;
 }) {
-  const t = useTranslations();
   if (isEarnOperationTerminal(operation)) return <EarnSettlement operation={operation} />;
-  const description =
-    movementRecoveryRoute(operation) === undefined
-      ? reviewDescription(operation)
-      : earnCancelNote(operation, t);
+  const description = reviewDescription(operation);
   return (
     <>
-      {description ? <p className="text-body text-secondary">{description}</p> : null}
+      {movementRecoveryRoute(operation) !== undefined ? (
+        <EarnCancelNote operation={operation} />
+      ) : description ? (
+        <p className="text-body text-secondary">{description}</p>
+      ) : null}
       <EarnOperationTerms operation={operation} position={position} shareMint={shareMint} />
     </>
   );
@@ -712,7 +729,9 @@ export function EarnPayoutSwapRows({
 export function EarnOperationCosts({
   operation,
   position,
+  walletName,
 }: {
+  walletName?: string;
   operation: Operation;
   position?: EarnVaultPosition;
 }) {
@@ -720,7 +739,11 @@ export function EarnOperationCosts({
   const providerSetsFee = useProviderSetsFee(operation, position);
   return (
     <>
-      <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
+      <EarnNetworkFee
+        fees={operation.terms.fees}
+        providerSetsFee={providerSetsFee}
+        walletName={walletName}
+      />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
           {t("DashboardEarn.core.accountRentSeparate")}
@@ -907,19 +930,22 @@ function networkFeePayerLabel(kind?: string): MessageKey | undefined {
 function EarnNetworkFee({
   fees,
   providerSetsFee,
+  walletName,
 }: {
+  walletName?: string;
   fees: Operation["terms"]["fees"];
   providerSetsFee: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const walletPayer = walletName
+    ? t("DashboardEarn.core.walletPaidFee", { wallet: walletName })
+    : t("DashboardEarn.core.walletPaysNetworkFee");
   if (fees === null && providerSetsFee) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
         <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
-        <span className="block text-meta text-secondary">
-          {t("DashboardEarn.core.walletPaysNetworkFee")}
-        </span>
+        <span className="block text-meta text-secondary">{walletPayer}</span>
       </DetailRow>
     );
   }
@@ -929,7 +955,9 @@ function EarnNetworkFee({
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
         <span className="block tabular-nums">{formatFeeTokenQuantity(networkFee, locale)}</span>
-        <span className="block text-meta text-secondary">{t(payer)}</span>
+        <span className="block text-meta text-secondary">
+          {networkFee.kind === OPERATION_NETWORK_FEE_KIND.wallet ? walletPayer : t(payer)}
+        </span>
       </DetailRow>
     );
   }

@@ -2,6 +2,7 @@ import { notImplemented } from "@sdp/earn/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Operation, OperationReference, OperationSource } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
 import { signature } from "@solana/kit";
@@ -14,6 +15,7 @@ import {
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
 import {
   isAsyncCustodySignature,
@@ -30,6 +32,7 @@ import type {
 import { earnRuntime } from "./runtime";
 import { createVaultDeadline } from "./vault-deadline";
 import { broadcastVaultTransaction } from "./vault-execution.service";
+import { releasedRedemptionCreation } from "./vault-queued-withdrawal-reconciliation.service";
 
 interface FinalizedReleaseTransaction {
   signature: string | null;
@@ -48,6 +51,9 @@ type ClusterRpc = ReturnType<typeof createClusterRpc>;
  * release never ran: the same evidence an absent request create needs.
  */
 const RELEASE_ABSENCE_RECHECK_MS = 30_000;
+/** Minimum spacing between two proof attempts on one release. */
+const RELEASE_PROOF_RETRY_MS = 15 * 60 * 1_000;
+const RELEASE_PROOF_BATCH_SIZE = 25;
 const RELEASE_FAILED = {
   code: "TRANSACTION_FAILED",
   message: "The cancellation failed on chain",
@@ -369,7 +375,7 @@ export async function advanceCurrentRedemptionRelease(
     shareDecimals: build.share_decimals,
     assetDecimals: build.asset_decimals,
   });
-  const cancellations = events.filter(
+  const [cancellation, ...others] = events.filter(
     (event) =>
       event.kind === "redemptionCancelled" &&
       event.requestAddress === build.request_address &&
@@ -377,7 +383,77 @@ export async function advanceCurrentRedemptionRelease(
       event.intermediateMint === build.intermediate_mint &&
       (build.release_amount == null || event.intermediateAmount === build.release_amount)
   );
-  if (cancellations.length !== 1) return update("settling");
-  await repository.recordCurrentRedemptionReleaseFinalized(input);
+  if (cancellation === undefined || others.length > 0) return update("settling");
+  // The request address is reused, so only its history says which redemption this closed.
+  const closedCreationSignature = await releasedRedemptionCreation(
+    env,
+    client,
+    {
+      environment: build.environment,
+      vault_address: build.vault_address,
+      request_address: build.request_address,
+      share_decimals: build.share_decimals,
+      asset_decimals: build.asset_decimals,
+    },
+    {
+      signature: claim.attempt.signature,
+      owner: build.owner_address,
+      amount: cancellation.intermediateAmount,
+      reviewedCreation: build.release_creation_signature ?? null,
+    }
+  );
+  // Unproven stays settling; the operator recovery runbook is the way out.
+  if (closedCreationSignature === null) return update("settling");
+  await repository.recordCurrentRedemptionReleaseFinalized({ ...input, closedCreationSignature });
   return update("completed");
+}
+
+/**
+ * Finalized releases that never recorded which redemption they closed, written by an earlier
+ * revision or an operator. Proves each from its address history, then marks cancelled the
+ * operations those proofs show were stored as superseded. Bounded and retry spaced; a release
+ * it can't prove changes nothing.
+ */
+export async function repairRedemptionReleaseOutcomes(
+  env: Env,
+  environment: SdpEnvironment,
+  now = Date.now()
+): Promise<void> {
+  const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
+  const releases = await repository.claimUnprovenRedemptionReleases({
+    environment,
+    retryBefore: new Date(now - RELEASE_PROOF_RETRY_MS).toISOString(),
+    limit: RELEASE_PROOF_BATCH_SIZE,
+  });
+  let failures = 0;
+  for (const release of releases) {
+    try {
+      const client = resolveVaultParRedemptionClient(env, release.provider, createVaultDeadline());
+      if (client === null) throw notImplemented(release.provider, "par redemptions");
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- reconciliation pacing is intentional.
+      const closedCreationSignature = await releasedRedemptionCreation(env, client, release, {
+        signature: release.signature,
+        owner: release.owner_address,
+        amount: release.release_amount,
+        reviewedCreation: release.release_creation_signature,
+      });
+      if (closedCreationSignature !== null)
+        await repository.recordRedemptionReleaseClosedCreation({
+          organizationId: release.organization_id,
+          environment: release.environment,
+          transactionId: release.id,
+          closedCreationSignature,
+        });
+    } catch (error) {
+      failures += 1;
+      logEvent("error", {
+        event: "sdp_api_earn_redemption_release_proof_failed",
+        environment,
+        transaction_id: release.id,
+        ...describeError(error),
+      });
+    }
+  }
+  await repository.cancelProvenSupersededOperations({ environment });
+  if (failures > 0) throw internalError(`Redemption release checks failed: ${failures}`);
 }

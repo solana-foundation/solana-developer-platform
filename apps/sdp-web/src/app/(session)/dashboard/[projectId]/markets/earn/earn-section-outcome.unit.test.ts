@@ -908,7 +908,11 @@ describe("earnWithdrawOutcome", () => {
         },
       }),
     });
-    expect(earnWithdrawOutcome(operation, context)).toEqual(requested(note));
+    expect(earnWithdrawOutcome(operation, context)).toEqual(
+      status === "expired_cancelable"
+        ? { ...requested(note), title: t("DashboardEarn.movementStatus.withdrawalExpired") }
+        : requested(note)
+    );
   });
 
   it("reads a pending withdrawal as cancelling from the moment its cancellation is accepted", () => {

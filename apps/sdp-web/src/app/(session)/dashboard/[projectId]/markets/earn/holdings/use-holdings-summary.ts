@@ -71,10 +71,6 @@ function holdingsShareMints(
   };
 }
 
-function availableValue<Value>(error: unknown, value: Value | undefined): Value | undefined {
-  return error ? undefined : value;
-}
-
 function holdingsPortfolioApy(
   allocation: HoldingsAllocation,
   positions: readonly EarnVaultPosition[] | undefined,
@@ -183,13 +179,15 @@ function useStrategiesMovedSinceRead(
  *
  * A holding in a strategy the shelf no longer lists stays out of every figure
  * (`offShelfPositionIds`). Earnings use the API's custody summary. A failed read withholds its
- * affected figures. The shared feed refreshes holdings when work settles.
+ * affected figures, a feed that never answered included: money waiting on a provider would go
+ * missing from them unsaid. The shared feed refreshes holdings when work settles.
  */
 export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
-  const { operations, error: operationsError } = useEarnOperations();
-  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations);
+  const { operations, error: operationsError, retry: retryOperations } = useEarnOperations();
+  const feedError = operations === undefined ? operationsError : undefined;
+  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations, feedError);
   const {
     lastCertifiedPositionSummary,
     positions,
@@ -210,10 +208,11 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const allocation = useMemo(
     () =>
       summarizeHoldingsAllocation({
-        positions: availableValue(positionsError, positions),
+        positions,
+        positionsFailed: Boolean(positionsError),
         shareMints,
         shelf: shelfScope,
-        wallets: availableValue(walletsError, wallets),
+        wallets: walletsError ? undefined : wallets,
       }),
     [positions, positionsError, shareMints, shelfScope, wallets, walletsError]
   );
@@ -252,8 +251,7 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   // The shelf decides what counts and where a holding is listed, and the feed what each one has
   // pending with its provider, so their first answers gate both.
   const listingUnread =
-    (strategies === undefined && !strategiesError) ||
-    (operations === undefined && !operationsError);
+    (strategies === undefined && !strategiesError) || (operations === undefined && !feedError);
   const readStage = holdingsReadStage(balances, listingUnread);
   const refreshSettledHoldings = useHoldingsSettlementRefresh(balances);
   useEarnOperationStatusChanges(refreshSettledHoldings);
@@ -273,10 +271,12 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     shelf,
     /** The shelf or the feed has neither rows nor an error yet, so no holding can be listed. */
     listingUnread,
+    /** Re-reads whatever has failed: the positions, the wallets, the shelf and the feed. */
     retryFailedReads: async () => {
       await Promise.allSettled([
         balances.retryFailedReads(),
         strategiesError ? shelf.refresh() : undefined,
+        feedError ? retryOperations() : undefined,
       ]);
     },
   };

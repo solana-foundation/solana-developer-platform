@@ -1220,7 +1220,7 @@ describe("Earn withdraw review", () => {
     expect(row("Can cancel after")).toBe(utc("2026-12-18T12:00:00.000Z"));
     expect(
       screen.getByText(
-        "Your shares are set aside while the provider completes the withdrawal. If it isn't paid by the date shown, you can cancel it and get the shares back."
+        "Your shares are reserved until payment. If the withdrawal expires, cancel it to get your shares back."
       )
     ).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
