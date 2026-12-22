@@ -1,5 +1,7 @@
 import type {
   EarnCorePosition,
+  EarnCustomersResponse,
+  EarnCustomerView,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
@@ -19,6 +21,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
   earnCorePositionSchema,
+  earnCustomersResponseSchema,
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "./earn-response-schemas";
@@ -68,12 +71,20 @@ export interface EarnPositionsQuery {
   before?: string;
   afterMovementIds?: string;
   includeSummary?: boolean;
-  includeOwnerAddresses?: boolean;
-  includePositions?: boolean;
   /** Dashboard only. Include balances for wallets and strategies this project prepared deposits for. */
   includeCustomerRoutes?: boolean;
   /** Dashboard only. Add each position's `suggestedPayoutMint`, as a detail read returns it. */
   includePayoutSuggestions?: boolean;
+}
+
+export interface EarnCustomersQuery {
+  view: EarnCustomerView;
+  provider?: string;
+  providerReference?: string;
+  search?: string;
+  ownerAddress?: string;
+  page: number;
+  pageSize: number;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */
@@ -197,6 +208,14 @@ export function createEarnClient(transport: EarnTransport) {
     ): Promise<EarnPositionsResponse> {
       return earnPositionsResponseSchema.parse(
         await read(queryPath("/v1/earn/positions", query), { signal })
+      );
+    },
+    async customers(
+      query: EarnCustomersQuery,
+      signal?: AbortSignal
+    ): Promise<EarnCustomersResponse> {
+      return earnCustomersResponseSchema.parse(
+        await read(queryPath("/v1/earn/customers", query), { signal })
       );
     },
     async position(

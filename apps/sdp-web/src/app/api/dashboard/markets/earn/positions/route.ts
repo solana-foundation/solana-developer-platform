@@ -10,8 +10,6 @@ export function GET(request: Request) {
     "discover",
     "afterMovementIds",
     "includeSummary",
-    "includeOwnerAddresses",
-    "includePositions",
     "includeCustomerRoutes",
     "includePayoutSuggestions",
   ]);

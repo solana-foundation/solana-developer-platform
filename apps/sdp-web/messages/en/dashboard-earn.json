@@ -349,7 +349,7 @@
       "openStrategy": "Open the strategy",
       "loadingStrategyDetails": "Loading strategy details…",
       "strategyDetailsUnavailable": "Strategy details are unavailable.",
-      "largestWallets": "Largest {visible} of {total}",
+      "newestWallets": "Newest {visible} of {total}",
       "showAllWallets": "Show all {count}",
       "filter": "Filter",
       "searchFilters": "Search filters",

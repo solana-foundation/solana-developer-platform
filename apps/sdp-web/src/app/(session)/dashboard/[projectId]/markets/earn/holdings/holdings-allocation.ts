@@ -403,7 +403,12 @@ export function estimatedHoldingsApy({
   positions,
   strategies,
 }: {
-  positions: readonly Omit<HoldingsStrategyPosition, "custodyWalletId">[] | undefined;
+  positions:
+    | readonly Pick<
+        HoldingsStrategyPosition,
+        "closedAt" | "shares" | "parIntermediate" | "tokenValue" | "provider" | "providerReference"
+      >[]
+    | undefined;
   strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;

@@ -243,6 +243,34 @@ export function EarnMovementsPageSkeleton() {
   );
 }
 
+export function CustomerWalletsSkeleton() {
+  return (
+    <>
+      <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
+        {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+          <div className={CUSTOMER_WALLET_ROW} key={id}>
+            <div className="flex h-6 items-center justify-between gap-3">
+              <SkeletonBlock className="h-3.5 w-24" />
+              <SkeletonBlock className="h-3.5 w-20" />
+            </div>
+            <div className="flex h-4 items-center">
+              <SkeletonBlock className="h-3 w-40 max-w-full" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden @4xl:block">
+        <EarnTableSkeleton
+          columns={CUSTOMER_WALLET_COLUMNS}
+          frame={CUSTOMER_TABLE_FRAME}
+          lead="address"
+          rows={2}
+        />
+      </div>
+    </>
+  );
+}
+
 /**
  * Customers while its summary loads, in the ready tab's footprint: the readings, two ruled
  * strategy rows, then the wallets as a phone's two-line rows or, from 56rem, the table.
@@ -288,27 +316,7 @@ export function EmbeddedYieldPortfolioSkeleton() {
           >
             <SkeletonBlock className={cn("h-control-sm", CUSTOMER_WALLET_SEARCH)} />
           </ListToolbar>
-          <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
-            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
-              <div className={CUSTOMER_WALLET_ROW} key={id}>
-                <div className="flex h-6 items-center justify-between gap-3">
-                  <SkeletonBlock className="h-3.5 w-24" />
-                  <SkeletonBlock className="h-3.5 w-20" />
-                </div>
-                <div className="flex h-4 items-center">
-                  <SkeletonBlock className="h-3 w-40 max-w-full" />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="hidden @4xl:block">
-            <EarnTableSkeleton
-              columns={CUSTOMER_WALLET_COLUMNS}
-              frame={CUSTOMER_TABLE_FRAME}
-              lead="address"
-              rows={2}
-            />
-          </div>
+          <CustomerWalletsSkeleton />
         </EarnSectionSkeleton>
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>

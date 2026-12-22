@@ -27,21 +27,24 @@ program creation and allocation configuration.
 ## Customers tab
 
 Customers refreshes one project-scoped position summary from the tab row's
-read stamp, and `earn-customers-data.ts` derives every view from it. A row
-holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
-Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
-USD stablecoin holdings added up and other currencies left out, Held saying so
-behind its (i). A strategy in another currency gets no slice and states its
-amount. Only an unread dollar position withholds Held, and then Breakdown
-draws no ring, since a share of what was read is a share of a short total:
-every strategy states its amount. Rows sort largest first, unread last: by the
-dollar part, then by what they hold in other currencies, and a wallet lists its
-strategies by its own holding in each the same way. By wallet groups
-`totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
-wallet that holds the strategy at all. Unread positions still count, and a
-total that includes one reads Could not read, never a short sum. An open
-strategy lists its five largest wallets: Show all filters By wallet to it, and
-Open the strategy links to its record.
+read stamp: its totals and `customerTotals[view]` give the readings and the
+strategy rows, and `earn-customers-data.ts` builds those rows. Wallets come a
+page at a time from `GET /v1/earn/customers` (`useEarnCustomers`), in the
+API's order (newest holding first); the browser never sorts, filters or pages
+wallets itself. A row holds one amount per mint, written with its ticker
+("24,180.00 USDC"). Only Wallet holdings and Breakdown show dollars, by one
+rule (`dollarTotal`): the USD stablecoin holdings added up and other
+currencies left out, Held saying so behind its (i). A strategy in another
+currency gets no slice and states its amount. Only an unread dollar position
+withholds Held, and then Breakdown draws no ring, since a share of what was
+read is a share of a short total: every strategy states its amount. Strategy
+rows sort largest first, unread last: by the dollar part, then by what they
+hold in other currencies. By wallet sends its view, strategy filter, search
+(after 300 ms) and page to the API, and any change but the page starts again
+at page 1. Unread positions still count, and a total that includes one reads
+Could not read, never a short sum. An open strategy reads its first five
+wallets: Show all filters By wallet to it, and Open the strategy links to its
+record. A customer's page reads that one wallet (`ownerAddress`, view `all`).
 
 ## Strategies tab
 

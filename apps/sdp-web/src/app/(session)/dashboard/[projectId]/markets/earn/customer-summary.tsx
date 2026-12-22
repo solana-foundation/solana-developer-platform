@@ -1,10 +1,11 @@
 "use client";
 
 import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
-import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCoreStrategy, EarnCustomer, EarnCustomerView } from "@sdp/types/earn-core";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatExactAmount } from "@/lib/token-amount-format";
-import type { CustomerHolding } from "./earn-customers-data";
+import { type CustomerHolding, liveStrategiesInView } from "./earn-customers-data";
+import type { EarnCustomersSummary } from "./earn-data";
 import {
   formatNetEarningsUsd,
   formatProviderApy,
@@ -55,20 +56,27 @@ export function walletHoldings(holding: CustomerHolding, locale: string) {
     : `$${formatExactAmount("0", locale)}`;
 }
 
-/** Use the complete selected wallet set, including its closed strategies, never the visible page. */
+interface CustomerFigures {
+  apy: string | undefined;
+  earned: FormattedAmount;
+}
+
+function rateStrategies(strategies: readonly EarnCoreStrategy[] | undefined) {
+  return strategies?.map((strategy) => ({
+    provider: strategy.provider,
+    providerReference: strategy.providerReference,
+    currentApy: earnStrategyRateValue(strategy),
+  }));
+}
+
 export function customerFigures(
-  summary: EarnCorePositionSummary,
-  addresses: ReadonlySet<string>,
+  customer: Pick<EarnCustomer, "positions" | "history">,
   strategies: readonly EarnCoreStrategy[] | undefined,
   locale: string,
-  incomplete = false
+  incomplete: boolean
 ) {
-  const records = (summary.customerHistory?.positions ?? []).filter((row) =>
-    addresses.has(row.ownerAddress)
-  );
-  const live = summary.totalsByStrategy
-    .flatMap((strategy) => strategy.positions ?? [])
-    .filter((row) => addresses.has(row.ownerAddress));
+  const records = customer.history;
+  const live = customer.positions;
   const historyIds = new Set(records.map((row) => row.id));
   // A new position in the same vault cannot inherit a previous position's basis.
   const missing = live
@@ -77,14 +85,7 @@ export function customerFigures(
   const apy =
     incomplete || live.some((row) => !isWellKnownUsdStableMint(row.tokenMint))
       ? undefined
-      : estimatedHoldingsApy({
-          positions: live,
-          strategies: strategies?.map((strategy) => ({
-            provider: strategy.provider,
-            providerReference: strategy.providerReference,
-            currentApy: earnStrategyRateValue(strategy),
-          })),
-        });
+      : estimatedHoldingsApy({ positions: live, strategies: rateStrategies(strategies) });
   const total = (field: "deposits" | "withdrawals" | "earned") => {
     const earnings = field === "earned";
     if (earnings && incomplete) return { display: "—", exact: undefined };
@@ -108,7 +109,44 @@ export function customerFigures(
   };
 }
 
-export function useCustomerStats(figures: ReturnType<typeof customerFigures>): EarnSummaryStat[] {
+function viewApy(
+  summary: EarnCustomersSummary,
+  view: EarnCustomerView,
+  strategies: readonly EarnCoreStrategy[] | undefined
+): string | undefined {
+  if (!liveStrategiesInView(view)) return undefined;
+  const totals = summary.totalsByStrategy.flatMap((strategy) =>
+    strategy.totalsByToken.map((total) => ({
+      provider: strategy.provider,
+      providerReference: strategy.providerReference,
+      tokenMint: total.tokenMint,
+      tokenValue: total.tokenValue,
+      closedAt: null,
+    }))
+  );
+  if (
+    summary.customerTotals[view].parIntermediatePositionCount > 0 ||
+    summary.unavailablePositionCount > 0 ||
+    totals.some((total) => !isWellKnownUsdStableMint(total.tokenMint))
+  ) {
+    return undefined;
+  }
+  return estimatedHoldingsApy({ positions: totals, strategies: rateStrategies(strategies) });
+}
+
+export function customerViewFigures(
+  summary: EarnCustomersSummary,
+  view: EarnCustomerView,
+  strategies: readonly EarnCoreStrategy[] | undefined,
+  locale: string
+): CustomerFigures {
+  return {
+    apy: viewApy(summary, view, strategies),
+    earned: customerAmounts(summary.customerTotals[view].earned, locale, true),
+  };
+}
+
+export function useCustomerStats(figures: CustomerFigures): EarnSummaryStat[] {
   const locale = useLocale();
   const t = useTranslations();
   return [
