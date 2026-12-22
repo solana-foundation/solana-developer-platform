@@ -591,12 +591,11 @@ export class HastraVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultOwnerPositionsInput
   ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
     return this.withRuntime(
       ctx,
       "Reading Hastra PRIME positions",
       async (runtime, config, assertActive) => {
-        if (input.holdings.length === 0) return { snapshots: [], failures: [] };
-
         let sharedState: Promise<HastraState> | undefined;
         const results = await readOwnerHoldings({
           holdings: input.holdings,
