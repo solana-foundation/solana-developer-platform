@@ -59,6 +59,7 @@ const EURC = requiredWellKnownMint("EURC", "mainnet-beta");
 const POSITIONS_PATH = "/api/dashboard/markets/earn/positions";
 const CUSTOMERS_PATH = "/api/dashboard/markets/earn/customers";
 const PREVIEW_PAGE_SIZE = "5";
+const REFRESH_FAILED = "Could not refresh customer positions. Showing the last read.";
 const HELD_EXCLUDES =
   "Includes funds deposited outside SDP. Excludes holdings in other currencies.";
 const WALLET_DID_NOT_ANSWER =
@@ -172,6 +173,7 @@ function reading(label: string): string | null {
   return required(figure).textContent;
 }
 
+const listSkeleton = () => document.querySelector('[data-earn-loading="customer-wallets"]');
 const walletTable = () => within(screen.getByRole("table", { name: "By wallet" }));
 const findWalletTable = async () => within(await screen.findByRole("table", { name: "By wallet" }));
 
@@ -545,18 +547,17 @@ describe("Customers by wallet", () => {
   it("holds the last rows until a new filter's read lands", async () => {
     const first = Promise.withResolvers<Response>();
     const filtered = Promise.withResolvers<Response>();
-    const { container } = renderCustomers({
+    renderCustomers({
       summary: testCustomersSummary([core, plus]),
       customers: ({ providerReference }) =>
         providerReference === "plus" ? filtered.promise : first.promise,
     });
-    const skeleton = () => container.querySelector('[data-earn-loading="customer-wallets"]');
 
     await screen.findByRole("searchbox");
-    expect(skeleton()).not.toBeNull();
+    expect(listSkeleton()).not.toBeNull();
     first.resolve(listed([holdsCore]));
     await findWalletTable();
-    expect(skeleton()).toBeNull();
+    expect(listSkeleton()).toBeNull();
 
     await filterByStrategy("Plus USDC");
     await waitFor(() => expect(listReads()).toHaveLength(2));
@@ -633,28 +634,35 @@ describe("Customers by wallet", () => {
     expect(searches()).toEqual(["a", "b"]);
   });
 
-  it("shows all of an open strategy's wallets in the list, without the search", async () => {
-    renderCustomers({ summary: testCustomersSummary([{ ...core, walletCount: 7 }, plus]) });
+  it("shows all of an open strategy's wallets from page 1 at every press, without the search", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderCustomers({
+      summary: testCustomersSummary([{ ...core, walletCount: 59 }, plus]),
+      customers: () => listed([holdsCore], { total: 59 }),
+    });
     await findWalletTable();
     searchFor("Tide");
     await expectLastListRead({ view: "active", search: "Tide", page: "1", pageSize: "25" });
 
     const { preview } = openStrategy("Core USDC");
-    fireEvent.click(await preview.findByRole("button", { name: "Show all 7" }));
+    const showAll = await preview.findByRole("button", { name: "Show all 59" });
+    fireEvent.click(showAll);
 
     expect(document.activeElement?.textContent).toBe("By wallet");
     expect(searchBox()).toHaveProperty("value", "");
+    const inCore = { view: "active", provider: "kamino", providerReference: "core" };
     await waitFor(() =>
       expect(listReads().filter(({ providerReference }) => providerReference === "core")).toEqual([
-        {
-          view: "active",
-          provider: "kamino",
-          providerReference: "core",
-          page: "1",
-          pageSize: "25",
-        },
+        { ...inCore, page: "1", pageSize: "25" },
       ])
     );
+
+    await nextPage();
+    await expectLastListRead({ ...inCore, page: "2", pageSize: "25" });
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    fireEvent.click(showAll);
+    expect(screen.getByText("Page 1 of 3")).toBeTruthy();
+    await expectLastListRead({ ...inCore, page: "1", pageSize: "25" });
   });
 
   it("restores the search, strategy and page after a visit to a wallet", async () => {
@@ -768,12 +776,61 @@ describe("Customers without wallets or a fresh read", () => {
     vi.setSystemTime(new Date("2026-12-08T12:05:00Z"));
     fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
 
-    expect(
-      await screen.findByText("Could not refresh customer positions. Showing the last read.")
-    ).toBeTruthy();
+    expect(await screen.findByText(REFRESH_FAILED)).toBeTruthy();
     await waitFor(() => expect(listReads()).toHaveLength(2));
     expect(reading("Wallet holdings")).toBe("$5.91");
     expect(readTime()).toBe("2026-12-08T12:00:00.000Z");
+  });
+
+  it.each([
+    { place: "the list", search: "?tab=customers", kept: findWalletTable },
+    {
+      place: "a customer's page",
+      search: `?tab=customers&customer=${CUSTOMER_ADDRESS}`,
+      kept: () => screen.findByText("Veda · Closed"),
+    },
+  ])("keeps the last read of $place under a warning until a later one succeeds", async (row) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let failing = false;
+    renderCustomers({
+      summary: testCustomersSummary([core]),
+      customers: () =>
+        failing ? dashboardErrorResponse(500, "read failed") : listed([exitedCustomer]),
+      search: row.search,
+    });
+    await row.kept();
+    expect(screen.queryByText(REFRESH_FAILED)).toBeNull();
+
+    failing = true;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(await screen.findByText(REFRESH_FAILED)).toBeTruthy();
+    expect(await row.kept()).toBeTruthy();
+
+    failing = false;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await waitFor(() => expect(screen.queryByText(REFRESH_FAILED)).toBeNull());
+    expect(await row.kept()).toBeTruthy();
+  });
+
+  it("loads the list when an empty project's first wallet arrives", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let arrived = false;
+    const firstWallet = Promise.withResolvers<Response>();
+    renderCustomers({
+      summary: () => customersSummaryResponse(testCustomersSummary(arrived ? [core] : [])),
+      customers: () => (arrived ? firstWallet.promise : listed([])),
+    });
+    await screen.findByText("No customer positions in Sandbox");
+
+    arrived = true;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(await screen.findByRole("searchbox")).toBeTruthy();
+    await waitFor(() => expect(listSkeleton()).not.toBeNull());
+    expect(screen.queryByText("Nothing matches")).toBeNull();
+
+    firstWallet.resolve(listed([holdsCore]));
+    expect((await findWalletTable()).getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(listSkeleton()).toBeNull();
   });
 
   it("offers a retry when the first read fails", async () => {
