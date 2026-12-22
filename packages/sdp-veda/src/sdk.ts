@@ -1813,25 +1813,6 @@ export async function readVedaPositionsForOwners(
   );
   assertActive();
 
-  const opened = [...vaultReads].flatMap(([reference, read]) =>
-    read.status === "fulfilled" ? [{ reference, read: read.value }] : []
-  );
-  try {
-    if (opened.length > 0) {
-      await holdAccounts(
-        shared,
-        opened.flatMap(({ read }) => read.quoteAccounts)
-      );
-    }
-  } catch (cause) {
-    for (const { reference, read } of opened) {
-      vaultReads.set(reference, {
-        status: "rejected",
-        reason: vaultUnreadable(read.vault, config.cluster, cause),
-      });
-    }
-  }
-
   return readOwnerHoldings({
     holdings,
     assertActive,
@@ -1841,12 +1822,15 @@ export async function readVedaPositionsForOwners(
         throw vaultUnreadable(holding.vault, config.cluster, undefined);
       }
       if (vaultRead.status === "rejected") throw vaultRead.reason;
-      const { vault, operation } = vaultRead.value;
+      const { vault, operation, quoteAccounts } = vaultRead.value;
       const owner = address(holding.owner);
       return {
         operation,
         input: { vault, owner },
-        accounts: await holderAccounts(config, operation.facts, vault, owner),
+        accounts: [
+          ...quoteAccounts,
+          ...(await holderAccounts(config, operation.facts, vault, owner)),
+        ],
       };
     },
     fetch: (accounts) => holdAccounts(shared, accounts),
