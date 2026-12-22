@@ -124,7 +124,7 @@ function renderCustomers({
   customers = () => listed([holdsCore]),
   search = "",
 }: {
-  summary: EarnCustomersSummary | (() => Response);
+  summary: EarnCustomersSummary | (() => Response | Promise<Response>);
   customers?: (query: CustomersQuery) => Response | Promise<Response>;
   search?: string;
 }) {
@@ -160,6 +160,8 @@ function customersReads(): CustomersQuery[] {
 const previewReads = () =>
   customersReads().filter(({ pageSize }) => pageSize === PREVIEW_PAGE_SIZE);
 const listReads = () => customersReads().filter(({ pageSize }) => pageSize !== PREVIEW_PAGE_SIZE);
+const summaryReads = () =>
+  sentDashboardRequests(fetchMock).filter(({ path }) => path.startsWith(POSITIONS_PATH));
 const expectLastListRead = (query: CustomersQuery) =>
   waitFor(() => expect(listReads().at(-1)).toEqual(query));
 
@@ -433,6 +435,30 @@ describe("Customers readings and strategies", () => {
 });
 
 describe("Customers by wallet", () => {
+  it("asks for the view's first page while the totals load, and not again once they land", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const totals = Promise.withResolvers<Response>();
+    renderCustomers({
+      summary: () => totals.promise,
+      customers: () => listed([testEarnCustomer({ history: [testCustomerRecord()] })]),
+      search: "?tab=customers&customers=closed",
+    });
+    const firstPage = [{ view: "closed", page: "1", pageSize: "25" }];
+    await waitFor(() => expect(listReads()).toEqual(firstPage));
+
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    totals.resolve(
+      customersSummaryResponse(
+        testCustomersSummary([], {
+          closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
+        })
+      )
+    );
+    expect(walletCells(await findWalletTable())).toEqual([["Core USDC", "0", "0.00"]]);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(listReads()).toEqual(firstPage);
+  });
+
   it("asks for what its controls say, from page 1 after every change but the page", async () => {
     renderCustomers({
       summary: testCustomersSummary([core, plus], {
@@ -707,7 +733,8 @@ describe("Customers without wallets or a fresh read", () => {
     expect(screen.queryByText("By wallet")).toBeNull();
   });
 
-  it("says a view has no wallets while another view has some", async () => {
+  it("says a view has no wallets while another view has some, and stops reading its list", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderCustomers({
       summary: testCustomersSummary([], {
         closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
@@ -718,6 +745,10 @@ describe("Customers without wallets or a fresh read", () => {
     expect(await screen.findByText("No wallets in this view")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open Embed" })).toBeNull();
     expect(screen.getByRole("radio", { name: "Closed" })).toBeTruthy();
+
+    await act(() => vi.advanceTimersByTimeAsync(130_000));
+    expect(summaryReads().length).toBeGreaterThan(1);
+    expect(listReads()).toEqual([{ view: "active", page: "1", pageSize: "25" }]);
   });
 
   it("reads the summary and the list again from the tab row, keeping the last read if one fails", async () => {
