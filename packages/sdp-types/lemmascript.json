@@ -1,0 +1,8 @@
+{
+  "proof-dir": "proof",
+  "dafny-preambles": {
+    "StringSplit": {
+      "include": "dafny/string-split.dfy"
+    }
+  }
+}

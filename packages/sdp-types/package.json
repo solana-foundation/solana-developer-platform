@@ -44,6 +44,11 @@
       "import": "./src/countries.ts",
       "default": "./src/countries.ts"
     },
+    "./decimal-string": {
+      "types": "./src/decimal-string.ts",
+      "import": "./src/decimal-string.ts",
+      "default": "./src/decimal-string.ts"
+    },
     "./custody": {
       "types": "./src/custody.ts",
       "import": "./src/custody.ts",
