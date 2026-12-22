@@ -116,9 +116,8 @@ that is SDP's own access failing.
   and that the login reports `can_trade` for WTGXX. Deposits and redemptions
   need it to look up the payment address, and the catalogue drops a fund it
   can't trade.
-- Add an sdp-infra alert on `provider_unreported`. Without it, nobody hears
-  about an order Connect never shows, including one WisdomTree never
-  delivered.
+- Check that the sdp-infra alert on `provider_unreported` is on. Someone has to
+  ask WisdomTree about each order it counts.
 - Verify the onboarding URL and wallet approval in each environment. The
   [Connect client](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
   uses `grant_type=password` and requests `read write`, because the onboarding

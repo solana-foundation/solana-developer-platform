@@ -40,6 +40,7 @@ import { conflict } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
+  EARN_OPEN_PROVIDER_ORDER_SQL,
   EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
   EARN_PROVIDER_REPORT_STATUS_SQL,
   readEarnRecoveryObservations,
@@ -1251,10 +1252,8 @@ const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
   COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
 
 /** One open provider order. Binds movement, organization, project and environment. */
-const OPEN_PROVIDER_ORDER_SQL = `id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
-          AND environment=? AND execution_model='vault_direct'
-          AND status='confirmed' AND chain_finalized_at IS NOT NULL
-          AND provider_data -> 'providerSettlementHold' IS NULL
+const OPEN_PROVIDER_ORDER_BY_KEY_SQL = `id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
+          AND environment=? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
           AND provider_data -> 'providerSettlement' IS NULL`;
 
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
@@ -2537,10 +2536,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         throw new Error("Invalid provider-order batch limit");
       const rows = await db
         .prepare(`WITH candidates AS (
-        SELECT id FROM earn_movements WHERE execution_model='vault_direct'
-          AND status='confirmed' AND chain_finalized_at IS NOT NULL AND environment=?
-          AND provider=ANY(?::text[])
-          AND provider_data -> 'providerSettlementHold' IS NULL
+        SELECT id FROM earn_movements WHERE ${EARN_OPEN_PROVIDER_ORDER_SQL}
+          AND environment=? AND provider=ANY(?::text[])
           AND (reconciliation_attempted_at IS NULL
             OR sdp_try_parse_timestamp(reconciliation_attempted_at)
               + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL} <= now())
@@ -2559,7 +2556,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`UPDATE earn_movements
         SET provider_data=jsonb_set(provider_data, '{providerSettlementHold}', ?::jsonb),
             updated_at=sdp_iso_now()
-        WHERE ${OPEN_PROVIDER_ORDER_SQL}
+        WHERE ${OPEN_PROVIDER_ORDER_BY_KEY_SQL}
         RETURNING *`)
         .bind(
           JSON.stringify(hold),
@@ -2578,7 +2575,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`UPDATE earn_movements
         SET provider_data=jsonb_set(provider_data, '{providerReport}', ?::jsonb),
             updated_at=sdp_iso_now()
-        WHERE ${OPEN_PROVIDER_ORDER_SQL}
+        WHERE ${OPEN_PROVIDER_ORDER_BY_KEY_SQL}
           AND ${EARN_PROVIDER_REPORT_STATUS_SQL}=ANY(?::text[])
         RETURNING *`)
         .bind(

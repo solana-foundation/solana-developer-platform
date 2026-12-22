@@ -24,6 +24,10 @@ export const EARN_RECOVERY_LEASE_SECONDS = 60;
 export const EARN_FAST_OBSERVATION_LEASE_SECONDS = 10;
 /** Shared transport failures retry without retiring otherwise healthy rows. */
 export const EARN_OBSERVATION_RETRY_MS = 5_000;
+/** A provider order whose source is final and whose delivery SDP still waits for. */
+export const EARN_OPEN_PROVIDER_ORDER_SQL = `execution_model = 'vault_direct'
+  AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
+  AND provider_data -> 'providerSettlementHold' IS NULL`;
 /** An open provider order's report status, as `providerReportStatusFromData` reads it. */
 export const EARN_PROVIDER_REPORT_STATUS_SQL = `COALESCE(provider_data #>> '{providerReport,status}', '${EARN_INITIAL_PROVIDER_REPORT_STATUS}')`;
 

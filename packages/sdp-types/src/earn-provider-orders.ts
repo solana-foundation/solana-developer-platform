@@ -44,6 +44,9 @@ export const earnProviderSettlementHoldSchema = z.strictObject({
 });
 export type EarnProviderSettlementHold = z.infer<typeof earnProviderSettlementHoldSchema>;
 
+/** How long a delivery without a recorded deadline may take before it is overdue. */
+export const EARN_DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
+
 /**
  * How an open order stands with its provider.
  * - `expected`: SDP counts on a delivery, which is overdue after a day.

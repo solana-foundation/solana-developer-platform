@@ -3,11 +3,13 @@ import {
   EARN_CONFIRMED_VAULT_WITHDRAWAL_ACTION_STATUSES,
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
+import { EARN_DELIVERY_INVESTIGATION_SECONDS } from "@sdp/types/earn-provider-orders";
 import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import {
   EARN_OBSERVATION_PREDICATES,
+  EARN_OPEN_PROVIDER_ORDER_SQL,
   EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
   EARN_PROVIDER_REPORT_STATUS_SQL,
 } from "./earn-observation-claims";
@@ -21,9 +23,6 @@ export interface EarnRecoveryHealth {
   held_count: number;
   unreadable_timestamp_count: number;
 }
-
-/** How long a delivery without a recorded deadline may take before it is overdue. */
-export const DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
 
 /**
  * One database round trip per minute, over active partial-index subsets only.
@@ -87,18 +86,14 @@ export async function readEarnRecoveryHealth(
         sdp_try_parse_timestamp(COALESCE(reconciliation_attempted_at, chain_finalized_at))
           + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL}
       )) AS due(instant)
-      WHERE environment = ? AND execution_model = 'vault_direct'
-        AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
-        AND provider_data -> 'providerSettlementHold' IS NULL
+      WHERE environment = ? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
       UNION ALL
       SELECT 'provider_delivery',
-        EXTRACT(EPOCH FROM MIN(due.instant)) + ${DELIVERY_INVESTIGATION_SECONDS},
+        EXTRACT(EPOCH FROM MIN(due.instant)) + ${EARN_DELIVERY_INVESTIGATION_SECONDS},
         COUNT(*) - COUNT(due.instant)
       FROM earn_movements
       CROSS JOIN LATERAL (VALUES (sdp_try_parse_timestamp(chain_finalized_at))) AS due(instant)
-      WHERE environment = ? AND execution_model = 'vault_direct'
-        AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
-        AND provider_data -> 'providerSettlementHold' IS NULL
+      WHERE environment = ? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
         AND ${EARN_PROVIDER_REPORT_STATUS_SQL} = 'expected'
       UNION ALL
       SELECT 'queued_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
@@ -120,7 +115,7 @@ export async function readEarnRecoveryHealth(
         COALESCE(request.deadline_timestamp, COALESCE(
           request.maturity_timestamp,
           EXTRACT(EPOCH FROM sdp_try_parse_timestamp(request.created_at))
-        ) + ${DELIVERY_INVESTIGATION_SECONDS})
+        ) + ${EARN_DELIVERY_INVESTIGATION_SECONDS})
       )) AS due(epoch_seconds)
       WHERE request.environment = ? AND request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
         AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
@@ -146,9 +141,7 @@ export async function readEarnRecoveryHealth(
         AND provider_data -> 'providerSettlementHold' IS NOT NULL
       UNION ALL
       SELECT 'provider_unreported', 0, COUNT(*), 0
-      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
-        AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
-        AND provider_data -> 'providerSettlementHold' IS NULL
+      FROM earn_movements WHERE environment = ? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
         AND ${EARN_PROVIDER_REPORT_STATUS_SQL} = 'unreported'`,
     Array.from({ length: 11 }, () => environment)
   );

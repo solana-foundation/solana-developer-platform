@@ -1518,7 +1518,8 @@ describe("Unified earn movement ledger (postgres)", () => {
 
   describe("reconciliation queue", () => {
     beforeEach(async () => {
-      await getDb(env).prepare("DELETE FROM earn_movements").run();
+      // Another suite's wallet builds in this worker's database can still point at its movements.
+      await getDb(env).prepare("TRUNCATE TABLE earn_movements CASCADE").run();
     });
 
     it("prioritizes blockhash-bound work over older confirmed rows", async () => {

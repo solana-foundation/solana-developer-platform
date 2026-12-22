@@ -9,6 +9,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { type FetchedTransaction, getTransaction, tokenBalanceEvidence } from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import {
+  EARN_DELIVERY_INVESTIGATION_SECONDS,
   type EarnProviderSettlement,
   type EarnProviderSettlementObservation,
   providerReportStatusFromData,
@@ -23,7 +24,6 @@ import {
   type EarnMovementsRepository,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
-import { DELIVERY_INVESTIGATION_SECONDS } from "@/db/repositories/earn-recovery-health.repository";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -303,7 +303,7 @@ async function recordProviderReport(
 function isDeliveryOverdue(movement: EarnMovementRow): boolean {
   if (movement.chain_finalized_at === null) return false;
   const dueAt =
-    parseStoredTimestamp(movement.chain_finalized_at) + DELIVERY_INVESTIGATION_SECONDS * 1_000;
+    parseStoredTimestamp(movement.chain_finalized_at) + EARN_DELIVERY_INVESTIGATION_SECONDS * 1_000;
   return dueAt <= Date.now();
 }
 

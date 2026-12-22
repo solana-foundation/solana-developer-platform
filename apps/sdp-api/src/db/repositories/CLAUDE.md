@@ -341,6 +341,8 @@ an absent hold or authorizes automatic settlement. An open provider order's
 report status lives in `provider_data.providerReport`, from
 `EARN_PROVIDER_REPORT_STATUSES` (`@sdp/types/earn-provider-orders`); none
 recorded means `expected`. Read it through `EARN_PROVIDER_REPORT_STATUS_SQL`.
+The claim, the health rows and the guarded writes share
+`EARN_OPEN_PROVIDER_ORDER_SQL`, so they agree on which orders are open.
 `provider_delivery` counts `expected` orders and `provider_unreported` counts
 `unreported` ones; both stay in `provider_poll`, which shares its check interval
 with the claim so an hourly check never reads as late.

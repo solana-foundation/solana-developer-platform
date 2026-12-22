@@ -3,19 +3,21 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { EarnMovementDirection } from "@sdp/types/earn";
 import { providerReportStatusFromData } from "@sdp/types/earn-provider-orders";
-import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
-import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
+import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
-import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { getLogger } from "@/runtime/logger";
 import {
   enableCorroboratingTestRpc,
   installClusterRpcResponder,
   type JsonRpcResult,
 } from "@/test/helpers/cluster-rpc";
+import {
+  WISDOMTREE_ORDER_FUND as FUND,
+  seedOpenWisdomTreeOrder,
+  WISDOMTREE_ORDER_USDC as USDC,
+} from "@/test/helpers/earn-provider-orders";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -26,8 +28,6 @@ const USER = "usr_wt_unreported";
 const PROJECT = "prj_wt_unreported_production";
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const CONNECT = "https://api.wisdomtreeconnect.com";
-const FUND = WISDOMTREE_FUNDS[0];
-const USDC = mainnetUsdc();
 
 const signatureOf = (byte: number) => getBase58Decoder().decode(new Uint8Array(64).fill(byte));
 const SOURCE = signatureOf(1);
@@ -36,19 +36,12 @@ const SECOND_SOURCE = signatureOf(3);
 const SECOND_DELIVERY = signatureOf(4);
 /** A credit to the same wallet that no SDP order paid for. */
 const UNRELATED = signatureOf(5);
-const SETUP = signatureOf(6);
 
 /** What each direction delivers to the owner, and through which token program. */
 const DELIVERED = {
   deposit: { mint: FUND.mint, decimals: FUND.decimals, program: SPL_TOKEN_PROGRAMS["token-2022"] },
   withdrawal: { mint: USDC, decimals: 6, program: SPL_TOKEN_PROGRAMS["spl-token"] },
 } as const;
-
-function mainnetUsdc(): string {
-  const mint = wellKnownMint("USDC", "mainnet-beta");
-  if (mint === undefined) throw new Error("Expected mainnet USDC");
-  return mint;
-}
 
 const rpc = installClusterRpcResponder();
 /** Connect's answer per source hash. A hash without one is a 404, as for another tenant's order. */
@@ -100,72 +93,13 @@ afterEach(() => vi.restoreAllMocks());
 
 /** An order whose source transaction is final and whose delivery SDP has not seen. */
 async function openOrder(direction: EarnMovementDirection, source = SOURCE) {
-  const ledger = createPostgresEarnMovementsRepository(getDb(env));
-  const builds = createPostgresEarnWalletTransactionsRepository(getDb(env));
-  const scope = {
+  const { movementId, read } = await seedOpenWisdomTreeOrder({
     organizationId: ORG,
     projectId: PROJECT,
-    environment: "production" as const,
-    provider: "wisdomtree",
-    vaultAddress: FUND.mint,
     ownerAddress: OWNER,
-    shareMint: FUND.mint,
-  };
-  const signed = async (kind: EarnMovementDirection, signature: string, positionId?: string) => {
-    const build = await builds.create({
-      ...scope,
-      id: `wt-build-${crypto.randomUUID()}`,
-      direction: kind,
-      tokenMint: USDC,
-      label: FUND.name,
-      positionId,
-      denomination: kind === "deposit" ? USDC : FUND.mint,
-      amountRequested: "100",
-      createsShareAccount: false,
-      unsignedTransaction: "AQID",
-      lastValidBlockHeight: "100",
-    });
-    return {
-      ...scope,
-      walletTransactionId: build.id,
-      signature,
-      signedTransaction: "AQID",
-      lastValidBlockHeight: "100",
-      requestId: crypto.randomUUID(),
-      idempotencyFingerprint: crypto.randomUUID(),
-    };
-  };
-  const deposit = await ledger.createSignedWalletDepositIntent({
-    ...(await signed("deposit", direction === "deposit" ? source : SETUP)),
-    tokenMint: USDC,
-    label: FUND.name,
-    requestedAmount: "100",
-  });
-  let { movement } = deposit;
-  if (direction === "withdrawal") {
-    await ledger.advanceVaultMovement({
-      movementId: movement.id,
-      organizationId: ORG,
-      toStatus: "failed",
-      failureReason: "Independent existing holding",
-    });
-    ({ movement } = await ledger.createSignedWalletWithdrawalIntent({
-      ...(await signed("withdrawal", source, deposit.position.id)),
-      positionId: deposit.position.id,
-      requestedShares: "100",
-    }));
-  }
-  const observedAt = new Date().toISOString();
-  await ledger.advanceVaultMovement({
-    movementId: movement.id,
-    organizationId: ORG,
-    toStatus: "confirmed",
-    confirmedAt: observedAt,
-  });
-  await ledger.recordVaultMovementChainFinalization({
-    movementId: movement.id,
-    organizationId: ORG,
-    observedAt,
+    direction,
+    source,
+    amount: "100",
   });
   receipts.set(source, {
     slot: 41,
@@ -181,13 +115,8 @@ async function openOrder(direction: EarnMovementDirection, source = SOURCE) {
       .prepare(
         `UPDATE earn_movements SET ${column} = sdp_format_timestamp(now() - ?::interval) WHERE id = ?`
       )
-      .bind(age, movement.id)
+      .bind(age, movementId)
       .run();
-  const read = async () => {
-    const row = await ledger.getMovementById({ organizationId: ORG, movementId: movement.id });
-    if (row === null) throw new Error("Expected the order's movement");
-    return row;
-  };
   return {
     read,
     report: async () => providerReportStatusFromData((await read()).provider_data),
