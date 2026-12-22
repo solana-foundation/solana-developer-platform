@@ -37,7 +37,7 @@ describe("devnet discovery", () => {
       )
     );
     assert.ok(
-      skill.includes("| Production (mainnet-beta) | `https://platform.solana.com/docs.md`")
+      skill.includes("| Production (mainnet) | `https://platform.solana.com/docs.md`")
     );
   });
 });
