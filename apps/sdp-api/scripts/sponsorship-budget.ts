@@ -111,7 +111,10 @@ async function main() {
         };
       })
     );
-    console.log(JSON.stringify(status, null, 2));
+    const open = await repository.countOpenReservations(network);
+    const openReservations = { ...open, total: open.active + open.redisUnsettled };
+    console.log(JSON.stringify({ policies: status, openReservations }, null, 2));
+    console.log(`open ${network} reservations: ${openReservations.total}`);
     if (status.some((policy) => !policy.inSync)) process.exitCode = 2;
     return;
   }

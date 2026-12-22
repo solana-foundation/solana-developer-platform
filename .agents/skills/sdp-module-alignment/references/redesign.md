@@ -72,7 +72,7 @@ Rewrite the composition, keep data hooks and trackers single-copy.
   one module, add a prop or a variant to the shared component; never fork it
   per module.
 - **Verify:** scanner B2 (legacy layout leads, Card-wrapped sections, `+` count
-  of the design's primitives). Rings and Private Channels show 69-72 Card hits each.
+  of the design's primitives).
 - **Done:** zero B2 leads on rewritten pages, or each remaining one justified
   (a layout width in rem with no token).
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EarnVaultQueuedWithdrawalRequestPlan } from "@sdp/earn/types";
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
+import { HastraVaultDirectClient } from "@sdp/hastra/client";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
@@ -25,7 +26,7 @@ import {
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import {
-  buildCurrentRedemptionRelease,
+  buildWalletQueuedWithdrawalCancel,
   buildWalletQueuedWithdrawalRequest,
 } from "./vault-queued-withdraw.service";
 import * as reconciliation from "./vault-queued-withdrawal-reconciliation.service";
@@ -42,6 +43,7 @@ const TERMS = {
   discountBps: 0,
   deadlineSeconds: 60,
 } as const;
+const SCALE = { shareDecimals: 9, assetDecimals: 6 };
 const CUSTODY_WALLET = "cwlt_packet_size";
 const ACTOR = { organizationId: "org_packet_size", projectId: "prj_packet_size" };
 const POSITION = {
@@ -62,7 +64,7 @@ const SPONSORED: VaultFeeMode = {
   sponsor: SPONSOR,
   feePayment: { providerId: "test", ...paymasterCalls },
 };
-/** The operator-redemption request a release names, from the same custody wallet. */
+/** The operator redemption a cancellation takes back, from the same custody wallet. */
 const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   id: "earn_vault_withdrawal_request_packet_size",
   organization_id: ACTOR.organizationId,
@@ -92,10 +94,11 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   deadline_timestamp: null,
   client_request_id: "packet_size_request",
   idempotency_fingerprint: "packet_size_fingerprint",
-  creation_signature: null,
+  creation_signature: "creation",
   cancel_signature: null,
   closing_signature: null,
   assets_paid: null,
+  failure_code: null,
   failure_reason: null,
   last_index_error: null,
   fulfilled_at: null,
@@ -119,18 +122,19 @@ function spyOnCollaborators() {
     withdrawalRepositories,
     "createPostgresEarnVaultWithdrawalRequestsRepository"
   ).mockReturnValue(repository);
-  const client = new VedaVaultDirectClient(
-    async () => {
-      throw new Error("Unexpected provider RPC lookup");
-    },
-    async () => {
-      throw new Error("Unexpected provider execution");
-    }
-  );
+  const unexpected = async () => {
+    throw new Error("Unexpected provider execution");
+  };
+  const client = new VedaVaultDirectClient(unexpected, unexpected);
+  const operator = new HastraVaultDirectClient(unexpected, unexpected, () => {
+    throw new Error("Unexpected provider swap");
+  });
   vi.spyOn(executionRegistry, "resolveVaultQueuedWithdrawClient").mockReturnValue(client);
+  vi.spyOn(executionRegistry, "resolveVaultParRedemptionClient").mockReturnValue(operator);
   return {
     quote: vi.spyOn(client, "quoteQueuedWithdrawal"),
     build: vi.spyOn(client, "buildQueuedWithdrawalRequest"),
+    buildRedemptionCancel: vi.spyOn(operator, "buildParRedemptionCancel"),
     createWalletTransaction: vi.mocked(vi.spyOn(repository, "createWalletTransaction"), {
       partial: true,
     }),
@@ -147,6 +151,7 @@ function prepareSponsored() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: CUSTODY_WALLET },
       terms: TERMS,
+      scale: SCALE,
       custodyWalletId: CUSTODY_WALLET,
       fee: SPONSORED,
     })
@@ -160,6 +165,7 @@ function preparePartnerPaid() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: null },
       terms: TERMS,
+      scale: SCALE,
       feePayer: SPONSOR,
     })
   );
@@ -215,17 +221,6 @@ function oversizedPlan(): EarnVaultQueuedWithdrawalRequestPlan {
 
 beforeEach(() => {
   mocks = spyOnCollaborators();
-  mocks.quote.mockResolvedValue({
-    assetMint: POSITION.tokenMint,
-    shares: "0.000001",
-    shareDecimals: 6,
-    assets: "0.000001",
-    assetDecimals: 6,
-    discountBps: 0,
-    maturityTimestamp: PLAN.expectedRequest.maturityTimestamp,
-    deadlineTimestamp: PLAN.expectedRequest.deadlineTimestamp,
-    blockingIssues: [],
-  });
   mocks.build.mockResolvedValue(PLAN);
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
@@ -247,10 +242,10 @@ afterEach(() => {
 });
 
 describe("sponsored queued withdrawal packet size", () => {
-  it("puts the full binding on a sponsored first request at 1248 bytes, past the limit", () => {
+  it("puts the full binding on a sponsored first request at 1290 bytes, past the limit", () => {
     // The fixture is still the plan the Veda budget test pins by digest.
     expect(createHash("sha256").update(JSON.stringify(PLAN)).digest("hex")).toBe(
-      "bcd7e783f04ef7fa0c6b505ba93a205f392c10cc2c6fd57d5a875cd0979729d2"
+      "efd0688b3d085486f17d43e53593eb2fb537950e771c80e67c996f2c72215b60"
     );
     const id = "earn_wallet_withdrawal_request_transaction_00000000-0000-4000-8000-000000000000";
     const plan = appendVaultRequestMemo(PLAN, "strategy-withdrawal-request", id);
@@ -263,17 +258,23 @@ describe("sponsored queued withdrawal packet size", () => {
           plan,
           owner: OWNER,
           feePayer: SPONSOR,
-          prepared: { plan, lookupTables: {}, blockhash: BLOCKHASH, lastValidBlockHeight: 200n },
+          prepared: {
+            plan,
+            lookupTables: {},
+            version: 0,
+            blockhash: BLOCKHASH,
+            lastValidBlockHeight: 200n,
+          },
         })
       );
     } catch (error) {
       refusal = error;
     }
     expect(refusal).toBeInstanceOf(VaultTransactionTooLargeError);
-    expect(refusal).toMatchObject({ bytes: 1248 });
+    expect(refusal).toMatchObject({ bytes: 1290 });
   });
 
-  it("prepares it with the compact binding in 1163 bytes and one simulation", async () => {
+  it("prepares it with the compact binding in 1205 bytes and one simulation", async () => {
     await prepareSponsored();
 
     // The oversized full binding is refused before any read: one blockhash,
@@ -285,14 +286,17 @@ describe("sponsored queued withdrawal packet size", () => {
       expect.anything(),
       expect.objectContaining({ owner: OWNER, rentPayer: SPONSOR })
     );
+    expect(mocks.quote).not.toHaveBeenCalled();
     const stored = storedTransaction();
     expect(stored).toMatchObject({
       feeMode: "sponsored",
       feePayer: SPONSOR,
       custodyWalletId: CUSTODY_WALLET,
+      shareDecimals: 9,
+      assetDecimals: 6,
     });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
-    expect(bytes.length).toBe(1163);
+    expect(bytes.length).toBe(1205);
     expect(memoOf(bytes)).toBe(`sdp:e:sr:${compactId(stored.id)}`);
     expect(Object.keys(getTransactionDecoder().decode(bytes).signatures)).toEqual([SPONSOR, OWNER]);
     // The owner signs exactly the message that simulated.
@@ -332,21 +336,21 @@ describe("sponsored queued withdrawal packet size", () => {
     }
   );
 
-  it("binds a redemption release the same way, compact when the full binding doesn't fit", async () => {
+  it("binds a cancellation the same way, compact when the full binding doesn't fit", async () => {
     vi.spyOn(reconciliation, "currentRedemptionCycle").mockResolvedValue({
       signature: "creation",
       amount: "1",
       mint: "wylds",
       createdAt: "2026-12-01T00:00:00.000Z",
     });
-    // The release binds whatever plan its provider built, so the request plan
+    // The cancellation binds whatever plan its provider built, so the request plan
     // stands in for one past the limit with the full cancel binding.
+    mocks.buildRedemptionCancel.mockResolvedValue({ ...PLAN, redemptionAmount: "1" });
     await inScope(() =>
-      buildCurrentRedemptionRelease(env, {
+      buildWalletQueuedWithdrawalCancel(env, {
         actor: ACTOR,
         position: { ...POSITION, provider: "hastra", custodyWalletId: CUSTODY_WALLET },
         request: REDEMPTION_REQUEST,
-        plan: { ...PLAN, redemptionAmount: "1" },
         custodyWalletId: CUSTODY_WALLET,
         fee: SPONSORED,
       })
@@ -356,7 +360,7 @@ describe("sponsored queued withdrawal packet size", () => {
     const stored = storedTransaction();
     expect(stored).toMatchObject({ action: "cancel", feeMode: "sponsored" });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
-    expect(bytes.length).toBe(1163);
+    expect(bytes.length).toBe(1205);
     expect(memoOf(bytes)).toBe(`sdp:e:sc:${compactId(stored.id)}`);
   });
 });

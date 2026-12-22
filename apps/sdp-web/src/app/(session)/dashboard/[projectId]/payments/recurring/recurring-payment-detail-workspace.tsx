@@ -17,13 +17,11 @@ import { useRouter } from "next/navigation";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  formatDisplayAmount,
   isHttpUrl,
   resolveTokenByMint,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
@@ -45,6 +43,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { RecurringPaymentRunHistory } from "./recurring-payment-collection-history";
 import {
+  formatScheduleAmount,
   getRecurringPaymentDetailState,
   refreshIfOutcomeUnknown,
 } from "./recurring-payment-detail-state";
@@ -168,6 +167,15 @@ function footerActionIds(
     default:
       return [];
   }
+}
+
+/**
+ * Whether the schedule's state offers an action that moves money (Activate, Resume, or Collect
+ * now whenever a run is due), so its amount reads as a review. It reads no clock: an active
+ * schedule counts whether or not a run is due yet, so the server and the browser agree.
+ */
+function offersMoneyAction(recurringPayment: PaymentRecurringPayment): boolean {
+  return footerActionIds(recurringPayment, true).some((action) => action !== "cancel");
 }
 
 /** An action's words: a retry after it failed, and Retry now for a failed run still due. */
@@ -516,14 +524,15 @@ function SchedulePlan({
   wallet,
   counterpartyLabel,
   counterpartyAccounts,
-  tokenLabel,
+  amountText,
   scheduleLabel,
 }: {
   recurringPayment: ScheduleRecord;
   wallet: RecurringPaymentWalletView | null;
   counterpartyLabel: string;
   counterpartyAccounts: CounterpartyAccount[];
-  tokenLabel: string;
+  /** The amount as the page states it (`formatScheduleAmount`). */
+  amountText: string;
   scheduleLabel: string;
 }) {
   const t = useTranslations();
@@ -540,9 +549,7 @@ function SchedulePlan({
   const lapsed = recurringPayment.status === "canceled" || recurringPayment.status === "expired";
   return (
     <dl>
-      <RecordLine label={t("DashboardPayments.recurring.pays")}>
-        {formatDecimalAmount(recurringPayment.amount, locale)} {tokenLabel}
-      </RecordLine>
+      <RecordLine label={t("DashboardPayments.recurring.pays")}>{amountText}</RecordLine>
       <RecordLine label={t("DashboardPayments.recurring.detailTo")}>
         <Link
           href={projectHref(
@@ -577,15 +584,17 @@ function SchedulePlan({
         {nextRunLabel(recurringPayment, locale, timeZone, t)}
       </RecordLine>
       {lapsed ? null : (
-        <RecordLine label={t("DashboardPayments.recurring.ends")}>
-          {t("DashboardPayments.recurring.noEndDate")}
-        </RecordLine>
+        <>
+          <RecordLine label={t("DashboardPayments.recurring.ends")}>
+            {t("DashboardPayments.recurring.noEndDate")}
+          </RecordLine>
+          <RecordLine label={t("DashboardPayments.recurring.ifRunFails")}>
+            {t("DashboardPayments.recurring.pausesAfterFailures", {
+              count: RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause,
+            })}
+          </RecordLine>
+        </>
       )}
-      <RecordLine label={t("DashboardPayments.recurring.ifRunFails")}>
-        {t("DashboardPayments.recurring.pausesAfterFailures", {
-          count: RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause,
-        })}
-      </RecordLine>
     </dl>
   );
 }
@@ -714,7 +723,7 @@ function CancelConfirm({
 
 /**
  * The footer under a rule, as the design closes the page: the actions the status allows, Cancel
- * pushed to the far end and asking first, and a note where nothing can be done.
+ * pushed to the far end and asking first.
  */
 function ScheduleFooter({
   actions,
@@ -733,38 +742,34 @@ function ScheduleFooter({
 }) {
   const t = useTranslations();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const foot = status === "expired" ? t("DashboardPayments.recurring.expiredFoot") : null;
-  if (actions.length === 0 && foot === null) return null;
+  if (actions.length === 0) return null;
   const canCancel = actions.some((entry) => entry.action === "cancel");
   return (
     <div className="flex flex-col gap-4 border-t border-border-default pt-4">
-      {actions.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-3">
-          {actions.map((entry, index) => {
-            const isCancel = entry.action === "cancel";
-            const busy = !isCancel && pendingAction === entry.action;
-            return (
-              <Fragment key={entry.action}>
-                {isCancel && index > 0 ? <span className="flex-1" /> : null}
-                <Button
-                  type="button"
-                  variant={entry.primary ? "default" : "outline"}
-                  size="sm"
-                  disabled={isCancel ? cancelDisabled : signingActionsDisabled}
-                  loading={busy}
-                  aria-expanded={isCancel ? confirmingCancel : undefined}
-                  onClick={() =>
-                    isCancel ? setConfirmingCancel((open) => !open) : void onAction(entry.action)
-                  }
-                >
-                  {entry.label}
-                </Button>
-              </Fragment>
-            );
-          })}
-        </div>
-      ) : null}
-      {foot ? <p className="text-meta text-secondary">{foot}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        {actions.map((entry, index) => {
+          const isCancel = entry.action === "cancel";
+          const busy = !isCancel && pendingAction === entry.action;
+          return (
+            <Fragment key={entry.action}>
+              {isCancel && index > 0 ? <span className="flex-1" /> : null}
+              <Button
+                type="button"
+                variant={entry.primary ? "default" : "outline"}
+                size="sm"
+                disabled={isCancel ? cancelDisabled : signingActionsDisabled}
+                loading={busy}
+                aria-expanded={isCancel ? confirmingCancel : undefined}
+                onClick={() =>
+                  isCancel ? setConfirmingCancel((open) => !open) : void onAction(entry.action)
+                }
+              >
+                {entry.label}
+              </Button>
+            </Fragment>
+          );
+        })}
+      </div>
       {confirmingCancel && canCancel ? (
         <CancelConfirm
           body={
@@ -835,8 +840,14 @@ export function RecurringPaymentDetailWorkspace({
   const tokenLabelForMint = (mint: string) =>
     resolveTokenByMint(mint, issuedTokensByMint, resolveTokenLabel(mint, wallets)).tokenName;
   const tokenLabel = tokenLabelForMint(recurringPayment.token);
+  const amountText = formatScheduleAmount(
+    recurringPayment.amount,
+    locale,
+    tokenLabel,
+    offersMoneyAction(recurringPayment)
+  );
   const scheduleTitle = t("DashboardPayments.recurring.amountToCounterparty", {
-    amount: formatDisplayAmount(recurringPayment.amount, tokenLabel, locale),
+    amount: amountText,
     counterparty: counterpartyLabel,
   });
   const scheduleLabel = formatPeriodHours(recurringPayment.periodHours, t);
@@ -923,7 +934,7 @@ export function RecurringPaymentDetailWorkspace({
 
         <RecordStack>
           <RecordBlock
-            title={t("DashboardPayments.recurring.whatThisWillDo")}
+            title={t("DashboardPayments.recurring.scheduleTerms")}
             aside={
               canEdit ? (
                 <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
@@ -949,7 +960,7 @@ export function RecurringPaymentDetailWorkspace({
                 wallet={wallet}
                 counterpartyLabel={counterpartyLabel}
                 counterpartyAccounts={counterpartyAccounts}
-                tokenLabel={tokenLabel}
+                amountText={amountText}
                 scheduleLabel={scheduleLabel}
               />
             )}
@@ -974,7 +985,6 @@ export function RecurringPaymentDetailWorkspace({
               attempts={collectionAttempts}
               error={collectionAttemptsError}
               tokenLabelForMint={tokenLabelForMint}
-              pendingActivation={status === "pending_activation"}
             />
           </RecordBlock>
 

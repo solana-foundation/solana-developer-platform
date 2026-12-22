@@ -15,7 +15,8 @@ describe("dashboard loading route", () => {
     ["/dashboard/issuance/create", "issuance-create"],
     ["/dashboard/issuance/token-1", "issuance-detail"],
     ["/dashboard/payments", "payments-overview"],
-    ["/dashboard/payments/transactions", "payments-transactions"],
+    ["/dashboard/activity", "activity"],
+    ["/dashboard/activity/tx_test_1", "activity-transaction"],
     ["/dashboard/payments/pay", "payments-pay"],
     ["/dashboard/payments/deposit", "payments-deposit"],
     ["/dashboard/payments/requests", "payment-requests"],
@@ -35,10 +36,8 @@ describe("dashboard loading route", () => {
     ["/dashboard/settings", "settings"],
     ["/dashboard/account", "account"],
     ["/dashboard/feedback", "feedback"],
-    ["/dashboard/helius-rings", "helius-rings"],
     ["/dashboard/integrations", "integrations"],
     ["/dashboard/integrations/privy", "integration-detail"],
-    ["/dashboard/integrations/private-channels/setup", "private-channels-setup"],
     ["/dashboard/allowlist", "allowlist"],
   ])("maps %s to its exact route skeleton", (pathname, route) => {
     expect(resolveDashboardLoadingRoute(pathname)).toBe(route);
@@ -134,11 +133,10 @@ describe("project switch destination", () => {
   it.each([
     ["/dashboard/wallets/cwlt_test_1", "/dashboard/wallets"],
     ["/dashboard/wallets/setup", "/dashboard/wallets"],
-    ["/dashboard/payments/transactions/tx_test_1", "/dashboard/payments/transactions"],
+    ["/dashboard/activity/tx_test_1", "/dashboard/activity"],
     ["/dashboard/payments", "/dashboard/payments"],
     ["/dashboard/markets/dvp/trades/dvp_test_1", "/dashboard/markets/dvp"],
     ["/dashboard/issuance/tok_test_1", "/dashboard/issuance"],
-    ["/dashboard/integrations/private-channels/events", "/dashboard/integrations"],
     ["/dashboard/tokens", "/dashboard"],
     ["/dashboard", "/dashboard"],
   ])("lands %s on %s", (dashboardPath, destination) => {

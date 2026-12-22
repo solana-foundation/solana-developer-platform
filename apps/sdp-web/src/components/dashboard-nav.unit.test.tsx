@@ -41,11 +41,9 @@ function navOptions(overrides: Partial<Parameters<typeof getNavSections>[1]>) {
     custodyEnabled: true,
     dvpEnabled: false,
     earnEnabled: false,
-    heliusRingsEnabled: false,
     issuanceEnabled: true,
     marketsEnabled: false,
     paymentsEnabled: true,
-    privateChannelsEnabled: false,
     rampsEnabled: true,
     canWrite: true,
     ...overrides,
@@ -109,25 +107,6 @@ describe("Markets dashboard navigation", () => {
   });
 });
 
-describe("Helius Rings dashboard navigation", () => {
-  const findHeliusRingsItem = (options: ReturnType<typeof navOptions>) =>
-    findManageItem(options, "Shared.dashboardShell.heliusRings");
-
-  it("shows the entry under Manage when the flag is on", () => {
-    const item = findHeliusRingsItem(navOptions({ heliusRingsEnabled: true }));
-
-    expect(item?.href).toBe("/dashboard/helius-rings");
-    expect(item?.children).toBeUndefined();
-  });
-
-  it("hides the entry when the flag is off", () => {
-    expect(findHeliusRingsItem(navOptions({ heliusRingsEnabled: false }))).toBeUndefined();
-    expect(JSON.stringify(getNavSections(t, navOptions({})))).not.toContain(
-      "Shared.dashboardShell.heliusRings"
-    );
-  });
-});
-
 describe("Payments dashboard navigation", () => {
   const findPaymentsItem = (options: ReturnType<typeof navOptions>) =>
     findManageItem(options, "Shared.dashboardShell.payments");
@@ -138,12 +117,19 @@ describe("Payments dashboard navigation", () => {
     expect(item?.href).toBe("/dashboard/payments");
     expect(item?.subnavKey).toBe("payments");
     expect(item?.children?.map((child) => child.label)).toEqual([
-      "Shared.dashboardShell.transactions",
       "Shared.dashboardShell.contacts",
       "Shared.dashboardShell.pay",
       "Shared.dashboardShell.deposit",
       "Shared.dashboardShell.requests",
       "Shared.dashboardShell.newDesign.recurring",
+    ]);
+  });
+
+  it("lists Activity beside Overview, apart from any module", () => {
+    expect(getNavSections(t, navOptions({}))[0]?.items.map((item) => item.href)).toEqual([
+      "/dashboard",
+      "/dashboard/activity",
+      "/dashboard/wallets",
     ]);
   });
 
@@ -267,7 +253,7 @@ describe("pinned wallets", () => {
 
 describe("current row", () => {
   const payments = required(findManageItem(navOptions({}), "Shared.dashboardShell.payments"));
-  const transactions = required(payments.children?.[0]);
+  const contacts = required(payments.children?.[0]);
   const kms = { label: "KMS", href: "/dashboard/wallets/para-1" };
   const wallets = required(
     getNavSections(t, navOptions({ walletFavorites: [kms] }))[0]?.items.find(
@@ -276,15 +262,13 @@ describe("current row", () => {
   );
 
   it("marks the open page's row, not its section", () => {
-    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, true)).toBe(
-      transactions
-    );
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", payments, true)).toBe(contacts);
     expect(findCurrentNavRow("/dashboard/wallets/para-1", wallets, true)).toBe(kms);
   });
 
   // Folded, or with the rail at its icon width.
   it("marks the section while its rows are hidden", () => {
-    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, false)).toBe(payments);
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", payments, false)).toBe(payments);
   });
 
   it("marks the section on its own page", () => {
@@ -298,9 +282,9 @@ describe("current row", () => {
   it("never marks a locked row", () => {
     const locked = {
       ...payments,
-      children: [{ ...transactions, disabled: true }],
+      children: [{ ...contacts, disabled: true }],
     };
-    expect(findCurrentNavRow("/dashboard/payments/transactions", locked, true)).toBe(locked);
+    expect(findCurrentNavRow("/dashboard/payments/counterparty", locked, true)).toBe(locked);
   });
 
   it("marks nothing for a screen elsewhere", () => {

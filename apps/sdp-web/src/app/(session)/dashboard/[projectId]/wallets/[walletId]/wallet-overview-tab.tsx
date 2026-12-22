@@ -10,6 +10,10 @@ import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
 import { Suspense, use, useState } from "react";
 import {
+  LedgerActivityRows,
+  useLedgerActivity,
+} from "@/app/(session)/dashboard/[projectId]/activity/ledger-activity";
+import {
   formatCurrencyAmount,
   resolveTotalBalance,
   resolveUsdBalanceValue,
@@ -28,6 +32,7 @@ import {
   truncateMiddle,
   walletSignersKey,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import {
   RecordBlock,
   RecordFact,
@@ -53,28 +58,16 @@ import {
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
-import { useWalletActivity } from "./use-wallet-activity";
-import { WalletActivityTable } from "./wallet-activity-table";
-import {
-  type IssuedTokensByMint,
-  symbolsByMint,
-  type WalletBalancesResult,
-  type WalletPageView,
+import type {
+  IssuedTokensByMint,
+  WalletBalancesResult,
+  WalletPageView,
 } from "./wallet-detail.shared";
+import { NO_COUNTERPARTY_NAMES, useWalletTokenNames, walletLedgerQuery } from "./wallet-ledger";
 
 const RECENT_ACTIVITY = 5;
 // Advisory buffer only. Actual network fees and rent depend on the approved instructions.
 const LOW_FEE_BALANCE_LAMPORTS = 10_000_000n;
-
-/** A part with nothing in it yet: what is missing and when it appears. */
-export function EmptyNote({ title, children }: { title: string; children: string }) {
-  return (
-    <div className="flex flex-col gap-1 py-2">
-      <p className="text-body font-medium text-primary">{title}</p>
-      <p className="max-w-[40em] text-body text-secondary">{children}</p>
-    </div>
-  );
-}
 
 function PartSkeleton({ rows = 3 }: { rows?: number }) {
   return (
@@ -239,7 +232,9 @@ function BalanceBlock({
           </RecordFact>
           <RecordFact label={t("DashboardCustody.address")}>
             <span className="truncate tabular-nums" title={wallet.publicKey}>
-              {truncateMiddle(wallet.publicKey, 5, 6)}
+              <DashboardIdentity target={{ kind: "address", address: wallet.publicKey }}>
+                {truncateMiddle(wallet.publicKey, 5, 6)}
+              </DashboardIdentity>
             </span>
             <WalletMetadataCopyButton
               value={wallet.publicKey}
@@ -328,9 +323,7 @@ function TokensTable({
   if (error) return <p className="text-body text-tertiary">{error}</p>;
   if (balances.length === 0) {
     return (
-      <EmptyNote title={t("DashboardCustody.walletNoTokensTitle")}>
-        {t("DashboardCustody.walletNoTokensBody")}
-      </EmptyNote>
+      <p className="py-2 text-body text-tertiary">{t("DashboardCustody.walletNoTokensTitle")}</p>
     );
   }
   return (
@@ -496,12 +489,10 @@ function TokensBlock({
 }
 
 function RecentActivityRows({
-  walletId,
   custodyWalletId,
   balancesPromise,
   issuedTokensPromise,
 }: {
-  walletId: string;
   custodyWalletId: string;
   balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
@@ -509,41 +500,20 @@ function RecentActivityRows({
   const t = useTranslations();
   const { balances } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
-  const { data, error } = useWalletActivity(walletId);
-  if (!data && !error) return <PartSkeleton />;
-  if (!data || data.activityError) {
-    return (
-      <p className="text-body text-tertiary">
-        {data?.activityError ?? t("DashboardCustody.walletActivityUnavailable")}
-      </p>
-    );
-  }
-  // A refresh that fails after the rows loaded keeps them, with a note, as the Activity tab does
-  // (the block lays its children out in a column).
-  const refreshFailed = error ? (
-    <p className="text-meta text-tertiary">{t("DashboardCustody.walletActivityUnavailable")}</p>
-  ) : null;
-  const rows = data.activityRows;
-  if (rows.length === 0) {
-    return (
-      <>
-        {refreshFailed}
-        <EmptyNote title={t("DashboardCustody.walletNoActivityTitle")}>
-          {t("DashboardCustody.walletNoActivityBody")}
-        </EmptyNote>
-      </>
-    );
-  }
+  const { tokensByMint, receiptTokenMints } = useWalletTokenNames(
+    custodyWalletId,
+    balances,
+    issued
+  );
+  const response = useLedgerActivity(walletLedgerQuery(custodyWalletId, RECENT_ACTIVITY));
   return (
-    <>
-      {refreshFailed}
-      <WalletActivityTable
-        custodyWalletId={custodyWalletId}
-        rows={rows.slice(0, RECENT_ACTIVITY)}
-        symbols={symbolsByMint(balances, issued)}
-        issued={issued}
-      />
-    </>
+    <LedgerActivityRows
+      response={response}
+      issuedTokensByMint={tokensByMint}
+      receiptTokenMints={receiptTokenMints}
+      counterpartyNames={NO_COUNTERPARTY_NAMES}
+      emptyMessage={t("DashboardCustody.walletNoActivityBody")}
+    />
   );
 }
 
@@ -595,7 +565,6 @@ export function WalletOverviewTab({
       >
         <Suspense fallback={<PartSkeleton />}>
           <RecentActivityRows
-            walletId={wallet.walletId}
             custodyWalletId={wallet.custodyWalletId}
             balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}

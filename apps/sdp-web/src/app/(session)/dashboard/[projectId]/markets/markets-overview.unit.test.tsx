@@ -231,7 +231,7 @@ function summary(
     retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
     shelf,
-    shelfUnread: shelf.strategies === undefined && !shelf.error,
+    listingUnread: shelf.strategies === undefined && !shelf.error,
   };
 }
 
@@ -322,11 +322,11 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY500 USDC",
-      "Gauntlet USDCKamino · 5.0% APY250 USDC",
+      "Steakhouse USDCKamino · 6.2% APY500.00 USDC",
+      "Gauntlet USDCKamino · 5.0% APY250.00 USDC",
     ]);
     expect(hero.textContent).toContain("$500.00available");
-    expect(hero.textContent).toContain("+$12.34net earnings");
+    expect(hero.textContent).toContain("+$12.34est. earnings");
   });
 
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {
@@ -341,19 +341,19 @@ describe("MarketsOverview", () => {
     expect(heroSection().textContent).toContain("—");
     expect(heroSection().textContent).not.toContain("$750.00");
     expect(heroSection().textContent).not.toContain("$12.34");
-    expect(heroSection().textContent).toContain("—net earnings");
+    expect(heroSection().textContent).toContain("—est. earnings");
   });
 
   it.each([
     ["-0.000001", "≈$0.00", "−$0.000001"],
     ["0.001", "≈$0.00", "+$0.001"],
     ["-2.25", "−$2.25", "−$2.25"],
-  ])("shows %s under net earnings with its exact signed hint", (earnedUsd, display, exact) => {
+  ])("shows %s under est. earnings with its exact signed hint", (earnedUsd, display, exact) => {
     mocks.summary = summary({ earnedUsd });
     renderOverview();
     const hero = within(heroSection());
     expect(hero.getByText(display)).toBeDefined();
-    expect(hero.getByText("net earnings")).toBeDefined();
+    expect(hero.getByText("est. earnings")).toBeDefined();
     expect(hero.getByRole("button", { name: (text) => text.includes(exact) })).toBeDefined();
   });
 
@@ -445,10 +445,10 @@ describe("MarketsOverview", () => {
     // for a proven wallet transfer. The completed deposit has no settlement data.
     expect(rows.map(cells)).toEqual([
       ["Deposited", "Steakhouse USDCDeposited", "—"],
-      ["Deposit failed", "Gauntlet USDCDeposit failed", "150 USDC"],
-      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.999999 USDC"],
-      ["Withdrawing", "Kamino gauntletWithdrawing", "All holdings"],
-      ["Depositing", "Steakhouse USDCDepositing", "50 USDC"],
+      ["Deposit failed", "Gauntlet USDCDeposit failed", "150.00 USDC"],
+      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.99 USDC"],
+      ["Withdrawal pending", "Kamino gauntletWithdrawal pending", "All holdings"],
+      ["Depositing", "Steakhouse USDCDepositing", "50.00 USDC"],
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`
@@ -550,12 +550,12 @@ describe("MarketsOverview", () => {
     expect(overviewState(container)).toBe("failed");
   });
 
-  it("says nothing is at work yet, and offers a custody manager a wallet to fund", () => {
+  it("shows the empty balance and offers a custody manager a wallet to fund", () => {
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("zero");
-    expect(screen.getByRole("heading", { name: "Nothing at work yet" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No USD stablecoin balance" })).not.toBeNull();
     expect(screen.getByRole("link", { name: "Fund a wallet" }).getAttribute("href")).toBe(
       `${PROJECT}/wallets`
     );
@@ -568,7 +568,7 @@ describe("MarketsOverview", () => {
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     renderOverview();
-    expect(screen.getByRole("heading", { name: "Nothing at work yet" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "No USD stablecoin balance" })).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Fund a wallet" })).toBeNull();
   });
 
@@ -590,13 +590,12 @@ describe("MarketsOverview", () => {
         });
       },
     ],
-  ])("explains unavailable trading outside the actions without DvP (%s)", (state, arrange) => {
+  ])("omits trading actions and notices without DvP (%s)", (state, arrange) => {
     mocks.flags = { ...dashboardFlagsAt("stable"), earn: true, markets: true };
     arrange();
     const { container } = renderOverview();
     expect(overviewState(container)).toBe(state);
-    const notice = screen.getByText("Trading is unavailable in this environment.");
-    expect(notice.closest('[data-markets-section="tiles"]')).toBeNull();
+    expect(screen.queryByText(/Trading is unavailable/)).toBeNull();
     expect(screen.queryByText("New trade")).toBeNull();
     expect(container.querySelector('a[href*="/markets/dvp"]')).toBeNull();
   });

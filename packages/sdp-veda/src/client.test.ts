@@ -6,7 +6,7 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type { EarnVaultOperationRunner } from "@sdp/earn/types";
-import type { VedaDeployment } from "@sdp/types/veda-programs";
+import { type VedaDeployment, vedaDeployment } from "@sdp/types/veda-programs";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -236,6 +236,16 @@ describe("buildVaultDeposit", () => {
       { rentPayer?: string },
     ];
     expect(String(built.rentPayer)).toBe(SPONSOR);
+  });
+
+  it("identifies the SPL deposit source on each cluster", () => {
+    for (const cluster of ["devnet", "mainnet-beta"] as const) {
+      expect(client.depositSource(cluster)).toEqual({
+        programAddress: vedaDeployment(cluster)?.vaultProgramAddress,
+        name: "user_ata",
+        slot: 5,
+      });
+    }
   });
 
   it("serializes the plan into the dependency-free Earn contract", async () => {
@@ -514,21 +524,21 @@ describe("quoteVaultDeposit", () => {
 });
 
 describe("buildVaultWithdrawal", () => {
-  /**
-   * Refused HERE, exactly like the deposit's `minSharesOut`: the SDK will not
-   * apply an implicit tolerance, and on the way OUT the floor is the caller's
-   * MONEY. A typed INVALID_AMOUNT before any chain work is the caller-fixable
-   * answer.
-   */
-  it("refuses to build without a minAmountOut floor", async () => {
-    await expect(
-      client.buildVaultWithdrawal(sandbox, {
-        providerReference: VAULT_A,
-        owner: OWNER,
-        shares: "5",
-      })
-    ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
-    expect(mocks.buildVedaWithdrawPlan).not.toHaveBeenCalled();
+  it("builds without a minAmountOut floor when the caller names none", async () => {
+    mocks.buildVedaWithdrawPlan.mockResolvedValue({ ...plan(), accepted: { shares: "5" } });
+
+    const result = await client.buildVaultWithdrawal(sandbox, {
+      providerReference: VAULT_A,
+      owner: OWNER,
+      shares: "5",
+    });
+
+    expect(result.accepted).toEqual({ shares: "5" });
+    expect(mocks.buildVedaWithdrawPlan).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ shares: "5", minAmountOut: undefined })
+    );
   });
 
   it("serializes the exit plan into the dependency-free Earn contract", async () => {
@@ -609,6 +619,10 @@ describe("queued withdrawal capability", () => {
       "Program data: provider-owned-payload",
       `Program ${QUEUE_PROGRAM} success`,
     ];
+    const receipt = {
+      transaction: { message: { accountKeys: [QUEUE_PROGRAM] } },
+      meta: { err: null, logMessages: logs },
+    };
     mocks.parseVedaWithdrawalLifecycleEvents.mockReturnValue([
       {
         kind: "withdrawalFulfilled",
@@ -630,23 +644,27 @@ describe("queued withdrawal capability", () => {
       client.decodeQueuedWithdrawalLifecycleEvents(sandbox, {
         providerReference: VAULT_A,
         requestAddress: VAULT_B,
-        logs,
+        receipt,
+        logsReadable: true,
         shareDecimals: 6,
         assetDecimals: 6,
       })
-    ).resolves.toEqual([
-      {
-        kind: "withdrawalFulfilled",
-        requestAddress: VAULT_B,
-        owner: OWNER,
-        assetMint: DEPOSIT_MINT,
-        nonce: "3",
-        sharesBurned: "2.5",
-        assetsPaid: "2.4875",
-        fulfilledAt: "1800000100",
-      },
-    ]);
-    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(logs, {
+    ).resolves.toEqual({
+      conclusive: false,
+      events: [
+        {
+          kind: "withdrawalFulfilled",
+          requestAddress: VAULT_B,
+          owner: OWNER,
+          assetMint: DEPOSIT_MINT,
+          nonce: "3",
+          sharesBurned: "2.5",
+          assetsPaid: "2.4875",
+          fulfilledAt: "1800000100",
+        },
+      ],
+    });
+    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(receipt, {
       queueProgramAddress: address(QUEUE_PROGRAM),
       shareDecimals: 6,
       assetDecimals: 6,
@@ -759,10 +777,11 @@ describe("queued withdrawal capability", () => {
     expect(String(input.rentPayer)).toBe(SPONSOR);
   });
 
-  it("builds a plain cancellation plan for the named request", async () => {
+  it("builds a plain cancellation plan with the live request it takes back", async () => {
     mocks.buildVedaQueuedWithdrawalCancelPlan.mockResolvedValue({
       ...plan(),
       accepted: { shares: "2.5" },
+      request: queuedRequest({ status: "expiredCancelable" }),
     });
 
     const result = await client.buildQueuedWithdrawalCancel(sandbox, {
@@ -772,6 +791,19 @@ describe("queued withdrawal capability", () => {
     });
 
     expect(result.accepted).toEqual({ shares: "2.5" });
+    expect(result.request).toEqual({
+      requestAddress: VAULT_B,
+      providerReference: VAULT_A,
+      owner: OWNER,
+      nonce: "3",
+      assetMint: DEPOSIT_MINT,
+      shares: "2.5",
+      assets: "2.4875",
+      creationTimestamp: "1800000000",
+      maturityTimestamp: "1800000060",
+      deadlineTimestamp: "1800000180",
+      status: "expiredCancelable",
+    });
     const [, , input] = mocks.buildVedaQueuedWithdrawalCancelPlan.mock.calls[0] as [
       unknown,
       unknown,

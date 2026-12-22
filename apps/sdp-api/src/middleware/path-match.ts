@@ -1,3 +1,22 @@
+// Routes that need no KV bindings. Shared by kvStoreMiddleware (skip the
+// throw-on-missing-binding) and skipRateLimitPaths (skip rate-limit's
+// c.var.kv deref). Both middlewares match via matchesFreePath (exact,
+// segment-prefix, or single-segment `*` wildcard), so listing `/` here only
+// skips the root redirect, not the whole API. The token-metadata entry frees
+// only the public `metadata.json` route — the `*` matches exactly the token-id
+// segment, so neither the sibling authed `/v1/issuance/tokens/:id/...` routes
+// nor any future `/.../metadata.json` elsewhere are silently freed.
+export const KV_FREE_PATHS = [
+  "/",
+  "/health",
+  "/health/ready",
+  "/openapi.json",
+  "/docs",
+  "/llms.txt",
+  "/webhooks",
+  "/v1/issuance/tokens/*/metadata.json",
+] as const;
+
 /**
  * Shared matcher for the KV-free / rate-limit-free path lists (KV_FREE_PATHS).
  *

@@ -3,8 +3,11 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import type { ReactNode } from "react";
+import { ActivityScopeSkeleton } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope-skeleton";
+import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
 import { RECENT_DEPOSIT_COLUMN_WIDTHS } from "@/app/(session)/dashboard/[projectId]/payments/ramps/components/recent-deposit-columns";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import type { DashboardFlags } from "@/flags/dashboard";
 
 const TABLE_ROW_IDS = [
   "payments-loading-row-1",
@@ -33,14 +36,14 @@ interface ListSkeletonColumn {
 }
 
 type ListSkeletonVariant =
-  | "payments-transactions"
+  | "activity"
   | "counterparty-directory"
   | "payment-requests"
   | "recurring-payments";
 
 /** The Payments lists' columns, in order, so a loading list lines up with the settled one. */
 const LIST_SKELETON_COLUMNS: Record<ListSkeletonVariant, readonly ListSkeletonColumn[]> = {
-  "payments-transactions": [
+  activity: [
     { id: "status", cellSkeletonClassName: "h-4 w-20" },
     { id: "type", cellSkeletonClassName: "h-4 w-24" },
     { id: "amount", headerClassName: "text-right", cellSkeletonClassName: "ml-auto h-4 w-24" },
@@ -140,8 +143,10 @@ function ListTableSkeleton({ variant }: { variant: ListSkeletonVariant }) {
 function ListPageSkeleton({
   layout,
   children,
+  showScope,
 }: {
   layout: ListSkeletonVariant;
+  showScope?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -150,6 +155,7 @@ function ListPageSkeleton({
       data-loading-layout={layout}
       aria-busy="true"
     >
+      {showScope && <ActivityScopeSkeleton />}
       <ListToolbarSkeleton />
       {children ?? <ListTableSkeleton variant={layout} />}
     </DashboardWorkspaceOverviewPanel>
@@ -432,7 +438,7 @@ export function CounterpartyDetailSkeleton() {
 function RecordPageSkeleton({
   layout,
 }: {
-  layout: "payment-transaction-detail" | "payment-request-detail";
+  layout: "activity-transaction" | "payment-request-detail";
 }) {
   return (
     <DashboardWorkspaceOverviewPanel data-loading-layout={layout} aria-busy="true">
@@ -463,7 +469,7 @@ function RecordPageSkeleton({
 }
 
 export function PaymentTransactionDetailSkeleton() {
-  return <RecordPageSkeleton layout="payment-transaction-detail" />;
+  return <RecordPageSkeleton layout="activity-transaction" />;
 }
 
 export function PaymentRequestDetailSkeleton() {
@@ -512,14 +518,17 @@ export function RecurringPaymentDetailSkeleton() {
 export function TransactionsResultsSkeleton() {
   return (
     <section data-loading-transaction-results aria-busy="true">
-      <ListTableSkeleton variant="payments-transactions" />
+      <ListTableSkeleton variant="activity" />
     </section>
   );
 }
 
-export function PaymentsTransactionsPageSkeleton() {
+export function PaymentsTransactionsPageSkeleton({ flags }: { flags?: DashboardFlags }) {
   return (
-    <ListPageSkeleton layout="payments-transactions">
+    <ListPageSkeleton
+      layout="activity"
+      showScope={flags && enabledTransactionModules(flags).includes("earn")}
+    >
       <TransactionsResultsSkeleton />
     </ListPageSkeleton>
   );

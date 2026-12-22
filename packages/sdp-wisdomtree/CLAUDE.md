@@ -4,9 +4,9 @@ Kit-native instruction building for WisdomTree Connect's tokenized funds on
 Solana, live position reads and order-settlement observations. It builds
 unsigned plans and reads chain/provider state; it never signs, submits or
 touches a database. Signing and submission belong to the API. The Connect REST
-client (OAuth, products, on-receipt wallets, admission and order lookup) lives
-in `@sdp/earn/providers/wisdomtree/connect`; this package adds instruction
-building and source-correlated settlement candidates.
+client (OAuth, products, on-receipt wallets, customer approval and order
+lookup) lives in `@sdp/earn/providers/wisdomtree/connect`; this package adds
+instruction building and source-correlated settlement candidates.
 
 Read `packages/sdp-earn/CLAUDE.md` for the catalogue side and ADR 0002 for the
 pluggability invariants. `@sdp/kamino` is the structural precedent; the notes
@@ -88,16 +88,17 @@ create durable holds; corrected issuer reports need no manual hold release.
 
 ## Deposit eligibility and fund transfers
 
-Use the [WisdomTree onboarding guide](../../docs/architecture/wisdomtree-onboarding.md)
-for the current Connect access model, freeze checks, launch evidence and open
-questions. Hosted deposits require a linked customer. Only standalone tooling
-can use the authenticated organization's own wallet registry without a child
-reference.
+`checkDepositEligibility` is the whole deposit gate: the wallet holds the
+issuer's on-chain credential, and any WTGXX account it has is unfrozen. It reads
+only Solana by design: no Connect call, API key or SDP customer link. The
+[onboarding guide](../../docs/architecture/wisdomtree-onboarding.md#purchase-eligibility)
+covers what the credential doesn't prove and what still needs Connect.
 
 A subscription transfers USDC. The fund's transfer hook cannot stop that
-payment if the customer cannot receive WTGXX. Keep the live issuer and
-[Solana eligibility checks](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
-in the shared deposit path.
+payment if the customer cannot receive WTGXX. Keep the live
+[eligibility check](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
+in the shared deposit path. `checkWisdomTreeConnectApproval` in `connect.ts`
+serves the operator link only.
 
 A redemption transfers fund tokens and runs the issuer's hook on chain.
 `transfer-hook.ts` resolves the hook's live ExtraAccountMetaList. The WTGXX

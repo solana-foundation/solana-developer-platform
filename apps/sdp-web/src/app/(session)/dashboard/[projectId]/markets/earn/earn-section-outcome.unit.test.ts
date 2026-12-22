@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { formatDateTime } from "@/lib/date-format";
-import { testEarnOperation } from "@/test/earn-operations";
+import { testCancellation, testEarnOperation, testPendingWithdrawal } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   type EarnOutcomeContext,
@@ -90,7 +90,7 @@ describe("earnDepositOutcome", () => {
 
   const depositing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.depositing", { amount: "250 USDC" }),
+    title: t("DashboardEarn.outcome.depositing", { amount: "250.00 USDC" }),
     note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
   } as const;
   const confirmed = (amount: string): EarnSectionOutcome => ({
@@ -147,7 +147,7 @@ describe("earnDepositOutcome", () => {
       operation: deposit({ terms: SWAP_TERMS }),
       expected: {
         tone: "pending",
-        title: t("DashboardEarn.outcome.swapping", { amount: "251 PYUSD" }),
+        title: t("DashboardEarn.outcome.swapping", { amount: "251.00 PYUSD" }),
         note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
       },
     },
@@ -175,7 +175,7 @@ describe("earnDepositOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("249.9 USDC"),
+      expected: confirmed("249.90 USDC"),
     },
     {
       name: "landed with a settled amount but no delivery does not claim the requested amount",
@@ -214,7 +214,7 @@ describe("earnDepositOutcome", () => {
         tone: "landed",
         title: t("DashboardEarn.outcome.depositConfirmed"),
         note: t("DashboardEarn.outcome.swapConfirmedNote", {
-          amount: "249.9 USDC",
+          amount: "249.90 USDC",
           strategy: "Prime USDC",
         }),
       },
@@ -290,16 +290,16 @@ describe("earnWithdrawOutcome", () => {
     estimatedSeconds: null,
     mechanism: "provider_order",
   };
-  // No mechanism: the route reads from the id, up to the request it recovers.
+  // No mechanism: the route reads from the id, up to the request it cancels.
   const RECOVERY: OperationOption = {
     id: "recover_expired_escrow:request-1",
-    label: "Recover expired escrowed shares",
+    label: "Cancel withdrawal",
     settlement: "instant",
     estimatedSeconds: null,
   };
   const RELEASE: OperationOption = {
     id: "release_current_redemption",
-    label: "Release current pending redemption",
+    label: "Cancel withdrawal",
     settlement: "instant",
     estimatedSeconds: null,
     mechanism: "release_current_redemption",
@@ -334,6 +334,18 @@ describe("earnWithdrawOutcome", () => {
     return { ...NO_TERMS, estimate, options: [option], selectedOptionId: option.id };
   }
 
+  /** Terms whose transaction swaps the payout from USDC into USDT. */
+  function swapped(terms: Operation["terms"]): Operation["terms"] {
+    return {
+      ...terms,
+      payout: {
+        swapInput: { mint: USDC, value: "24.49999" },
+        quotedOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.48" },
+        minimumOutput: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.47" },
+      },
+    };
+  }
+
   function withdrawal(
     terms: Operation["terms"],
     changes: Partial<Operation> = {},
@@ -361,7 +373,7 @@ describe("earnWithdrawOutcome", () => {
   } as const;
   const withdrawing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.withdrawing", { amount: "25 USDC" }),
+    title: t("DashboardEarn.outcome.withdrawing", { amount: "25.00 USDC" }),
     note: t("DashboardEarn.outcome.withdrawingNote", { wallet: "Treasury" }),
   } as const;
   const requesting = {
@@ -369,15 +381,16 @@ describe("earnWithdrawOutcome", () => {
     title: t("DashboardEarn.outcome.requesting"),
     note: t("DashboardEarn.outcome.requestingNote", { provider: PROVIDER }),
   } as const;
-  const returningShares = {
+  const cancelling = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.returningShares"),
+    title: t("DashboardEarn.outcome.cancelling"),
     note: t("DashboardEarn.outcome.returningSharesNote", { provider: PROVIDER }),
   } as const;
-  const sharesReturned = {
-    title: t("DashboardEarn.outcome.sharesReturned"),
-    note: t("DashboardEarn.outcome.sharesReturnedNote", { wallet: "Treasury" }),
-  } as const;
+  const cancelled = (note: string): EarnSectionOutcome => ({
+    tone: "landed",
+    title: t("DashboardEarn.outcome.withdrawalCancelled"),
+    note,
+  });
   const confirmed = (amount: string): EarnSectionOutcome => ({
     tone: "landed",
     title: t("DashboardEarn.outcome.withdrawalConfirmed"),
@@ -433,7 +446,7 @@ describe("earnWithdrawOutcome", () => {
       expected: {
         ...withdrawing,
         title: t("DashboardEarn.outcome.withdrawing", {
-          amount: `3 ${t("DashboardEarn.core.shareUnit")}`,
+          amount: `3.00 ${t("DashboardEarn.core.shareUnit")}`,
         }),
       },
     },
@@ -448,7 +461,7 @@ describe("earnWithdrawOutcome", () => {
       expected: {
         ...withdrawing,
         title: t("DashboardEarn.outcome.withdrawing", {
-          amount: `5 ${t("DashboardEarn.parRedemption.intermediateUnit")}`,
+          amount: `5.00 ${t("DashboardEarn.parRedemption.intermediateUnit")}`,
         }),
       },
     },
@@ -479,14 +492,15 @@ describe("earnWithdrawOutcome", () => {
       },
     },
     {
-      name: "no route on record reads as instant",
+      // Never "Withdrawing" for money the provider may hold for days.
+      name: "no route on record reads as one the provider pays later",
       operation: withdrawal(NO_TERMS),
-      expected: withdrawing,
+      expected: requesting,
     },
     {
-      name: "several routes and none selected reads as instant",
+      name: "several routes and none selected reads as one the provider pays later",
       operation: withdrawal({ ...NO_TERMS, options: [QUEUE, DIRECT] }, { status: "settling" }),
-      expected: withdrawing,
+      expected: requested(setAside),
     },
     {
       name: "instant, landed, names the amount SDP proved delivered",
@@ -494,7 +508,53 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
+    },
+    {
+      name: "a payout withdrawal names what the swap delivered, not the deposit token",
+      operation: withdrawal(swapped(routed(DIRECT)), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({
+          settledAmount: SETTLED,
+          settledPayout: { mint: requiredWellKnownMint("USDT", "mainnet-beta"), value: "24.88" },
+          settlementOutcome: "delivered",
+        }),
+      }),
+      expected: confirmed("24.88 USDT"),
+    },
+    {
+      name: "a payoutMint naming the deposit token is a plain withdrawal, its amount known",
+      operation: withdrawal(routed(DIRECT), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: USDC,
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: confirmed("24.90 USDC"),
+    },
+    {
+      name: "a payout withdrawal whose swap delivery is unknown claims no amount",
+      operation: withdrawal(swapped(routed(DIRECT)), {
+        status: "completed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
+      }),
+      expected: unavailable,
     },
     {
       name: "instant, landed with a settled amount but no delivery, does not claim the amount asked",
@@ -536,7 +596,7 @@ describe("earnWithdrawOutcome", () => {
         },
         REDEEM
       ),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
     {
       name: "landed with no amount anywhere reports an unavailable amount",
@@ -606,14 +666,14 @@ describe("earnWithdrawOutcome", () => {
       expected: requested(`${setAside} ${paymentCanStart(AFTER_A_DAY)}`),
     },
     {
-      name: "delayed requests name the exact shares held separately from the token requested",
+      name: "delayed requests name the shares held separately from the token requested",
       operation: withdrawal(
         { ...routed(ORDER, ESTIMATE), inputAmount: { mint: "shares", value: "24.000000001" } },
         { status: "settling" }
       ),
       expected: requested(
         t("DashboardEarn.outcome.requestedNote", {
-          amount: `24.000000001 ${t("DashboardEarn.core.shareUnit")}`,
+          amount: `24.00 ${t("DashboardEarn.core.shareUnit")}`,
         })
       ),
     },
@@ -638,39 +698,30 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.9 USDC"),
+      expected: confirmed("24.90 USDC"),
     },
-    // Recovery.
+    // Cancelled, read from the operation that cancels it.
     {
-      name: "a recovery in flight is returning shares",
+      name: "a cancellation in flight is cancelling the withdrawal",
       operation: withdrawal(routed(RECOVERY), {}, { kind: "all" }),
-      expected: returningShares,
+      expected: cancelling,
     },
     {
-      name: "a release, settling, names the redemption",
+      name: "a redemption's cancellation, settling, reads the same",
       operation: withdrawal(routed(RELEASE), { status: "settling" }, { kind: "all" }),
-      expected: { ...returningShares, title: t("DashboardEarn.outcome.releasing") },
+      expected: cancelling,
     },
     {
-      name: "a recovery with no provider names the fallback",
+      name: "a cancellation with no provider names the fallback",
       operation: withdrawal(routed(RECOVERY), {}, { kind: "all" }),
       context: noProvider,
       expected: {
-        ...returningShares,
+        ...cancelling,
         note: t("DashboardEarn.outcome.returningSharesNote", { provider: FALLBACK_PROVIDER }),
       },
     },
     {
-      name: "a recovery that recovered lands the shares back",
-      operation: withdrawal(
-        routed(RECOVERY),
-        { status: "completed", result: result({ settlementOutcome: "recovered" }) },
-        { kind: "all" }
-      ),
-      expected: { tone: "landed", ...sharesReturned },
-    },
-    {
-      name: "an escrow recovery names only the exact returned shares",
+      name: "a cancelled request names the shares that came back, cut to two places",
       operation: withdrawal(
         routed(RECOVERY),
         {
@@ -682,72 +733,87 @@ describe("earnWithdrawOutcome", () => {
         },
         { kind: "all" }
       ),
-      expected: {
-        tone: "landed",
-        title: t("DashboardEarn.outcome.sharesReturned"),
-        note: t("DashboardEarn.outcome.sharesReturnedAmount", {
-          amount: `24.987654321 ${t("DashboardEarn.core.shareUnit")}`,
+      expected: cancelled(
+        t("DashboardEarn.outcome.sharesReturnedAmount", {
+          amount: `24.98 ${t("DashboardEarn.core.shareUnit")}`,
           wallet: "Treasury",
-        }),
-      },
+        })
+      ),
     },
     {
-      name: "releasing a redemption does not claim a share return or a payout",
+      name: "a cancelled request with no amount stated says where the shares are",
+      operation: withdrawal(
+        routed(RECOVERY),
+        { status: "completed", result: result({ settlementOutcome: "recovered" }) },
+        { kind: "all" }
+      ),
+      expected: cancelled(t("DashboardEarn.outcome.sharesReturned")),
+    },
+    {
+      name: "a cancelled redemption claims neither shares nor a payout",
+      operation: withdrawal(
+        routed(RELEASE),
+        { status: "completed", result: result({ settlementOutcome: "recovered" }) },
+        { kind: "all" }
+      ),
+      expected: cancelled(t("DashboardEarn.outcome.releasedNote")),
+    },
+    {
+      name: "a cancellation that failed left the withdrawal pending, and says why",
       operation: withdrawal(
         routed(RELEASE),
         {
-          status: "completed",
-          result: result({ settlementOutcome: "recovered" }),
+          status: "failed",
+          error: { code: "TRANSACTION_FAILED", message: "The request had closed." },
         },
         { kind: "all" }
       ),
       expected: {
-        tone: "landed",
-        title: t("DashboardEarn.outcome.released"),
-        note: t("DashboardEarn.outcome.releasedNote"),
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
+        note: "The request had closed.",
       },
     },
     {
-      name: "a recovery completed without evidence never claims a share return",
+      name: "a cancellation that expired unsent moved nothing",
       operation: withdrawal(
         routed(RELEASE),
-        { status: "completed", result: result() },
+        {
+          status: "failed",
+          error: { code: "TRANSACTION_EXPIRED", message: "The transaction expired." },
+        },
         { kind: "all" }
       ),
       expected: {
-        tone: "landed",
-        title: t("DashboardEarn.outcome.recoveryConfirmed"),
-        note: t("DashboardEarn.outcome.amountUnknown"),
+        tone: "ended",
+        title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
+        note: nothingMoved,
       },
     },
+    // Cancelled, read from the withdrawal itself.
     {
-      name: "a selected escrow recovery alone does not establish a share return",
-      operation: withdrawal(
-        routed(RECOVERY),
-        { status: "completed", result: null },
-        { kind: "all" }
-      ),
-      expected: {
-        tone: "landed",
-        title: t("DashboardEarn.outcome.recoveryConfirmed"),
-        note: t("DashboardEarn.outcome.amountUnknown"),
-      },
-    },
-    {
-      name: "an exit that recovered ended with its shares back",
+      name: "a withdrawal whose request was cancelled reads as its cancellation does",
       operation: withdrawal(routed(QUEUE), {
-        status: "completed",
-        result: result({ settlementOutcome: "recovered" }),
+        status: "cancelled",
+        result: result({
+          settlementOutcome: "cancelled",
+          settledAmount: { mint: "share-mint", value: "24.987654321" },
+        }),
       }),
-      expected: { tone: "ended", ...sharesReturned },
+      expected: cancelled(
+        t("DashboardEarn.outcome.sharesReturnedAmount", {
+          amount: `24.98 ${t("DashboardEarn.core.shareUnit")}`,
+          wallet: "Treasury",
+        })
+      ),
     },
     {
-      name: "an exit cancelled with its shares returned ended with them back",
-      operation: withdrawal(routed(QUEUE), {
+      name: "a redemption that was cancelled reads as its cancellation does",
+      operation: withdrawal(routed(OPERATOR), {
         status: "cancelled",
         result: result({ settlementOutcome: "cancelled" }),
       }),
-      expected: { tone: "ended", ...sharesReturned },
+      expected: cancelled(t("DashboardEarn.outcome.releasedNote")),
     },
     // Ended otherwise.
     {
@@ -757,6 +823,42 @@ describe("earnWithdrawOutcome", () => {
         tone: "ended",
         title: t("DashboardEarn.outcome.withdrawalCancelled"),
         note: nothingMoved,
+      },
+    },
+    {
+      name: "a payout swap that failed on chain keeps its reason and points to the deposit token",
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: `custom program error: 0x1900 ${t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" })}`,
+      },
+    },
+    {
+      name: "a payout withdrawal refused before it landed keeps its own reason",
+      operation: withdrawal(swapped(routed(DIRECT, ESTIMATE)), {
+        status: "failed",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: ASKED,
+          payoutMint: requiredWellKnownMint("USDT", "mainnet-beta"),
+        },
+        error: { code: "SIGNING_REJECTED", message: "The sponsor refused to sign." },
+      }),
+      expected: {
+        tone: "failed",
+        title: t("DashboardEarn.outcome.withdrawalFailed"),
+        note: "The sponsor refused to sign.",
       },
     },
     {
@@ -791,7 +893,7 @@ describe("earnWithdrawOutcome", () => {
     ["fulfillable", `${setAside} ${paymentCanStart(STORED_START)}`],
     ["closed_or_unknown", t("DashboardEarn.queuedWithdraw.closedOrUnknownBody")],
     ["expired_cancelable", t("DashboardEarn.queuedWithdraw.recoveryReady")],
-    ["cancelling", t("DashboardEarn.queuedWithdraw.statusCancelling")],
+    ["cancelling", t("DashboardEarn.queuedWithdraw.statusChecking")],
     ["fulfilled", t("DashboardEarn.queuedWithdraw.statusChecking")],
     ["cancelled", t("DashboardEarn.queuedWithdraw.statusChecking")],
     ["failed", t("DashboardEarn.queuedWithdraw.statusChecking")],
@@ -806,7 +908,19 @@ describe("earnWithdrawOutcome", () => {
         },
       }),
     });
-    expect(earnWithdrawOutcome(operation, context)).toEqual(requested(note));
+    expect(earnWithdrawOutcome(operation, context)).toEqual(
+      status === "expired_cancelable"
+        ? { ...requested(note), title: t("DashboardEarn.movementStatus.withdrawalExpired") }
+        : requested(note)
+    );
+  });
+
+  it("reads a pending withdrawal as cancelling from the moment its cancellation is accepted", () => {
+    const pending = testPendingWithdrawal();
+    const marked = { ...pending, canCancel: false, cancelRequestedAt: pending.updatedAt };
+    expect(earnWithdrawOutcome(pending, context)?.title).toBe(t("DashboardEarn.outcome.requested"));
+    expect(earnWithdrawOutcome(marked, context)).toEqual(cancelling);
+    expect(earnWithdrawOutcome(testCancellation(pending), context)).toEqual(cancelling);
   });
 
   it("states a recorded payment date in UTC", () => {

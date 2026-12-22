@@ -104,7 +104,9 @@ it("requires the credential settings of the providers in its release channel, an
   );
 });
 
-function startWithMockGoogle() {
+type MockGoogleSettings = Partial<Settings & { PRIVY_APP_ID: string; PRIVY_APP_SECRET: string }>;
+
+function startWithMockGoogle(settings: MockGoogleSettings) {
   return spawn(process.execPath, ["--import", "tsx", "src/test/helpers/cloud-run-key-fetch.ts"], {
     cwd: APP_DIR,
     env: {
@@ -114,15 +116,33 @@ function startWithMockGoogle() {
       SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
       PRIVY_APP_ID: "test",
       PRIVY_APP_SECRET: "test",
+      ...settings,
     },
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });
 }
 
+it("on Cloud Run serving only mainnet, starts without any platform provider credentials", {
+  timeout: 10_000,
+}, async (t) => {
+  const child = startWithMockGoogle({
+    PORT: "48793",
+    SAFE_PROXY_ALLOWED_CLUSTERS: "mainnet-beta",
+    SDP_RELEASE_CHANNEL: EVERY_PROVIDER_CHANNEL,
+    PRIVY_APP_ID: undefined,
+    PRIVY_APP_SECRET: undefined,
+  });
+  t.after(() => {
+    child.kill("SIGKILL");
+  });
+  const messages = on(child, "message", { signal: t.signal, close: ["exit"] });
+  assert.equal((await messages.next()).value?.[0], 0);
+});
+
 it("stays live but refuses traffic through a 150s Google key outage, then verifies callers", {
   timeout: 10_000,
 }, async (t) => {
-  const child = startWithMockGoogle();
+  const child = startWithMockGoogle({});
   t.after(() => {
     child.kill();
   });
@@ -184,7 +204,7 @@ it("stays live but refuses traffic through a 150s Google key outage, then verifi
 });
 
 it("shuts down cleanly during the key retry delay", { timeout: 10_000 }, async (t) => {
-  const child = startWithMockGoogle();
+  const child = startWithMockGoogle({});
   t.after(() => {
     child.kill("SIGKILL");
   });

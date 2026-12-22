@@ -1,3 +1,4 @@
+import { MAX_TRANSACTION_SIZE_BYTES } from "@sdp/solana/transaction-message";
 import {
   type Operation,
   type OperationIntent,
@@ -21,13 +22,8 @@ import {
   type OperationUpdate,
   type PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
-import {
-  badRequest,
-  conflict,
-  internalError,
-  notFound,
-  partnerDepositLimitExceeded,
-} from "@/lib/errors";
+import { conflict, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 import type { Env } from "@/types/env";
@@ -41,11 +37,13 @@ export type PreparedOperationResult =
   | { kind: "replayed"; record: OperationRecord };
 
 const requestKeySchema = z.string().trim().min(1).max(256);
+/** Base64 of the largest transaction any version SDP builds allows (Kit's v1 limit). */
+const MAX_SIGNED_TRANSACTION_BASE64_LENGTH = Math.ceil(MAX_TRANSACTION_SIZE_BYTES / 3) * 4;
 const signedAttemptSchema = z.strictObject({
   signedTransaction: z
     .string()
     .min(1)
-    .max(1700)
+    .max(MAX_SIGNED_TRANSACTION_BASE64_LENGTH)
     .regex(/^[A-Za-z0-9+/]+={0,2}$/),
   signature: z.string().min(1).max(128),
   lastValidBlockHeight: z.string().regex(/^\d+$/),
@@ -88,6 +86,7 @@ export class OperationsService {
   async prepare(
     scope: OperationScope,
     input: {
+      externalId?: string;
       intent: OperationIntent;
       source: OperationSource;
       requestKey: string;
@@ -123,6 +122,7 @@ export class OperationsService {
         source: input.source,
         principal,
         requestKey,
+        externalId: input.externalId,
         fingerprint: input.fingerprint,
         prepared: input.prepared,
       },
@@ -151,7 +151,7 @@ export class OperationsService {
     if (input.cursor !== undefined) {
       const cursor = decodeKeysetCursor(input.cursor);
       if (cursor === null || !z.string().datetime().safeParse(cursor.value).success)
-        throw badRequest("Invalid operation cursor");
+        throw invalidField("cursor", "invalid_value", "Invalid operation cursor");
       before = { createdAt: cursor.value, id: cursor.id };
     }
     const rows = await this.repository.list(scope, { ...input, limit: limit + 1, before });
@@ -193,12 +193,20 @@ export class OperationsService {
         operation.nextAction?.type === "sign_transaction" &&
         input.signedTransaction === undefined
       )
-        throw badRequest("Sign the prepared transaction before executing this action");
+        throw invalidField(
+          "signedTransaction",
+          "invalid_value",
+          "Sign the prepared transaction before executing this action"
+        );
       if (
         input.signedTransaction !== undefined &&
         operation.nextAction?.type !== "sign_transaction"
       )
-        throw badRequest("This action does not accept a caller-signed transaction");
+        throw invalidField(
+          "signedTransaction",
+          "invalid_value",
+          "This action does not accept a caller-signed transaction"
+        );
       if (
         operation.nextAction?.type !== "sign_transaction" &&
         operation.nextAction?.type !== "submit"

@@ -7,6 +7,7 @@ import type {
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { VEDA_DEVNET_TEST_VAULT_ADDRESS } from "@sdp/types/veda-programs";
 import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { earnJurisdictionRulesFor } from "@/routes/earn/handlers/jurisdictions";
 
 /** Stable identities shared by the core contract examples. */
 export const EARN_EXAMPLE_IDS = {
@@ -79,6 +80,16 @@ export const EARN_POSITION_EXAMPLE = {
   costBasisKnown: true,
   costBasis: "100",
   earned: "0.37",
+  periodStartedAt: "2026-11-20T15:00:41.000Z",
+  attribution: {
+    sdpShares: "98.41",
+    externalShares: "0",
+    sdpIntermediateAmount: "0",
+    externalIntermediateAmount: "0",
+    sdpTokenValue: "100.37",
+    externalTokenValue: "0",
+    lifetimeEarned: "0.37",
+  },
 } satisfies EarnCorePosition;
 
 /** A tracked Veda position with all shares in the expired request's escrow. */
@@ -124,6 +135,10 @@ export const EARN_DISCOVERY_EXAMPLE = {
   strategies: [
     {
       ...EARN_STRATEGY_EXAMPLE,
+      jurisdictionRules: earnJurisdictionRulesFor(
+        "kamino",
+        EARN_STRATEGY_EXAMPLE.providerReference
+      ),
       rate: {
         value: null,
         measure: "apy",

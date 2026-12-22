@@ -150,6 +150,15 @@ export function prorateDecimalAmount(
   }
 }
 
+/** Round an unsigned allocation once, half up, when reporting it. */
+export function roundDecimalAmount(value: string, decimals: number): string {
+  if (!Number.isInteger(decimals) || decimals < 0) throw badRequest("Invalid decimals");
+  const scale = decimalScale(value);
+  if (scale <= decimals) return formatDecimalAmount(parseDecimalAmount(value, scale), scale);
+  const divisor = 10n ** BigInt(scale - decimals);
+  return formatDecimalAmount((parseDecimalAmount(value, scale) + divisor / 2n) / divisor, decimals);
+}
+
 export function addDecimalAmounts(left: string, right: string): string {
   return sumDecimalAmounts([left, right]);
 }

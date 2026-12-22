@@ -1,7 +1,6 @@
 "use client";
 
 import { type Action, grantsCoverAction } from "@sdp/types/actions";
-import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { cn } from "@sdp/ui/cn";
 import { DateTimePicker } from "@sdp/ui/date-picker";
@@ -19,11 +18,13 @@ import { formatDateTime } from "@/lib/date-format";
 import {
   API_KEY_ACCESS_PRESETS,
   API_KEY_NAME_MAX_LENGTH,
+  API_KEY_WALLET_CHOICES,
   type ApiKeyAccessPreset,
   type ApiKeyAccessRole,
   type ApiKeyExpiryChoice,
   type ApiKeyExpiryResolution,
   type ApiKeyWalletAccess,
+  type ApiKeyWalletChoice,
   accessPresetGrants,
   accessRoleOf,
   apiKeyNameIssue,
@@ -204,22 +205,19 @@ export function ApiKeyAccessSection({
   );
 }
 
-function parseWalletScope(value: string | null): ApiKeyWalletScope {
-  switch (value) {
-    case "all":
-    case "selected":
-      return value;
-    default:
-      throw new Error(`Unknown API key wallet scope: ${String(value)}`);
-  }
+function parseWalletChoice(value: string | null): ApiKeyWalletChoice {
+  const choice = API_KEY_WALLET_CHOICES.find((candidate) => candidate === value);
+  if (choice === undefined) throw new Error(`Unknown API key wallet choice: ${String(value)}`);
+  return choice;
 }
 
-function walletScopeValue(access: ApiKeyWalletAccess): ApiKeyWalletScope | null {
+function walletChoiceValue(access: ApiKeyWalletAccess): ApiKeyWalletChoice | null {
   switch (access.kind) {
     case "unchosen":
       return null;
     case "all":
     case "selected":
+    case "none":
       return access.kind;
     default: {
       const unknownAccess: never = access;
@@ -251,12 +249,13 @@ export function ApiKeyWalletsSection({
         ariaLabel={t("DashboardCustody.apiKeyWalletsLabel")}
         size="xl"
         disabled={disabled}
-        value={walletScopeValue(access)}
+        value={walletChoiceValue(access)}
         placeholder={t("DashboardCustody.apiKeyWalletsPlaceholder")}
-        onValueChange={(value) => onChange(withWalletScope(access, parseWalletScope(value)))}
+        onValueChange={(value) => onChange(withWalletScope(access, parseWalletChoice(value)))}
       >
         <SelectItem value="all">{t("DashboardCustody.apiKeyWalletsAll")}</SelectItem>
         <SelectItem value="selected">{t("DashboardCustody.apiKeyWalletsRestrict")}</SelectItem>
+        <SelectItem value="none">{t("DashboardCustody.apiKeyWalletsNone")}</SelectItem>
       </Select>
       <AnimatePresence initial={false}>
         {access.kind === "selected" ? (

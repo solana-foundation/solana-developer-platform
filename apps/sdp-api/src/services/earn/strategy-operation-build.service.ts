@@ -1,3 +1,4 @@
+import { escrowRecoveryOptionId } from "@sdp/types/earn-withdrawal-routes";
 import { type OperationSource, preparedWithdrawalOption } from "@sdp/types/operations";
 import { getDb } from "@/db/client";
 import { isCurrentRedemptionReleaseBuild } from "@/db/repositories/earn-redemption-release.repository";
@@ -64,7 +65,7 @@ export async function resolveEarnOperationBuild(
         claim.operation.terms.minimum === null
       : row.mechanism === "solver_queue" &&
         row.withdrawal_request_id !== null &&
-        reviewed?.id === `recover_expired_escrow:${row.withdrawal_request_id}` &&
+        reviewed?.id === escrowRecoveryOptionId(row.withdrawal_request_id) &&
         reviewed.mechanism === "recover_expired_escrow";
     if (
       claim.operation.intent.kind !== "earn.withdraw" ||
@@ -79,7 +80,7 @@ export async function resolveEarnOperationBuild(
       fee_mode: row.fee_mode ?? "wallet",
       movement:
         row.action === "cancel" ? "earn.queued_withdraw_cancel" : "earn.queued_withdraw_request",
-      swapFundedDeposit: false,
+      swapLeg: false,
       release: currentRelease ? row : undefined,
     };
     return {
@@ -125,9 +126,10 @@ export async function resolveEarnOperationBuild(
   const target: PreparedStrategySigningTarget = {
     ...row,
     movement: row.direction === "deposit" ? "earn.deposit" : "earn.withdraw",
-    swapFundedDeposit:
-      claim.operation.intent.kind === "earn.deposit" &&
-      claim.operation.intent.amount.mint !== row.token_mint,
+    swapLeg:
+      claim.operation.intent.kind === "earn.deposit"
+        ? claim.operation.intent.amount.mint !== row.token_mint
+        : row.payout_swap_mint != null,
   };
   return {
     target,

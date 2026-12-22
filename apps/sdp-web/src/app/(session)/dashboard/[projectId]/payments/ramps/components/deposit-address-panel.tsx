@@ -43,6 +43,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDate } from "@/lib/date-format";
+import { paymentsActivityHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { RECENT_DEPOSIT_COLUMN_WIDTHS } from "./recent-deposit-columns";
@@ -388,11 +389,7 @@ function RecentDeposits({
         </h2>
         {/* The design's block action is its 30px control. */}
         <Button asChild variant="outline" size="sm" className="[--button-height-md:1.875rem]">
-          <Link
-            href={href(
-              `/dashboard/payments/transactions?module=payments&custodyWalletId=${encodeURIComponent(wallet.id)}`
-            )}
-          >
+          <Link href={href(paymentsActivityHref({ custodyWalletId: wallet.id }))}>
             {t("DashboardPayments.depositAddress.openInTransactions")}
           </Link>
         </Button>
@@ -455,7 +452,6 @@ export function DepositAddressPanel({
     return (
       <ListEmptyState
         message={t("DashboardPayments.depositAddress.noWalletTitle")}
-        description={t("DashboardPayments.depositAddress.noWalletDescription")}
         action={
           canManageCustody ? (
             <Button asChild>

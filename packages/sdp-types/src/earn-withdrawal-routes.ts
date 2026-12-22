@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EarnVaultWithdrawalMechanism } from "./earn";
 
 /** When a withdrawal route pays: in its own transaction, or later. */
 export const EARN_WITHDRAWAL_SETTLEMENTS = ["instant", "delayed"] as const;
@@ -14,7 +15,8 @@ export type EarnWithdrawalSettlement = (typeof EARN_WITHDRAWAL_SETTLEMENTS)[numb
  * - An **exit** pays the owner. `instant` pays in the withdrawal's own transaction. `delayed`
  *   files a request or order that the provider, its operator or a solver pays out later.
  * - A **recovery** gives back what an earlier delayed exit still holds (escrowed shares, a
- *   pending redemption). It pays nothing, so SDP never prepares one unless the caller picks it.
+ *   pending redemption). It pays nothing, so it is never offered beside an exit: only cancelling
+ *   that withdrawal (`POST /v1/operations/{id}/cancel`) prepares one.
  *
  * SDP prepares the first exit a withdrawal can take, so instant comes before delayed. The
  * others stay listed in the operation's `terms.options` for a caller who wants one.
@@ -32,28 +34,48 @@ export const EARN_WITHDRAWAL_ROUTES = [
   {
     id: "recover_expired_escrow",
     purpose: "recovery",
+    takesBack: "solver_queue",
+    returns: "shares",
     settlement: "instant",
-    label: "Recover expired escrowed shares",
+    label: "Cancel withdrawal",
   },
   {
     id: "release_current_redemption",
     purpose: "recovery",
+    takesBack: "operator_redemption",
+    returns: "intermediate",
     settlement: "instant",
-    label: "Release current pending redemption",
+    label: "Cancel withdrawal",
   },
 ] as const satisfies readonly EarnWithdrawalRouteDefinition[];
 
-/** One row of `EARN_WITHDRAWAL_ROUTES`. */
-export interface EarnWithdrawalRouteDefinition {
+interface EarnWithdrawalRouteBase {
   /** Stable id: an exit's option id, and the prefix of a recovery's option ids. */
   readonly id: string;
-  /** Whether the route pays the owner (`exit`) or gives back held assets (`recovery`). */
-  readonly purpose: "exit" | "recovery";
   /** When the route pays: in its own transaction, or later. */
   readonly settlement: EarnWithdrawalSettlement;
   /** The English name the API returns as an option's `label`. */
   readonly label: string;
 }
+
+/** Pays the owner. */
+interface EarnWithdrawalExitDefinition extends EarnWithdrawalRouteBase {
+  readonly purpose: "exit";
+}
+
+/** Gives back what an earlier exit still holds. */
+interface EarnWithdrawalRecoveryDefinition extends EarnWithdrawalRouteBase {
+  readonly purpose: "recovery";
+  /** The delayed exit it takes back. */
+  readonly takesBack: EarnVaultWithdrawalMechanism;
+  /** What reaches the wallet: the strategy's shares, or the token the redemption was made in. */
+  readonly returns: "shares" | "intermediate";
+}
+
+/** One row of `EARN_WITHDRAWAL_ROUTES`. */
+export type EarnWithdrawalRouteDefinition =
+  | EarnWithdrawalExitDefinition
+  | EarnWithdrawalRecoveryDefinition;
 
 export type EarnWithdrawalRoute = (typeof EARN_WITHDRAWAL_ROUTES)[number];
 export type EarnWithdrawalRouteId = EarnWithdrawalRoute["id"];
@@ -66,10 +88,16 @@ export const EARN_WITHDRAWAL_ROUTE_BY_ID = Object.fromEntries(
 ) as { readonly [Route in EarnWithdrawalRoute as Route["id"]]: Route };
 
 type EarnWithdrawalExitRoute = Extract<EarnWithdrawalRoute, { purpose: "exit" }>;
+type EarnWithdrawalRecoveryRoute = Extract<EarnWithdrawalRoute, { purpose: "recovery" }>;
+
+const EARN_WITHDRAWAL_RECOVERIES: readonly EarnWithdrawalRecoveryRoute[] =
+  EARN_WITHDRAWAL_ROUTES.filter(
+    (route): route is EarnWithdrawalRecoveryRoute => route.purpose === "recovery"
+  );
 
 /**
  * The exits a caller can ask for by name on `POST /v1/earn/withdraw`, in SDP's order. A
- * recovery is never requested up front: SDP offers it with the position's live obligation.
+ * recovery is never one of them: cancelling the withdrawal it takes back prepares it.
  */
 export const EARN_WITHDRAWAL_EXIT_ROUTE_IDS: readonly EarnWithdrawalExitRouteId[] =
   EARN_WITHDRAWAL_ROUTES.filter(
@@ -86,6 +114,30 @@ export function earnWithdrawalRouteOf(option: {
 }): EarnWithdrawalRoute | null {
   const id = option.mechanism ?? option.id.split(":", 1)[0];
   return EARN_WITHDRAWAL_ROUTES.find((route) => route.id === id) ?? null;
+}
+
+/**
+ * What cancelling a withdrawal gives back. Reads the same from the exit being taken back and from
+ * the recovery that takes it back; null for an exit nothing can take back.
+ */
+export function earnWithdrawalReturns(
+  route: EarnWithdrawalRoute
+): EarnWithdrawalRecoveryRoute["returns"] | null {
+  if (route.purpose === "recovery") return route.returns;
+  return (
+    EARN_WITHDRAWAL_RECOVERIES.find(({ takesBack }) => takesBack === route.id)?.returns ?? null
+  );
+}
+
+/** The option id of a queued withdrawal's cancellation, which names the request it takes back. */
+export function escrowRecoveryOptionId(requestId: string): string {
+  return `${EARN_WITHDRAWAL_ROUTE_BY_ID.recover_expired_escrow.id}:${requestId}`;
+}
+
+/** The request an option id names ({@link escrowRecoveryOptionId}), or null when it names none. */
+export function requestIdOfOption(optionId: string): string | null {
+  const separator = optionId.indexOf(":");
+  return separator === -1 ? null : optionId.slice(separator + 1);
 }
 
 /** Where a route sits in SDP's order, so routes sort best first; an unknown id sorts last. */

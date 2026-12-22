@@ -5,14 +5,16 @@ import type {
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
+  dashboardOperationsPageSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationIntent,
   type OperationStatusFilter,
   operationResponseSchema,
-  operationsPageSchema,
+  operationSchema,
   type RefreshOperation,
+  readableOperationNextActionSchema,
   type SubmitOperation,
 } from "@sdp/types/operations";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -26,8 +28,31 @@ import {
 /** Transport owns authentication and project scope; the client never sees credentials. */
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
+// A replay or a rolling deployment can still return a retired route choice.
+const readableOperation = operationSchema.extend({
+  nextAction: readableOperationNextActionSchema.nullable(),
+});
+const operationResponse = operationResponseSchema.extend({ operation: readableOperation });
+const operationsPage = dashboardOperationsPageSchema.extend({
+  operations: readableOperation.array(),
+});
+
 const OPERATION_READ_HEADERS = {
-  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.custodyDeadline,
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.custodyDeadline,
+    OPERATION_FEATURES.payoutTerms,
+    OPERATION_FEATURES.payoutMovement,
+    OPERATION_FEATURES.requestAmount,
+  ].join(", "),
+};
+
+/** Writes answer with the operation too, so they ask for its optional payout fields. */
+const OPERATION_WRITE_HEADERS = {
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.payoutTerms,
+    OPERATION_FEATURES.payoutMovement,
+    OPERATION_FEATURES.withdrawalCancellation,
+  ].join(", "),
 };
 
 /** Filters refer to strategies, while admission remains a server decision. */
@@ -60,6 +85,8 @@ export interface EarnPositionsQuery {
   includePositions?: boolean;
   /** Dashboard only. Include balances for wallets and strategies this project prepared deposits for. */
   includeCustomerRoutes?: boolean;
+  /** Dashboard only. Add each position's `suggestedPayoutMint`, as a detail read returns it. */
+  includePayoutSuggestions?: boolean;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */
@@ -67,6 +94,8 @@ export type EarnPositionQuery = Pick<EarnPositionsQuery, "afterMovementIds">;
 
 /** Recovery filters are independent of the initiating dashboard surface. */
 export interface EarnOperationsQuery {
+  includeLegacy?: "true";
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   operationIds?: string;
   kind?: Operation["kind"];
   status?: OperationStatusFilter;
@@ -149,11 +178,12 @@ export function createEarnClient(transport: EarnTransport) {
       headers: {
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey,
+        ...OPERATION_WRITE_HEADERS,
       },
       body: JSON.stringify(body),
       signal,
     });
-    return operationResponseSchema.parse(data).operation;
+    return operationResponse.parse(data).operation;
   }
 
   function operationPath(id: string, action = ""): string {
@@ -206,12 +236,25 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      return operationsPageSchema.parse(
-        await read(queryPath("/v1/operations", query), { signal, headers: OPERATION_READ_HEADERS })
+      const page = operationsPage.parse(
+        await read(queryPath("/v1/operations", query), {
+          signal,
+          headers: OPERATION_READ_HEADERS,
+        })
       );
+      // Keep display metadata outside the strict operation wire format.
+      const { ownerWallets, ...result } = page;
+      if (!ownerWallets) return result;
+      return {
+        ...result,
+        operations: result.operations.map((operation) => {
+          const activityWallet = ownerWallets[operation.id];
+          return activityWallet ? { ...operation, activityWallet } : operation;
+        }),
+      };
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
-      return operationResponseSchema.parse(
+      return operationResponse.parse(
         await read(operationPath(id), { signal, headers: OPERATION_READ_HEADERS })
       ).operation;
     },

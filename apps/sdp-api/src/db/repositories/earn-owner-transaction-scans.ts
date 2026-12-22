@@ -1,7 +1,10 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  EARN_OWNER_RECEIPT_STATUSES,
+  type EARN_OWNER_RECEIPT_STATUSES,
+  EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
+  EARN_OWNER_UNRECORDED_STATUSES,
+  EARN_OWNER_WITHHOLDING_STATUSES,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
 import { EARN_WITHDRAWAL_ROUTE_BY_ID } from "@sdp/types/earn-withdrawal-routes";
@@ -21,12 +24,12 @@ const ownerTransactionJoin = `JOIN earn_wallet_transactions b
           AND b.id = o.build_ref ->> 'id' AND b.organization_id = o.organization_id
           AND b.project_id = o.project_id AND b.environment = o.environment
           AND b.owner_address = o.source ->> 'ownerAddress'`;
-const preparedOwnerTransaction = `(
+/** An owner build still open to observation, however far its scan has got. */
+const preparedOwnerBuild = `(
             o.kind = 'earn.deposit' OR (o.kind = 'earn.withdraw'
                 AND o.terms ->> 'selectedOptionId' = '${EARN_WITHDRAWAL_ROUTE_BY_ID.direct.id}')
           ) AND o.status = 'prepared'
           AND o.next_action ->> 'type' = 'sign_transaction'
-          AND o.owner_scan_status <> 'completed'
           AND (o.owner_scan_at IS NOT NULL OR ${preparedAt} >= now() - interval '24 hours')
           AND b.status = 'active' AND b.movement_id IS NULL
           AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'
@@ -36,23 +39,31 @@ const preparedOwnerTransaction = `(
              AND b.provider IN (${sqlLiteralList(EARN_ATOMIC_DEPOSIT_PROVIDERS)}))
             OR (o.kind = 'earn.withdraw' AND b.direction = 'withdrawal')
           )`;
+/**
+ * A scan that can still run. Written as the due index predicate (0315) writes it,
+ * `<> 'completed' AND <> 'held'`, so the planner can use that partial index.
+ */
+const preparedOwnerTransaction = `${preparedOwnerBuild}
+          AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
 /** An accepted submit hands the operation to the execution worker. */
 const unsubmitted = `NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
                            AND a.execution_requested_at IS NOT NULL)`;
 
-/** A matched receipt can withhold earnings even when live shares are unchanged. */
+/** The holdings CTE includes both claims on a wallet. A prepared build blocks
+ * inference of an outside transfer. A matched or held receipt also withholds
+ * earnings when the live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
-  SELECT p.id
+  SELECT p.id, o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
     FROM earn_positions p
     JOIN operations o ON o.organization_id = p.organization_id AND o.project_id = p.project_id
           AND o.environment = p.environment AND o.source ->> 'ownerAddress' = p.owner_address
     ${ownerTransactionJoin}
-   WHERE p.organization_id = ? AND p.environment = ? AND p.id = ANY(?::text[])
+   WHERE p.organization_id = ? AND p.environment = ? AND p.id IN (SELECT id FROM holdings)
      AND b.provider = p.provider AND b.vault_address = p.vault_address
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
-     AND ${preparedOwnerTransaction}
-     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_RECEIPT_STATUSES)})`;
+     AND ${preparedOwnerBuild}
+     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {
@@ -159,6 +170,32 @@ export async function pinOwnerCandidate(
       scan.lease,
       scan.action_id,
       scan.owner_scan_status,
+    ]
+  );
+}
+
+/** Re-reading a finalized receipt cannot change it. Stop the scan, keeping the candidate. */
+export function holdOwnerCandidate(
+  db: DatabaseExecutor,
+  scan: OwnerTransactionScan,
+  status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
+  candidate: string
+) {
+  return db.execute(
+    `UPDATE operations SET owner_scan_status = ?
+      WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+        AND owner_scan_at = ? AND status = 'prepared' AND action_id = ?
+        AND owner_scan_status = ? AND owner_scan_candidate_signature = ?`,
+    [
+      EARN_OWNER_SCAN_TRANSITIONS[status].contradicted,
+      scan.id,
+      scan.organization_id,
+      scan.project_id,
+      scan.environment,
+      scan.lease,
+      scan.action_id,
+      status,
+      candidate,
     ]
   );
 }

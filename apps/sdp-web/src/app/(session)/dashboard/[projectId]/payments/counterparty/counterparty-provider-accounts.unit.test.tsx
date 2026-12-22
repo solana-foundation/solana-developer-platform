@@ -11,6 +11,7 @@ import { CounterpartyDetailWorkspace } from "./counterparty-detail-workspace";
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
   useCanWrite: () => true,
+  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox" }),
 }));
 
 vi.mock("@/i18n/provider", () => ({
@@ -400,6 +401,11 @@ describe("counterparty provider accounts table", () => {
     expect(text).not.toContain("DashboardPayments.counterparty.detail.addressesLoadFailed");
     expect(text).not.toContain("DashboardPayments.counterparty.detail.noAddresses");
     expect(text).toContain("DashboardPayments.counterparty.detail.unnamedAddress");
+    const link = container.querySelector('a[href*="/address/"]');
+    expect(link?.getAttribute("href")).toBe(
+      "https://explorer.solana.com/address/So11111111111111111111111111111111111111112?cluster=devnet"
+    );
+    expect(link?.getAttribute("target")).toBe("_blank");
   });
 
   it("says how many saved addresses it left out when the read was capped", async () => {

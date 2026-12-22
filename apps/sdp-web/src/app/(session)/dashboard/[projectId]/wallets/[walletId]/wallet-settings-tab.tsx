@@ -12,7 +12,6 @@ import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { RecordBlock, RecordLine, RecordStack } from "@/components/refresh-record";
-import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDate, formatDateTime } from "@/lib/date-format";
@@ -24,7 +23,6 @@ const LABEL_MAX_LENGTH = 100;
 /** The wallet's label, edited in place for a custody admin and read-only for everyone else. */
 function LabelBlock({ wallet }: { wallet: WalletPageView }) {
   const t = useTranslations();
-  const { flags } = useDashboardWorkspace();
   const router = useRouter();
   const saved = wallet.label ?? "";
   const [draft, setDraft] = useState(saved);
@@ -96,13 +94,7 @@ function LabelBlock({ wallet }: { wallet: WalletPageView }) {
               {t("DashboardCustody.walletLabelRequired")}
             </p>
           )}
-          <p className="text-meta text-tertiary">
-            {t(
-              flags.issuance
-                ? "DashboardCustody.walletLabelSettingsHint"
-                : "DashboardCustody.walletLabelSettingsHintPayments"
-            )}
-          </p>
+          <p className="text-meta text-tertiary">{t("DashboardCustody.walletLabelSettingsHint")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" size="sm" disabled={!changed || !named} loading={pending}>

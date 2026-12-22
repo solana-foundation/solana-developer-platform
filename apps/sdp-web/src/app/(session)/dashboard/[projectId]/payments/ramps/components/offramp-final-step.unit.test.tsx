@@ -76,7 +76,7 @@ describe("off-ramp final step", () => {
     render(<OfframpFooterActionButton action={action} wizard={wizard} />, { wrapper });
 
     expect(screen.getByRole("link", { name: "Go to transaction" }).getAttribute("href")).toContain(
-      "/payments/transactions/xfr_sale"
+      "/activity/xfr_sale"
     );
   });
 

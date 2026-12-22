@@ -3,6 +3,7 @@ import {
   activityKind,
   formatDecimalAmount,
   formatElapsedShort,
+  formatExactDecimalAmount,
   formatSignedAmount,
   rampFiatSide,
   summarizeBatch,
@@ -153,10 +154,11 @@ describe("rampFiatSide", () => {
 });
 
 describe("formatDecimalAmount", () => {
-  it("keeps every digit of the amount, however small or large", () => {
-    expect(formatDecimalAmount("0.0000001", "en")).toBe("0.0000001");
-    expect(formatDecimalAmount("0.000000000001", "en")).toBe("0.000000000001");
-    expect(formatDecimalAmount("123456789.123456789", "en")).toBe("123,456,789.123456789");
+  it("cuts the amount to two places and writes dust as <0.01", () => {
+    expect(formatDecimalAmount("0.0000001", "en")).toBe("<0.01");
+    expect(formatDecimalAmount("0.000000000001", "en")).toBe("<0.01");
+    expect(formatDecimalAmount("6.999", "en")).toBe("6.99");
+    expect(formatDecimalAmount("123456789.123456789", "en")).toBe("123,456,789.12");
   });
 
   it("pads to two decimals and passes text that is not a number through", () => {
@@ -165,10 +167,18 @@ describe("formatDecimalAmount", () => {
     expect(formatDecimalAmount("abc", "en")).toBe("abc");
   });
 
-  it("keeps every digit of an amount typed with a bare leading or trailing point", () => {
-    expect(formatDecimalAmount(".000001", "en")).toBe("0.000001");
+  it("formats an amount typed with a bare leading or trailing point", () => {
+    expect(formatDecimalAmount(".000001", "en")).toBe("<0.01");
     expect(formatDecimalAmount("-.5", "en")).toBe("-0.50");
     expect(formatDecimalAmount("1000000.", "en")).toBe("1,000,000.00");
     expect(formatDecimalAmount(".", "en")).toBe(".");
+  });
+});
+
+describe("formatExactDecimalAmount", () => {
+  it("keeps every digit of a network fee, with at least two places", () => {
+    expect(formatExactDecimalAmount("0.000005", "en")).toBe("0.000005");
+    expect(formatExactDecimalAmount("123456789.123456789", "en")).toBe("123,456,789.123456789");
+    expect(formatExactDecimalAmount("12.5", "en")).toBe("12.50");
   });
 });

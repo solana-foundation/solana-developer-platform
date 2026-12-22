@@ -1,6 +1,10 @@
 import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnMovementStatus,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
 import type {
@@ -12,6 +16,7 @@ import type {
   SubmitOperation,
 } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import {
@@ -21,13 +26,14 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
+  type EarnVaultWithdrawalRequestReadRow,
   type EarnVaultWithdrawalRequestRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type {
   OperationAttempt,
+  OperationAuthorization,
   OperationClaim,
   OperationScope,
-  OperationSignedAttempt,
   OperationUpdate,
 } from "@/db/repositories/operations.repository";
 import { mapWithConcurrency } from "@/lib/concurrency";
@@ -45,9 +51,11 @@ import {
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import type { Env } from "@/types/env";
 import { isAsyncOwnedAttempt, routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
@@ -73,7 +81,10 @@ import {
 } from "./strategy-transactions.service";
 import { projectWithdrawalRecovery } from "./strategy-withdrawal-recovery-projection.service";
 import { createVaultDeadline } from "./vault-deadline";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
+import {
+  verifySignedWalletTransaction,
+  verifySponsoredOwnerTransaction,
+} from "./vault-wallet.service";
 
 export function isTerminalOperation(operation: Operation): boolean {
   return isTerminalOperationStatus(operation.status);
@@ -166,10 +177,15 @@ function projectedError(
   return isTerminalOperation(operation) ? operation.error : failure;
 }
 
-function projectSolverRequest(
-  request: EarnVaultWithdrawalRequestRow
+function projectWithdrawalRequest(
+  request: EarnVaultWithdrawalRequestRow,
+  unresolved: boolean
 ): OperationWithdrawalRequest | undefined {
-  if (request.mechanism !== "solver_queue") return undefined;
+  if (request.mechanism === "operator_redemption") {
+    return unresolved
+      ? { status: "closed_or_unknown", paymentCanStartAt: null, sharesRecoverableAfter: null }
+      : undefined;
+  }
   // Until creation is observed, the row can still hold the build's provisional dates.
   const observed = request.creation_timestamp !== null;
   return {
@@ -185,12 +201,45 @@ function projectSolverRequest(
   };
 }
 
+/** Only a proven match establishes cancellation. Without a release, use the request itself. */
+function releasedRequestStatus(
+  status: EarnVaultWithdrawalRequestStatus,
+  cancelsRequest: boolean | null | undefined
+): EarnVaultWithdrawalRequestStatus {
+  switch (cancelsRequest) {
+    case undefined:
+      return status;
+    case true:
+      return "cancelled";
+    case false:
+    case null:
+      return "closed_or_unknown";
+    default: {
+      const exhaustive: never = cancelsRequest;
+      throw internalError(`Unknown release outcome: ${String(exhaustive)}`);
+    }
+  }
+}
+
+// Older workers could mark the request a release closed as superseded.
+// Only that specific failure is safe to correct before the repair runs.
+function repairsSupersededFailure(
+  operation: Operation,
+  cancelsRequest: boolean | null | undefined
+): boolean {
+  return (
+    cancelsRequest === true &&
+    operation.status === "failed" &&
+    operation.error?.code === "REDEMPTION_SUPERSEDED"
+  );
+}
+
 async function projectQueuedOperation(
   env: Env,
   scope: OperationScope,
   operation: Operation,
   requestId: string,
-  snapshot?: { request: EarnVaultWithdrawalRequestRow; position: EarnPositionRow | null }
+  snapshot?: { request: EarnVaultWithdrawalRequestReadRow; position: EarnPositionRow | null }
 ): Promise<Operation> {
   const requests = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
   const request =
@@ -211,38 +260,54 @@ async function projectQueuedOperation(
         })
       : snapshot.position;
   const strategyId = position?.strategy_id;
-  const supersedingRelease =
+  // A finalized release ends every open request at its reused address, but cancelled only the one
+  // it names. SDP never learned how an older one ended.
+  const release =
     request.mechanism === "operator_redemption"
       ? await requests.findSupersedingRedemptionRelease({
           ...scope,
           withdrawalRequestId: requestId,
         })
       : null;
-  const progress =
-    supersedingRelease === null
-      ? queuedRequestProgress(request.status, operation.status)
-      : { status: "failed" as const, waitingFor: null, outcome: null };
+  const superseded = release?.cancelsRequest === false;
+  const requestStatus = releasedRequestStatus(request.status, release?.cancelsRequest);
+  const progress = superseded
+    ? { status: "failed" as const, waitingFor: null, outcome: null }
+    : queuedRequestProgress(requestStatus, operation.status);
   const { status } = progress;
-  const observedAt = supersedingRelease?.finalizedAt ?? request.updated_at;
+  const failure = superseded
+    ? {
+        code: "REDEMPTION_SUPERSEDED",
+        message:
+          "Tracking ended without proof of a payout: a later redemption from this wallet was cancelled",
+      }
+    : {
+        code: request.failure_code ?? "TRANSACTION_FAILED",
+        message: request.failure_reason ?? "Withdrawal request failed",
+      };
+  const repaired = repairsSupersededFailure(operation, release?.cancelsRequest);
+  const projected = repaired ? "cancelled" : projectedOperationStatus(operation.status, status);
+  const observedAt = release?.finalizedAt ?? request.updated_at;
+  const cancelRequestedAt = release?.cancelsRequest
+    ? release.acceptedAt
+    : request.cancel_requested_at;
   return {
     ...operation,
     // Request evidence can advance before the operation worker records progress.
     updatedAt:
-      Date.parse(observedAt) > Date.parse(operation.updatedAt) ? observedAt : operation.updatedAt,
-    status: projectedOperationStatus(operation.status, status),
-    nextAction: waitFor(progress),
-    error: projectedError(
-      operation,
-      status === "failed"
-        ? {
-            code: supersedingRelease === null ? "TRANSACTION_FAILED" : "REDEMPTION_SUPERSEDED",
-            message:
-              supersedingRelease === null
-                ? (request.failure_reason ?? "Withdrawal request failed")
-                : "A finalized redemption release ended tracking without establishing a payout",
-          }
-        : null
-    ),
+      parseStoredTimestamp(observedAt) > parseStoredTimestamp(operation.updatedAt)
+        ? observedAt
+        : operation.updatedAt,
+    status: projected,
+    nextAction: isTerminalOperationStatus(projected) ? null : waitFor(progress),
+    // The provider holds this request now, so only its own cancellation counts from here.
+    canCancel:
+      release === null &&
+      cancelRequestedAt === null &&
+      !isTerminalOperation(operation) &&
+      request.status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism],
+    cancelRequestedAt,
+    error: repaired ? null : projectedError(operation, status === "failed" ? failure : null),
     result: {
       positionId: request.position_id,
       strategyId: strategyId ?? undefined,
@@ -251,13 +316,24 @@ async function projectQueuedOperation(
           ? { ownerAddress: request.owner_address }
           : { walletId: request.custody_wallet_id },
       signature:
-        request.closing_signature ?? request.cancel_signature ?? request.creation_signature,
+        request.closing_signature ??
+        request.cancel_signature ??
+        (release?.cancelsRequest ? release.signature : null) ??
+        request.creation_signature,
       settledAmount:
-        supersedingRelease !== null || request.assets_paid === null
+        release !== null || request.assets_paid === null
           ? null
           : { mint: request.token_mint, value: request.assets_paid },
-      settlementOutcome: progress.outcome,
-      withdrawalRequest: projectSolverRequest(request),
+      settlementOutcome: projected === status ? progress.outcome : null,
+      ...(request.mechanism === "solver_queue" &&
+        request.creation_timestamp !== null && {
+          requestAmount: { mint: request.token_mint, value: request.quoted_assets },
+        }),
+      withdrawalRequest: projectWithdrawalRequest(
+        request,
+        projected === "settling" && requestStatus === "closed_or_unknown"
+      ),
+      movementId: request.payout_movement_id ?? undefined,
     },
   };
 }
@@ -315,10 +391,27 @@ function projectMovementOperation(
   const movementError: Operation["error"] =
     status === "failed"
       ? {
-          code: "TRANSACTION_FAILED",
+          code: movement.failure_code ?? "TRANSACTION_FAILED",
           message: movement.failure_reason ?? "Strategy transaction failed",
         }
       : null;
+  const result: NonNullable<Operation["result"]> = {
+    positionId: position.id,
+    strategyId: strategyId ?? undefined,
+    source: positionSource(position),
+    signature: movement.signature,
+    settledAmount:
+      movement.token_amount_settled !== null && position.token_mint !== null
+        ? { mint: position.token_mint, value: movement.token_amount_settled }
+        : null,
+    settlementOutcome: status === "completed" ? "delivered" : null,
+  };
+  // A payout swap's delivery, in its own stablecoin, once observed.
+  if (movement.payout_swap_mint != null)
+    result.settledPayout =
+      movement.payout_swap_settled == null
+        ? null
+        : { mint: movement.payout_swap_mint, value: movement.payout_swap_settled };
   return {
     ...operation,
     updatedAt:
@@ -336,17 +429,7 @@ function projectMovementOperation(
         ? movementError
         : { code: "PROVIDER_SETTLEMENT_MISMATCH", message: hold.message }
     ),
-    result: {
-      positionId: position.id,
-      strategyId: strategyId ?? undefined,
-      source: positionSource(position),
-      signature: movement.signature,
-      settledAmount:
-        movement.token_amount_settled !== null && position.token_mint !== null
-          ? { mint: position.token_mint, value: movement.token_amount_settled }
-          : null,
-      settlementOutcome: status === "completed" ? "delivered" : null,
-    },
+    result,
   };
 }
 
@@ -396,14 +479,21 @@ export async function projectEarnOperations(
   });
 }
 
-async function admitDeposit(env: Env, scope: OperationScope, operation: Operation) {
+/** Re-admits a deposit for the principal recorded on the attempt being executed. */
+async function admitDeposit(env: Env, scope: OperationScope, claim: OperationClaim) {
+  const { operation } = claim;
   if (operation.intent.kind !== "earn.deposit") return;
   const strategy = await createPostgresEarnRepository(getDb(env)).getStrategyById(
     operation.intent.strategyId
   );
   if (strategy === null || strategy.environment !== scope.environment)
     throw notFound("Earn strategy");
-  await assertRecordedStrategyDepositAdmitted(env, scope, strategy);
+  await assertRecordedStrategyDepositAdmitted(
+    env,
+    scope,
+    strategy,
+    earnJurisdictionCredentialOf(claim.attempt.principal)
+  );
 }
 
 /** Persisted custody signatures still require the recorded actor's live authority. */
@@ -513,25 +603,23 @@ async function admitOperationEffect(
       const refusal: EffectRefusal = {
         code: "SIGNING_REJECTED",
         message:
-          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+          "The pending withdrawal changed after this cancellation was reviewed. If it's still pending, cancel it again.",
       };
       await createOperationsService(env).repository.restrictToObservation(scope, claim, refusal);
       return refusal;
     }
     if (check === "permissionOnly") return null;
     stage = "deposit";
-    await admitDeposit(env, scope, claim.operation);
+    await admitDeposit(env, scope, claim);
     if (check === "beforeBroadcast" && built.movement === "earn.deposit") {
       // Check the stored recipient before an SDP broadcast or the initial request
       // for provider execution. Pending approvals only need the permission check.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
       if (client === null) throw badRequest("This deposit provider is no longer available");
-      await assertVaultDepositEligible(
-        client,
-        earnRuntime(env),
-        { providerReference: built.vault_address, owner: built.owner_address },
-        { organizationId: scope.organizationId, projectId: scope.projectId, database: env }
-      );
+      await assertVaultDepositEligible(client, earnRuntime(env), {
+        providerReference: built.vault_address,
+        owner: built.owner_address,
+      });
     }
     return null;
   } catch (error) {
@@ -668,9 +756,17 @@ async function operationSigningResult(
     return await sign();
   } catch (error) {
     let refusal: Operation["error"];
-    if (isStructuredProviderRejection(error)) {
+    if (error instanceof SponsorshipDisabledError) {
+      refusal = {
+        code: "SIGNING_REJECTED",
+        message: "SDP sponsorship is disabled for this project.",
+      };
+    } else if (isStructuredProviderRejection(error)) {
       refusal = { code: "SIGNING_REJECTED", message: SPONSORSHIP_REFUSAL_MESSAGE };
-    } else if (error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED") {
+    } else if (
+      error instanceof AppError &&
+      (error.code === "CUSTODY_POLICY_REFUSED" || error.code === "SIGNING_REJECTED")
+    ) {
       refusal = { code: error.code, message: error.message };
     } else {
       throw error;
@@ -769,8 +865,49 @@ async function advanceActiveEarnOperation(
     await admitNewEffect();
   if (observeOnly && !stopping && signedTransaction === null && attempt.dispatchStartedAt === null)
     return refuseUnsentSignature();
-  if (signedTransaction === null && transactionScope.custodyWalletId === null)
-    throw internalError("Accepted wallet submission has no stored signed transaction");
+  async function prepareSponsoredOwnerSignature(): Promise<Operation | undefined> {
+    const signing = attempt.embeddedSigning;
+    if (
+      signing?.stage !== "owner_signed" ||
+      built.fee_mode !== "sponsored" ||
+      !claim.operation.intent.sponsorFees
+    )
+      throw internalError("Accepted wallet submission has no stored signed transaction");
+    // An owner-only signature cannot land. Never start sponsorship during observation.
+    if (stopping)
+      return update({
+        status: "cancelled",
+        nextAction: null,
+        resourceRef: { kind: "operation.preparation", id: built.id },
+        error: null,
+      });
+    if (!(await admitNewEffect())) return refuseUnsentSignature();
+    workerBudget.assertCanStart();
+    if (
+      isStoredDeadlineReached(claim.operation.terms.expiresAt, Date.now()) ||
+      (await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)
+    )
+      return update({
+        status: "failed",
+        nextAction: null,
+        resourceRef: null,
+        error: {
+          code: "TRANSACTION_EXPIRED",
+          message: "The transaction expired before sponsorship. Prepare a new transaction.",
+        },
+      });
+    const result = await operationSigningResult(() =>
+      sponsorPreparedStrategyTransaction(
+        env,
+        transactionScope,
+        built,
+        signing.ownerSignedTransaction,
+        workerBudget
+      )
+    );
+    if (typeof result !== "string") return update(result);
+    signedTransaction = result;
+  }
   // These helpers capture the same leased action; extraction does not add a
   // signing authority, retry identity, or independent lifecycle state.
   async function pendingCustodyProposal(
@@ -826,7 +963,7 @@ async function advanceActiveEarnOperation(
         // the custody ledger decides the execution.
         throw conflict("This operation's execution belongs to its custody provider");
       if (stopping) throw conflict("Operation cancellation was requested");
-      await admitDeposit(env, scope, claim.operation);
+      await admitDeposit(env, scope, claim);
       if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
         return {
           operation: await update({
@@ -921,7 +1058,7 @@ async function advanceActiveEarnOperation(
     // A provider signature does not restore withdrawn spend authority.
     if (observeOnly) signedTransaction = observation.signedTransaction;
     else {
-      await admitDeposit(env, scope, claim.operation);
+      await admitDeposit(env, scope, claim);
       const ownerSignedTransaction = observation.signedTransaction;
       const sponsorship = await operationSigningResult(() =>
         sponsorPreparedStrategyTransaction(
@@ -1011,7 +1148,7 @@ async function advanceActiveEarnOperation(
           // custody ledger decides the execution.
           throw conflict("This operation's execution belongs to its custody provider");
         if (stopping) throw conflict("Operation cancellation was requested");
-        await admitDeposit(env, scope, claim.operation);
+        await admitDeposit(env, scope, claim);
         if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
           return update({
             status: "failed",
@@ -1041,7 +1178,14 @@ async function advanceActiveEarnOperation(
         throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
       }
     }
-    if (signedTransaction === null) throw internalError("Custody signing returned no transaction");
+  }
+  async function completeSignature(): Promise<Operation | undefined> {
+    const outcome =
+      transactionScope.custodyWalletId === null
+        ? await prepareSponsoredOwnerSignature()
+        : await prepareCustodySignature();
+    if (outcome !== undefined) return outcome;
+    if (signedTransaction === null) throw internalError("Signing returned no transaction");
     const signed = await verifySignedWalletTransaction(built, signedTransaction);
     attempt = await service.recordSignedAttempt(scope, claim, {
       signedTransaction: signed.signedTransactionBase64,
@@ -1050,8 +1194,8 @@ async function advanceActiveEarnOperation(
     });
     signedTransaction = attempt.signedTransaction;
   }
-  if (signedTransaction === null && transactionScope.custodyWalletId !== null) {
-    const outcome = await prepareCustodySignature();
+  if (signedTransaction === null) {
+    const outcome = await completeSignature();
     if (outcome !== undefined) return outcome;
   }
   if (signedTransaction === null) throw internalError("Operation has no signed transaction");
@@ -1111,7 +1255,7 @@ async function advanceActiveEarnOperation(
       resourceRef: null,
       error: {
         code: "TRANSACTION_FAILED",
-        message: "The withdrawal settled or was recovered before this recovery was recorded",
+        message: "The withdrawal was paid or closed before this cancellation was recorded",
       },
     });
   }
@@ -1135,20 +1279,34 @@ export async function submitEarnOperation(
   const claim = await service.claimSubmission(scope, id, input);
   try {
     const { target, transactionScope } = await resolveEarnOperationBuild(env, scope, claim);
-    let verifiedSigned: OperationSignedAttempt | undefined;
+    let verifiedSigned: OperationAuthorization | undefined;
     if (transactionScope.custodyWalletId !== null && input.signedTransaction !== undefined) {
       throw badRequest("Custody transactions are signed through their configured provider");
     }
     if (transactionScope.custodyWalletId === null && input.signedTransaction !== undefined) {
-      const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
-      verifiedSigned = {
-        signedTransaction: signed.signedTransactionBase64,
-        signature: signed.signature,
-        lastValidBlockHeight: target.last_valid_block_height,
-      };
+      if (target.fee_mode === "sponsored") {
+        if (!claim.operation.intent.sponsorFees || claim.operation.intent.feePayer !== undefined)
+          throw conflict("The operation did not request SDP sponsorship");
+        verifiedSigned = {
+          stage: "owner_signed",
+          ownerSignedTransaction: await verifySponsoredOwnerTransaction(
+            target,
+            input.signedTransaction
+          ),
+        };
+      } else {
+        const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
+        verifiedSigned = {
+          stage: "fully_signed",
+          signedTransaction: signed.signedTransactionBase64,
+          signature: signed.signature,
+          lastValidBlockHeight: target.last_valid_block_height,
+        };
+      }
     } else if (
       transactionScope.custodyWalletId === null &&
-      claim.attempt.signedTransaction === null
+      claim.attempt.signedTransaction === null &&
+      claim.attempt.embeddedSigning?.stage !== "owner_signed"
     ) {
       throw badRequest("Sign the advertised transaction before submitting");
     }

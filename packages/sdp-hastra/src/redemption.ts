@@ -6,6 +6,7 @@ import type {
 } from "@sdp/earn/types";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { type Address, address } from "@solana/kit";
+import { z } from "zod";
 import type { HastraClusterConfig } from "./addresses";
 import {
   addressBytes,
@@ -19,18 +20,15 @@ import { assertDiscriminator, discriminator, pubkeyAt, readU64 } from "./codec";
 import {
   HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS,
   MAX_SIGNATURE_HISTORY_PAGES,
+  RECENT_BLOCK_SLOT_SPAN,
   REDEMPTION_REQUEST_ACCOUNT_BYTES,
   SIGNATURE_HISTORY_PAGE_SIZE,
+  SYSTEM_PROGRAM_ID,
   TOKEN_DECIMALS,
 } from "./constants";
 import { SdpHastraError } from "./errors";
 import { prefundOwnerRentInstruction } from "./instructions";
-import type {
-  RpcAccount,
-  RpcBlockIdentity,
-  RpcSignatureHistoryEntry,
-  RpcTransactionLifecycle,
-} from "./rpc";
+import type { RpcAccount, RpcSignatureHistoryEntry, RpcTransactionLifecycle } from "./rpc";
 import { getAccount, nonNegativeSafeInteger, rentExemptMinimum, rpcRequest } from "./rpc";
 import { assertOwned } from "./state";
 import type { HastraRuntime } from "./types";
@@ -57,29 +55,26 @@ export async function decodeLegacyTicket(
 /**
  * `RedemptionRequest` is derived from only the owner, so a still-valid cancel
  * or same-amount operator completion from the prior cycle would also name the
- * recreated account. The program cannot distinguish cycles. Refuse reuse
- * until more than the recent-blockhash window has elapsed in block-height
- * terms; using height rather than wall time remains safe across a chain halt.
+ * recreated account. The program cannot distinguish cycles. Refuse reuse while
+ * the last close sits in the most recent `HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS`
+ * + 1 produced blocks (current included): until then a transaction signed
+ * against that cycle can still land. Counting produced blocks rather than slots
+ * or wall time stays exact across skipped slots and a halt.
+ *
+ * Only that window's history can decide this, so the scan stops at its oldest
+ * slot. The caller has already proven no request open at finalized state, so
+ * any older cycle has closed, and a close inside the window is seen before the
+ * scan reaches its creation.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: finalized state, authenticated paged history, and block-height expiry form one fail-closed proof.
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the recent-block window and authenticated paged history form one fail-closed proof.
 async function assertRedemptionRequestReuseSafe(
   runtime: HastraRuntime,
   config: HastraClusterConfig,
   requestAddress: string
 ): Promise<void> {
-  // A confirmed close can make the account disappear before the close itself
-  // is finalized. Finalized state must also prove absence before finalized
-  // history is allowed to identify the prior cycle's closing event.
-  if ((await getAccount(runtime, requestAddress, "REQUEST_UNREADABLE", "finalized")) !== null) {
-    throw new SdpHastraError(
-      "REDEMPTION_REFUSED",
-      "This wallet's prior Hastra request has not finalized closed yet."
-    );
-  }
-
+  // Read only once history exists: a wallet's first request needs no window.
+  let boundary: number | undefined;
   let before: string | undefined;
-  let closingSlot: number | null = null;
-  let exhausted = false;
   for (let page = 0; page < MAX_SIGNATURE_HISTORY_PAGES; page += 1) {
     const options: { commitment: "finalized"; limit: number; before?: string } = {
       commitment: "finalized",
@@ -99,26 +94,24 @@ async function assertRedemptionRequestReuseSafe(
         "The Solana RPC returned malformed Hastra request-address history."
       );
     }
-    if (history.length === 0) {
-      exhausted = true;
-      break;
-    }
 
     for (const entry of history) {
-      if (!entry || typeof entry !== "object" || !Object.hasOwn(entry, "err")) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        !Object.hasOwn(entry, "err") ||
+        !nonNegativeSafeInteger(entry.slot)
+      ) {
         throw new SdpHastraError(
           "REQUEST_UNREADABLE",
           "The Solana RPC returned malformed Hastra request history."
         );
       }
-      if (entry.err !== null) {
-        continue;
-      }
-      if (
-        typeof entry.signature !== "string" ||
-        entry.signature.length === 0 ||
-        !nonNegativeSafeInteger(entry.slot)
-      ) {
+      boundary ??= await recentBlockWindowStart(runtime);
+      // Newest first: everything from here on is older than the window.
+      if (entry.slot < boundary) return;
+      if (entry.err !== null) continue;
+      if (typeof entry.signature !== "string" || entry.signature.length === 0) {
         throw new SdpHastraError(
           "REQUEST_UNREADABLE",
           "The Solana RPC returned malformed successful Hastra request history."
@@ -136,17 +129,16 @@ async function assertRedemptionRequestReuseSafe(
           },
         ],
         "REQUEST_UNREADABLE",
-        "authenticating prior Hastra request history"
+        "authenticating recent Hastra request history"
       );
       if (
         !transaction?.meta ||
         transaction.meta.err !== null ||
         !Array.isArray(transaction.meta.logMessages)
       ) {
-        // A successful finalized signature can only be classified as
-        // unrelated after its complete logs are available. Skipping an
-        // unavailable transaction could hide a newer close and authorize PDA
-        // reuse from an older cycle before that newer close has expired.
+        // A successful finalized signature can only be classified as unrelated
+        // after its complete logs are available; skipping it could hide a close
+        // inside the window.
         throw new SdpHastraError(
           "REQUEST_UNREADABLE",
           "The Solana RPC could not authenticate a successful Hastra request-history transaction."
@@ -156,8 +148,8 @@ async function assertRedemptionRequestReuseSafe(
         providerReference: config.deployment.primeMint,
         requestAddress,
         logs: transaction.meta.logMessages,
-        // Only event authenticity matters here; block height, not wall time,
-        // enforces expiry below.
+        // Only event authenticity matters here; the block window, not wall
+        // time, enforces expiry.
         blockTime: "0",
         shareDecimals: TOKEN_DECIMALS,
         assetDecimals: TOKEN_DECIMALS,
@@ -167,25 +159,23 @@ async function assertRedemptionRequestReuseSafe(
           (event) => event.kind === "redemptionCancelled" || event.kind === "redemptionFulfilled"
         )
       ) {
-        closingSlot = entry.slot;
-        break;
+        throw new SdpHastraError(
+          "REDEMPTION_REFUSED",
+          "This wallet's prior Hastra request closed too recently. Wait for its signed " +
+            "transactions to expire before opening another request."
+        );
       }
       if (events.some((event) => event.kind === "redemptionRequested")) {
-        // We scan newest to oldest. Reaching a creation without first seeing
-        // its authenticated close means finalized account state and history
-        // disagree, so an older cycle's close cannot safely authorize reuse.
+        // A creation inside the window with no newer close, while finalized
+        // state shows no request: state and history disagree.
         throw new SdpHastraError(
           "REQUEST_UNREADABLE",
           "The Solana RPC could not prove how the prior Hastra request closed."
         );
       }
     }
-    if (closingSlot !== null) break;
+    if (history.length < SIGNATURE_HISTORY_PAGE_SIZE) return;
     const last = history.at(-1);
-    if (history.length < SIGNATURE_HISTORY_PAGE_SIZE) {
-      exhausted = true;
-      break;
-    }
     if (typeof last?.signature !== "string" || last.signature.length === 0) {
       throw new SdpHastraError(
         "REQUEST_UNREADABLE",
@@ -194,48 +184,62 @@ async function assertRedemptionRequestReuseSafe(
     }
     before = last.signature;
   }
-  if (closingSlot === null) {
-    if (!exhausted) {
-      throw new SdpHastraError(
-        "REQUEST_UNREADABLE",
-        "Hastra request history is too large to prove safe PDA reuse."
-      );
-    }
-    // No authenticated Hastra lifecycle ever used this deterministic address;
-    // unrelated or failed mentions do not turn a first request into a reuse.
-    return;
-  }
-  const [closingBlock, currentBlockHeight] = await Promise.all([
-    rpcRequest<RpcBlockIdentity | null>(
+  throw new SdpHastraError(
+    "REQUEST_UNREADABLE",
+    "Hastra request history inside the recent-block window is too large to prove safe reuse."
+  );
+}
+
+/**
+ * The oldest slot among the most recent `HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS`
+ * + 1 finalized produced blocks, current included: the inclusive lower bound
+ * of the reuse window. Two requests, made only when the address has history.
+ */
+async function recentBlockWindowStart(runtime: HastraRuntime): Promise<number> {
+  const tip = slotSchema.safeParse(
+    await rpcRequest<unknown>(
       runtime,
-      "getBlock",
-      [closingSlot, { commitment: "finalized", transactionDetails: "none", rewards: false }],
-      "REQUEST_UNREADABLE",
-      "reading the last Hastra request block"
-    ),
-    rpcRequest<number>(
-      runtime,
-      "getBlockHeight",
+      "getSlot",
       [{ commitment: "finalized" }],
       "REQUEST_UNREADABLE",
-      "reading finalized Solana block height"
-    ),
-  ]);
-  const closingBlockHeight = closingBlock?.blockHeight;
-  if (!nonNegativeSafeInteger(closingBlockHeight) || !nonNegativeSafeInteger(currentBlockHeight)) {
+      "reading the finalized Solana slot"
+    )
+  );
+  if (!tip.success) {
+    throw new SdpHastraError("REQUEST_UNREADABLE", "The Solana RPC returned a malformed slot.");
+  }
+  const window = HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1;
+  const blocks = recentBlocksSchema(tip.data, window).safeParse(
+    await rpcRequest<unknown>(
+      runtime,
+      "getBlocks",
+      [Math.max(0, tip.data - RECENT_BLOCK_SLOT_SPAN), tip.data, { commitment: "finalized" }],
+      "REQUEST_UNREADABLE",
+      "listing recent finalized Solana blocks"
+    )
+  );
+  if (!blocks.success) {
     throw new SdpHastraError(
       "REQUEST_UNREADABLE",
-      "The Solana RPC could not prove that Hastra's prior request transactions expired."
+      "The Solana RPC could not list the recent finalized blocks the reuse window needs."
     );
   }
-  if (currentBlockHeight <= closingBlockHeight + HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS) {
-    throw new SdpHastraError(
-      "REDEMPTION_REFUSED",
-      "This wallet's prior Hastra request closed too recently. Wait for its signed transactions " +
-        "to expire before opening another request."
-    );
+  const start = blocks.data[blocks.data.length - window];
+  if (start === undefined) {
+    throw new SdpHastraError("REQUEST_UNREADABLE", "The recent-block window is empty.");
   }
+  return start;
 }
+
+const slotSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/** `getBlocks` up to `tip`: strictly ascending slots, ending at `tip`, at least `window` of them. */
+const recentBlocksSchema = (tip: number, window: number) =>
+  z
+    .array(slotSchema)
+    .min(window)
+    .refine((slots) => slots.every((slot, index) => index === 0 || slot > (slots[index - 1] ?? -1)))
+    .refine((slots) => slots.at(-1) === tip);
 
 type ParRedemptionSource =
   | { kind: "shares"; shares: { text: string; atoms: bigint } }
@@ -258,6 +262,18 @@ export function parRedemptionSource(input: EarnVaultParRedemptionQuoteInput): Pa
 }
 
 /**
+ * The live request account, or `null` when no request is open. Anyone can send
+ * lamports to the owner-derived PDA, which leaves a system-owned account with
+ * no data. Only vault-mint can allocate or assign the PDA, and
+ * `request_redeem`'s Anchor `init` tops such an account up and creates the
+ * request over it, so it is not a request.
+ */
+export function openRequestAccount(account: RpcAccount | null): RpcAccount | null {
+  if (account?.owner === SYSTEM_PROGRAM_ID && account.data.length === 0) return null;
+  return account;
+}
+
+/**
  * The request half both par sources share, so neither can skip it: one open
  * request per owner, the reuse cooldown for its nonce-less PDA, and the
  * sponsor's prefund of the rent `request_redeem` charges the owner.
@@ -269,16 +285,21 @@ export async function admitParRequest(args: {
   sponsor: Address | undefined;
 }): Promise<{ request: Address; prefund: EarnVaultInstruction | undefined }> {
   const request = await redemptionRequestAddress(args.config.deployment, args.owner);
-  if ((await getAccount(args.runtime, request, "REQUEST_UNREADABLE")) !== null) {
+  // One finalized read decides both questions: no request is open, and the
+  // reuse proof below may start from finalized history. Alpenglow finalizes
+  // in about one slot, so a confirmed read would buy nothing.
+  const current = await getAccount(args.runtime, request, "REQUEST_UNREADABLE", "finalized");
+  if (openRequestAccount(current) !== null) {
     throw new SdpHastraError(
       "REDEMPTION_REFUSED",
       "This wallet already has an open Hastra redemption request; complete or cancel it first."
     );
   }
   await assertRedemptionRequestReuseSafe(args.runtime, args.config, request);
-  // The reuse check above proves the request PDA absent at build time, so a
-  // sponsor's prefund is exactly one account's rent and the program's create
-  // consumes it at execution. A PDA created in between leaves the owner the
+  // The reuse check above proves no request open at build time, so a
+  // sponsor's prefund is one account's rent and the program's create consumes
+  // it at execution. Lamports someone already sent to the PDA lower what the
+  // create takes, and the owner keeps that difference. A PDA created in between leaves the owner the
   // prefund as dust, the same bounded residual the Veda allowed-user prefund
   // accepts.
   if (!args.sponsor) return { request, prefund: undefined };

@@ -17,34 +17,15 @@ import {
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import { describe, expect, it } from "vitest";
-import type { Env } from "@/types/env";
 import {
   assertSdpReleaseChannelConfigured,
   isCustodyProviderAvailable,
   isEarnEnabled,
   isEarnHastraDexExitConfigured,
   isEarnHastraDexExitEnabled,
+  isEarnPayoutSwapConfigured,
   isEarnVaultSponsorshipEnabled,
-  isHeliusRingsEnabled,
-  isPrivateChannelsEnabled,
 } from "./feature-flags";
-
-// The channel with every module, so these cases exercise each flag on its own.
-const EXPERIMENTAL = { SDP_RELEASE_CHANNEL: "experimental" } as const;
-
-describe("isPrivateChannelsEnabled", () => {
-  it.each([undefined, "", "false", "0", "off"])("is disabled when the flag is %s", (flag) => {
-    expect(isPrivateChannelsEnabled({ ...EXPERIMENTAL, PRIVATE_CHANNELS_ENABLED: flag })).toBe(
-      false
-    );
-  });
-
-  it.each(["1", "true", " TRUE ", "yes", "on"])("honors the opt-in value %s", (flag) => {
-    expect(isPrivateChannelsEnabled({ ...EXPERIMENTAL, PRIVATE_CHANNELS_ENABLED: flag })).toBe(
-      true
-    );
-  });
-});
 
 describe("isCustodyProviderAvailable", () => {
   const nonByokCustodyProviders = CUSTODY_PROVIDERS.filter(
@@ -169,7 +150,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: undefined })).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapFundedDeposit: true })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapLeg: true })).toBe(false);
   });
 
   it.each([
@@ -195,14 +176,48 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, movement: "earn.withdraw" })).toBe(
         lend
       );
-      expect(isEarnVaultSponsorshipEnabled(flags, { ...mainnet, swapFundedDeposit: true })).toBe(
-        kaminoSwap
-      );
-      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapFundedDeposit: true })).toBe(
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...mainnet, swapLeg: true })).toBe(kaminoSwap);
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapLeg: true })).toBe(
         lend && lendSwap
       );
     }
   );
+
+  it.each([
+    [
+      "hastra",
+      "EARN_HASTRA_SPONSORSHIP_ENABLED",
+      ["earn.deposit", "earn.queued_withdraw_request", "earn.queued_withdraw_cancel"],
+    ],
+    ["plume", "EARN_PLUME_SPONSORSHIP_ENABLED", ["earn.deposit", "earn.withdraw"]],
+    [
+      "veda",
+      "EARN_VEDA_SPONSORSHIP_ENABLED",
+      [
+        "earn.deposit",
+        "earn.withdraw",
+        "earn.queued_withdraw_request",
+        "earn.queued_withdraw_cancel",
+      ],
+    ],
+  ] as const)("sponsors %s on mainnet only behind %s", (provider, flag, movements) => {
+    const all = [
+      "earn.deposit",
+      "earn.withdraw",
+      "earn.queued_withdraw_request",
+      "earn.queued_withdraw_cancel",
+    ] as const;
+    const scope = { ...mainnet, provider } as const;
+    for (const movement of all) {
+      expect(isEarnVaultSponsorshipEnabled(env, { ...scope, movement })).toBe(false);
+      expect(
+        isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, movement })
+      ).toBe(new Set<string>(movements).has(movement));
+    }
+    expect(
+      isEarnVaultSponsorshipEnabled({ ...env, [flag]: "true" }, { ...scope, swapLeg: true })
+    ).toBe(false);
+  });
 
   it("keeps the cluster, provider, movement and master limits with all opt-ins", () => {
     const flags = {
@@ -211,16 +226,17 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
       EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
     };
-    const swap = { ...mainnet, provider: "jupiter_lend", swapFundedDeposit: true } as const;
+    const swap = { ...mainnet, provider: "jupiter_lend", swapLeg: true } as const;
     expect(
       isEarnVaultSponsorshipEnabled({ ...flags, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" }, swap)
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled({ ...flags, KORA_MAINNET_URL: "" }, swap)).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, cluster: "devnet" })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, provider: "veda" })).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.withdraw" })).toBe(
-      false
-    );
+    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.withdraw" })).toBe(true);
+    expect(
+      isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.queued_withdraw_request" })
+    ).toBe(false);
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {
@@ -230,7 +246,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       provider: "veda",
     } as const;
     expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapFundedDeposit: true })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapLeg: true })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled({ ...env, KORA_DEVNET_URL: undefined }, devnet)).toBe(
       false
     );
@@ -267,8 +283,6 @@ describe("release channels", () => {
         "markets",
         "earn",
         "dvp",
-        "private_channels",
-        "helius_rings",
       ],
       beta: ["custody", "payments", "recurring_payments", "markets", "earn"],
       stable: ["custody", "payments", "recurring_payments"],
@@ -321,15 +335,18 @@ describe("release channels", () => {
     expect(isRampProviderInReleaseChannel("beta", "stripe", stripeInBeta)).toBe(true);
     expect(isRampProviderInReleaseChannel("beta", "moonpay", stripeInBeta)).toBe(false);
   });
+});
 
-  it("keeps release-channel-excluded modules off in stable even with every flag on", () => {
-    const env = {
-      SDP_RELEASE_CHANNEL: " stable ",
-      PRIVATE_CHANNELS_ENABLED: "true",
-      HELIUS_RINGS_ENABLED: "true",
-    } as Env;
-
-    expect(isPrivateChannelsEnabled(env)).toBe(false);
-    expect(isHeliusRingsEnabled(env)).toBe(false);
+describe("isEarnPayoutSwapConfigured", () => {
+  it("needs both the rollout switch and the Jupiter key", () => {
+    expect(isEarnPayoutSwapConfigured({})).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true" })).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ JUPITER_SWAP_API_KEY: "key" })).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: " " })
+    ).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: "key" })
+    ).toBe(true);
   });
 });

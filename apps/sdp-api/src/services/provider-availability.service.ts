@@ -252,14 +252,15 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
     stripe: managedRampDefinition("stripe"),
   },
   earn: {
-    // Keyless like Kamino, though for a cluster reason rather than Kamino's
-    // account one: Veda's vaults are read and written entirely on-chain through
-    // `@sdp/veda`, so there is no provider API to authenticate against, and no
-    // credential to declare here. Veda's sandbox/production split is devnet vs
-    // mainnet, with the vaults deployed at the same addresses on both clusters,
-    // so this gate always passes and a vault absent from the selected cluster
-    // fails in the SDK call rather than at this gate.
-    veda: publicApiDefinition("Veda"),
+    // Veda's vaults are read and written on-chain through `@sdp/veda`, so the
+    // gate always passes: a vault absent from the selected cluster fails in the
+    // SDK call rather than here. `VEDA_API_KEY` is declared but not required;
+    // it adds Veda's published mainnet TVL to the catalogue.
+    veda: {
+      label: "Veda",
+      credentialEnvKeys: ["VEDA_API_KEY"],
+      isConfigured: () => true,
+    },
     upshift: keyPairCredentialDefinition("Upshift", "UPSHIFT"),
     perena: keyPairCredentialDefinition("Perena", "PERENA"),
     kamino: publicApiDefinition("Kamino"),
@@ -496,6 +497,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
   providerOverrides?: OrganizationProviderOverrides;
   enableProductionProject: boolean;
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
+  earnApiJurisdictionExempt: boolean;
   previewModules?: SdpPreviewableModule[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
@@ -508,6 +510,8 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
       sdp?.earnJurisdictionOverrides
     ),
+    // Only a literal `true` grants it, as with `enableProductionProject`.
+    earnApiJurisdictionExempt: sdp?.earnApiJurisdictionExempt === true,
     previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules, organization.id),
   };
 }
@@ -1693,6 +1697,8 @@ export async function syncProviderAccessFromClerk(
   productionEntitlementChanged: boolean;
   /** The preview allowlist before and after, when this sync changed it; the caller audits it. */
   previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
+  /** The Earn API jurisdiction exemption after this sync, when it changed; the caller audits it. */
+  earnApiJurisdictionExemptChangedTo: boolean | null;
 }> {
   const clerkMetadata = parseClerkOrganizationTierMetadata(params.clerkOrganization);
   const enableProductionProject =
@@ -1724,6 +1730,7 @@ export async function syncProviderAccessFromClerk(
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
       earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
+      earnApiJurisdictionExempt: _staleEarnApiJurisdictionExempt,
       previewModules: _stalePreviewModules,
       clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
@@ -1738,6 +1745,7 @@ export async function syncProviderAccessFromClerk(
     if (clerkMetadata.earnJurisdictionOverrides) {
       nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
     }
+    if (clerkMetadata.earnApiJurisdictionExempt) nextSettings.earnApiJurisdictionExempt = true;
     if (clerkMetadata.previewModules) {
       nextSettings.previewModules = clerkMetadata.previewModules;
     }
@@ -1767,6 +1775,7 @@ export async function syncProviderAccessFromClerk(
       settings: outcome.existing,
       productionEntitlementChanged: false,
       previewModulesChange: null,
+      earnApiJurisdictionExemptChangedTo: null,
     };
   }
   const { existingSettings, persistedSettings } = outcome;
@@ -1778,6 +1787,19 @@ export async function syncProviderAccessFromClerk(
       event: "sdp_api_organization_production_enablement_changed",
       organization_id: params.organizationId,
       enable_production_project: enableProductionProject,
+    });
+  }
+
+  const earnApiExemptBefore = existingSettings?.earnApiJurisdictionExempt === true;
+  const earnApiJurisdictionExemptChangedTo =
+    earnApiExemptBefore === clerkMetadata.earnApiJurisdictionExempt
+      ? null
+      : clerkMetadata.earnApiJurisdictionExempt;
+  if (earnApiJurisdictionExemptChangedTo !== null) {
+    logEvent("info", {
+      event: "sdp_api_earn_api_jurisdiction_exemption_changed",
+      organization_id: params.organizationId,
+      earn_api_jurisdiction_exempt: clerkMetadata.earnApiJurisdictionExempt,
     });
   }
 
@@ -1800,5 +1822,6 @@ export async function syncProviderAccessFromClerk(
     settings: persistedSettings,
     productionEntitlementChanged,
     previewModulesChange,
+    earnApiJurisdictionExemptChangedTo,
   };
 }

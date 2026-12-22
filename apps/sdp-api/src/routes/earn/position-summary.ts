@@ -95,6 +95,7 @@ interface MutableTokenTotal {
   tokenMint: string;
   owners: Set<string>;
   values: string[];
+  attributedValues: string[];
   /** Every counted holding's principal; one unknown withholds the total's ledger figures. */
   principals: (EarnSettledPrincipal | null)[];
   positionCount: number;
@@ -164,7 +165,12 @@ export function summarizeEarnPositions(
     strategy.owners.add(holding.ownerAddress);
     strategy.positions?.push(toWalletPositionWire(holding, hydrated));
     strategy.positionCount += 1;
-    const principal = settledPrincipalOf(principals, holding.id);
+    const settled = settledPrincipalOf(principals, holding.id);
+    // Without a split, free intermediate tokens have no proven source.
+    const principal =
+      hydrated?.parIntermediate && !settled?.attribution && !settled?.changedNearLiveRead
+        ? null
+        : settled;
     addToTokenTotal(strategy.tokens, holding, value, principal);
     addToTokenTotal(tokens, holding, value, principal);
   }
@@ -216,6 +222,7 @@ function addToTokenTotal(
       tokenMint: holding.tokenMint,
       owners: new Set(),
       values: [],
+      attributedValues: [],
       principals: [],
       positionCount: 0,
       unavailablePositionCount: 0,
@@ -225,20 +232,29 @@ function addToTokenTotal(
   total.owners.add(holding.ownerAddress);
   total.positionCount += 1;
   if (tokenValue === undefined) total.unavailablePositionCount += 1;
-  else total.values.push(tokenValue);
+  else {
+    total.values.push(tokenValue);
+    if (principal?.attribution && !principal.changedNearLiveRead)
+      total.attributedValues.push(principal.attribution.sdpTokenValue);
+  }
   total.principals.push(principal);
 }
 
 function finalizeTokenTotal(total: MutableTokenTotal): EarnCoreTokenTotal {
   const tokenValue =
     total.unavailablePositionCount === 0 ? sumDecimalAmounts(total.values) : undefined;
+  const sdpTokenValue =
+    total.attributedValues.length === total.positionCount
+      ? sumDecimalAmounts(total.attributedValues)
+      : undefined;
   return {
     tokenMint: total.tokenMint,
     walletCount: total.owners.size,
     positionCount: total.positionCount,
     unavailablePositionCount: total.unavailablePositionCount,
     tokenValue,
-    ...earnedFigures(combineSettledPrincipals(total.principals), tokenValue),
+    sdpTokenValue,
+    ...earnedFigures(combineSettledPrincipals(total.principals), sdpTokenValue),
   };
 }
 

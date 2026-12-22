@@ -21,10 +21,12 @@ export const PLAYGROUND_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
   "idempotent-replayed",
   "location",
   "retry-after",
+  "x-cloud-trace-id",
   "x-ratelimit-limit",
   "x-ratelimit-remaining",
   "x-ratelimit-reset",
   "x-request-id",
+  "x-sdp-edge-backoff-seconds",
   "x-sdp-trace-id",
 ]);
 

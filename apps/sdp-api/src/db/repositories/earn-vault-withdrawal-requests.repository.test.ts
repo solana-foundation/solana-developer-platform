@@ -454,6 +454,8 @@ describe("Earn queued withdrawal repository", () => {
     );
     for (const table of [
       "earn_wallet_withdrawal_request_transactions",
+      "operation_attempts",
+      "operations",
       "earn_vault_withdrawal_request_actions",
       "earn_movements",
       "earn_vault_withdrawal_requests",
@@ -607,6 +609,18 @@ describe("Earn queued withdrawal repository", () => {
   async function createRequest(overrides: Partial<CreateSignedQueuedWithdrawalRequestInput> = {}) {
     const input = await reserveInput(requestInput(overrides));
     return repository.createSignedRequest(input);
+  }
+
+  async function endReuseEmbargo(requestAddress: string) {
+    await getDb(env)
+      .prepare(
+        `UPDATE earn_vault_withdrawal_request_pda_leases
+            SET expires_at = '2000-01-01T00:00:00.000Z',
+                reuse_not_before = '2000-01-01T00:00:00.000Z'
+          WHERE environment = 'sandbox' AND request_address = ?`
+      )
+      .bind(requestAddress)
+      .run();
   }
 
   async function fundCustodyPosition(
@@ -808,6 +822,7 @@ describe("Earn queued withdrawal repository", () => {
     const failed = await repository.failActionAndRecoverRequest({
       actionId: first.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_FAILED",
       failureReason: "simulation rejected",
     });
     expect(failed).toMatchObject({
@@ -860,6 +875,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "missing history",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -907,6 +923,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "missing history",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -938,6 +955,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "corroborated absence",
       })
     ).resolves.toMatchObject({ request: { status: "failed" } });
@@ -975,10 +993,15 @@ describe("Earn queued withdrawal repository", () => {
         .bind(created.action.id)
         .run();
       await expect(repository.observeExpiredUnknownSignature(evidence)).resolves.toBe("repeat");
-      await repository.failActionAndRecoverRequest({
+      const failed = await repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "corroborated expiry",
+      });
+      expect(failed).toMatchObject({
+        action: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
+        request: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
       });
       await expect(repository.observeExpiredUnknownSignature(evidence)).resolves.toBe("gone");
       const retry = requestInput({ requestAddress: created.request.request_address });
@@ -1043,6 +1066,7 @@ describe("Earn queued withdrawal repository", () => {
         repository.failActionAndRecoverRequest({
           actionId: created.action.id,
           organizationId: ORG,
+          failureCode: "TRANSACTION_FAILED",
           failureReason: "injected request update failure",
         })
       ).rejects.toThrow(/test_queued_atomic_create_failure/i);
@@ -1706,6 +1730,7 @@ describe("Earn queued withdrawal repository", () => {
     const retryable = await repository.failActionAndRecoverRequest({
       actionId: cancelling.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_EXPIRED",
       failureReason: "blockhash expired",
       nonce: "8",
       creationTimestamp: "1700000000",
@@ -1714,9 +1739,14 @@ describe("Earn queued withdrawal repository", () => {
       deadlineTimestamp: "1700000121",
     });
     expect(retryable).toMatchObject({
-      action: { status: "failed", failure_reason: "blockhash expired" },
+      action: {
+        status: "failed",
+        failure_code: "TRANSACTION_EXPIRED",
+        failure_reason: "blockhash expired",
+      },
       request: {
         status: "expired_cancelable",
+        failure_code: null,
         nonce: "8",
         quoted_assets: "9.8",
         maturity_timestamp: "1700000061",
@@ -1750,111 +1780,6 @@ describe("Earn queued withdrawal repository", () => {
   });
 
   describe("exact finalized escrow recovery", () => {
-    it("filters foreign positions before offering one of more than 32 expired requests", async () => {
-      let addressIndex = 0;
-      const nextAddress = () => `RecoveryQueue${String(addressIndex++).padStart(20, "0")}`;
-      await Promise.all(
-        Array.from({ length: 33 }, async () => {
-          const created = await createRequest({
-            positionId: OWNER_POSITION,
-            custodyWalletId: null,
-            ownerAddress: OWNER_ADDRESS,
-            requestAddress: nextAddress(),
-          });
-          await repository.advanceRequest({
-            organizationId: ORG,
-            withdrawalRequestId: created.request.id,
-            toStatus: "expired_cancelable",
-            nonce: "7",
-            creationTimestamp: "1700000000",
-          });
-        })
-      );
-      const first = await createRequest({ requestAddress: nextAddress() });
-      await repository.advanceRequest({
-        organizationId: ORG,
-        withdrawalRequestId: first.request.id,
-        toStatus: "expired_cancelable",
-        nonce: "7",
-        creationTimestamp: "1700000000",
-      });
-      await Promise.all(
-        Array.from({ length: 33 }, async () => {
-          const created = await createRequest({ requestAddress: nextAddress() });
-          await repository.advanceRequest({
-            organizationId: ORG,
-            withdrawalRequestId: created.request.id,
-            toStatus: "expired_cancelable",
-            nonce: "7",
-            creationTimestamp: "1700000000",
-          });
-        })
-      );
-      expect(
-        await repository.findOldestExpiredEscrow({
-          organizationId: ORG,
-          projectId: PROJECT,
-          environment: "sandbox",
-          positionId: POSITION,
-          ownerAddress: OWNER,
-          custodyWalletId: WALLET,
-          beforeUnixSeconds: "1800000000",
-        })
-      ).toMatchObject({ id: first.request.id });
-    });
-
-    it("advances past stale candidates in creation order without repeating a timestamp", async () => {
-      const candidates = [];
-      for (const suffix of ["b", "a", "c"]) {
-        const created = await createRequest({ requestId: `expired_candidate_${suffix}` });
-        await repository.advanceRequest({
-          organizationId: ORG,
-          withdrawalRequestId: created.request.id,
-          toStatus: "expired_cancelable",
-          nonce: "7",
-          creationTimestamp: "1700000000",
-        });
-        await getDb(env)
-          .prepare("UPDATE earn_vault_withdrawal_requests SET created_at = ? WHERE id = ?")
-          .bind("2026-11-01T00:00:00.000Z", created.request.id)
-          .run();
-        candidates.push(created.request.id);
-      }
-      const scope = {
-        organizationId: ORG,
-        projectId: PROJECT,
-        environment: "sandbox" as const,
-        positionId: POSITION,
-        ownerAddress: OWNER,
-        custodyWalletId: WALLET,
-        beforeUnixSeconds: "1800000000",
-      };
-      const found = [];
-      let after: { createdAt: string; id: string } | undefined;
-      for (let index = 0; index < candidates.length; index += 1) {
-        const candidate = await repository.findOldestExpiredEscrow({ ...scope, after });
-        expect(candidate).not.toBeNull();
-        if (candidate === null) throw new Error("Expected the next scoped recovery candidate");
-        found.push(candidate.id);
-        after = { createdAt: candidate.created_at, id: candidate.id };
-      }
-      expect(found).toEqual([...candidates].sort());
-      await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = 'held' WHERE id = ?",
-        [found[0]]
-      );
-      await expect(repository.findOldestExpiredEscrow(scope)).resolves.toMatchObject({
-        id: found[1],
-      });
-      await expect(repository.findOldestExpiredEscrow({ ...scope, after })).resolves.toBeNull();
-      await expect(
-        repository.findOldestExpiredEscrow({ ...scope, projectId: OTHER_PROJECT })
-      ).resolves.toBeNull();
-      await expect(
-        repository.findOldestExpiredEscrow({ ...scope, environment: "production" })
-      ).resolves.toBeNull();
-    });
-
     async function recoveryBuild() {
       const created = await createRequest();
       await repository.advanceRequest({
@@ -1935,6 +1860,111 @@ describe("Earn queued withdrawal repository", () => {
       expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
         reason: { details: { reason: "queued_withdrawal_lease_unavailable" } },
       });
+    });
+
+    it("reads back when a cancellation in force was accepted, and forgets a failed one", async () => {
+      const { request, input } = await recoveryBuild();
+      const scope = { organizationId: ORG, environment: "sandbox" as const };
+      const requestedAt = async () => {
+        const one = await repository.getById({ ...scope, withdrawalRequestId: request.id });
+        const [listed] = await repository.getByIds({
+          ...scope,
+          projectId: PROJECT,
+          withdrawalRequestIds: [request.id],
+        });
+        expect(listed?.cancel_requested_at).toBe(one?.cancel_requested_at);
+        return one?.cancel_requested_at;
+      };
+      // A preparation nobody submitted requests nothing.
+      await expect(requestedAt()).resolves.toBeNull();
+
+      const db = getDb(env);
+      await db.transaction((tx) =>
+        reserveAsyncEscrowRecovery(tx, input, input.walletTransactionId)
+      );
+      await expect(requestedAt()).resolves.toEqual(expect.any(String));
+
+      const { action } = await repository.createSignedCancel({
+        ...input,
+        recoverFinalizedWalletBuild: false,
+      });
+      await expect(requestedAt()).resolves.toBe(action.created_at);
+
+      await repository.failActionAndRecoverRequest({
+        actionId: action.id,
+        organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
+        failureReason: "blockhash expired",
+      });
+      await expect(requestedAt()).resolves.toBeNull();
+    });
+
+    it("counts a cancellation from its submission until its operation ends", async () => {
+      const { request, input } = await recoveryBuild();
+      const db = getDb(env);
+      const requestedAt = async () =>
+        (
+          await repository.getById({
+            organizationId: ORG,
+            environment: "sandbox",
+            withdrawalRequestId: request.id,
+          })
+        )?.cancel_requested_at;
+      const scope = [ORG, PROJECT];
+      const buildRef = JSON.stringify({
+        kind: "earn.queued_transaction",
+        id: input.walletTransactionId,
+      });
+      const prepare = (id: string) =>
+        db.execute(
+          `INSERT INTO operations (id, organization_id, project_id, environment, kind, status, intent,
+             source, principal, action_principal, request_key, fingerprint, action_id, terms, build_ref)
+           VALUES (?, ?, ?, 'sandbox', 'earn.withdraw', 'prepared',
+             '{"kind":"earn.withdraw"}', '{}', '{}', '{}', ?, 'fingerprint', 'action', '{}',
+             ?::jsonb)`,
+          [id, ...scope, `key_${id}`, buildRef]
+        );
+      const submit = async (id: string, at: string) => {
+        await db.execute(
+          `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment,
+             action_id, action_version, principal, build_ref, execution_requested_at)
+           VALUES (?, ?, ?, ?, 'sandbox', 'action', 1, '{}', ?::jsonb, ?)`,
+          [`attempt_${id}`, id, ...scope, buildRef, at]
+        );
+        await db.execute(
+          "UPDATE operations SET status = 'queued', next_check_at = now() WHERE id = ?",
+          [id]
+        );
+      };
+      await prepare("cancel_first");
+      await expect(requestedAt()).resolves.toBeNull();
+
+      const submittedAt = "2026-12-22T12:00:00.000Z";
+      await submit("cancel_first", "2026-12-22T12:00:00Z");
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+
+      // The first one submitted is under way, by instant: as text, ".500Z" sorts before "Z".
+      await prepare("cancel_second");
+      await submit("cancel_second", "2026-12-22T12:00:00.500Z");
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+
+      // Their signer refused both, so the withdrawal can be cancelled again.
+      await db.execute("UPDATE operations SET status = 'failed' WHERE project_id = ?", [PROJECT]);
+      await expect(requestedAt()).resolves.toBeNull();
+
+      // An async approval holds the build even between scheduled checks.
+      await prepare("exact_escrow_recovery");
+      await submit("exact_escrow_recovery", submittedAt);
+      await db.transaction((tx) =>
+        reserveAsyncEscrowRecovery(tx, input, input.walletTransactionId)
+      );
+      await db.execute(
+        "UPDATE operations SET status = 'awaiting_signature', next_check_at = NULL WHERE id = ?",
+        ["exact_escrow_recovery"]
+      );
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+      await repository.createSignedCancel({ ...input, recoverFinalizedWalletBuild: false });
+      await expect(requestedAt()).resolves.toBe(submittedAt);
     });
 
     it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {
@@ -2167,11 +2197,12 @@ describe("Earn queued withdrawal repository", () => {
     const recovered = await repository.failActionAndRecoverRequest({
       actionId: firstCancel.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_EXPIRED",
       failureReason: "blockhash expired",
     });
     expect(recovered).toMatchObject({
-      action: { status: "failed" },
-      request: { status: "pending", mechanism: "operator_redemption" },
+      action: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
+      request: { status: "pending", mechanism: "operator_redemption", failure_code: null },
     });
 
     const secondCancel = await repository.createSignedCancel({
@@ -2228,15 +2259,7 @@ describe("Earn queued withdrawal repository", () => {
     await expect(createRequest(reuseTerms)).rejects.toThrow(
       "This wallet's previous redemption request closed moments ago. Try again in a few minutes."
     );
-    await getDb(env)
-      .prepare(
-        `UPDATE earn_vault_withdrawal_request_pda_leases
-            SET expires_at = '2000-01-01T00:00:00.000Z',
-                reuse_not_before = '2000-01-01T00:00:00.000Z'
-          WHERE environment = 'sandbox' AND request_address = ?`
-      )
-      .bind(requestAddress)
-      .run();
+    await endReuseEmbargo(requestAddress);
 
     const reused = await createRequest(reuseTerms);
     expect(reused.request.id).not.toBe(created.request.id);
@@ -2290,6 +2313,7 @@ describe("Earn queued withdrawal repository", () => {
         repository.failActionAndRecoverRequest({
           actionId: cancelling.action.id,
           organizationId: ORG,
+          failureCode: "TRANSACTION_FAILED",
           failureReason: "injected request update failure",
           nonce: "8",
         })
@@ -2353,6 +2377,7 @@ describe("Earn queued withdrawal repository", () => {
       const result = await repository.failActionAndRecoverRequest({
         actionId: cancelling.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "cancel signature lost a terminal race",
       });
       expect(result).toMatchObject({
@@ -2760,6 +2785,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "conflicting observation",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -2796,11 +2822,12 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "finalized program rejection",
       })
     ).resolves.toMatchObject({
-      action: { status: "failed" },
-      request: { status: "failed" },
+      action: { status: "failed", failure_code: "TRANSACTION_FAILED" },
+      request: { status: "failed", failure_code: "TRANSACTION_FAILED" },
     });
   });
 
@@ -2928,9 +2955,21 @@ describe("Earn queued withdrawal repository", () => {
       status: "finalized",
     });
 
+    // The operation names the stored payout, and only a stored one.
+    const payoutMovementId = async () =>
+      (
+        await repository.getById({
+          organizationId: ORG,
+          environment: created.request.environment,
+          withdrawalRequestId: created.request.id,
+        })
+      )?.payout_movement_id;
+    expect(await payoutMovementId()).toBe(movementId);
+
     // The read-side projection, the fallback for an unpersisted payout,
     // denominates it the same way.
     await getDb(env).prepare("DELETE FROM earn_movements WHERE id = ?").bind(movementId).run();
+    expect(await payoutMovementId()).toBeNull();
     expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("2500");
     await expect(
       createPostgresEarnMovementsRepository(getDb(env)).getMovementById({
@@ -2944,7 +2983,88 @@ describe("Earn queued withdrawal repository", () => {
     });
   });
 
-  it("keeps an operator redemption's burned shares out of the share ledger after a cancel", async () => {
+  it("ledgers every payout of a wallet whose redemptions reuse one request address", async () => {
+    const requestAddress = "ParReusedRequestAddress11111111111111111";
+    const payouts = [];
+    for (const amount of ["10", "20"]) {
+      const { request } = await createRequest({
+        mechanism: "operator_redemption",
+        requestAddress,
+        intermediateMint: INTERMEDIATE_MINT,
+        intermediateAmount: amount,
+        quotedAssets: amount,
+        discountBps: null,
+        maturityTimestamp: null,
+        deadlineTimestamp: null,
+      });
+      const paid = await repository.advanceRequest({
+        withdrawalRequestId: request.id,
+        organizationId: ORG,
+        toStatus: "fulfilled",
+        closingSignature: `par-paid-${amount}`,
+        assetsPaid: amount,
+      });
+      expect(paid?.status).toBe("fulfilled");
+      await endReuseEmbargo(requestAddress);
+      payouts.push({
+        withdrawal_request_id: request.id,
+        provider_reference: request.creation_signature,
+        token_amount_settled: amount,
+      });
+    }
+    const recorded = await getDb(env)
+      .prepare(
+        `SELECT withdrawal_request_id, provider_reference, token_amount_settled
+           FROM earn_movements WHERE position_id = ? ORDER BY withdrawal_request_id`
+      )
+      .bind(POSITION)
+      .all();
+    expect(recorded.results).toEqual(payouts);
+  });
+
+  it("records late creation evidence without reopening a settled request", async () => {
+    const { request } = await createRequest();
+    const identity = { withdrawalRequestId: request.id, organizationId: ORG };
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "pending",
+      creationTimestamp: "1800000000",
+    });
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "cancelled",
+      closingSignature: `cancel-${request.id}`,
+      cancelledAt: "2026-09-18T01:00:00.000Z",
+    });
+    for (const closingSignature of ["unrelated", `cancel-${request.id}`]) {
+      await repository.advanceRequest({
+        ...identity,
+        toStatus: "cancelled",
+        closingSignature,
+        closingSlot: closingSignature === "unrelated" ? "42" : "9007199254740995",
+        cancelledAt: "2026-09-18T01:00:00.000Z",
+      });
+    }
+    for (const evidence of [
+      { receiptSlot: "9007199254740993" },
+      { unitsBefore: "100" },
+      { unitsBefore: "80" },
+    ]) {
+      expect(
+        await repository.advanceRequest({ ...identity, toStatus: "pending", ...evidence })
+      ).toBeNull();
+    }
+    expect((await positionLedgers([POSITION])).get(POSITION)?.events).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        before: "100",
+        slot: "9007199254740993",
+        closingSlot: "9007199254740995",
+      })
+    );
+  });
+
+  it("distinguishes a cancelled share escrow from an intermediate redemption in replay", async () => {
     const ledger = await fundCustodyPosition("100");
     const deposit = await getDb(env)
       .prepare("SELECT id FROM earn_movements WHERE position_id = ? AND direction = 'deposit'")
@@ -2958,8 +3078,7 @@ describe("Earn queued withdrawal repository", () => {
         sharesOut: "100",
       })
     ).toBe(true);
-    const settledShares = async () =>
-      (await positionLedgers([POSITION])).get(POSITION)?.settledShares;
+    const events = async () => (await positionLedgers([POSITION])).get(POSITION)?.events;
     const landThenCancel = async (overrides: Partial<CreateSignedQueuedWithdrawalRequestInput>) => {
       const { request } = await createRequest(overrides);
       await repository.advanceRequest({
@@ -2967,6 +3086,7 @@ describe("Earn queued withdrawal repository", () => {
         organizationId: ORG,
         toStatus: "pending",
         creationTimestamp: "1800000000",
+        unitsBefore: "100",
       });
       await repository.advanceRequest({
         withdrawalRequestId: request.id,
@@ -2976,11 +3096,20 @@ describe("Earn queued withdrawal repository", () => {
         cancelledAt: "2026-09-18T01:00:00.000Z",
       });
     };
-    expect(await settledShares()).toBe("100");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({ kind: "deposit", shares: "100" })
+    );
 
     // A solver queue escrows its shares, so the cancel hands them back.
     await landThenCancel({ shares: "10" });
-    expect(await settledShares()).toBe("100");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        shares: "10",
+        intermediateMint: null,
+        intermediateAmount: null,
+      })
+    );
 
     // Hastra burns PRIME into the intermediate when the request lands, so the
     // cancel hands back the intermediate and the shares stay gone.
@@ -2995,7 +3124,15 @@ describe("Earn queued withdrawal repository", () => {
       maturityTimestamp: null,
       deadlineTimestamp: null,
     });
-    expect(await settledShares()).toBe("60");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        shares: "40",
+        before: "100",
+        intermediateMint: INTERMEDIATE_MINT,
+        intermediateAmount: "40",
+      })
+    );
   });
 
   it("returns the winner to concurrent identical cancellation submissions", async () => {

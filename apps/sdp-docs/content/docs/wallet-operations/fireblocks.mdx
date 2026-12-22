@@ -30,9 +30,12 @@ workspace. A Testnet workspace can't be connected.
    Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**.
    Have the workspace owner approve it; wait until active.
 
-   For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
-   get SDP's outbound IPs from the SDP team. Have an authorized operator add them
-   under **⋯ → Allowlist IP address** before continuing.
+   In the API user registration step in SDP, click **Show outbound IP addresses**.
+   Have the workspace owner copy each address to the new API user's
+   [IP allowlist](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys)
+   under **⋯ → Allowlist IP address** before loading vaults.
+   The allowlist blocks requests from other addresses. SDP customers share
+   outbound addresses, so use Fireblocks policies to control transfers and signing.
 
 3. **Import vaults in SDP.** Copy **API User (ID)** into SDP. Click **Load vaults**,
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
@@ -106,7 +109,7 @@ Open **Accounts → Vault**, select the source vault's Solana wallet, and use it
 deposit address. Add **SOL for network fees**, including for USDC transfers.
 
 Send a [small payment](/docs/payments/send-basic-payment), then open
-**Payments → Transactions** in SDP. While awaiting approval, it shows
+**Payments → Activity** in SDP. While awaiting approval, it shows
 **Processing**; open it for the Fireblocks transaction ID and status.
 
 Approve the matching transaction in Fireblocks. In **Transaction history**,
@@ -147,6 +150,16 @@ Fireblocks uses [provider-submitted program calls](https://developers.fireblocks
 Enable a hot workspace and a **Program Call** policy permitting the SDP API user,
 vault, programs and destinations, with your required approvers and designated signer.
 Transfer policies alone do not authorize program calls.
+
+For an Earn deposit or withdrawal, [review the transaction](/docs/earn/integration-details#review-a-custody-transaction)
+before submitting. Match the source vault and network, then compare each
+`terms.transactionSummary.instructions` program and its writable accounts
+with your approved programs and destinations. Check swap and account setup
+instructions too. Keep your approval rules in place for unfamiliar calls.
+
+The review covers SDP's request. Fireblocks adds the durable nonce and
+can change compute instructions and priority fees. Check those separately
+in Fireblocks. The vault pays, even when `terms.fees` is `null`.
 
 SDP sends an unsigned transaction with `signOnly: false` and `useDurableNonce: true`.
 Fireblocks manages approvals, the transaction lifetime, fees and broadcast. Fund the

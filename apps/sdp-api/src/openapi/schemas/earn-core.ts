@@ -1,9 +1,11 @@
+import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
+  earnLiveDecimalAmountSchema,
   earnStrategiesResponse,
   earnWalletPositionSchema,
   earnWalletPositionSummaryResponse,
@@ -30,6 +32,27 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
     earnStrategiesResponse.shape.data.extend({
       strategies: z.array(
         strategySchema.extend({
+          jurisdictionRules: z
+            .object({
+              basis: z.enum(["provider_terms", "provider_screens", "unreviewed"]).openapi({
+                description:
+                  "`provider_terms` means SDP read the lists from the provider's and the strategy's terms. `provider_screens` means the provider's own KYC/KYB decides eligibility, so only sanctioned countries are listed. `unreviewed` means SDP hasn't reviewed the terms, so only sanctioned countries are listed.",
+              }),
+              prohibited: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where an owner may not be located, resident or organized. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country.",
+                example: ["CU", "IR", "KP", "SY", "US"],
+              }),
+              qualifiedOnly: z.array(z.string().length(2)).openapi({
+                description:
+                  "ISO 3166-1 alpha-2 codes where the terms admit only qualified, professional or accredited investors.",
+                example: [],
+              }),
+            })
+            .openapi({
+              description:
+                "The strategy's jurisdiction screening rules, from SDP's reading of its terms. Use them to screen your own customers: SDP checks only your organization's declared jurisdiction. They don't describe your organization's access; `capabilities.deposit` does.",
+            }),
           rate: z.object({
             value: z.string().nullable().openapi({
               description:
@@ -88,28 +111,73 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   createdAt: positionCreatedAt,
   closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
+  periodStartedAt: utcTimestampSchema.optional().openapi({
+    description:
+      "First SDP deposit in the current earnings period. Omitted when costBasis is null. The date can be available before the live value or earnings.",
+  }),
+  attribution: z
+    .object({
+      sdpShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Shares SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Remaining shares SDP attributes to sources outside SDP. Decimal string.",
+      }),
+      sdpIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Intermediate token units SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Remaining intermediate token units SDP attributes to outside sources. Decimal string.",
+      }),
+      sdpTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value of the shares and intermediate units attributed to SDP deposits, in the deposit token. Decimal string.",
+      }),
+      externalTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value left after SDP subtracts sdpTokenValue from the full holding value, in the deposit token. Decimal string.",
+      }),
+      lifetimeEarned: signedDecimalAmount.nullable(),
+    })
+    .optional()
+    .openapi({
+      description:
+        "Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include intermediate tokens. SDP rounds its share to the deposit token's precision and assigns the remainder to the external balance. `lifetimeEarned` includes prior periods and stays null after an outflow with unknown proceeds. SDP omits attribution during settlement, for a stale balance or when ownership or valuation is unknown.",
+    }),
   costBasisKnown: z.boolean().openapi({
     description:
       "False when the purchase history is unknown. Both `costBasis` and `earned` are then null.",
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. If a balance write fails, SDP returns the live balance without `attribution`, sets `costBasis` and `earned` to null and keeps a zero-balance position open for retry. A deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "The wallet's live strategy value, including any intermediate tokens, minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.",
+      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown. A wallet or position detail read or the balance on a withdrawal receipt can reveal the outflow. SDP rejects stale or overlapping balance updates across positions sharing a holding.",
     example: "0.37",
   }),
 });
+const suggestedPayoutMintSchema = z.string().nullable().optional().openapi({
+  description:
+    "The stablecoin this position's deposits were swapped from, a default for a withdrawal's `payoutMint`. null when SDP can't name one. Absent where payout swaps aren't offered.",
+});
+
 /** Detail reads attach the floor needed for a paired wallet balance refresh. */
 export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
   balanceReadContext: earnBalanceReadContextSchema.optional(),
+  suggestedPayoutMint: suggestedPayoutMintSchema,
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
 const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
+  sdpTokenValue: earnLiveDecimalAmountSchema.optional().openapi({
+    description:
+      "Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted unless SDP can determine the value of its deposits in every holding. tokenValue still includes outside units.",
+  }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
       "Sum of the included positions' net principal. Null if coverage is unknown or any included `costBasis` is null.",
@@ -145,22 +213,46 @@ const coreSummarySchema = summarySchema.extend({
 });
 
 /** Scope totals include the complete selected scope, not just the current position page. */
-export const earnPositionsResponseSchema = successResponseSchema(
-  withOpenApi(
-    z.object({
-      positions: z.array(earnCorePositionSchema),
-      hasMore: z.boolean(),
-      nextCursor: z.string().nullable(),
-      balanceReadContext: earnBalanceReadContextSchema.optional(),
-      summary: coreSummarySchema.optional(),
-      coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
-      discovery: z
-        .object({
-          strategyCount: z.number().int().nonnegative(),
-          unavailableStrategyCount: z.number().int().nonnegative(),
-        })
-        .optional(),
+function positionsPageSchema(position: typeof earnCorePositionSchema, dashboard = false) {
+  return successResponseSchema(
+    withOpenApi(
+      z.object({
+        positions: z.array(position),
+        hasMore: z.boolean(),
+        nextCursor: z.string().nullable(),
+        balanceReadContext: earnBalanceReadContextSchema.optional(),
+        summary: (dashboard
+          ? coreSummarySchema.extend({
+              customerHistory: customerHistorySchema
+                .optional()
+                .describe(
+                  "With includeCustomerRoutes and owner addresses. Settled flows by position, including closed positions, with project-specific wallet references."
+                ),
+            })
+          : coreSummarySchema
+        ).optional(),
+        coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
+        discovery: z
+          .object({
+            strategyCount: z.number().int().nonnegative(),
+            unavailableStrategyCount: z.number().int().nonnegative(),
+          })
+          .optional(),
+      }),
+      { example: EARN_POSITIONS_EXAMPLE }
+    )
+  );
+}
+
+export const earnPositionsResponseSchema = positionsPageSchema(earnCorePositionSchema);
+
+/** A dashboard list read can opt in to each position's payout suggestion. */
+export const earnDashboardPositionsResponseSchema = positionsPageSchema(
+  earnCorePositionSchema.extend({
+    suggestedPayoutMint: suggestedPayoutMintSchema.openapi({
+      description:
+        "With includePayoutSuggestions=true, as a position detail read returns it. Absent otherwise.",
     }),
-    { example: EARN_POSITIONS_EXAMPLE }
-  )
+  }),
+  true
 );

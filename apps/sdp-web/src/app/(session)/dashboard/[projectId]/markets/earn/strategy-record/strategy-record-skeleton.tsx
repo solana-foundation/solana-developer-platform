@@ -9,9 +9,9 @@ const DETAIL_COLUMNS = [
   ["transaction", "source", "curator", "liquidity", "terms"],
   ["deployed", "share-token", "fees", "audit"],
 ] as const;
-const QUESTION_IDS = ["timing", "stablecoins", "shares", "empty"] as const;
+const QUESTION_IDS = ["timing", "stablecoins", "shares"] as const;
 
-/** The state band while it reads: its glyph, the state and the line under it, at its height. */
+/** The state band while it reads: match the single-line open and held states. */
 export function StrategyRecordBandSkeleton() {
   return (
     <div
@@ -21,13 +21,8 @@ export function StrategyRecordBandSkeleton() {
       <div className="flex h-5 shrink-0 items-center">
         <SkeletonBlock className="size-4 rounded-full" />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex h-5 items-center">
-          <SkeletonBlock className="h-3.5 w-24" />
-        </div>
-        <div className="flex h-5 items-center">
-          <SkeletonBlock className="h-3.5 w-80 max-w-full" />
-        </div>
+      <div className="flex h-5 items-center">
+        <SkeletonBlock className="h-3.5 w-32" />
       </div>
     </div>
   );

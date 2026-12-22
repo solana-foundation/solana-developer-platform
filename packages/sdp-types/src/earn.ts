@@ -80,6 +80,55 @@ export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToke
  * silently is not a service.
  */
 export const EARN_SWAP_DEFAULT_SLIPPAGE_BPS = 2;
+
+/**
+ * The payout token to suggest for a withdrawal: the one stablecoin every recorded deposit
+ * was swapped from. Null when there are no deposits, when any deposit's funding token is
+ * unknown, when deposits used more than one token or the deposit token itself, or when the
+ * token is not a supported swap stablecoin on this cluster. The caller then pays out in
+ * the deposit token and lets the user choose.
+ */
+export function suggestedEarnPayoutMint(
+  fundingMints: readonly (string | null)[],
+  depositMint: string,
+  cluster: SolanaCluster
+): string | null {
+  const [first, ...rest] = fundingMints;
+  if (first == null || first === depositMint) return null;
+  if (rest.some((mint) => mint !== first)) return null;
+  return earnSwapSourceTokens(cluster).some((token) => token.mint === first) ? first : null;
+}
+
+/** Provider quote issues with a specific preparation remedy. */
+export const DEPOSIT_CAP_EXCEEDED = "DEPOSIT_CAP_EXCEEDED";
+export const INSUFFICIENT_WITHDRAWAL_LIQUIDITY = "INSUFFICIENT_WITHDRAWAL_LIQUIDITY";
+
+/** Shared preparation refusals. Eligibility and route availability retain their own details. */
+export const EARN_PREPARATION_REFUSAL = {
+  sol: "insufficient_sol",
+  tokens: "insufficient_token_balance",
+  depositLimit: "deposit_limit_exceeded",
+  withdrawalLimit: "withdrawal_limit_exceeded",
+  provider: "provider_refused",
+} as const satisfies Record<string, Lowercase<string>>;
+export type EarnPreparationRefusal =
+  (typeof EARN_PREPARATION_REFUSAL)[keyof typeof EARN_PREPARATION_REFUSAL];
+
+/**
+ * `details.reason` of the 400 a withdrawal answers when it can't pay out in the requested
+ * stablecoin. `details.cause` says why, one of {@link EARN_PAYOUT_SWAP_CAUSES}. The same
+ * withdrawal in the deposit token still works.
+ */
+export const EARN_PAYOUT_SWAP_UNAVAILABLE = "payout_swap_unavailable";
+/** Every `details.cause` of a {@link EARN_PAYOUT_SWAP_UNAVAILABLE} refusal. */
+export const EARN_PAYOUT_SWAP_CAUSES = [
+  "no_route",
+  "too_large",
+  "delayed_route",
+  "unsupported",
+  "short_payout",
+] as const;
+export type EarnPayoutSwapCause = (typeof EARN_PAYOUT_SWAP_CAUSES)[number];
 export const EARN_SWAP_MAX_SLIPPAGE_BPS = 500;
 
 export const EARN_STRATEGY_SOURCE_KINDS = ["defi", "rwa"] as const;
@@ -130,6 +179,16 @@ export interface EarnStrategySlippagePolicy {
   defaultToleranceBps: number;
 }
 
+export interface EarnStrategyWithdrawalSlippagePolicy {
+  /** Live quote endpoint must be called before building this direction. */
+  quoteRequired: true;
+  /**
+   * Tolerance applied when the caller names none; `null` applies no payout
+   * minimum unless the caller sends `slippageBps`.
+   */
+  defaultToleranceBps: number | null;
+}
+
 export interface EarnStrategy extends EarnStrategyParticipation {
   id: string;
   /**
@@ -159,8 +218,8 @@ export interface EarnStrategy extends EarnStrategyParticipation {
   status: EarnStrategyStatus;
   /** Null when this provider's deposit builder needs no quote-derived floor. */
   depositSlippage: EarnStrategySlippagePolicy | null;
-  /** Null when this provider's withdrawal builder needs no quote-derived floor. */
-  withdrawalSlippage: EarnStrategySlippagePolicy | null;
+  /** Null when no exit of this strategy can enforce a payout minimum. */
+  withdrawalSlippage: EarnStrategyWithdrawalSlippagePolicy | null;
   /**
    * The cluster the strategy's INSTRUMENT actually lives on — not the cluster
    * of the environment that catalogued it, and the two can differ.
@@ -262,6 +321,14 @@ export interface EarnVaultPosition {
    * payer in `terms.fees` when available.
    */
   feeSponsored: boolean;
+  /**
+   * Detail reads, and dashboard list reads that pass `includePayoutSuggestions=true`
+   * (both from `suggestPayoutMints`). The stablecoin to suggest as a withdrawal's `payoutMint`:
+   * the one every recorded deposit into this holding was swapped from. Null when deposits used
+   * the deposit token, mixed tokens, or a funding token SDP has no record of. Absent where the
+   * deployment doesn't offer payout swaps.
+   */
+  suggestedPayoutMint?: string | null;
   /** Absent when the provider read failed; never coerce an unavailable value to zero. */
   shares?: string;
   /** Unstaked shares immediately redeemable through SDP; absent when unreadable. */
@@ -382,21 +449,41 @@ export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
 
 /** Receipt retries resume the same pass, even across the 24-hour deadline. */
 export const EARN_OWNER_RECEIPT_STATUSES = ["receipt", "final_receipt", "awaiting_time"] as const;
+/** Held keeps a finalized receipt that contradicts the prepared delivery pinned for review. */
 export const EARN_OWNER_SCAN_STATUSES = [
   "ready",
   "paging",
   "final_pass",
   ...EARN_OWNER_RECEIPT_STATUSES,
   "completed",
+  "held",
 ] as const;
 export type EarnOwnerTransactionScanStatus = (typeof EARN_OWNER_SCAN_STATUSES)[number];
+/** A scan that never runs again: recorded, or held for review. */
+export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
+  "completed",
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** Any unrecorded build may explain a live balance change, including a held receipt. */
+export const EARN_OWNER_UNRECORDED_STATUSES = EARN_OWNER_SCAN_STATUSES.filter(
+  (status) => status !== "completed"
+);
+/** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
+export const EARN_OWNER_WITHHOLDING_STATUSES = [
+  ...EARN_OWNER_RECEIPT_STATUSES,
+  "held",
+] as const satisfies readonly EarnOwnerTransactionScanStatus[];
 
 const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
-const finalReceipt = { rejected: "final_pass", verified: "completed" } as const;
+const finalReceipt = {
+  rejected: "final_pass",
+  verified: "completed",
+  contradicted: "held",
+} as const;
 export const EARN_OWNER_SCAN_TRANSITIONS = {
   ready: { ...historyPage, deadline: "final_pass" },
   paging: historyPage,
-  receipt: { rejected: "paging", verified: "completed" },
+  receipt: { rejected: "paging", verified: "completed", contradicted: "held" },
   final_pass: {
     more: "final_pass",
     exhausted: "completed",
@@ -406,6 +493,7 @@ export const EARN_OWNER_SCAN_TRANSITIONS = {
   final_receipt: finalReceipt,
   awaiting_time: finalReceipt,
   completed: {},
+  held: {},
 } as const satisfies Record<
   EarnOwnerTransactionScanStatus,
   Record<string, EarnOwnerTransactionScanStatus>
@@ -754,6 +842,27 @@ export const EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES = [
 ] as const;
 export type EarnVaultWithdrawalRequestStatus =
   (typeof EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)[number];
+
+/** Who settles a delayed withdrawal, as `earn_vault_withdrawal_requests.mechanism` stores it. */
+export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
+
+/**
+ * The one status each provider's request can be cancelled from: an operator redemption for as
+ * long as it is open, a solver's queued request only once its payment window has passed.
+ */
+export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
+  operator_redemption: "pending",
+  solver_queue: "expired_cancelable",
+} as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
+
+/**
+ * A solver cancellation attempt can precede its action row in either state.
+ * For a closed escrow, only the matching finalized signature can recover it.
+ */
+export const EARN_SOLVER_CANCEL_ATTEMPT_REQUEST_STATUSES = [
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue,
+  "cancelled",
+] as const satisfies readonly EarnVaultWithdrawalRequestStatus[];
 
 /** Requests that never change again: paid, cancelled, or never landed. */
 export const EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES = [

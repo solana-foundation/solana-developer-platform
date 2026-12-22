@@ -66,8 +66,12 @@ failure rolls back completion and the address cooldown.
 ## Check the result
 
 Read the operation and its audit record. The release result is `recovered` with
-`settledAmount: null`; it establishes no PRIME return or USDC payout. Earlier
-covered withdrawal activity ends with `REDEMPTION_SUPERSEDED` and leaves active
-polling. Its historical financial fields stay unchanged. That bookkeeping
-result does not establish nonexecution or permit an automatic retry of the
-original withdrawal.
+`settledAmount: null`. It establishes no PRIME return or USDC payout.
+
+The worker matches the amount in the finalized cancellation receipt to the
+latest authenticated creation before it. This can differ from the amount
+reviewed. If either receipt is unavailable, the original withdrawal can stay
+unresolved until the worker retries. Only the matching request ends
+`cancelled`. Earlier covered withdrawals end with `REDEMPTION_SUPERSEDED`.
+Their historical financial fields stay unchanged. This does not establish
+nonexecution or permit an automatic retry of the original withdrawal.

@@ -1,5 +1,8 @@
 import { MOVEMENTS } from "@sdp/types/movements";
 import {
+  type CancelOperation,
+  cancelOperationSchema,
+  compareEarnHistory,
   type OperationOption,
   preparedWithdrawalOption,
   refreshOperationSchema,
@@ -7,17 +10,25 @@ import {
 } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
+import { getDb } from "@/db/client";
+import {
+  listLegacyCustomerMovements,
+  operationOwnerWallets,
+} from "@/db/repositories/earn-customer-routes.repository";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
+import { invalidField, invalidFields } from "@/lib/field-errors";
+import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { requireModuleForOrganization } from "@/lib/private-preview";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
 import { idempotent, markIdempotencyCommitted } from "@/middleware/idempotency";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
+import { replayFromRecord } from "@/middleware/movement-steps";
 import { projectContextMiddleware } from "@/middleware/project-context";
-import { requireAction } from "@/middleware/require-action";
+import { assertCallerMayPerform, requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams, validateQuery } from "@/middleware/validate";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import {
@@ -25,25 +36,30 @@ import {
   authorizeEarnDeposit,
   authorizeStoredEarnWithdrawal,
   earnOperationActor,
+  findEarnCancelReplay,
   prepareEarnStrategyAction,
+  prepareEarnWithdrawalCancel,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
+import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import {
   isTerminalOperation,
   projectEarnOperation,
   projectEarnOperations,
   submitEarnOperation,
 } from "@/services/earn/strategy-operations.service";
+import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   assertReviewedOperationAction,
   createOperationsService,
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { approvalDeadlines } from "./approval-deadlines";
-import { operationSuccess } from "./response";
+import { operationReplayBody, operationSuccess } from "./response";
 import {
-  emptyOperationBodySchema as emptyBody,
+  dashboardOperationsListQuerySchema,
   operationIdParamsSchema as paramsSchema,
   operationsListQuerySchema as querySchema,
 } from "./schemas";
@@ -55,15 +71,13 @@ interface AuthorizedOperation {
 
 /**
  * The route a refresh prepares: the advertised option the caller picked, else the route the
- * operation already holds. Picking is refused while nothing is advertised to pick from.
+ * operation already holds.
  */
 function refreshedWithdrawalRoute(
   record: OperationRecord,
   optionId: string | undefined
 ): OperationOption | undefined {
-  const { intent, nextAction, terms } = record.operation;
-  if (nextAction?.type === "select_option" && optionId === undefined)
-    throw badRequest("Choose one of the advertised withdrawal options");
+  const { intent, terms } = record.operation;
   if (optionId === undefined)
     return intent.kind === "earn.withdraw"
       ? (preparedWithdrawalOption(record.operation) ?? undefined)
@@ -72,7 +86,12 @@ function refreshedWithdrawalRoute(
     intent.kind === "earn.withdraw"
       ? terms.options.find((candidate) => candidate.id === optionId)
       : undefined;
-  if (option === undefined) throw badRequest("Operation option is not advertised for selection");
+  if (option === undefined)
+    throw invalidField(
+      "optionId",
+      "invalid_value",
+      "Operation option is not advertised for selection"
+    );
   return option;
 }
 
@@ -88,7 +107,10 @@ async function loadAuthorizedOperation(
 ): Promise<OperationRecord> {
   const cached = c.get("operationRecord");
   if (cached !== undefined) return cached;
-  const { operationId } = paramsSchema.parse(c.req.param());
+  // The production exit check can reach this lookup before route validation.
+  const params = paramsSchema.safeParse(c.req.param());
+  if (!params.success) throw invalidFields(params.error);
+  const { operationId } = params.data;
   const record = await createOperationsService(c.env).repository.get(scope, operationId);
   if (record === null) throw notFound("Operation");
   const auth = getAuth(c);
@@ -126,6 +148,29 @@ async function authorizeRefresh(
   }
 }
 
+/**
+ * Taking a withdrawal back from its provider moves the wallet's assets, so it needs what the
+ * withdrawal itself needed. How far one got can change after a cancel is answered, so this waits
+ * for the handler: in `authorize` it would refuse that answer's replay.
+ */
+async function cancelHeldWithdrawal(
+  c: AppContext,
+  record: OperationRecord,
+  requestId: string,
+  fees: CancelOperation
+): Promise<Response> {
+  assertCallerMayPerform(c, "earn.execute");
+  const { canCancel, result } = await projectEarnOperation(c.env, record.scope, record.operation);
+  if (!canCancel || result === null) throw withdrawalNotCancellable();
+  const withdrawal = await authorizeStoredEarnWithdrawal(c, {
+    kind: "earn.withdraw",
+    positionId: result.positionId,
+    amount: { kind: "all" },
+    ...fees,
+  });
+  return prepareEarnWithdrawalCancel(c, withdrawal, requestId);
+}
+
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */
 async function admitOperationStart(c: AppContext, record: OperationRecord): Promise<void> {
   if (MOVEMENTS[record.operation.kind].kind !== "start") return;
@@ -155,27 +200,75 @@ operations.get(
   "/",
   readOrCancelContext,
   requireAction("earn.read"),
-  validateQuery(querySchema),
+  validateQuery(
+    (c) => (getAuth(c).authType === "clerk" ? dashboardOperationsListQuerySchema : querySchema),
+    invalidFields
+  ),
   async (c) => {
     const actor = earnOperationActor(c);
-    const query = querySchema.parse(c.req.query());
+    const query = c.req.valid("query");
     const { operationIds, ...filters } = query;
     const wallets = await listReadableEarnWallets(c, actor.auth, actor.projectId);
     if (query.walletId !== undefined && !wallets.some((wallet) => wallet.id === query.walletId))
       throw notFound("Wallet");
+    const walletHistory = "includeLegacy" in query && query.includeLegacy;
     const page = await createOperationsService(c.env).list(actor, {
       ...filters,
+      // Exclude unsigned preparations before merging and paging wallet history.
+      status: walletHistory ? "movement" : query.status,
       operationIds,
       allowedWalletIds: wallets.map((wallet) => wallet.id),
     });
-    return operationSuccess(c, {
+    // Only the dashboard detail opts in. The public operations contract
+    // stays strict and never receives synthetic operations.
+    if (walletHistory && query.ownerAddress) {
+      const limit = query.limit ?? 50;
+      const cursor = query.cursor ? decodeKeysetCursor(query.cursor) : null;
+      const legacy = await listLegacyCustomerMovements(
+        getDb(c.env),
+        actor,
+        query.ownerAddress,
+        limit + 1,
+        cursor ? { createdAt: cursor.value, id: cursor.id } : null
+      );
+      const rows = [...page.operations, ...legacy].sort(compareEarnHistory);
+      const visible = rows.slice(0, limit);
+      const last = visible.at(-1);
+      const result = {
+        operations: await approvalDeadlines(
+          c,
+          actor,
+          await projectEarnOperations(
+            c.env,
+            actor,
+            visible.filter((row) => "intent" in row)
+          )
+        ),
+        legacyMovements: visible.filter((row) => "direction" in row),
+        nextCursor:
+          last && (page.nextCursor || rows.length > limit)
+            ? encodeKeysetCursor(last.createdAt, last.id)
+            : null,
+      };
+      return operationSuccess(c, result);
+    }
+    const result = {
       ...page,
       operations: await approvalDeadlines(
         c,
         actor,
         await projectEarnOperations(c.env, actor, page.operations)
       ),
-    });
+    };
+    if ("scope" in query && (query.scope === "customers" || query.scope === "all")) {
+      const ownerWallets = await operationOwnerWallets(
+        getDb(c.env),
+        actor,
+        page.operations.map((op) => op.id)
+      );
+      return operationSuccess(c, { ...result, ownerWallets });
+    }
+    return operationSuccess(c, result);
   }
 );
 
@@ -183,7 +276,7 @@ operations.get(
   "/:operationId",
   readOrCancelContext,
   requireAction("earn.read"),
-  validateParams(paramsSchema),
+  validateParams(paramsSchema, invalidFields),
   authorize((c) => authorizeOperation(c, false)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
@@ -197,20 +290,30 @@ operations.post(
   "/:operationId/submit",
   movementContext,
   requireAction("earn.execute"),
-  validateParams(paramsSchema),
-  validateBody(submitOperationSchema),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(submitOperationSchema, invalidFields),
   authorize((c) => authorizeOperation(c, true)),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+  }),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
-    const body = submitOperationSchema.parse(await c.req.json());
+    const body = c.req.valid("json");
     await admitOperationStart(c, record);
     if (record.operation.intent.kind === "earn.deposit") {
       const { strategy } = await requireEarnStrategyForCaller(
         c,
         record.operation.intent.strategyId
       );
-      await assertRecordedStrategyDepositAdmitted(c.env, record.scope, strategy);
+      await assertRecordedStrategyDepositAdmitted(
+        c.env,
+        record.scope,
+        strategy,
+        earnJurisdictionCredentialOf(getAuth(c))
+      );
     }
     return operationSuccess(
       c,
@@ -224,13 +327,18 @@ operations.post(
   "/:operationId/refresh",
   movementContext,
   requireAction("earn.execute"),
-  validateParams(paramsSchema),
-  validateBody(refreshOperationSchema),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(refreshOperationSchema, invalidFields),
   authorize(authorizeRefresh),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+  }),
   async (c) => {
     const { record, preparation } = getAuthorized<AuthorizedOperation>(c);
-    const body = refreshOperationSchema.parse(await c.req.json());
+    const body = c.req.valid("json");
     assertReviewedOperationAction(record, body);
     const service = createOperationsService(c.env);
     await service.repository.requireRefreshablePreparation(record.scope, record.operation.id, body);
@@ -258,9 +366,14 @@ operations.post(
       throw conflict("The current transaction must be reconciled before refreshing");
     }
     if (MOVEMENTS[record.operation.kind].kind === "start") {
-      await enforceMeteredQuota(c, { name: "earn-provider-read", actorMax: 60, orgMax: 240 });
+      await enforceMeteredQuota(c, EARN_QUOTAS.deposit);
     }
-    const prepared = await prepareEarnStrategyAction(c, preparation, route);
+    const prepared = await prepareEarnStrategyAction(
+      c,
+      preparation,
+      record.operation.buildRef,
+      route
+    );
     const evidence = proposalAttempt
       ? { kind: "resolved_attempt" as const, resourceRef: reference }
       : { kind: "never_dispatched" as const };
@@ -280,12 +393,23 @@ operations.post(
   "/:operationId/cancel",
   readOrCancelContext,
   requireAction("earn.manage"),
-  validateParams(paramsSchema),
-  validateBody(emptyBody),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(cancelOperationSchema, invalidFields),
   authorize((c) => authorizeOperation(c, true)),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    replayBody: operationReplayBody,
+    recovery: "record",
+  }),
+  // Only a cancellation the provider needs has a row of its own. Stopping SDP is safe to repeat.
+  replayFromRecord<AuthorizedOperation>((c, _, recordKey) => findEarnCancelReplay(c, recordKey)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
+    const { resourceRef } = record.operation;
+    if (resourceRef?.kind === "earn.withdrawal_request")
+      return cancelHeldWithdrawal(c, record, resourceRef.id, c.req.valid("json"));
     const service = createOperationsService(c.env);
     const operation = await service.cancelPreparation(record.scope, record.operation.id);
     markIdempotencyCommitted(c);

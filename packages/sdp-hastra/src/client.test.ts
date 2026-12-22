@@ -303,9 +303,12 @@ function fixtureState(options?: { mintPaused?: boolean; stakePaused?: boolean; s
 function stubRpc(
   accounts: Map<string, FixtureAccount>,
   reuse?: {
+    /** Slot of the request address's one history entry. */
     latestSlot: number;
-    closingBlockHeight: number;
-    currentBlockHeight: number;
+    /** Oldest slot of the 201 recent produced blocks; defaults to 10,000. */
+    windowStart?: number;
+    /** `getBlocks`' answer, when a test needs a short or odd one. */
+    blocks?: number[];
     finalizedRequest?: FixtureAccount;
     lifecycle?: "close" | "unrelated" | "failed" | "missing-err" | "unavailable" | "missing-logs";
   }
@@ -381,11 +384,18 @@ function stubRpc(
           },
         });
       }
-      if (body.method === "getBlock") {
-        return Response.json({ result: { blockHeight: reuse?.closingBlockHeight ?? null } });
+      const windowStart = reuse?.windowStart ?? 10_000;
+      const blocks =
+        reuse?.blocks ??
+        Array.from(
+          { length: HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1 },
+          (_, index) => windowStart + index
+        );
+      if (body.method === "getSlot") {
+        return Response.json({ result: blocks.at(-1) });
       }
-      if (body.method === "getBlockHeight") {
-        return Response.json({ result: reuse?.currentBlockHeight ?? 0 });
+      if (body.method === "getBlocks") {
+        return Response.json({ result: blocks });
       }
       throw new Error(`unexpected RPC method ${body.method}`);
     })
@@ -478,6 +488,31 @@ describe("Hastra deposit", () => {
     expect(instructionAmount(plan.instructions[4] as EarnVaultInstruction)).toBe(100_000_000n);
   });
 
+  it.each([
+    ["missing", "missing_token_account"],
+    ["short", "insufficient_balance"],
+    ["frozen", undefined],
+  ] as const)("distinguishes a %s deposit source on the build read", async (state, kind) => {
+    const { accounts } = fixtureState();
+    if (state === "missing") accounts.delete(ata(OWNER, USDC));
+    else
+      accounts.set(ata(OWNER, USDC), {
+        data: tokenAccountData(USDC, OWNER, 1n, state === "frozen"),
+        owner: TOKEN_PROGRAM,
+      });
+    stubRpc(accounts);
+    await expect(
+      makeClient().buildVaultDeposit(CTX, {
+        providerReference: DEPLOYMENT.primeMint,
+        owner: OWNER,
+        amount: "100",
+      })
+    ).rejects.toMatchObject({
+      code: "DEPOSIT_REFUSED",
+      depositShortfall: kind ? { mint: USDC, kind } : undefined,
+    });
+  });
+
   it("refuses a fictional on-chain deposit floor", async () => {
     const client = makeClient();
     await expect(
@@ -522,6 +557,26 @@ describe("Hastra DEX withdrawal", () => {
       expect.objectContaining({ code: "HASTRA_STAKE_VAULT_SHORT" })
     );
     expect(quoteSwap).not.toHaveBeenCalled();
+  });
+
+  it("closes the PRIME par quote, not the held-wYLDS one, while the stake vault is short", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(fixture.stakeVault, {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.wYldsMint, fixture.addresses.stakeVaultAuthority, 1n),
+    });
+    stubRpc(fixture.accounts);
+    const client = makeClient();
+    const prime = await client.quoteParRedemption(CTX, {
+      providerReference: DEPLOYMENT.primeMint,
+      shares: "100",
+    });
+    expect(prime.blockingIssues.map((issue) => issue.code)).toEqual(["HASTRA_STAKE_VAULT_SHORT"]);
+    const held = await client.quoteParRedemption(CTX, {
+      providerReference: DEPLOYMENT.primeMint,
+      intermediateAmount: "100",
+    });
+    expect(held.blockingIssues).toEqual([]);
   });
 
   it("redeems PRIME to the exact quoted wYLDS input, then applies an explicit Jupiter floor", async () => {
@@ -569,6 +624,7 @@ describe("Hastra DEX withdrawal", () => {
       DEPLOYMENT.vaultStakeProgramAddress,
       TOKEN_PROGRAM,
       TOKEN_PROGRAM,
+      "11111111111111111111111111111111",
       "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
     ]);
     expect(Buffer.from(plan.instructions[0]?.data ?? "", "base64").readUInt32LE(1)).toBe(
@@ -589,7 +645,11 @@ describe("Hastra DEX withdrawal", () => {
     );
     expect(Buffer.from(plan.instructions[7]?.data ?? "", "base64")[0]).toBe(9);
     expect(plan.instructions[3]?.accounts[0]?.address).toBe(PAYER);
-    expect(plan.instructions[7]?.accounts[1]?.address).toBe(PAYER);
+    expect(plan.instructions[7]?.accounts[1]?.address).toBe(OWNER);
+    expect(plan.instructions[8]?.accounts).toEqual([
+      { address: OWNER, role: 3 },
+      { address: PAYER, role: 1 },
+    ]);
     expect(plan.accepted).toEqual({ shares: "100", minAmountOut: "120" });
     expect(plan.lookupTables).toEqual(["9xQeWvG816bUx9EPfEZNeXhBCZDxwxVjC9LK9ZQHLuL7"]);
   });
@@ -608,7 +668,7 @@ describe("Hastra DEX withdrawal", () => {
     { rentPayer: OWNER, rentRefundTo: PAYER },
     { rentPayer: PAYER, rentRefundTo: OWNER },
   ])(
-    "refunds new transient rent to $rentPayer despite historical payer metadata",
+    "returns new transient rent to $rentPayer despite historical payer metadata",
     async (funding) => {
       const fixture = fixtureState();
       fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
@@ -623,14 +683,28 @@ describe("Hastra DEX withdrawal", () => {
         minAmountOut: "120",
         ...funding,
       });
-      const create = plan.instructions.find(
+      const system = plan.instructions.filter(
         (ix) => ix.programAddress === "11111111111111111111111111111111"
       );
-      const close = plan.instructions.find(
+      const closeAt = plan.instructions.findIndex(
         (ix) => ix.programAddress === TOKEN_PROGRAM && Buffer.from(ix.data, "base64")[0] === 9
       );
-      expect(create?.accounts[0]?.address).toBe(funding.rentPayer);
-      expect(close?.accounts[1]?.address).toBe(funding.rentPayer);
+      expect(system[0]?.accounts[0]?.address).toBe(funding.rentPayer);
+      // The close always pays the owner: Kora cannot price a close to its fee payer of an
+      // account the same transaction creates.
+      expect(plan.instructions[closeAt]?.accounts[1]?.address).toBe(OWNER);
+      if (funding.rentPayer === OWNER) {
+        expect(system).toHaveLength(1);
+        return;
+      }
+      const giveBack = plan.instructions[closeAt + 1];
+      expect(giveBack?.programAddress).toBe("11111111111111111111111111111111");
+      expect(giveBack?.accounts).toEqual([
+        { address: OWNER, role: 3 },
+        { address: PAYER, role: 1 },
+      ]);
+      // Exactly the rent the create funded: 165 bytes at mainnet rent, (128 + 165) * 3480 * 2.0.
+      expect(Buffer.from(giveBack?.data ?? "", "base64").readBigUInt64LE(4)).toBe(2_039_280n);
     }
   );
 
@@ -750,6 +824,8 @@ describe("Hastra par redemption", () => {
       owner: TOKEN_PROGRAM,
       data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
     });
+    // Neither owner ATA exists, so the plan creates both: the largest composed shape.
+    fixture.accounts.delete(ata(OWNER, USDC));
     stubRpc(fixture.accounts);
     const plan = await makeClient().buildParRedemptionRequest(CTX, {
       providerReference: DEPLOYMENT.primeMint,
@@ -809,9 +885,18 @@ describe("Hastra par redemption", () => {
       1_454_640n
     );
     // The builder-controlled creates and the transient account charge the sponsor...
+    // (the missing wYLDS ATA and the transient account; the existing USDC ATA gets no create)...
+    expect(plan.instructions[2]?.programAddress).toBe(ATA_PROGRAM);
     expect(plan.instructions[2]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
+    expect(plan.instructions[3]?.programAddress).toBe("11111111111111111111111111111111");
     expect(plan.instructions[3]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
-    expect(plan.instructions[4]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
+    expect(plan.instructions.filter((ix) => ix.programAddress === ATA_PROGRAM)).toHaveLength(1);
+    // The transient account closes to the owner, who returns its rent to the sponsor.
+    expect(plan.instructions.at(-2)?.accounts).toEqual([
+      { address: OWNER, role: 3 },
+      { address: PAYER, role: 1 },
+    ]);
+    expect(plan.instructions.at(-3)?.accounts[1]?.address).toBe(OWNER);
     // ...while the program-hardcoded request payer stays the owner.
     const request = plan.instructions.at(-1);
     expect(request?.accounts[0]).toEqual({ address: OWNER, role: 3 });
@@ -835,9 +920,11 @@ describe("Hastra par redemption", () => {
       owner: OWNER,
       shares: "1600",
     });
-    expect(plan.instructions[5]?.accounts[6]?.address).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
-    expect(plan.instructions[6]?.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
-    expect(instructionAmount(plan.instructions[8] as EarnVaultInstruction)).toBe(2_000_000_000n);
+    // Both owner ATAs exist, so the plan creates neither.
+    expect(plan.instructions.some((ix) => ix.programAddress === ATA_PROGRAM)).toBe(false);
+    expect(plan.instructions[3]?.accounts[6]?.address).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
+    expect(plan.instructions[4]?.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
+    expect(instructionAmount(plan.instructions[6] as EarnVaultInstruction)).toBe(2_000_000_000n);
   });
 
   it("waits beyond the recent-blockhash window before reusing an owner request PDA", async () => {
@@ -846,12 +933,8 @@ describe("Hastra par redemption", () => {
       owner: TOKEN_PROGRAM,
       data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
     });
-    const closingBlockHeight = 1_000;
-    stubRpc(fixture.accounts, {
-      latestSlot: 900,
-      closingBlockHeight,
-      currentBlockHeight: closingBlockHeight + HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS,
-    });
+    // The close at slot 900 is the oldest of the 201 recent blocks: still too recent.
+    stubRpc(fixture.accounts, { latestSlot: 900, windowStart: 900 });
     const client = makeClient();
     const input = {
       providerReference: DEPLOYMENT.primeMint,
@@ -863,14 +946,59 @@ describe("Hastra par redemption", () => {
       code: "REDEMPTION_REFUSED",
     });
 
-    stubRpc(fixture.accounts, {
-      latestSlot: 900,
-      closingBlockHeight,
-      currentBlockHeight: closingBlockHeight + HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1,
-    });
+    // One block later it has left the window, and nothing older is fetched.
+    stubRpc(fixture.accounts, { latestSlot: 900, windowStart: 901 });
     await expect(client.buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
       expectedRequest: { shares: "1600", intermediateAmount: "2000" },
     });
+    expect(rpcCalls().some(({ method }) => method === "getTransaction")).toBe(false);
+  });
+
+  it("counts produced blocks, not slots, when skipped slots precede the tip", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
+    });
+    const input = { providerReference: DEPLOYMENT.primeMint, owner: OWNER, shares: "1600" };
+    // Every other slot skipped: the 201 recent blocks span slots 1000-1400. A close at
+    // 1100 is only 151 produced blocks back, though tip - 200 slots (1200) is past it.
+    const blocks = Array.from(
+      { length: HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1 },
+      (_, i) => 1_000 + 2 * i
+    );
+    stubRpc(fixture.accounts, { latestSlot: 1_100, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+      /closed too recently/
+    );
+    // The oldest produced block still counts; the slot before it is outside the window.
+    stubRpc(fixture.accounts, { latestSlot: 1_000, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+      /closed too recently/
+    );
+    stubRpc(fixture.accounts, { latestSlot: 999, blocks });
+    await expect(makeClient().buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
+      expectedRequest: { shares: "1600", intermediateAmount: "2000" },
+    });
+  });
+
+  it("fails closed when the recent-block window cannot be read", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 2_000_000_000n),
+    });
+    const input = { providerReference: DEPLOYMENT.primeMint, owner: OWNER, shares: "1600" };
+    const full = Array.from(
+      { length: HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1 },
+      (_, i) => 800 + i
+    );
+    for (const blocks of [full.slice(1), [...full].reverse(), [...full.slice(0, -1), 999, 999]]) {
+      stubRpc(fixture.accounts, { latestSlot: 900, blocks });
+      await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toMatchObject({
+        code: "REQUEST_UNREADABLE",
+      });
+    }
   });
 
   it("does not reuse a request while its confirmed close is still awaiting finality", async () => {
@@ -881,8 +1009,6 @@ describe("Hastra par redemption", () => {
     });
     stubRpc(fixture.accounts, {
       latestSlot: 900,
-      closingBlockHeight: 1_000,
-      currentBlockHeight: 2_000,
       finalizedRequest: {
         owner: DEPLOYMENT.vaultMintProgramAddress,
         data: Buffer.alloc(1),
@@ -910,12 +1036,7 @@ describe("Hastra par redemption", () => {
       shares: "1600",
     };
     for (const lifecycle of ["unrelated", "failed"] as const) {
-      stubRpc(fixture.accounts, {
-        latestSlot: 900,
-        closingBlockHeight: 1_000,
-        currentBlockHeight: 1_001,
-        lifecycle,
-      });
+      stubRpc(fixture.accounts, { latestSlot: 900, windowStart: 800, lifecycle });
       await expect(makeClient().buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
         expectedRequest: { shares: "1600", intermediateAmount: "2000" },
       });
@@ -934,12 +1055,7 @@ describe("Hastra par redemption", () => {
       shares: "1600",
     };
     for (const lifecycle of ["missing-err", "unavailable", "missing-logs"] as const) {
-      stubRpc(fixture.accounts, {
-        latestSlot: 900,
-        closingBlockHeight: 1_000,
-        currentBlockHeight: 2_000,
-        lifecycle,
-      });
+      stubRpc(fixture.accounts, { latestSlot: 900, windowStart: 800, lifecycle });
       await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toMatchObject({
         code: "REQUEST_UNREADABLE",
       });
@@ -998,11 +1114,9 @@ describe("Hastra par redemption", () => {
       expect(plan.accepted).toBeUndefined();
       expect(plan.instructions.map((ix) => ix.programAddress)).toEqual([
         "ComputeBudget111111111111111111111111111111",
-        ATA_PROGRAM,
-        ATA_PROGRAM,
         DEPLOYMENT.vaultMintProgramAddress,
       ]);
-      const requestIx = plan.instructions[3] as EarnVaultInstruction;
+      const requestIx = plan.instructions[1] as EarnVaultInstruction;
       expect(Buffer.from(requestIx.data, "base64").subarray(0, 8)).toEqual(
         disc("global", "request_redeem")
       );
@@ -1047,14 +1161,46 @@ describe("Hastra par redemption", () => {
         /already has an open Hastra redemption request/
       );
 
-      const closingBlockHeight = 1_000;
-      stubRpc(heldWylds(2_000_000_000n).accounts, {
-        latestSlot: 900,
-        closingBlockHeight,
-        currentBlockHeight: closingBlockHeight + HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS,
-      });
+      stubRpc(heldWylds(2_000_000_000n).accounts, { latestSlot: 900, windowStart: 900 });
       await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
         /closed too recently/
+      );
+    });
+
+    it("treats lamports sent to the request PDA as no request", async () => {
+      const dusted = heldWylds(2_000_000_000n);
+      const request = pda(DEPLOYMENT.vaultMintProgramAddress, "redemption_request", key(OWNER))[0];
+      dusted.accounts.set(request, {
+        owner: "11111111111111111111111111111111",
+        data: Buffer.alloc(0),
+      });
+      stubRpc(dusted.accounts);
+      const client = makeClient();
+      await expect(client.buildParRedemptionRequest(CTX, input)).resolves.toMatchObject({
+        requestAddress: request,
+      });
+      await expect(
+        client.readParRedemptionRequest(CTX, {
+          providerReference: DEPLOYMENT.primeMint,
+          requestAddress: request,
+        })
+      ).resolves.toEqual({ requestAddress: request, status: "closedOrUnknown", request: null });
+      await expect(
+        client.buildParRedemptionCancel(CTX, {
+          providerReference: DEPLOYMENT.primeMint,
+          owner: OWNER,
+          requestAddress: request,
+        })
+      ).rejects.toMatchObject({ code: "WITHDRAWAL_REQUEST_NOT_FOUND" });
+
+      // Only an empty system account is skipped: anything else still decodes.
+      dusted.accounts.set(request, {
+        owner: "11111111111111111111111111111111",
+        data: Buffer.alloc(1),
+      });
+      stubRpc(dusted.accounts);
+      await expect(makeClient().buildParRedemptionRequest(CTX, input)).rejects.toThrow(
+        /already has an open Hastra redemption request/
       );
     });
 
@@ -1259,6 +1405,29 @@ describe("Hastra positions and deployment guardrails", () => {
     ]);
   });
 
+  it("reports as withdrawable only the PRIME the stake vault can redeem now", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 100_000_000n),
+    });
+    // 50 wYLDS at 1.25 wYLDS per PRIME redeems exactly 40 PRIME.
+    fixture.accounts.set(fixture.stakeVault, {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(
+        DEPLOYMENT.wYldsMint,
+        fixture.addresses.stakeVaultAuthority,
+        50_000_000n
+      ),
+    });
+    stubRpc(fixture.accounts);
+    const [position] = await makeClient().readVaultPositions(CTX, {
+      owner: OWNER,
+      providerReferences: [],
+    });
+    expect(position).toMatchObject({ shares: "100", withdrawableShares: "40", tokenValue: "125" });
+  });
+
   it("keeps PRIME holdings without a value while Hastra's oracle is reset", async () => {
     const fixture = fixtureState();
     fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
@@ -1438,8 +1607,8 @@ describe("Hastra RPC budget", () => {
   const REQUEST = pda(DEPLOYMENT.vaultMintProgramAddress, "redemption_request", key(OWNER))[0];
   const REQUEST_PDA = REQUEST;
   const TICKET = pda(DEPLOYMENT.vaultStakeProgramAddress, "ticket", key(OWNER))[0];
+  /** A first request: no address history, so no block window is read. */
   const REUSE_PROOF = [
-    `getAccountInfo ${REQUEST_PDA}`,
     `getAccountInfo ${REQUEST_PDA} finalized`,
     `getSignaturesForAddress ${REQUEST_PDA} finalized`,
   ];
@@ -1500,6 +1669,8 @@ describe("Hastra RPC budget", () => {
   function requests(): unknown[] {
     return rpcCalls().map(({ method, params }) => {
       if (method === "getMultipleAccounts") return params[0];
+      if (method === "getSlot") return "getSlot finalized";
+      if (method === "getBlocks") return `getBlocks ${String(params[0])}..${String(params[1])}`;
       const options = params[1] as { commitment?: string } | undefined;
       return `${method} ${String(params[0])}${options?.commitment === "finalized" ? " finalized" : ""}`;
     });
@@ -1692,7 +1863,7 @@ describe("Hastra RPC budget", () => {
     expect(data.readBigUInt64LE(44 + Number(data.readBigUInt64LE(36)))).toBe(2_039_280n);
   });
 
-  it("builds a first sponsored PRIME par request in seven requests cold, four once vaults and rent are known", async () => {
+  it("builds a first sponsored PRIME par request in six requests cold, three once vaults and rent are known", async () => {
     const fixture = withPrime(fixtureState());
     const owned = [...ownerTokenAccounts, TICKET];
     stubRpc(fixture.accounts);
@@ -1754,16 +1925,17 @@ describe("Hastra RPC budget", () => {
     const state = [...identity(open), ...vaults(open), ...owned];
     expect(requests()).toEqual([state, REUSE_PROOF[0]]);
 
-    stubRpc(withPrime(fixtureState()).accounts, {
-      latestSlot: 900,
-      closingBlockHeight: 1_000,
-      currentBlockHeight: 2_000,
-      finalizedRequest: { owner: DEPLOYMENT.vaultMintProgramAddress, data: Buffer.alloc(1) },
-    });
+    stubRpc(withPrime(fixtureState()).accounts, { latestSlot: 900, windowStart: 900 });
     await expect(makeClient().buildParRedemptionRequest(CTX, sharesParRequest)).rejects.toThrow(
-      /not finalized closed yet/
+      /closed too recently/
     );
-    expect(requests()).toEqual([state, ...REUSE_PROOF.slice(0, 2)]);
+    expect(requests()).toEqual([
+      state,
+      ...REUSE_PROOF,
+      "getSlot finalized",
+      "getBlocks 0..1100",
+      "getTransaction prior finalized",
+    ]);
 
     resetHastraReadCaches();
     const drifted = withPrime(fixtureState());

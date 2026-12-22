@@ -19,13 +19,51 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
+| `sponsorFees` | Set to `true` for [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee) with an owner address. Omit `feePayer` and leave the sponsor signature empty. |
 | `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
+
+### Funding errors
+
+If preparation returns `400 BAD_REQUEST`, check
+[`error.details.reason`](/docs/earn/api-overview#preparation-errors) before
+prompting the wallet to sign.
+
+For `insufficient_sol`, `details.payer` identifies who pays the network fee
+or account rent. Check that the fee payer is a signing wallet before sending SOL.
+For `owner`, fund the owner's wallet. For `feePayer`, fund
+the separate address in `details.feePayer`. When present, `details.shortfall`
+is the additional SOL needed for the account creation that failed.
+
+For `insufficient_token_balance`, check `details.mint`. On a swap deposit
+this is the token the owner pays with. Try a smaller amount or send that
+token to the wallet. If `details.cause` is `missing_token_account`, fund
+the owner's token account before retrying. An unidentified account error
+alone doesn't establish that the owner lacks funds. A provider can also detect
+a missing account or low balance before simulation. In that case, `details.simulation`
+is absent.
+
+```json title="Missing token account"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This wallet has no USDC token account. Send USDC to the wallet and try again.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "cause": "missing_token_account",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":3012}]}",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+    }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
 
 ### Amount and capacity
 
 Use the funding token's precision. For example, USDC takes up to six decimal
 places. Preparation returns `400 BAD_REQUEST` if the amount is out of range
-or the provider refuses it.
+or the provider refuses it. For `deposit_limit_exceeded`, reduce the amount
+or wait for vault capacity. For `provider_refused`, show `error.message`.
 
 - Kamino checks the amount after vault fees and share rounding. The minimum
   deposit and remaining capacity can change between requests.
@@ -35,12 +73,16 @@ or the provider refuses it.
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you set `feePayer`, retry without it.
+to `transaction_too_large`. If you set `feePayer`, retry without it. For
+`source.walletId`, when the wallet's custody provider signs v1 transactions,
+SDP builds one v1 transaction instead when the deposit fits v1.
 
-If the wallet paying fees is a program the transaction invokes, preparation
-returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
-address, correct `source.ownerAddress` to use the owner's signing wallet.
-For a separate `feePayer`, use a signing wallet or omit the field.
+Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
+A program-derived address or a program the transaction invokes can't sign.
+Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address`. Correct the named address or omit an invalid
+`feePayer` to let the owner pay.
+If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 
 ### Funding swaps
 
@@ -76,7 +118,8 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
 
-Mainnet deposits require at least $10M in current provider-reported TVL.
+Mainnet deposits require at least $10M in current provider-reported TVL,
+except into Veda vaults, which skip the check.
 SDP checks at preparation, submission and before broadcasting or requesting
 provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
@@ -145,7 +188,8 @@ signing and show them to anyone you ask to sign.
 
 ## Sign and submit
 
-For a custody wallet, call `/submit` with `actionId` and `version` only.
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+alongside the quoted amounts. Call `/submit` with `actionId` and `version` only.
 Follow any [provider approval steps](/docs/earn/integration-details#async-custody-execution).
 Async providers broadcast the transaction and charge fees to the wallet.
 Fund it with SOL even when `terms.fees` is `null`.
@@ -155,9 +199,11 @@ signs it without changing it, and so does the `feePayer` if you set one. Send th
 signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
-broadcasts it.
+broadcasts it. If you submit late, a `202` still means SDP accepted the
+transaction for tracking. [Check for expiry](/docs/earn/integration-details#transaction-expiry)
+on the operation before preparing another deposit.
 
-If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.
 
 If the wallet never signs, no further call is needed.

@@ -29,7 +29,6 @@ import {
   earnSubmissionsForTest,
   resetEarnSubmissionsForTest,
 } from "./earn-submissions";
-import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
@@ -256,11 +255,6 @@ beforeEach(() => {
   vi.spyOn(earnDashboardClient, "depositEligibility").mockImplementation(mocks.depositEligibility);
   vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
   stubFundingWallets(treasury, reserve);
   workspace.sdpEnvironment = "sandbox";
   workspace.dashboardAccess.capabilities.canManageCustody = true;
@@ -296,7 +290,7 @@ describe("Earn deposit section", () => {
       walletId: "wallet",
       swapMints: PYUSD,
     });
-    expect(amountHint()).toBe("1,234.5 USDC available");
+    expect(amountHint()).toBe("1,234.50 USDC available");
   });
 
   it("fills Max with the chosen token's balance, its rows added up", async () => {
@@ -306,11 +300,11 @@ describe("Earn deposit section", () => {
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("1234.5");
     await choose(user, "Pay with", "PYUSD");
-    expect(amountHint()).toBe("Enter 250 PYUSD or less.");
+    expect(amountHint()).toBe("Enter 250.00 PYUSD or less.");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("250");
-    expect(amountHint()).toBe("250 PYUSD available");
+    expect(amountHint()).toBe("250.00 PYUSD available");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -319,11 +313,11 @@ describe("Earn deposit section", () => {
     renderDeposit();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "1234.51");
-    expect(amountHint()).toBe("Enter 1,234.5 USDC or less.");
+    expect(amountHint()).toBe("Enter 1,234.50 USDC or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.keyboard("{Backspace}");
-    expect(amountHint()).toBe("1,234.5 USDC available");
+    expect(amountHint()).toBe("1,234.50 USDC available");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -627,7 +621,7 @@ describe("Earn deposit section", () => {
     expect(screen.queryByLabelText("Pay with")).toBeNull();
     expect(screen.queryByText(/Jupiter swaps/)).toBeNull();
     expect(tolerance().textContent).toBe("0.5%");
-    expect(amountHint()).toBe("40 USDC available");
+    expect(amountHint()).toBe("40.00 USDC available");
   });
 
   it("drops an amount typed in a stablecoin the wallet stops holding, before Review sends it", async () => {
@@ -805,7 +799,7 @@ describe("Earn deposit section", () => {
     async function expectQuote() {
       expect(await screen.findByText("USDT → USDC on Jupiter")).toBeDefined();
       expect(screen.getByText("1 USDT ≈ 0.999097 USDC")).toBeDefined();
-      expect(screen.getByText("For 99.889719 USDC")).toBeDefined();
+      expect(screen.getByText("For 99.8897 USDC")).toBeDefined();
       expect(screen.queryByText(/99\.9097 USDC/)).toBeNull();
       expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
     }
@@ -815,6 +809,7 @@ describe("Earn deposit section", () => {
       <EnglishTestI18n>
         <EarnOperationReviewModal
           operation={prepared}
+          rowId={prepared.id}
           name={steakhouse.name}
           provider={steakhouse.provider}
           shareMint={steakhouse.shareMint}
@@ -1018,7 +1013,7 @@ describe("Earn deposit eligibility", () => {
     expect(mocks.deposit).not.toHaveBeenCalled();
     await act(async () => pending.resolve({ eligible: false }));
     expect(eligibility()).toBe(
-      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
+      "Complete onboarding with WisdomTree Connect and register this wallet with them, then check again."
     );
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
@@ -1037,7 +1032,7 @@ describe("Earn deposit eligibility", () => {
     renderDeposit(wisdomTree);
     await act(async () => {});
     expect(eligibility()).toBe(
-      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
+      "Complete onboarding with WisdomTree Connect and register this wallet with them, then check again."
     );
     const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
     expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
@@ -1093,7 +1088,7 @@ describe("Earn deposit review", () => {
     expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
     expect(screen.queryByText("Included in deposit")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
-    expect(screen.getByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("9.50 shares")).toBeDefined();
   });
 
   it.each([
@@ -1111,7 +1106,7 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
   });
 
-  it("reads a swap as one row, with no swap fee row, and deposits under the consent line", async () => {
+  it("reads a swap as one row, with no swap fee row, and names the provider above Confirm deposit", async () => {
     const user = userEvent.setup();
     await reviewSwap(user);
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
@@ -1130,15 +1125,14 @@ describe("Earn deposit review", () => {
     expect(screen.getByText("PYUSD → USDC on Jupiter")).toBeDefined();
     // The quoted output, which can exceed what enters the vault, isn't shown.
     expect(screen.queryByText(/9\.99 USDC/)).toBeNull();
-    expect(screen.getByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("9.50 shares")).toBeDefined();
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
-    expect(screen.getByText("9.4 shares")).toBeDefined();
-    const consent = screen.getByText(
-      "Kamino runs this strategy, not SDP. By depositing, Acme confirms it is based in the United States and may hold this product there."
-    );
+    expect(screen.getByText("9.40 shares")).toBeDefined();
+    const provider = screen.getByText("Kamino runs this strategy.");
     const submit = screen.getByRole("button", { name: "Confirm deposit" });
-    // The line the deposit agrees to sits right above the button that commits it.
-    expect(consent.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      provider.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
     await user.click(submit);
     expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
@@ -1148,25 +1142,10 @@ describe("Earn deposit review", () => {
     );
   });
 
-  it("words the consent generally when SDP has no country, and holds the deposit while it reads", async () => {
-    const user = userEvent.setup();
-    const consent = vi.spyOn(depositConsent, "useEarnDepositConsent");
-    consent.mockReturnValue({ status: "ready", organization: undefined, country: undefined });
-    const view = await reviewSwap(user);
-    expect(
-      screen.getByText(
-        "Kamino runs this strategy, not SDP. By depositing, your organization confirms it is based in the country it gave SDP and may hold this product there."
-      )
-    ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
-      false
-    );
-    consent.mockReturnValue({ status: "loading" });
-    view.rerender(deposit(steakhouse));
-    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
-      true
-    );
-    expect(screen.getByText(/runs this strategy/).getAttribute("aria-hidden")).toBe("true");
+  it("names the provider before review without an organization declaration", () => {
+    renderDeposit();
+    expect(screen.getByText("Kamino runs this strategy.")).toBeDefined();
+    expect(screen.queryByText(/By depositing/)).toBeNull();
   });
 
   it("keeps a swap's submission when the wallet's next read no longer lists the token it spent", async () => {
@@ -1283,10 +1262,10 @@ describe("Earn deposit review", () => {
     expect(mocks.deposit).toHaveBeenCalledTimes(1);
     expect(mocks.submit).not.toHaveBeenCalled();
     // The quoted terms read beside the fields, which stay as entered.
-    expect(await screen.findByText("9.5 shares")).toBeDefined();
-    expect(screen.getByText("For 10 USDC")).toBeDefined();
+    expect(await screen.findByText("9.50 shares")).toBeDefined();
+    expect(screen.getByText("For 10.00 USDC")).toBeDefined();
     expect(screen.getByRole("button", { name: /One share can be worth/ })).toBeDefined();
-    expect(screen.getByText("9.4 shares")).toBeDefined();
+    expect(screen.getByText("9.40 shares")).toBeDefined();
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     mocks.submit.mockResolvedValue(
       directDeposit({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
@@ -1307,9 +1286,9 @@ describe("Earn deposit review", () => {
     renderDeposit();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    expect(await screen.findByText("9.5 shares")).toBeDefined();
+    expect(await screen.findByText("9.50 shares")).toBeDefined();
     await user.type(screen.getByLabelText("Amount"), "0");
-    expect(screen.queryByText("9.5 shares")).toBeNull();
+    expect(screen.queryByText("9.50 shares")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Confirm deposit/ })).toBeNull();
     await user.click(review());
     expect(mocks.deposit).toHaveBeenCalledTimes(2);

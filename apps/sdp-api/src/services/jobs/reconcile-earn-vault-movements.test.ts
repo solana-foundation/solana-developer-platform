@@ -1,11 +1,12 @@
 import * as kaminoReceipts from "@sdp/kamino/deposit-receipt";
 import * as rpcFactory from "@sdp/rpc/factory";
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { readFloor, readStamp } from "@sdp/rpc/read-context";
+import { observeRpcRead, readFloor, readStamp } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash, SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
@@ -463,6 +464,13 @@ function liveSnapshot(position: { vault_address: string | null }, owner: string,
   ];
 }
 
+function mockPositionRead(snapshot: ReturnType<typeof liveSnapshot>, slot = 1) {
+  readVaultPositions.mockImplementation(async () => {
+    observeRpcRead({ method: "getAccountInfo" }, { result: { context: { slot } } });
+    return snapshot;
+  });
+}
+
 async function positionRow(positionId: string) {
   return getDb(env)
     .prepare("SELECT closed_at, updated_at FROM earn_positions WHERE id = ?")
@@ -600,6 +608,13 @@ describe("Kamino deposit receipts", () => {
   });
 });
 
+function settlementBalances(positionId: string) {
+  return getDb(env).queryMany(
+    "SELECT shares, intermediate_amount, newest_slot::text AS slot FROM earn_position_observations WHERE position_id = ? AND status = 'active'",
+    [positionId]
+  );
+}
+
 describe("settlement observations (0103): withdrawal payout and empty-holding close", () => {
   it("records the observed token payout and closes a holding left empty", async () => {
     const seeded = await seedWalletWithdrawal();
@@ -607,7 +622,12 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1004500"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+    readVaultPositions.mockImplementation(async () => {
+      for (const slot of [1, 3]) {
+        observeRpcRead({ method: "getAccountInfo" }, { result: { context: { slot } } });
+      }
+      return liveSnapshot(seeded.position, OWNER_ADDRESS, "0");
+    });
 
     const movement = await readThrough(seeded.movement);
 
@@ -630,6 +650,22 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({
       closed_at: expect.any(String),
     });
+    expect(readVaultPositions).toHaveBeenCalledTimes(1);
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "3" },
+    ]);
+  });
+
+  it("does not close from a bank behind the finalized payout", async () => {
+    const seeded = await seedWalletWithdrawal();
+    getSignatureStatuses.mockResolvedValue([
+      { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+    ]);
+    getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1004500"));
+    mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"), 0);
+    await expect(readThrough(seeded.movement)).resolves.toMatchObject({ status: "finalized" });
+    await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
   });
 
   it("reads the post-exit balance under a floor stamped for this close", async () => {
@@ -649,6 +685,9 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
 
     expect(floors).toEqual([expect.any(Number)]);
     expect(floors[0]).toBeGreaterThan(before);
+    // No versioned evidence: let hydration retry the close.
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
+    await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
   });
 
   it("leaves the holding open when live shares remain after a partial exit", async () => {
@@ -657,7 +696,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0.5"));
+    mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0.5"));
 
     await readThrough(seeded.movement);
 
@@ -756,6 +795,145 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     expect(await readThrough(seeded.movement)).toMatchObject({
       status,
       token_amount_settled: null,
+    });
+  });
+
+  describe("payout swap", () => {
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+
+    /** A withdrawal whose same-transaction swap spent `input` of the deposit token. */
+    async function seedPayoutWithdrawal(input: string) {
+      const seeded = await seedWalletWithdrawal();
+      await createPostgresEarnMovementsRepository(getDb(env)).attachPayoutSwap({
+        movementId: seeded.movement.id,
+        organizationId: ORG,
+        mint: USDT,
+        input,
+      });
+      return {
+        ...seeded,
+        movement: { ...seeded.movement, payout_swap_mint: USDT, payout_swap_input: input },
+      };
+    }
+
+    /** The exit paid `exitBaseUnits` of USDC, the swap spent `inputBaseUnits` of it for USDT. */
+    function landedSwap(
+      movement: { signature: string | null },
+      exitBaseUnits: bigint,
+      inputBaseUnits: bigint,
+      deliveredBaseUnits: string
+    ): FetchedTransaction {
+      const receipt = landedPayout(movement, OWNER_ADDRESS, String(exitBaseUnits - inputBaseUnits));
+      receipt.accountKeys = [...receipt.accountKeys, "USDT account"];
+      receipt.preBalances = [...(receipt.preBalances ?? []), 0n];
+      receipt.postBalances = [...(receipt.postBalances ?? []), 1n];
+      receipt.postTokenBalances = [
+        ...receipt.postTokenBalances,
+        {
+          accountIndex: 3,
+          mint: USDT,
+          owner: OWNER_ADDRESS,
+          amount: deliveredBaseUnits,
+          decimals: 6,
+        },
+      ];
+      return receipt;
+    }
+
+    it("adds the swap's input back to the exit and records what the swap delivered", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The exit paid 1.0045 USDC; the swap spent 1 of it and delivered 0.9998 USDT.
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "finalized",
+        token_amount_settled: "1.0045",
+        payout_swap_mint: USDT,
+        payout_swap_input: "1",
+        payout_swap_settled: "0.9998",
+      });
+    });
+
+    it("values an exit the swap spent whole, leaving no deposit-token change", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_000_000n, 1_000_000n, "999900")
+      );
+      mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1",
+        payout_swap_settled: "0.9999",
+      });
+    });
+
+    it("repairs a swap payout on a later sweep with the same add-back", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockResolvedValue({
+        ...landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800"),
+        tokenBalancesKnown: false,
+      });
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
+    });
+
+    it("records neither amount until the swap's delivery is readable, so repair retries both", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The deposit-token change is readable, the USDT delivery is not.
+      const partial = landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800");
+      partial.postTokenBalances = partial.postTokenBalances.filter(({ mint }) => mint !== USDT);
+      getTransaction.mockResolvedValue(partial);
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
     });
   });
 
@@ -887,9 +1065,13 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, custodyWallet, "2500000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, custodyWallet, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, custodyWallet, "0"));
 
     await sweep("sandbox");
+
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "1" },
+    ]);
 
     await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
       direction: "withdrawal",
@@ -1108,6 +1290,13 @@ describe("provider-order settlement boundary", () => {
         positionId: seeded.position.id,
         organizationId: ORG,
         observedUpdatedAt: position?.updated_at ?? "",
+        oldestSlot: 100,
+        zero: {
+          readStartedAt: "2026-08-19T12:31:00.000Z",
+          observedAt: "2026-08-19T12:31:01.000Z",
+          newestSlot: 100,
+          intermediateMint: null,
+        },
       })
     ).resolves.toBe(false);
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
@@ -1151,7 +1340,7 @@ describe("provider-order settlement boundary", () => {
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, receiver, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, receiver, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, receiver, "0"));
 
     const movement = await readThrough(seeded.movement);
 
@@ -1174,7 +1363,7 @@ describe("provider-order settlement boundary", () => {
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, receiver, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, receiver, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, receiver, "0"));
 
     const movement = await readThrough(seeded.movement);
 

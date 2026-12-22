@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { CountryCode } from "./countries";
 import type {
   EarnStrategy,
   EarnVaultPosition,
@@ -25,8 +27,27 @@ export interface EarnDepositEligibilityOnboarding {
   url: string;
 }
 
+/**
+ * A strategy's jurisdiction screening rules, as ISO 3166-1 alpha-2 lists, so a
+ * caller can screen its own customers. They describe the strategy, not the
+ * caller's access: `capabilities.deposit` answers that.
+ * `provider_terms`: read from the provider's and the strategy's terms.
+ * `provider_screens`: the provider's own KYC/KYB decides; only sanctioned
+ * countries are listed. `unreviewed`: SDP hasn't read the terms; only sanctioned
+ * countries are listed.
+ */
+export interface EarnStrategyJurisdictionRules {
+  basis: "provider_terms" | "provider_screens" | "unreviewed";
+  /** Where an owner may not be located, resident or organized; always includes sanctioned countries. */
+  prohibited: CountryCode[];
+  /** Open only to qualified, professional or accredited investors. */
+  qualifiedOnly: CountryCode[];
+}
+
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
+  /** Discovery only. */
+  jurisdictionRules?: EarnStrategyJurisdictionRules;
   /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
   composition?: EarnCachedVaultComposition;
   rate: {
@@ -72,6 +93,17 @@ export interface EarnDiscoveryResponse {
 /** A holding's funding identity, independent of the product using Earn. */
 export type EarnPositionSource = { walletId: string } | { ownerAddress: string };
 
+/** Proportional accounting for the tracked strategy and owner. */
+export interface EarnPositionAttribution {
+  sdpShares: string;
+  externalShares: string;
+  sdpIntermediateAmount: string;
+  externalIntermediateAmount: string;
+  sdpTokenValue: string;
+  externalTokenValue: string;
+  lifetimeEarned: string | null;
+}
+
 /** One live holding, using the existing stable position ID. */
 export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWalletId" | "createdAt"> {
   source: EarnPositionSource;
@@ -83,23 +115,27 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   /** Unknown acquisition history withholds earned amounts, including after import. */
   costBasisKnown: boolean;
   /**
-   * Net principal in the deposit token (`tokenMint`): finalized deposits minus
-   * observed withdrawal payouts, negative once payouts exceed deposits. Null,
-   * never zero, while the ledger can't state it exactly.
+   * Net principal for this holding period. Subtract only the SDP share of payouts.
    */
   costBasis: string | null;
   /**
-   * The holding's live value (`tokenValue` plus any `parIntermediate.tokenValue`)
-   * minus `costBasis`. Null whenever either one is unknown, or while a movement
+   * The SDP share of live value minus costBasis for this period.
+   * Null whenever either one is unknown, or while a movement
    * that just settled may be missing from the live value.
    */
   earned: string | null;
+  /** First deposit of the current period. Absent when costBasis is null. */
+  periodStartedAt?: string;
+  /** Absent while ownership or valuation cannot be reconciled. */
+  attribution?: EarnPositionAttribution;
   /** Slot floor for refreshing the funding balance alongside this holding. */
   balanceReadContext?: EarnVaultPositionsPage["balanceReadContext"];
 }
 
 /** One deposit token's totals, with the ledger figures behind earned yield. */
 export interface EarnCoreTokenTotal extends EarnWalletTokenTotal {
+  /** The attributed part of the complete wallet value, when reconciled. */
+  sdpTokenValue?: string;
   /** Total net principal. Null while coverage is unknown or a counted holding's is null. */
   costBasis: string | null;
   /** Total earned. Null under the same rule, or while the live total is unavailable. */
@@ -112,9 +148,42 @@ export interface EarnCoreSummaryPosition extends Omit<EarnWalletPosition, "creat
   discovered?: boolean;
 }
 
+/** Dashboard-only, project-scoped ledger history. Never added to live totals. */
+export const customerLedgerSchema = z.object({
+  tracked: z
+    .boolean()
+    .optional()
+    .describe(
+      "False for observed holdings with no SDP position ledger. Only tracked positions contribute settled amounts."
+    ),
+  id: z.string(),
+  ownerAddress: z.string(),
+  provider: z.string(),
+  providerReference: z.string(),
+  label: z.string(),
+  tokenMint: z.string(),
+  deposits: z.string().nullable(),
+  withdrawals: z.string().nullable(),
+  earned: z.string().nullable(),
+  pending: z.boolean(),
+  firstActivity: z.string().nullable(),
+  lastActivity: z.string().nullable(),
+});
+export type CustomerLedger = z.infer<typeof customerLedgerSchema>;
+export const customerReferenceSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/);
+export const customerHistorySchema = z.object({
+  positions: z.array(customerLedgerSchema),
+  references: z.record(z.string(), z.string()),
+});
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
+  customerHistory?: z.infer<typeof customerHistorySchema>;
   costBasisCoverage: "complete" | "unknown";
   unknownCostBasisPositionCount: number;
   totalsByStrategy: Array<

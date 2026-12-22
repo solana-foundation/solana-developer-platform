@@ -30,7 +30,6 @@ affordances for the example.
 | Move to checking        | `/v1/earn/withdraw` prepares an operation using the position ID and token amount                                                          |
 | Submission and progress | `/v1/operations/{id}/submit`, then `/v1/operations?operationIds=...` reads of work in flight until verified completion                    |
 | Cancellation            | `/v1/operations/{id}/cancel` discards a preparation the customer backs out of, when `canCancel` is true                                   |
-| Withdrawal route        | `/v1/operations/{id}/refresh` prepares the chosen route when SDP returns `select_option`                                                  |
 
 One dialog takes the amount, shows SDP's live terms, then follows the transfer
 to completion. Closing it never stops a transfer; **Activity** keeps showing it,
@@ -57,13 +56,14 @@ Any compatible Solana wallet can sign the returned transaction. An SDP custody
 wallet can pass `source: { walletId }` instead, and its custody provider signs;
 both use the same `/submit` endpoint and operation lifecycle.
 
-Cancellation and refresh are unavailable once `/submit` is accepted, including
-while waiting for a signature. Cancellation never revokes an onchain transaction
-or a provider withdrawal request. Backing out of a review cancels its
-preparation when SDP's `canCancel` allows it. Otherwise the preparation stays
-unsigned, out of **Activity**, and never counts toward earnings. The UI follows
-SDP's advertised next action. A definitively failed operation stays terminal; a
-new intent needs a new deposit or withdrawal request.
+Backing out of a review cancels its preparation when SDP's `canCancel` allows
+it. Otherwise the preparation stays unsigned, out of **Activity**, and never
+counts toward earnings. Cancelling never revokes an onchain transaction. Taking
+back a withdrawal its provider still holds is a second operation the customer
+signs, from the same `/v1/operations/{id}/cancel`; this demo doesn't offer it.
+
+The UI follows SDP's advertised next action. A definitively failed operation
+stays terminal; a new intent needs a new deposit or withdrawal request.
 
 The HTTP client is in [`server/sdp-client.ts`](server/sdp-client.ts), server-side
 signing in [`server/embedded-yield.ts`](server/embedded-yield.ts), and operation

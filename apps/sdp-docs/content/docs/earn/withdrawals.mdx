@@ -16,9 +16,22 @@ Send `POST /v1/earn/withdraw` with a position from
 
 The position sets the strategy and the owner. The payout goes to that
 owner. To check the balance first,
-[read the position](/docs/earn/balances#read-one-position). `slippageBps` is
-optional and goes at the top level. See
+[read the position](/docs/earn/balances#read-one-position).
+
+For an owner-address position, request [SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee)
+with `"sponsorFees": true` at the top level. Omit `feePayer` and submit the
+owner-signed transaction to SDP with the sponsor signature empty.
+
+`slippageBps` is optional and goes at the top level. It sets the payout floor,
+`terms.minimum`, below the quote, and the program checks it on chain. A route
+with no on-chain payout floor, such as a Kamino vault's, returns
+`terms.minimum: null` and ignores `slippageBps`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
+
+When you omit `slippageBps`, the strategy's
+`withdrawalSlippage.defaultToleranceBps` applies. That default is `null` for a
+vault's own exit, so the withdrawal sets no floor and still lands if the
+vault's rate falls before it does. A swap exit keeps a default.
 
 | `amount.kind` | Withdraws |
 | --- | --- |
@@ -32,6 +45,29 @@ above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Withdrawal limits
+
+For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
+For `withdrawal_limit_exceeded` on an intermediate withdrawal, keep the same
+mint and reduce the amount. For shares or a token amount, request less or
+withdraw all shares with `amount.kind` of `all`. When you hold both shares
+and an intermediate token, `all` selects the shares first.
+
+```json title="Withdrawal above the position value"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+    "details": { "reason": "withdrawal_limit_exceeded" }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
+
+A vault can close instant withdrawals or its queue even when the owner
+holds enough shares. For `withdrawal_route_unavailable`, check `details.routes`
+for other open exits. An empty list means SDP couldn't confirm another open
+route for this amount. For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
+For `provider_refused`, show `error.message`.
 
 A balance shows what the position is worth. Fees, available funds and
 withdrawal limits affect what you can take out now.
@@ -64,10 +100,46 @@ and available liquidity can change.
 After delivery, show the verified `result.settledAmount` in its own mint.
 Keep all significant decimals. If it's `null`, leave the payout unknown.
 
+## Receive another stablecoin
+
+Where SDP offers payout swaps, an instant mainnet withdrawal can pay out in
+USDC, USDG, PYUSD or USDT instead of the deposit token. Add `payoutMint`:
+
+```json title="withdrawal-payout.json"
+{
+  "positionId": "<position-id>",
+  "amount": { "kind": "all" },
+  "payoutMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+}
+```
+
+SDP swaps the proceeds in the same transaction, so both happen or neither does.
+`payoutSlippageBps` sets the swap's tolerance (default 2, or 0.02%).
+`terms.payout` shows the quoted output and the least the swap pays;
+`result.settledPayout` is what arrived. The amount, `terms.estimate` and
+`result.settledAmount` stay in the deposit token.
+
+If SDP can't swap the payout, preparation returns `400` with `details.reason`
+`payout_swap_unavailable` and a `details.cause`:
+
+| `details.cause` | Why |
+| --- | --- |
+| `no_route` | No supported swap route pays this withdrawal in that token. |
+| `too_large` | The withdrawal and its swap don't fit in one transaction, including as v1 where the custody wallet's provider signs v1. |
+| `delayed_route` | The route pays out later, so it can't swap. |
+| `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
+| `short_payout` | The vault would pay less than the swap needs. |
+
+If the withdrawal pays less than quoted when it lands, the transaction fails
+and nothing moves. Either way, withdraw without `payoutMint`.
+
+A position read's `suggestedPayoutMint` names the stablecoin the position's
+deposits were swapped from, a good default for `payoutMint`. It's `null` when
+SDP can't name one, and absent where payout swaps aren't offered.
+
 ## How SDP picks the route
 
 Unless you specify a route, SDP selects the first open route in this order.
-If a [recovery](#recoveries) is available, SDP asks you to choose.
 
 | Route `id` | `settlement` | What the transaction does |
 | --- | --- | --- |
@@ -89,7 +161,8 @@ the request or order. Final settlement happens later.
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
-expires and its shares wait in escrow until you [recover them](#recoveries).
+expires and its shares wait in escrow until you
+[cancel the withdrawal](#cancel-a-pending-withdrawal).
 
 SDP skips unavailable routes, including closed vaults, amounts below the
 minimum and swaps without a quote. If no route is open, `400 BAD_REQUEST`
@@ -98,11 +171,16 @@ lists each reason. If SDP can't check the preferred route, it returns
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you set `feePayer`, retry without it.
+is signed. If you set `feePayer`, retry without it. For a position held by a
+custody wallet whose provider signs v1 transactions, SDP builds one v1
+transaction instead when the withdrawal fits v1.
 
-If the fee payer is a program the transaction invokes, preparation returns
-`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
-omit the field to let the position owner pay.
+An external owner and any separate `feePayer` must be signing wallets.
+A program the transaction invokes cannot pay its fees.
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address` on `positionId`, check who owns the position.
+For an invalid `feePayer`, use a signing wallet or omit the field to let
+the position owner pay.
 
 ## Take another route
 
@@ -170,26 +248,12 @@ redemption can pay at par or net asset value.
 | Kamino vaults | `direct` | None. |
 | Jupiter Lend USDC and USDT | `direct` | None. |
 | Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. |
-
-## Recoveries
-
-For a position with [expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
-or a [pending redemption](/docs/earn/integration-details#release-a-pending-redemption),
-prepare a withdrawal with `amount: { "kind": "all" }`.
-
-A recovery returns shares or releases tokens **without a payout**. If one
-is available, `nextAction.type` is `select_option`. SDP never chooses a
-recovery automatically, even if it's the only option.
-
-1. Choose an `id` from `terms.options`.
-2. Send it as `optionId` with `actionId` and `version` to
-   `POST /v1/operations/{operationId}/refresh`.
-3. Review the new transaction before signing.
-
-While you're choosing, `canCancel` is `true`. With `earn.manage`, you can
-cancel the preparation at `POST /v1/operations/{operationId}/cancel`.
+| Hastra PRIME | None by default. `direct` through Jupiter where the deployment enables it. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. |
 
 ## Sign, submit and track
+
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+for the selected route. A refresh replaces that review.
 
 Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
@@ -197,18 +261,21 @@ poll the [operation](/docs/earn/api-overview#operation):
 - A delayed withdrawal shows `submitted` until its request confirms, then
   `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
-  separate claim step. If the request is cancelled unfilled, the operation
-  ends `cancelled` with no payout. An expired request keeps its shares in
-  escrow until you [recover them](#recoveries).
-- `completed` means SDP verified the outcome. A normal withdrawal delivers the
-  payout. A recovery returns shares or releases held tokens instead. A `null`
-  `result.settledAmount` means there's no verified amount, so don't show it as
-  zero.
+  separate claim step.
+- `completed` means SDP verified the payout. A `null` `result.settledAmount`
+  means there's no verified amount, so don't show it as zero.
 
-After submission you can't refresh. While `canCancel` is true, you can
-[request cancellation](/docs/earn/integration-details#cancellation) before
-custody dispatch or during approval. Keep polling the same operation. An
-on-chain withdrawal request can still settle.
+A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
+expired without landing. This differs from `expired_cancelable`, where shares
+remain in escrow. A cancellation that ran and failed on chain returns
+`TRANSACTION_FAILED` even when the request stays open.
+[Check the operation](/docs/earn/integration-details#transaction-expiry)
+before retrying.
+
+After submission you can't refresh, but you can
+[cancel](/docs/earn/integration-details#cancellation) while `canCancel` is
+`true`. The withdrawal can still settle until it reads `cancelled`, so keep
+polling it.
 
 For `CUSTODY_EXECUTION_REFUSED`, contact support and keep polling. Never
 retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
@@ -232,28 +299,76 @@ complete a few minutes later.
 
 Save the signature and check it on Solana before retrying or refreshing the
 operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
-recoveries, and sponsored transactions.
+cancellations, and sponsored transactions.
 
 ### Track a queued request
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
-to show its progress and when to offer recovery.
+to show its progress.
+
+Once SDP observes the solver request, use `result.requestAmount` to value it.
+It can differ from the original quote in `terms.estimate`. Only
+`result.settledAmount` shows what the provider paid.
+
+An `operator_redemption` also includes `result.withdrawalRequest` while its outcome is
+unknown. The status is `closed_or_unknown` and both dates are `null`.
+Keep polling. Leave the position total blank until SDP confirms the outcome.
+During cancellation, the wallet may already hold the returned funds. Without
+a balance from before cancellation, wait for the outcome before showing a total.
 
 | Request status | What it means |
 | --- | --- |
 | `creating` | SDP is waiting to confirm the request was created. |
 | `pending` | The request is waiting for its payment window to open. |
 | `fulfillable` | The solver can pay during this window. |
-| `expired_cancelable` | The window elapsed. [Prepare recovery](#recoveries) to check that the request still holds shares. |
-| `cancelling` | Recovery of the escrowed shares is in progress. |
+| `expired_cancelable` | The window elapsed with no payout. You can [cancel it](#cancel-a-pending-withdrawal). |
+| `cancelling` | A cancellation is in progress. |
 | `closed_or_unknown` | SDP is still verifying the outcome. Keep polling. |
 | `fulfilled` | SDP verified the payout. |
 | `cancelled` | SDP verified that the shares were returned. |
 | `failed` | Request creation failed. |
 
 `paymentCanStartAt` is the earliest time the solver can pay.
-`sharesRecoverableAfter` is the deadline after which the owner can recover
-shares that remain in escrow. Both are stored UTC dates. They read `null`
-until SDP observes the request's creation. Use `terms.options` for timing
-estimates before submission.
+`sharesRecoverableAfter` is the deadline after which you can cancel an unpaid
+request. Both are stored UTC dates. They read `null` until SDP observes the
+request's creation. Use `terms.options` for timing estimates before submission.
+
+Once SDP records a queued withdrawal's payout, `result.movementId` is its
+transaction's `id` in `GET /v1/transactions`. It's absent until then.
+
+## Cancel a pending withdrawal
+
+A delayed withdrawal stays `settling` until its provider pays. While its
+`canCancel` is `true`, you can take it back. You get what the provider was
+holding, never a payout.
+
+| Route | When you can cancel | What you get back |
+| --- | --- | --- |
+| `operator_redemption` | Until the operator pays. | The wYLDS it was redeeming, not PRIME. Find it in the position's `parIntermediate` and redeem it again with `amount.kind: "intermediate"` after a few minutes. |
+| `solver_queue` | After `sharesRecoverableAfter`, if no solver paid. | The escrowed shares. |
+
+SDP can't cancel a `provider_order`. Keep polling until the provider settles
+it.
+
+1. Call `POST /v1/operations/{operationId}/cancel` on the withdrawal with a new
+   `Idempotency-Key`. It takes both `earn.manage` and `earn.execute`. Send `{}`,
+   or `sponsorFees` or `feePayer` as you would for a withdrawal.
+2. SDP answers `202` with a new operation. Review its `terms`, then sign and
+   submit it like any other.
+3. `cancelRequestedAt` records when SDP accepted the cancellation. Keep polling
+   the withdrawal until it reads `cancelled`. The new operation completes with
+   `settlementOutcome: "recovered"`.
+
+If the wallet already sent a signed `solver_queue` cancellation, submit the
+same signed transaction to SDP. SDP can match it to the finalized cancellation.
+
+If two reviews try to cancel the same withdrawal, only one can proceed. On
+`409`, check the original withdrawal before trying again.
+
+If the provider pays first, the cancellation fails and the withdrawal completes
+as usual. After any other failure, cancel again while `canCancel` is `true`. An
+issuer freeze can block a cancellation.
+
+A signed `operator_redemption` cancellation closes whichever redemption the
+wallet has open when it lands. If you don't submit one, discard it.

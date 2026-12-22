@@ -84,14 +84,15 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   and the cluster's Kora URL on both the API and operation worker. For local
   devnet, `pnpm kora:local:up` supplies `KORA_DEVNET_URL` through
   `.secrets/kora-local/api.env`. Fund the local signer with devnet SOL for
-  network fees and account rent. The harness runs the deployed image
-  (`f0377c0`) with `transfer_hook_policy = "allow_all"` for sign-only PYUSD
-  and USDG movements. The Kora live smoke test checks the deployed devnet
-  program and token allowlists.
-- Mainnet tests use three additional flags, all off by default. Jupiter Lend
+  network fees and account rent. The harness pins Kora v3.1.0. Sign-only
+  movements of PYUSD, USDG and Veda Test Vault shares need both
+  `transfer_hook_policy = "allow_all"` and the mint in `allowed_tokens`.
+  The Kora live smoke test checks the deployed devnet program and token lists.
+- Mainnet tests use six additional flags, all off by default. Jupiter Lend
   requires `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED`. Its funding swaps also
   require `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED`. Kamino funding swaps
-  use `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` independently. See
+  use `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` independently. Hastra, Plume and
+  Veda each have `EARN_<PROVIDER>_SPONSORSHIP_ENABLED`, with no swap leg. See
   [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety)
   for supported paths and production approval requirements.
 
@@ -151,24 +152,23 @@ Submit authorizes only that exact reviewed transaction. A withdrawal prepares
 the best open route itself, instant before delayed, from the one route table
 `EARN_WITHDRAWAL_ROUTES` (`@sdp/types/earn-withdrawal-routes`, ADR 0013).
 `terms.selectedOptionId` names it and `terms.options` lists the other open routes. The
-request's `route`, or an advertised `optionId` on refresh, names another;
-`select_option` remains only while a recovery waits for the caller. Later
+request's `route`, or an advertised `optionId` on refresh, names another. Later
 refreshes omit `optionId` and retain the route. If it is unavailable, fail
 instead of choosing another route.
 Refresh is preparation-only and requires safe replacement before any submit
-acceptance. Once accepted, refresh and cancellation return `409 CONFLICT`;
-track the original outcome. Definitive signing rejection or proven nonexecution
+acceptance. Once accepted, refresh returns `409 CONFLICT`; track the original
+outcome. Definitive signing rejection or proven nonexecution
 is terminal `failed`. A retry then starts a new deposit/withdrawal request with
 a new idempotency key. Timeout, provider uncertainty and absent RPC history
 never justify another operation or post-submit refresh.
 
-`canCancel` is the authoritative state capability, not a route permission.
-It is false after any accepted submit in the operation's history and while an
-exposed owner transaction outcome is unknown. Consumers
-must not infer cancellation from status or wallet kind. Public `/cancel`
-abandons only safe preparation. Provider signing cleanup for permission loss
-or expiry remains private worker safety; there is no public queued-withdrawal
-cancellation after submit.
+`canCancel` is the authoritative state capability, not a route permission, and
+`/cancel` is the one way to cancel. It abandons a safe preparation, asks a
+custody provider to drop a pending approval, or, once an earn provider holds the
+withdrawal, prepares a second operation that takes it back (ADR 0013). It is
+false while an exposed owner transaction outcome is unknown. Consumers must not
+infer cancellation from status, provider or wallet kind. Provider signing
+cleanup for permission loss or expiry remains private worker safety.
 
 Compose funding swaps and deposits in one atomic transaction, sized to the
 swap's guaranteed minimum output. The
@@ -269,8 +269,7 @@ on-chain vault programs. Jupiter Lend targets its pinned market. Ondo swaps into
 the yield-bearing USDY token. Pre-launch WisdomTree sends an eligibility-checked
 primary-market order leg. None exposes a generic deposit address as a safe
 substitute for the provider-built transaction. Kamino additionally implements
-live metrics; Veda does not, because one exchange-rate reading is not a rate of
-return.
+live metrics; Veda does not, because its API publishes once a day.
 
 Each execution package raises its own error class, but its codes come from one
 vocabulary: `VaultProviderErrorCode` in `@sdp/earn/types`, declared per package
@@ -388,8 +387,10 @@ address Veda named rather than to anything a stranger could create.
 
 `VEDA_DEPLOYMENTS.devnet` pins Veda's confirmed Test Vault programs and vault
 state, measured on chain. `VEDA_DEPLOYMENTS["mainnet-beta"]` pins the USDC
-PRIME (id 4) and OUSD PRIME (id 5) vaults Veda supplied for SDP (PRO-1777), each
-pinned to one asset in `VEDA_MAINNET_VAULTS`. Sandbox therefore carries one
+PRIME (id 0) and OUSD PRIME (id 1) vaults Veda redeployed for SDP in December
+2026 (PRO-1960), each pinned to one asset in `VEDA_MAINNET_VAULTS`. Veda named
+the vaults; their programs and ids were read from chain, so a replacement
+vault can bring a new program set. Sandbox therefore carries one
 fundable Veda row and production two. See `packages/sdp-veda/CLAUDE.md` for the
 measured addresses and execution notes.
 
@@ -410,9 +411,12 @@ Four things about the read itself:
   its devnet and mainnet deployments may share addresses. If they do, the
   genesis-hash proof is the ONLY thing between reading one chain and reporting
   the other.
-- **No APY, ever, from this path.** One reading of an exchange rate is not a
-  rate of return, so Veda implements no live-metrics capability rather than
-  returning an empty list on every five-minute pass.
+- **No APY from chain state.** One reading of an exchange rate is not a rate
+  of return, and Veda's API publishes no Solana APY yet. Mainnet TVL comes
+  from Veda's partner API (`providers/veda/api-metrics.ts`) when
+  `VEDA_API_KEY` is set: one request per vault on the hourly catalogue pass,
+  since Veda publishes once a day. A configured key that fails throws, so the
+  last figures stand. Veda implements no live-metrics capability.
 
 `pnpm --filter @sdp/api earn:inventory:veda` regenerates
 `docs/earn/veda-catalogue-inventory.md` — what each configured vault says about
@@ -566,7 +570,7 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   owner and instrument. Refusals retain exposed signed bytes for observation;
   provider outages retry without sending. Approval polling and settlement reads
   do not repeat eligibility checks. See [WisdomTree eligibility](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
-  for its Connect and Solana checks. Kamino has live metrics,
+  for its on-chain credential check. Kamino has live metrics,
   vault-direct, vault-withdraw (PRO-1702), and both quotes (`@sdp/kamino`);
   Veda implements both instant and queued vault exits (see
   `docs/decisions/0003-veda-vault-withdrawals.md`). Hastra defaults to the

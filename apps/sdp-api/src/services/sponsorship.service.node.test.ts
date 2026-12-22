@@ -109,7 +109,7 @@ function otherTransaction(): Uint8Array {
 
 describe("sponsorship identity boundary", () => {
   beforeEach(() => {
-    vi.spyOn(executionMode, "assertSynchronousCustodyWallet").mockResolvedValue();
+    vi.spyOn(executionMode, "assertSynchronousCustodyWallet").mockResolvedValue("local");
     readMoneyAdmissionFacts.mockResolvedValue(admittedMoneyFacts({ organizationStatus: "active" }));
     vi.spyOn(feePayment, "createKoraAdapter");
     vi.spyOn(ProjectService.prototype, "getProject").mockImplementation(projectMocks.getProject);

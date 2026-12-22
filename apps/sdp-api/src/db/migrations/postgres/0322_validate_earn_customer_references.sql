@@ -1,0 +1,1 @@
+ALTER TABLE earn_customer_references VALIDATE CONSTRAINT earn_customer_references_project_fk;

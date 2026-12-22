@@ -1,9 +1,9 @@
 ---
 title: Indexing and reconciliation
-description: List transfers, read a wallet's observed payments, dedupe, and reconcile against your own ledger.
+description: List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 ---
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project, including what you sent (single, batch and recurring) and paid payment requests. Filter by direction, status, token, wallet, counterparty and date. To also see payments SDP never recorded, such as a customer's direct transfer to your address, pass one wallet's `custodyWalletId` with `includeObserved=true`.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address, and sends from your wallets that SDP did not sign. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -32,7 +32,7 @@ const { data, meta } = await res.json();
 </Tab>
 </Tabs>
 
-Without `includeObserved`, this returns recorded inbound transfers only, such as paid payment requests.
+This returns recorded inbound transfers: paid payment requests and [recorded deposits](#recorded-deposits).
 
 ### Query parameters
 
@@ -41,7 +41,7 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 | `direction` | `inbound` \| `outbound` | Inbound is a payment into one of your wallets. |
 | `status` | string | One or more of `processing`, `confirmed`, `finalized`, `failed`, comma-separated. |
 | `custodyWalletId` | string | One wallet's SDP `id` (`cwlt_…` from `GET /v1/wallets`). |
-| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity; see [Observed transfers](#observed-transfers). |
+| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity SDP has not recorded, such as sends it did not make; see [Observed transfers](#observed-transfers). |
 | `token` | string | A well-known symbol (`SOL`, `USDC`) or a mint address. A well-known token matches either form. |
 | `counterpartyId` | string | Transfers tied to one counterparty (`cpty_…`). |
 | `search` | string | 3 or more characters, matched against ids, signatures, addresses, memo and counterparty names. |
@@ -51,9 +51,32 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 
 [List transfers](/docs/reference/api/payments/list-payment-transfers) has every parameter.
 
+## Recorded deposits
+
+SDP records a SOL or token transfer into one of your wallets that it did not send, once the transaction is `finalized`:
+
+- It records SOL, well-known tokens such as USDC, and tokens your project already uses: one your organization issued through SDP, or one a payment, payout or payment request of the project names. Anyone can send a wallet a token, so a deposit in any other token is not recorded. Your wallet's balance still shows it.
+- It is an inbound `transfer` with `kind: deposit`, `status: finalized` and an `id` starting with `xfr_`. `GET /v1/payments/transfers/{transferId}` finds it, and [`GET /v1/transactions`](/docs/reference/api/payments/list-unified-transactions) lists it.
+- `counterpartyId` is set when exactly one of your counterparties holds the sender's address. There is no `memo`.
+- A transfer that is part of an SDP operation, such as a send between your wallets or a ramp delivery, is that operation's row, not a deposit. SDP can record a deposit before the operation it belongs to; when the operation is recorded, it replaces the deposit, and the deposit's `id` is no longer found. When a payment request settles on a recorded deposit, the same `id` becomes `kind: request_deposit`.
+- Listing transfers or transactions asks SDP to read the wallets for new deposits, as does an open balance stream for a wallet. SDP reads a listed wallet again once its last read is a minute old, and a wallet with an open balance stream about 15 and 30 seconds after it changes, so a deposit appears on a later read. A list across a project with more than 200 wallets reads them in turns; pass `custodyWalletId` for one wallet's deposits.
+- `GET /v1/transactions` returns `depositSync`. It is `updating` while a listed wallet has not been read in the last two minutes or is part way through a read, and `current` otherwise.
+- [`GET /v1/transactions/summary`](/docs/reference/api/payments/summarize-unified-transactions) totals the same rows per token over a range of up to 31 days, such as today's deposits from your midnight. It returns the same `depositSync`: while it is `updating`, a total can still grow.
+- A deposit records what the recipient can spend. When a Token-2022 mint withheld a transfer fee SDP can no longer determine, the deposit is recorded without an `amount`, and a summary counts it in `withoutAmountCount`.
+- A wallet's first read covers the last 24 hours, and at least the newest 200 transactions, of its address and of each of its token accounts. Older history is not imported. A token account the wallet opens later is read from its start.
+
+## Recorded sends
+
+The same read records what left a wallet in a transaction SDP did not sign, such as a send from another app that holds the wallet's key. The token rule, `finalized` status, contact matching and replacement by an SDP operation work as they do for deposits.
+
+- A send to an address outside your project is an outbound `transfer` with `kind: external_send`. `counterpartyId` is set when exactly one of your counterparties holds the recipient's address.
+- A move between two of your project's wallets is one row with `kind: internal_transfer`, whichever wallet SDP reads first. It is recorded inbound under the receiving wallet, or outbound under the sending wallet when it went into a token account of the receiving wallet that is not its associated one. Listing either wallet with `custodyWalletId` on `GET /v1/transactions` returns it.
+- A summary leaves out `external_send` and `internal_transfer` rows unless you pass that `kind`: neither is a payment made through SDP, and a move between your wallets is not volume.
+- An `external_send` records the amount that left the wallet. An `internal_transfer` recorded inbound records what the receiving wallet can spend, as a deposit does, so a Token-2022 transfer fee is left out, or the amount is missing when SDP can't determine the fee. One recorded outbound records the amount that left.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet's recent on-chain history shows and SDP has no record of:
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.
@@ -62,16 +85,16 @@ With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet
 
 ## Deduplication
 
-- **Recorded transfers**: key them by `id` (`xfr_…`), which exists before any `signature` does. Once set, `signature` is unique across SDP's recorded transfers, so it also dedupes against another chain indexer.
+- **Recorded transfers**: key them by `id` (`xfr_…`). A transfer SDP sends has its `id` before any `signature` exists; a deposit gets its `id` when SDP records it, after the transaction is `finalized`. A transfer SDP sent is the only operation row for its `signature`, but one transaction can hold several deposits, so key deposits by `id`, not `signature`.
 - **Observed rows**: key them by `id`, not `signature`. One transaction can produce more than one row.
 
 ## Reconciling an order
 
-For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: observed rows carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
+For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: deposits carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
 
-1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&includeObserved=true&direction=inbound&pageSize=100`.
-2. **Match** a transfer whose `token` and `amount` fit the order.
-3. **Check finality**: observed rows stop at `confirmed`, so check with Solana RPC (`getSignatureStatuses`) that the `signature` is `finalized` before any irreversible step.
+1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&direction=inbound&pageSize=100`.
+2. **Match** a transfer whose `token` and `amount` fit the order. A deposit recorded without an `amount` (a Token-2022 fee SDP could not determine) cannot be matched by amount: check it by hand.
+3. **Check finality**: a recorded deposit is already `finalized`. Verify it independently with Solana RPC if your process requires it.
 4. **Apply** the payment once: mark the order paid, store the `signature`, and start downstream work (email, shipment, ledger entry).
 5. **Leave unmatched transfers** for the next pass, or flag them for review after a grace period.
 
@@ -79,14 +102,13 @@ A paid payment request needs none of this: SDP records it as an inbound `finaliz
 
 ## A polling worker
 
-A worker that checks each open order's wallet on every tick:
+Retry a page once after a short API wait. If the worker throws on a `429`,
+pause the scheduler and coordinate the next attempt across workers using
+[Rate limits](/docs/reference/conventions/rate-limits#handling-a-429).
 
 <Tabs items={["TypeScript"]}>
 <Tab value="TypeScript">
 ```typescript title="reconcile-tick.ts"
-// Observed reads have their own quota (30 a minute per API key), and each
-// page is one read. Past it, the worker waits out Retry-After and reads the
-// same page again, so no order is skipped.
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reconcileTick(openOrders: Order[]) {
@@ -95,25 +117,33 @@ async function reconcileTick(openOrders: Order[]) {
     while (true) {
       const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
       url.searchParams.set("custodyWalletId", order.custodyWalletId);
-      url.searchParams.set("includeObserved", "true");
       url.searchParams.set("direction", "inbound");
       url.searchParams.set("pageSize", "100");
       url.searchParams.set("page", String(page));
 
-      const res = await fetch(url, {
+      const readPage = () => fetch(url, {
         headers: { Authorization: `Bearer ${process.env.SDP_API_KEY}` },
       });
+      let res = await readPage();
       if (res.status === 429) {
-        await sleep(Number(res.headers.get("Retry-After")) * 1000);
-        continue; // the same page again
+        const seconds = Number(res.headers.get("Retry-After"));
+        if (Number.isInteger(seconds) && seconds > 0 && seconds <= 60) {
+          await sleep(seconds * 1000 + Math.random() * 1000);
+          res = await readPage();
+        }
       }
+      if (!res.ok) throw res; // let the scheduler inspect the status and headers
       const { data, meta } = await res.json();
 
       for (const tr of data) {
-        if (tr.status === "failed" || (await alreadyApplied(tr.id))) continue;
-        if (tr.token !== order.mint || !sameAmount(tr.amount, order.amount)) continue;
-        // Observed rows stop at "confirmed": check finality with your own RPC.
-        if (!(await isFinalized(tr.signature))) continue;
+        // A deposit is recorded finalized; a payment still settling is picked up on a later tick.
+        if (tr.status !== "finalized" || (await alreadyApplied(tr.id))) continue;
+        if (tr.token !== order.mint) continue;
+        if (tr.amount == null) {
+          await flagForReview(order, tr); // a fee SDP could not determine: check it by hand
+          continue;
+        }
+        if (!sameAmount(tr.amount, order.amount)) continue;
         await markOrderPaid(order, tr); // stores tr.id and tr.signature
         continue orders; // paid: apply it once, then move to the next order
       }
@@ -126,7 +156,7 @@ async function reconcileTick(openOrders: Order[]) {
 </Tab>
 </Tabs>
 
-Stop polling an order's wallet once the order is paid or expired, so the quota goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
+Stop polling an order's wallet once the order is paid or expired, so your rate limit goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
 
 ## Related
 

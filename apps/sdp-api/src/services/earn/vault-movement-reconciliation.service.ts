@@ -5,7 +5,7 @@ import {
   readKaminoDepositReceipt,
 } from "@sdp/kamino/deposit-receipt";
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
+import { captureRpcReadSlots, readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type ChainHeight,
@@ -22,6 +22,7 @@ import {
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_TERMINAL_MOVEMENT_STATUSES, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { EarnTransactionFailureCode } from "@sdp/types/operations";
 import {
   EARN_PROVIDER_DEPOSIT_SETTLEMENT,
   earnProviderDepositSettlement,
@@ -57,10 +58,12 @@ import { broadcastVaultTransaction } from "@/services/earn/vault-execution.servi
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
 import { custodyRecoverySignatures } from "./async-custody-observation";
+import { shareBalanceBefore } from "./share-balance-before";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
 } from "./vault-recovery-observation";
+import { type WithdrawalCredit, withdrawalCredit } from "./withdrawal-credit";
 
 type EarnMovementsLedger = ReturnType<typeof createPostgresEarnMovementsRepository>;
 
@@ -633,7 +636,7 @@ async function reconcileFinalizedMovement(
       { movementId: movement.id, signature: movement.signature, raw: verdict.raw },
       "earn movement failed on chain"
     );
-    await failMovement(ledger, movement, verdict.message);
+    await failMovement(ledger, movement, "TRANSACTION_FAILED", verdict.message);
     return "failed";
   }
   if (isKnownProviderOrderSettlement(env, movement)) {
@@ -669,7 +672,7 @@ async function reconcileFinalizedMovement(
     });
     return "confirmed";
   }
-  await settleMovement(env, ledger, movement, chain);
+  await settleMovement(env, ledger, movement, chain, receipt.slot);
   return "settled";
 }
 
@@ -742,7 +745,12 @@ async function reconcileExpiredMovement(
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
     }
     if (transaction.err !== null) {
-      await failMovement(ledger, movement, describeVaultSimulationError(transaction.err).message);
+      await failMovement(
+        ledger,
+        movement,
+        "TRANSACTION_FAILED",
+        describeVaultSimulationError(transaction.err).message
+      );
       return "failed";
     }
     return reconcileMovement(
@@ -775,7 +783,12 @@ async function reconcileExpiredMovement(
   // that holds it reaches this function as the observed status instead; one that cannot answer or
   // answers alone leaves the row for a later tick.
   if (chain.unsentVerdict !== "expired") return "unchanged";
-  await failMovement(ledger, movement, "Transaction blockhash expired before confirmation");
+  await failMovement(
+    ledger,
+    movement,
+    "TRANSACTION_EXPIRED",
+    "Transaction blockhash expired before confirmation"
+  );
   return "failed";
 }
 
@@ -828,10 +841,8 @@ export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  delivery?:
-    | { depositReceipt: KaminoDepositReceipt }
-    | { sharesOut: string }
-    | { tokenAmountSettled: string }
+  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string } | WithdrawalCredit,
+  receiptSlot?: string
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -842,6 +853,7 @@ export async function recordVerifiedVaultMovement(
     confirmedAt: observedAt,
     settledAt: providerOrder ? undefined : observedAt,
     ...delivery,
+    receiptSlot: providerOrder ? undefined : receiptSlot,
   });
   if (advanced === null) throw conflict("Verified vault movement changed before settlement");
   if (!providerOrder) return advanced;
@@ -862,9 +874,10 @@ async function markSubmitted(
 async function failMovement(
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  reason: string
+  failureCode: EarnTransactionFailureCode,
+  failureReason: string
 ): Promise<void> {
-  await advanceTransaction(ledger, movement, { toStatus: "failed", failureReason: reason });
+  await advanceTransaction(ledger, movement, { toStatus: "failed", failureCode, failureReason });
 }
 
 async function advanceTransaction(
@@ -872,6 +885,7 @@ async function advanceTransaction(
   movement: EarnMovementRow,
   change: {
     toStatus: string;
+    failureCode?: EarnTransactionFailureCode;
     failureReason?: string;
     confirmedAt?: string;
     settledAt?: string;
@@ -895,7 +909,8 @@ async function settleMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  chain: ChainObservation
+  chain: ChainObservation,
+  slot: bigint
 ): Promise<void> {
   const position = await ledger.getPositionById({
     organizationId: movement.organization_id,
@@ -924,9 +939,11 @@ async function settleMovement(
     confirmedAt: observedAt,
     settledAt: observedAt,
     ...(movement.direction === "withdrawal"
-      ? { tokenAmountSettled: credit }
-      : credit && { sharesOut: credit }),
+      ? { tokenAmountSettled: credit?.amount, payoutSwapSettled: credit?.payoutSwapSettled }
+      : credit && { sharesOut: credit.amount }),
     ...(depositReceipt ? { depositReceipt } : {}),
+    receiptSlot: slot.toString(),
+    sharesBefore: credit?.sharesBefore,
   });
   // Bounded observation leaves empty-position closure to the next hydrated
   // position read, which verifies live shares without another fast-lane RPC.
@@ -1023,9 +1040,17 @@ export async function repairUnvaluedDeposits(
         else if (await ledger.recordKaminoDepositReceipt({ ...identity, ...receipt }))
           stats.repaired += 1;
       } else {
-        const sharesOut = await observeMovementCredit({ rpc }, movement, position);
-        if (!sharesOut) stats.unobserved += 1;
-        else if (await ledger.recordDepositShares({ ...identity, sharesOut })) stats.repaired += 1;
+        const credit = await observeMovementCredit({ rpc }, movement, position);
+        if (!credit) stats.unobserved += 1;
+        else if (
+          await ledger.recordDepositShares({
+            ...identity,
+            sharesOut: credit.amount,
+            receiptSlot: credit.receiptSlot,
+            sharesBefore: credit.sharesBefore,
+          })
+        )
+          stats.repaired += 1;
       }
     } catch (error) {
       stats.errors += 1;
@@ -1048,6 +1073,22 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 }
 
 /**
+ * An observed credit: shares for a deposit, the deposit token for a withdrawal,
+ * plus what a withdrawal's payout swap delivered.
+ */
+interface MovementCredit {
+  receiptSlot: string;
+  sharesBefore?: string;
+  amount: string;
+  payoutSwapSettled?: string | null;
+}
+
+/** A leg's change, or null when the receipt can't show it. */
+function deliveredDelta(evidence: ReturnType<typeof tokenBalanceEvidence>) {
+  return "reason" in evidence ? null : evidence.delta;
+}
+
+/**
  * A fixed-input deposit credits shares, a withdrawal credits the deposit
  * token. Count only a proven positive change at the mint's own decimals.
  */
@@ -1059,7 +1100,7 @@ async function observeMovementCredit(
   }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
   position: EarnPositionRow
-): Promise<string | null> {
+): Promise<MovementCredit | null> {
   const deposit = movement.direction === "deposit";
   const receiver = deposit
     ? (position.owner_address ?? movement.source_address)
@@ -1084,8 +1125,50 @@ async function observeMovementCredit(
       return null;
     }
     const { delta } = evidence;
-    if (!delta || delta.baseUnits <= 0n) return null;
-    return formatDecimalAmount(delta.baseUnits, delta.decimals);
+    if (deposit) {
+      if (!delta || delta.baseUnits <= 0n) return null;
+      const amount = formatDecimalAmount(delta.baseUnits, delta.decimals);
+      return {
+        amount,
+        receiptSlot: transaction.slot.toString(),
+        sharesBefore: shareBalanceBefore(
+          transaction,
+          movement.provider,
+          receiver,
+          position.share_mint,
+          movement.direction,
+          amount
+        ),
+      };
+    }
+    const payoutSwap =
+      movement.payout_swap_mint == null || movement.payout_swap_input == null
+        ? null
+        : {
+            input: movement.payout_swap_input,
+            delivered: deliveredDelta(
+              tokenBalanceEvidence(transaction, {
+                mint: movement.payout_swap_mint,
+                owner: receiver,
+              })
+            ),
+          };
+    const credit = withdrawalCredit(delta, payoutSwap);
+    return (
+      credit && {
+        amount: credit.tokenAmountSettled,
+        payoutSwapSettled: credit.payoutSwapSettled,
+        receiptSlot: transaction.slot.toString(),
+        sharesBefore: shareBalanceBefore(
+          transaction,
+          movement.provider,
+          receiver,
+          position.share_mint,
+          movement.direction,
+          movement.amount_requested
+        ),
+      }
+    );
   } catch (error) {
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, error: errorMessage(error) },
@@ -1100,7 +1183,8 @@ async function observeMovementCredit(
  * this vault and owner and stamp `closed_at` when it is zero. The same identity
  * checks the position hydration applies (owner, cluster, vault, both mints)
  * guard the read, so a foreign snapshot can never close somebody's position.
- * Fail-soft: an unreadable balance leaves the row open for a later settlement.
+ * An unreadable or unversioned balance leaves the row open for hydration.
+ * A tracked holding closes only with a durable zero for later deposit periods.
  */
 async function closePositionIfEmpty(
   env: Env,
@@ -1115,11 +1199,14 @@ async function closePositionIfEmpty(
     const client = resolveVaultDirectClient(env, movement.provider, createVaultDeadline());
     if (!client) return;
     const { cluster } = currentClusterScope();
+    const readStartedAt = new Date().toISOString();
     // A close decision never reuses a provider request sent before this one.
-    const snapshots = await withReadFloor(readStamp(), () =>
-      client.readVaultPositions(
-        { env, environment: movement.environment },
-        { owner, providerReferences: [vault] }
+    const { value: snapshots, slots } = await captureRpcReadSlots(() =>
+      withReadFloor(readStamp(), () =>
+        client.readVaultPositions(
+          { env, environment: movement.environment },
+          { owner, providerReferences: [vault] }
+        )
       )
     );
     const snapshot = snapshots.find(
@@ -1130,7 +1217,12 @@ async function closePositionIfEmpty(
         candidate.tokenMint === position.token_mint &&
         candidate.shareMint === position.share_mint
     );
-    if (!snapshot || !isDecimalString(snapshot.shares) || !isEarnVaultHoldingEmpty(snapshot)) {
+    if (
+      !slots ||
+      !snapshot ||
+      !isDecimalString(snapshot.shares) ||
+      !isEarnVaultHoldingEmpty(snapshot)
+    ) {
       return;
     }
     // `position` was read before the payout observation and the finalize, so
@@ -1140,6 +1232,13 @@ async function closePositionIfEmpty(
       positionId: position.id,
       organizationId: movement.organization_id,
       observedUpdatedAt: position.updated_at,
+      oldestSlot: slots.oldest,
+      zero: {
+        readStartedAt,
+        observedAt: new Date().toISOString(),
+        newestSlot: slots.newest,
+        intermediateMint: snapshot.parIntermediate?.mint ?? null,
+      },
     });
   } catch (error) {
     getLogger().warn(
@@ -1226,7 +1325,10 @@ export async function repairUnvaluedWithdrawalPayouts(
       const recorded = await ledger.recordWithdrawalPayout({
         movementId: movement.id,
         organizationId: movement.organization_id,
-        tokenAmountSettled: payout,
+        tokenAmountSettled: payout.amount,
+        receiptSlot: payout.receiptSlot,
+        sharesBefore: payout.sharesBefore,
+        payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });
       if (recorded) stats.repaired += 1;
     } catch (error) {

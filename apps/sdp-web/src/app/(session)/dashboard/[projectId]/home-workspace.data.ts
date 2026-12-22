@@ -1,10 +1,14 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import {
+  DEPOSIT_SYNC_STATUSES,
+  type UnifiedTransactionsSummaryResponse,
+} from "@sdp/types/unified-transactions";
 import useSWR, { unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
-import { homeActivityRowSchema, todaysVolumeSchema } from "./home-page.data";
+import { useDepositSyncSWR } from "./activity/deposit-sync-watch";
 import { homeQueryKeys } from "./home-query-key";
 import { resolveTotalBalance } from "./payments/payments-overview.utils";
 import {
@@ -12,34 +16,52 @@ import {
   custodyWalletTokenBalanceSchema,
 } from "./wallets/wallet-balances.data";
 
-const homeActivityResponseSchema = z.object({
-  data: z.object({
-    activityRows: z.array(homeActivityRowSchema),
-    activityError: z.string().nullable(),
-    activityNotice: z.string().nullable(),
-    todaysVolume: todaysVolumeSchema.nullable(),
-    todaysVolumeError: z.string().nullable(),
-  }),
+const tokenTotalSchema = z.object({
+  token: z.string(),
+  amount: z.string(),
+  transactionCount: z.number().int().nonnegative(),
 });
 
-export type HomeActivitySnapshot = z.infer<typeof homeActivityResponseSchema>["data"];
+const summaryResponseSchema = z.object({
+  data: z.object({
+    totals: z.array(tokenTotalSchema),
+    transactionCount: z.number().int().nonnegative(),
+    withoutAmountCount: z.number().int().nonnegative(),
+    depositSync: z
+      .object({ status: z.enum(DEPOSIT_SYNC_STATUSES), syncedAt: z.string().nullable() })
+      .optional(),
+  }),
+}) satisfies z.ZodType<{ data: UnifiedTransactionsSummaryResponse }>;
 
-/** Once a minute: every read fans out per wallet, and focus re-reads on return to the tab. */
-const HOME_ACTIVITY_REFRESH_MS = 60_000;
+/** Once a minute: payments land without the page asking, and focus re-reads on return. */
+export const TODAYS_VOLUME_REFRESH_MS = 60_000;
+
+/** The viewer's midnight today, as the instant the summary counts from. */
+export function startOfViewersDay(now = new Date()): string {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  return midnight.toISOString();
+}
 
 /**
- * Home's activity list and today's volume, from the one route that builds both. Parsed, not
- * cast: a malformed body is an error, never "no activity" or a $0.00 day.
+ * Today's payments, totalled by the ledger from the viewer's midnight. Parsed, not cast: a
+ * malformed body is an error, never a $0.00 day. Each read takes midnight afresh, so a page left
+ * open overnight starts the new day on its next read.
  */
-export async function fetchHomeActivity(
+export async function fetchTodaysVolume(
   options: { signal?: AbortSignal } = {}
-): Promise<HomeActivitySnapshot> {
-  const response = await dashboardRequest("/api/dashboard/home/activity", {
+): Promise<UnifiedTransactionsSummaryResponse> {
+  const query = new URLSearchParams({
+    module: "payments",
+    scope: "organization",
+    createdAtFrom: startOfViewersDay(),
+  });
+  const response = await dashboardRequest(`/api/dashboard/payments/transactions/summary?${query}`, {
     method: "GET",
     cache: "no-store",
     signal: options.signal,
   });
-  const body = homeActivityResponseSchema.safeParse(await response.json().catch(() => null));
+  const body = summaryResponseSchema.safeParse(await response.json().catch(() => null));
 
   if (!response.ok || !body.success) {
     // No message: each section words its own failure, and the route's text is for its logs.
@@ -50,14 +72,19 @@ export async function fetchHomeActivity(
 }
 
 /**
- * The activity snapshot both Home designs read. Pass `enabled: false` while neither the list nor
- * the volume is on screen, and nothing is read or polled.
+ * Today's volume as Home reads it: once a minute. Recent activity watches a deposit update for
+ * both, since their reads share one rate limit, and re-reads the volume when it ends
+ * (`useRecentTransactions`). Pass `enabled: false` while the volume is not on screen, and nothing
+ * is read or polled.
  */
-export function useHomeActivitySnapshot(enabled: boolean) {
-  return useSWR(enabled ? homeQueryKeys.activity() : null, () => fetchHomeActivity(), {
-    revalidateOnFocus: true,
-    refreshInterval: HOME_ACTIVITY_REFRESH_MS,
-  });
+export function useTodaysVolumeSummary(enabled: boolean) {
+  return useDepositSyncSWR(
+    enabled ? homeQueryKeys.volume() : null,
+    () => fetchTodaysVolume(),
+    TODAYS_VOLUME_REFRESH_MS,
+    { revalidateOnFocus: true },
+    false
+  );
 }
 
 const homeAggregateSchema = z.object({

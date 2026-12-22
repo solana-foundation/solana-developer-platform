@@ -1,4 +1,8 @@
-import type { CustodyConnectionCheckStatus, CustodyProvider } from "@sdp/types/custody";
+import type {
+  ByokCustodyProvider,
+  CustodyConnectionCheckStatus,
+  CustodyProvider,
+} from "@sdp/types/custody";
 import type { DatabaseExecutor } from "@/db/client";
 import { parsePostgresJsonOr } from "@/db/postgres-utils";
 import type { StoredCredentialSecret } from "@/services/credential-secret-store";
@@ -17,8 +21,7 @@ export interface ProviderCredentialRow {
   id: string;
   organization_id: string;
   project_id: string | null;
-  /** Widened from the privy-only literal: Helius Rings connections store credentials here too. */
-  provider: string;
+  provider: ByokCustodyProvider;
   label: string;
   scope: "organization" | "project";
   scope_key: string;
@@ -33,7 +36,6 @@ export interface ProviderCredentialRow {
 }
 
 export interface LifecycleCredentialRow extends ProviderCredentialRow {
-  provider: "privy" | "fireblocks";
   source: "stored" | "runtime";
   deactivated_at: string | null;
   last_validated_at: string | null;
@@ -1076,8 +1078,7 @@ export class ProviderCredentialStore {
     id: string;
     organizationId: string;
     projectId: string | null;
-    /** Provider family this credential belongs to; Helius Rings connections reuse this insert. */
-    provider: string;
+    provider: ByokCustodyProvider;
     label: string;
     scope: "organization" | "project";
     source: "stored" | "runtime";

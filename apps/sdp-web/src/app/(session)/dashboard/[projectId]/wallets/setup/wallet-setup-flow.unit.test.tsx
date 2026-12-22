@@ -360,7 +360,7 @@ describe("details", () => {
     fireEvent.click(radio(/Turnkey/));
     const summary = createdWith();
     expect(within(summary).getByText("Turnkey")).toBeTruthy();
-    expect(within(summary).getByText(SANDBOX_PROJECT.name)).toBeTruthy();
+    expect(within(summary).queryByText("Project")).toBeNull();
     expect(within(summary).getByText("Sandbox · devnet")).toBeTruthy();
     // A Managed-only provider has no account to name.
     expect(within(summary).queryByText("Connection")).toBeNull();
@@ -547,7 +547,7 @@ describe("a provider that holds one wallet per project", () => {
     await act(async () => {});
     typeLabel("Treasury");
 
-    expect(footerHint()).toBe("This project already has its wallet from this provider.");
+    expect(footerHint()).toBe("This environment already has a wallet from this provider.");
     expect(createButton().disabled).toBe(true);
   });
 
@@ -556,9 +556,7 @@ describe("a provider that holds one wallet per project", () => {
     renderFlow(LOCAL_FLOW);
     typeLabel("Treasury");
 
-    expect(footerHint()).toBe(
-      "Checking whether this project already has a wallet from this provider…"
-    );
+    expect(footerHint()).toBe("Checking for an existing wallet from this provider…");
     expect(createButton().disabled).toBe(true);
   });
 
@@ -571,9 +569,7 @@ describe("a provider that holds one wallet per project", () => {
     await act(async () => {});
     typeLabel("Treasury");
 
-    expect(footerHint()).toBe(
-      "Couldn't check whether this project already has a wallet from this provider."
-    );
+    expect(footerHint()).toBe("Couldn't check for an existing wallet from this provider.");
     expect(createButton().disabled).toBe(true);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -603,6 +599,8 @@ describe("whose account", () => {
     typeLabel("Treasury");
     fireEvent.click(managedAnswer());
 
+    expect(sentDashboardRequests(dashboardFetch)).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Show outbound IP addresses" })).toBeNull();
     expect(within(createdWith()).getByText("SDP's Privy account")).toBeTruthy();
     expect(footerHint()).toBe("No wallet policy in SDP's Privy account.");
     expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();

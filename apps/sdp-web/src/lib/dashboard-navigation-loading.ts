@@ -1,10 +1,10 @@
 export const DASHBOARD_SIDE_NAV_HREFS = {
   home: "/dashboard",
+  activity: "/dashboard/activity",
   wallets: "/dashboard/wallets",
   issuance: "/dashboard/issuance",
   payments: "/dashboard/payments",
   markets: "/dashboard/markets",
-  heliusRings: "/dashboard/helius-rings",
   apiKeys: "/dashboard/api-keys",
   settings: "/dashboard/settings",
   integrations: "/dashboard/integrations",
@@ -22,7 +22,6 @@ export const DASHBOARD_MARKETS_SUBNAV_HREFS = {
 } as const;
 
 export const DASHBOARD_PAYMENTS_SUBNAV_HREFS = {
-  transactions: "/dashboard/payments/transactions",
   counterparty: "/dashboard/payments/counterparty",
   pay: "/dashboard/payments/pay",
   deposit: "/dashboard/payments/deposit",
@@ -46,8 +45,8 @@ export type DashboardLoadingRoute =
   | "dvp-trades"
   | "dvp-trade-create"
   | "dvp-trade-detail"
-  | "payments-transactions"
-  | "payment-transaction-detail"
+  | "activity"
+  | "activity-transaction"
   | "payments-pay"
   | "payments-deposit"
   | "payment-requests"
@@ -66,8 +65,6 @@ export type DashboardLoadingRoute =
   | "feedback"
   | "integrations"
   | "integration-detail"
-  | "private-channels-setup"
-  | "helius-rings"
   | "allowlist";
 
 function normalizePathname(pathname: string): string {
@@ -133,15 +130,13 @@ export function resolveDashboardLoadingRoute(rawPathname: string): DashboardLoad
   if (marketsRoute) return marketsRoute;
 
   if (pathname === "/dashboard/payments") return "payments-overview";
-  if (pathname === "/dashboard/payments/transactions") return "payments-transactions";
+  if (pathname === "/dashboard/activity") return "activity";
+  if (/^\/dashboard\/activity\/[^/]+$/.test(pathname)) return "activity-transaction";
   if (pathname === "/dashboard/payments/pay") return "payments-pay";
   if (pathname === "/dashboard/payments/deposit") return "payments-deposit";
   if (pathname === "/dashboard/payments/requests") return "payment-requests";
   if (pathname === "/dashboard/payments/requests/new") return "payment-request-create";
   if (/^\/dashboard\/payments\/requests\/[^/]+$/.test(pathname)) return "payment-request-detail";
-  if (/^\/dashboard\/payments\/transactions\/[^/]+$/.test(pathname)) {
-    return "payment-transaction-detail";
-  }
   if (pathname === "/dashboard/payments/counterparty") return "counterparty-directory";
   if (pathname === "/dashboard/payments/counterparty/create") return "counterparty-create";
   if (/^\/dashboard\/payments\/counterparty\/[^/]+$/.test(pathname)) {
@@ -156,14 +151,7 @@ export function resolveDashboardLoadingRoute(rawPathname: string): DashboardLoad
   const operationsRoute = resolveOperationsLoadingRoute(pathname);
   if (operationsRoute) return operationsRoute;
 
-  if (pathname === DASHBOARD_SIDE_NAV_HREFS.heliusRings) return "helius-rings";
   if (pathname === "/dashboard/integrations") return "integrations";
-  if (pathname === "/dashboard/integrations/private-channels/setup") {
-    return "private-channels-setup";
-  }
-  if (pathname.startsWith("/dashboard/integrations/private-channels")) {
-    return "integration-detail";
-  }
   if (/^\/dashboard\/integrations\/[^/]+$/.test(pathname)) return "integration-detail";
   if (pathname === "/dashboard/allowlist") return "allowlist";
 

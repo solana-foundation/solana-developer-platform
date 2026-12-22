@@ -11,7 +11,12 @@ import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatUnsignedDecimal, isIntlDecimalLiteral } from "@/lib/token-amount-format";
+import {
+  formatListTokenAmount,
+  formatReviewTokenAmount,
+  formatUnsignedDecimal,
+  isIntlDecimalLiteral,
+} from "@/lib/token-amount-format";
 import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
@@ -34,11 +39,31 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
  *
  * Every formatter takes the caller's `locale`, matching `formatProviderApy` —
  * digit grouping and the decimal separator are locale facts, not en-US
- * constants. Earn keeps the full token precision with the dashboard's
- * shared decimal formatter.
+ * constants. Token amounts follow the dashboard-wide rules in
+ * `@/lib/token-amount-format`, which every other surface shares: two places
+ * where an amount is displayed, and the review rule (`AmountPrecision`
+ * "review") on a screen that approves moving money. Only an exchange rate and
+ * a network fee pass their own precision.
  */
 
-/** Display a provider amount without losing precision or inventing zero. */
+/** Which dashboard-wide amount rule applies: display (two places) or review (more detail). */
+export type AmountPrecision = "display" | "review";
+
+function formatAmountAt(
+  value: string,
+  locale: string,
+  unit: string | undefined,
+  precision: AmountPrecision
+): string {
+  return precision === "review"
+    ? formatReviewTokenAmount(value, locale, unit)
+    : formatListTokenAmount(value, locale, unit);
+}
+
+/**
+ * A provider amount as the dashboard writes one (`formatListTokenAmount`), unless the caller
+ * names its own precision, as an exchange rate does.
+ */
 export function formatProviderAmount(
   value: string | undefined,
   locale: string,
@@ -48,6 +73,26 @@ export function formatProviderAmount(
   roundingMode?: Intl.NumberFormatOptions["roundingMode"]
 ): string {
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
+  if (maximumFractionDigits === undefined) return formatListTokenAmount(value, locale, symbol);
+  return formatExactAmount(
+    value,
+    locale,
+    symbol,
+    maximumFractionDigits,
+    minimumFractionDigits,
+    roundingMode
+  );
+}
+
+/** Every digit the wire gave, for a hint that states the exact figure. */
+function formatExactAmount(
+  value: string,
+  locale: string,
+  symbol: string | undefined,
+  maximumFractionDigits?: number,
+  minimumFractionDigits = 0,
+  roundingMode?: Intl.NumberFormatOptions["roundingMode"]
+): string {
   const scale = maximumFractionDigits ?? Math.max(minimumFractionDigits, decimalScale(value));
   // Intl accepts up to 100 fraction digits. Preserve a longer wire value verbatim.
   if (scale > 100) return symbol ? `${value} ${symbol}` : value;
@@ -57,7 +102,7 @@ export function formatProviderAmount(
 }
 
 /**
- * Preserve every token unit in a record, with at least two decimal places.
+ * A token amount in a record, with its ticker, by the dashboard's two-place rule.
  *
  * @param value - The unsigned decimal amount.
  * @param mint - The token's mint, which names its ticker.
@@ -76,8 +121,7 @@ export function formatTickerAmount(
   locale: string,
   bare = false
 ): string {
-  const symbol = bare ? undefined : tokenSymbol(mint);
-  return formatProviderAmount(value, locale, symbol, undefined, 2);
+  return formatListTokenAmount(value, locale, bare ? undefined : tokenSymbol(mint));
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
@@ -135,15 +179,16 @@ export function formatUsd(value: string | undefined, locale: string): string {
   return amount === undefined ? "—" : `$${amount}`;
 }
 
-/** Keep the sign and every reported digit, including amounts below a cent. */
+/** The sign, the amount as shown, and every reported digit for a hint. */
 function signedAmount(value: string | undefined, locale: string) {
   if (value === undefined) return undefined;
   const magnitude = value.startsWith("-") ? value.slice(1) : value;
-  if (!isDecimalString(magnitude)) return undefined;
+  if (!isIntlDecimalLiteral(magnitude)) return undefined;
   let sign = "";
   if (/[1-9]/.test(magnitude)) sign = value === magnitude ? "+" : "−";
-  const exact = formatProviderAmount(magnitude, locale, undefined, undefined, 2);
-  return { magnitude, sign, exact };
+  const shown = formatListTokenAmount(magnitude, locale);
+  const exact = formatExactAmount(magnitude, locale, undefined, undefined, 2);
+  return { magnitude, sign, shown, exact };
 }
 
 /** Both dollar summaries keep the exact signed amount in the info hint. */
@@ -170,7 +215,7 @@ export function formatSignedPositionAmount(
   const amount = signedAmount(value, locale);
   if (!amount) return undefined;
   const sign = kind === "principal" && amount.sign === "+" ? "" : amount.sign;
-  return `${sign}${amount.exact} ${tokenSymbol(mint)}`;
+  return `${sign}${amount.shown} ${tokenSymbol(mint)}`;
 }
 
 /**
@@ -247,17 +292,32 @@ export function positionDisplayName(position: {
 export function formatTokenQuantity(
   value: string | undefined,
   locale: string,
-  symbol: string
+  symbol: string,
+  precision: AmountPrecision = "display"
 ): string {
-  return formatProviderAmount(value, locale, symbol);
+  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
+  return formatAmountAt(value, locale, symbol, precision);
 }
 
 /** An operation's amount in its own mint, with the token's symbol, as a review states it. */
 export function formatReviewTokenQuantity(
   amount: { mint: string; value: string },
+  locale: string,
+  precision: AmountPrecision = "display"
+): string {
+  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint), precision);
+}
+
+/**
+ * A network fee with every digit and its token's symbol: a fee sits far below the hundredth a
+ * token amount shows, so two places would read it as "<0.01".
+ */
+export function formatFeeTokenQuantity(
+  amount: { mint: string; value: string },
   locale: string
 ): string {
-  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
+  if (!isIntlDecimalLiteral(amount.value)) return "—";
+  return formatExactAmount(amount.value, locale, tokenSymbol(amount.mint));
 }
 
 /** Single-mint holdings use token quantities. Aggregate USD valuations use formatUsd. */
@@ -280,18 +340,20 @@ export function formatTokenValue(
  * @param value - The decimal share count.
  * @param locale - The viewer's locale.
  * @param t - The translator.
+ * @param precision - The display rule, or the review rule on a review screen.
  * @returns The count with its unit.
  */
 export function formatShareAmount(
   value: string,
   locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  t: (key: MessageKey, values?: TranslationValues) => string,
+  precision: AmountPrecision = "display"
 ): string {
   const unit =
     compareUnsignedDecimals(value, "1") === 0
       ? "DashboardEarn.core.shareUnitOne"
       : "DashboardEarn.core.shareUnit";
-  return formatTokenQuantity(value, locale, t(unit));
+  return formatTokenQuantity(value, locale, t(unit), precision);
 }
 
 /**
@@ -310,18 +372,19 @@ export function formatAskedWithdrawal(
     readonly value: string;
   },
   locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  t: (key: MessageKey, values?: TranslationValues) => string,
+  precision: AmountPrecision = "display"
 ): string {
   const unit =
     amount.kind === "intermediate"
       ? t("DashboardEarn.parRedemption.intermediateUnit")
       : tokenSymbol(amount.mint);
-  return formatTokenQuantity(amount.value, locale, unit);
+  return formatTokenQuantity(amount.value, locale, unit, precision);
 }
 
 /**
- * Keep shares and token amounts in their own units. Showing 0.994999 USDC
- * as $0.99 would hide the tolerance on a small withdrawal.
+ * An amount on a review screen, by the review rule: shares and token amounts in their own units,
+ * never dollars, since a review names the unit the button sends.
  *
  * @param amount - The quoted mint and decimal value.
  * @param shareMint - The strategy's share mint, when the caller knows it.
@@ -336,8 +399,8 @@ export function formatReviewAmount(
   t: (key: MessageKey, values?: TranslationValues) => string
 ): string {
   return amount.mint === shareMint
-    ? formatShareAmount(amount.value, locale, t)
-    : formatReviewTokenQuantity(amount, locale);
+    ? formatShareAmount(amount.value, locale, t, "review")
+    : formatReviewTokenQuantity(amount, locale, "review");
 }
 
 /**
@@ -351,20 +414,21 @@ export function formatReviewAmount(
 export function formatIntentAmount(
   intent: OperationIntent,
   locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  t: (key: MessageKey, values?: TranslationValues) => string,
+  precision: AmountPrecision = "display"
 ): string {
   if (intent.kind === "earn.deposit") {
-    return formatReviewTokenQuantity(intent.amount, locale);
+    return formatReviewTokenQuantity(intent.amount, locale, precision);
   }
   const { amount } = intent;
   switch (amount.kind) {
     case "all":
       return t("DashboardEarn.core.allHoldings");
     case "shares":
-      return formatShareAmount(amount.value, locale, t);
+      return formatShareAmount(amount.value, locale, t, precision);
     case "token":
     case "intermediate":
-      return formatAskedWithdrawal(amount, locale, t);
+      return formatAskedWithdrawal(amount, locale, t, precision);
     default: {
       const unknownAmount: never = amount;
       throw new Error(`Unknown withdrawal amount: ${JSON.stringify(unknownAmount)}`);

@@ -1,5 +1,5 @@
 {
-  "fetchedAt": "2026-11-19T14:47:42.717Z",
+  "fetchedAt": "2026-12-16T19:54:59.568Z",
   "declaredDepositTokens": [
     "USDC",
     "OUSD"
@@ -50,17 +50,17 @@
       "configuredVaults": 2,
       "rows": [
         {
-          "address": "7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy",
-          "vaultId": "4",
+          "address": "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
+          "vaultId": "0",
           "name": "USDC PRIME",
-          "shareMint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+          "shareMint": "3YowyT6MJNQgpef1gozctcyx5FMYfuGquUJu84dFimm2",
           "baseAsset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
           "baseAssetSymbol": "USDC",
           "shareDecimals": 6,
           "accountingPaused": false,
           "tellerPaused": false,
           "complianceMode": false,
-          "withdrawAuthority": "3PniWB1uPfXhwS2a9RVUKG1Kt6c9nFQFdFSY9aPbDnqS",
+          "withdrawAuthority": "51higGL1WdN87ftoMAvE5Fn5GAdFFqzsBjKbvM9hFGtR",
           "lockDurationSeconds": "0",
           "platformFeeBps": 0,
           "performanceFeeBps": 500,
@@ -82,17 +82,17 @@
           "redemptionDelayDays": null
         },
         {
-          "address": "5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV",
-          "vaultId": "5",
+          "address": "r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC",
+          "vaultId": "1",
           "name": "OUSD PRIME",
-          "shareMint": "DZZa8WVtkDv281vg8nKawhBjpmTxtNkKJdmciw71ZcP9",
+          "shareMint": "MnATXFzaKrtqyELhgZtvD4ESZB7XD9tTBU3DX17YW2q",
           "baseAsset": "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB",
           "baseAssetSymbol": "OUSD",
           "shareDecimals": 6,
           "accountingPaused": false,
           "tellerPaused": false,
           "complianceMode": false,
-          "withdrawAuthority": "7e4czPaC2JNKH7vDesFPLdDHrNZP1enjXgr6GTvurx1D",
+          "withdrawAuthority": "34AoucDn1tW3wGCgzvgbbGKMEmZXBkj4PWEUopUxavnq",
           "lockDurationSeconds": "0",
           "platformFeeBps": 0,
           "performanceFeeBps": 500,

@@ -10,6 +10,10 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
 import {
+  scopedHref,
+  useActivityScope,
+} from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
+import {
   API_KEY_DETAIL_TABS,
   API_KEY_NEW_TABS,
 } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
@@ -17,7 +21,6 @@ import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
 } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
-import { privateChannelsInstancePath } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-routes";
 import { SETTINGS_TABS } from "@/app/(session)/dashboard/[projectId]/settings/settings-tabs";
 import {
   formatCustodyProviderName,
@@ -38,9 +41,10 @@ import {
 } from "@/lib/dashboard-navigation-loading";
 import { EARN_TABS } from "@/lib/earn-routes";
 import {
+  ACTIVITY_HREF,
   PAYMENT_REQUEST_NEW_HREF,
   PAYMENT_REQUESTS_HREF,
-  PAYMENT_TRANSACTIONS_HREF,
+  TRANSACTIONS_EXPORT_HREF,
 } from "@/lib/payments-routes";
 import { CUSTODY_BRAND_MARKS } from "@/lib/provider-brand-marks";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -267,6 +271,7 @@ export function HeaderBackAction({
   locked?: boolean;
 }) {
   const projectHref = useProjectHref();
+  const scope = useActivityScope();
   const content = (
     <>
       <ChevronLeftIcon className="size-4 block" />
@@ -292,7 +297,7 @@ export function HeaderBackAction({
   }
   return (
     <Link
-      href={projectHref(href)}
+      href={projectHref(href === ACTIVITY_HREF ? scopedHref(href, scope) : href)}
       className={cn(className, "text-secondary transition-colors hover:text-primary")}
     >
       {content}
@@ -664,116 +669,6 @@ function actionPageConfig(config: {
       <HeaderBackAction href={config.backHref} label={config.backLabel} compactOnMobile />
     ),
     contentWidthClass: config.contentWidthClass,
-  };
-}
-
-/** Title for a Private Channels sub-view, from its route segment. */
-function privateChannelsSubPageTitle(
-  t: ReturnType<typeof useTranslations>,
-  segment: string
-): string {
-  switch (segment) {
-    case "setup":
-      return t("DashboardPrivateChannels.tabs.instance");
-    case "channels":
-      return t("DashboardPrivateChannels.tabs.channels");
-    case "deposit":
-      return t("DashboardPrivateChannels.tabs.deposit");
-    case "transfer":
-      return t("DashboardPrivateChannels.tabs.transfer");
-    case "withdraw":
-      return t("DashboardPrivateChannels.tabs.withdraw");
-    case "members":
-      return t("DashboardPrivateChannels.tabs.members");
-    case "wallets":
-      return t("DashboardPrivateChannels.overview.walletsTitle");
-    case "events":
-      return t("DashboardPrivateChannels.tabs.events");
-    default:
-      return t("Shared.dashboardShell.privateChannels");
-  }
-}
-
-/** The Privacy connect form: a left title over the form's column. */
-function privacySetupPageConfig(t: ReturnType<typeof useTranslations>): DashboardPageConfig {
-  return {
-    title: t("Shared.dashboardShell.privacy"),
-    titlePosition: "left",
-    contentWidthClass: "max-w-none",
-    headerWidthClass: "max-w-flow",
-  };
-}
-
-/**
- * Header config for the Private Channels segment. The Overview hub is a plain
- * section title; every other view is entered from the Overview and so carries a
- * "Back to private channels" action. Returns null for non-PC routes.
- */
-function getPrivateChannelsRoutePageConfig(
-  pathname: string,
-  t: ReturnType<typeof useTranslations>
-): DashboardPageConfig | null {
-  if (!pathname.startsWith("/dashboard/integrations/private-channels")) {
-    return null;
-  }
-  if (pathname === "/dashboard/integrations/private-channels/setup") {
-    return privacySetupPageConfig(t);
-  }
-  const privateChannelsSegments = pathname.split("/");
-  const instanceId = privateChannelsSegments[4];
-  const instanceRoute =
-    instanceId && !["overview", "setup", "channels", "members", "wallets"].includes(instanceId);
-  const instanceSubpage = privateChannelsSegments[5];
-  const instanceNestedPage = privateChannelsSegments[6];
-  if (instanceRoute && instanceSubpage === "setup") {
-    return privacySetupPageConfig(t);
-  }
-  if (instanceRoute && instanceSubpage === "channels" && instanceNestedPage === "new") {
-    return actionPageConfig({
-      title: t("DashboardPrivateChannels.directory.setupChannel"),
-      backHref: privateChannelsInstancePath(instanceId),
-      backLabel: t("Shared.dashboardShell.backToPrivateChannels"),
-      contentWidthClass: "max-w-none",
-    });
-  }
-  if (instanceRoute && instanceSubpage === "channels") {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: privateChannelsInstancePath(instanceId),
-        label: t("Shared.dashboardShell.backToPrivateChannels"),
-      },
-    };
-  }
-  if (instanceRoute && !instanceSubpage) {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: "/dashboard/integrations",
-        label: t("Shared.integrations.backToIntegrations"),
-      },
-    };
-  }
-  const isHub = pathname.startsWith("/dashboard/integrations/private-channels/overview");
-  if (isHub) {
-    return {
-      title: t("Shared.dashboardShell.privateChannels"),
-      contentWidthClass: "max-w-none",
-      backAction: {
-        href: "/dashboard/integrations",
-        label: t("Shared.integrations.backToIntegrations"),
-      },
-    };
-  }
-  return {
-    title: privateChannelsSubPageTitle(t, pathname.split("/")[4] ?? ""),
-    contentWidthClass: "max-w-none",
-    backAction: {
-      href: "/dashboard/integrations/private-channels/overview",
-      label: t("Shared.dashboardShell.backToPrivateChannels"),
-    },
   };
 }
 
@@ -1189,18 +1084,27 @@ function getPaymentsPageConfig(
   if (pathname === "/dashboard/payments") {
     return {
       title: t("Shared.dashboardShell.payments"),
-      headerTabs: playgroundHeaderTabs(t),
+      // Payments' own activity sits between its overview and its playground, as Earn's does. A
+      // phone keeps Overview and Activity; the playground is desktop only, as before.
+      headerTabs: {
+        tabs: [
+          { id: "overview", label: t("Shared.tabs.overview") },
+          { id: "activity", label: t("Shared.tabs.activity") },
+          { id: "playground", label: t("Shared.tabs.apiPlayground"), desktopOnly: true },
+        ],
+        hideOnMobile: false,
+      },
       contentWidthClass: PAGE_WIDTH,
     };
   }
-  if (pathname === "/dashboard/payments/transactions") {
+  if (pathname === ACTIVITY_HREF) {
     return {
-      title: t("Shared.dashboardShell.transactions"),
+      title: t("Shared.dashboardShell.activity"),
       titlePosition: "left",
       contentWidthClass: PAGE_WIDTH,
       headerAction: {
         label: t("DashboardPayments.transactions.downloadCsv"),
-        href: "/api/dashboard/payments/transactions/export",
+        href: TRANSACTIONS_EXPORT_HREF,
         icon: "download",
         variant: "outline",
         withCurrentQuery: true,
@@ -1238,16 +1142,13 @@ function getPaymentsPageConfig(
       backAction: { href: PAYMENT_REQUESTS_HREF, label: t("Shared.dashboardShell.requests") },
     };
   }
-  if (pathname.startsWith(`${PAYMENT_TRANSACTIONS_HREF}/`)) {
+  if (pathname.startsWith(`${ACTIVITY_HREF}/`)) {
     // The page titles itself with what moved and between whom; "Transaction" holds the place
     // until it does.
     return {
       title: t("Shared.dashboardShell.transaction"),
       contentWidthClass: PAGE_WIDTH,
-      backAction: {
-        href: PAYMENT_TRANSACTIONS_HREF,
-        label: t("Shared.dashboardShell.transactions"),
-      },
+      backAction: { href: ACTIVITY_HREF, label: t("Shared.dashboardShell.activity") },
     };
   }
   if (pathname === "/dashboard/payments/recurring") {
@@ -1375,10 +1276,6 @@ export function getDashboardPageConfig(
       },
     };
   }
-  const privateChannelsConfig = getPrivateChannelsRoutePageConfig(pathname, t);
-  if (privateChannelsConfig) {
-    return privateChannelsConfig;
-  }
   if (pathname.startsWith("/dashboard/payments/")) {
     const action = getPaymentsActions(t, true).find((item) => pathname.startsWith(item.href));
     const title = action
@@ -1400,9 +1297,6 @@ export function getDashboardPageConfig(
   const integrationsConfig = getIntegrationsPageConfig(pathname, t, integrationFamilies);
   if (integrationsConfig) {
     return integrationsConfig;
-  }
-  if (pathname === "/dashboard/helius-rings") {
-    return { title: t("Shared.dashboardShell.heliusRings") };
   }
   if (pathname.startsWith("/dashboard/settings")) {
     return {

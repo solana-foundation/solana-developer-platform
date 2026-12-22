@@ -8,8 +8,9 @@ export const WALLET_WAKE_MIN_INTERVAL_MS = 2_000;
 export interface WalletWakeJob {
   name: string;
   /**
-   * When to run after a change. A newer change of the same wallet restarts the schedule; a run
-   * costs one database check once nothing is waiting on that wallet.
+   * When to run after a change. A newer change of the same wallet restarts the schedule, but
+   * keeps a pending run due no later than the new first one, so a wallet that keeps changing
+   * still runs; a run costs one database check once nothing is waiting on that wallet.
    */
   delaysMs: readonly number[];
   /** The work for one wallet, run under the caller's scope and identity. */
@@ -70,34 +71,44 @@ export function startWalletWakes(params: {
     }
   }
 
-  const followUps = new Map<string, ReturnType<typeof setTimeout>[]>();
+  const followUps = new Map<string, { timer: ReturnType<typeof setTimeout>; atMs: number }[]>();
   return {
     walletChanged(environment, walletId) {
       if (stopped) return;
+      const nowMs = Date.now();
       for (const job of params.jobs) {
         const lane = lanes.get(`${job.name} ${environment}`);
         if (!lane) continue;
         const key = `${job.name} ${environment} ${walletId}`;
-        for (const timer of followUps.get(key) ?? []) clearTimeout(timer);
-        followUps.set(
-          key,
-          job.delaysMs.map((delay, index) => {
-            const timer = setTimeout(() => {
-              if (index === job.delaysMs.length - 1) followUps.delete(key);
+        const [firstDelay = 0] = job.delaysMs;
+        // A run already due no later than the new schedule's first stays; the rest restart.
+        const pending = followUps.get(key) ?? [];
+        const kept = pending.find((entry) => entry.atMs <= nowMs + firstDelay);
+        for (const entry of pending) if (entry !== kept) clearTimeout(entry.timer);
+        const delays = kept === undefined ? job.delaysMs : job.delaysMs.slice(1);
+        const scheduled = delays.map((delay) => {
+          const entry = {
+            atMs: nowMs + delay,
+            timer: setTimeout(() => {
+              const left = (followUps.get(key) ?? []).filter((other) => other !== entry);
+              if (left.length === 0) followUps.delete(key);
+              else followUps.set(key, left);
               if (stopped) return;
               lane.queued.add(walletId);
               lane.wake();
-            }, delay);
-            timer.unref?.();
-            return timer;
-          })
-        );
+            }, delay),
+          };
+          entry.timer.unref?.();
+          return entry;
+        });
+        followUps.set(key, kept === undefined ? scheduled : [kept, ...scheduled]);
       }
     },
     stop() {
       stopped = true;
       for (const lane of lanes.values()) lane.stop();
-      for (const timers of followUps.values()) for (const timer of timers) clearTimeout(timer);
+      for (const entries of followUps.values())
+        for (const { timer } of entries) clearTimeout(timer);
       followUps.clear();
     },
   };

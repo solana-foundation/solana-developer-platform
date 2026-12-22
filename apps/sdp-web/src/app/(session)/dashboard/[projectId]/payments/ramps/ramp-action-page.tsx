@@ -25,10 +25,7 @@ import { hasEnabledRampProvider, type RampProviderAccess } from "@/lib/provider-
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { BatchSendRail } from "./batch-send-rail";
 import { DepositAddressPanel } from "./components/deposit-address-panel";
-import type {
-  OnchainSendContactControls,
-  PrivateSendStatus,
-} from "./components/onchain-send-step-content";
+import type { OnchainSendContactControls } from "./components/onchain-send-step-content";
 import { OfframpRail } from "./offramp-rail";
 import { OnchainSendRail } from "./onchain-send-rail";
 import { OnrampRail } from "./onramp-rail";
@@ -43,8 +40,6 @@ interface PaymentsActionPageProps {
   enabledRampProviders: RampProviderId[];
   rampProviderAccess: RampProviderAccess | null;
   counterpartiesResult: CounterpartiesResult;
-  /** Pay only: whether the project can send privately, for the details step's notice. */
-  privateSend?: PrivateSendStatus | null;
 }
 
 type WizardStep = { label: string; title: string };
@@ -154,7 +149,6 @@ export function PaymentsActionPage(props: PaymentsActionPageProps) {
         method={effectiveMethod}
         railProps={railProps}
         contact={contact}
-        privateSend={props.privateSend ?? null}
         fiatEnabled={fiatEnabled}
         onPayByBank={() => replaceDashboardSearchParams({ method: "bank" })}
         onLeaveBank={() => replaceDashboardSearchParams({ method: null })}
@@ -186,12 +180,10 @@ function PayFlow({
   method,
   railProps,
   contact,
-  privateSend,
   fiatEnabled,
   onPayByBank,
   onLeaveBank,
 }: FlowProps & {
-  privateSend: PrivateSendStatus | null;
   onPayByBank: () => void;
   onLeaveBank: () => void;
 }) {
@@ -213,7 +205,6 @@ function PayFlow({
     <OnchainSendRail
       {...railProps}
       contact={contact}
-      privateSend={privateSend}
       onPayByBank={fiatEnabled ? onPayByBank : undefined}
       onCancel={railProps.onExit}
     />

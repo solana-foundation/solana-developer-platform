@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatReviewDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -90,31 +90,21 @@ function FieldHint({ children }: { children: ReactNode }) {
   return <p className="text-meta text-tertiary">{children}</p>;
 }
 
-/** The request put in words: what is paid into where, with what is still unset in faint ink. */
-function ReadsAs({ amount, wallet }: { amount: string | null; wallet: string | null }) {
+/** Show the payment summary once it can name both the amount and destination. */
+function RequestSummary({ amount, wallet }: { amount: string | null; wallet: string | null }) {
   const t = useTranslations();
+  if (!amount || !wallet) return null;
   const sentence = t("DashboardPayments.requests.anyoneCanPaySentence", {
     amount: "{amount}",
     wallet: "{wallet}",
   });
   return (
-    <div className="flex flex-col gap-2 pt-2">
-      <span className="text-meta text-secondary">{t("DashboardPayments.requests.readsAs")}</span>
-      <p className="max-w-[36em] text-body text-secondary">
-        {fillSentence(sentence, {
-          amount: amount ? (
-            <b className="font-medium text-primary tabular-nums">{amount}</b>
-          ) : (
-            <span className="text-tertiary">{t("DashboardPayments.requests.anAmount")}</span>
-          ),
-          wallet: wallet ? (
-            <b className="font-medium text-primary">{wallet}</b>
-          ) : (
-            <span className="text-tertiary">{t("DashboardPayments.requests.aWallet")}</span>
-          ),
-        })}
-      </p>
-    </div>
+    <p className="max-w-[36em] pt-2 text-body text-secondary">
+      {fillSentence(sentence, {
+        amount: <b className="font-medium text-primary tabular-nums">{amount}</b>,
+        wallet: <b className="font-medium text-primary">{wallet}</b>,
+      })}
+    </p>
   );
 }
 
@@ -124,13 +114,13 @@ function walletDisplayName(wallet: PaymentsDashboardWallet | null): string | nul
 }
 
 /** The amount as the sentence reads it ("25.00 USDC"), once it is valid and a token is set. */
-function readsAsAmount(
+function summaryAmount(
   amount: string,
   token: PaymentRequestTokenOption | null,
   locale: string
 ): string | null {
   return isValidAmount(amount) && token
-    ? `${formatDecimalAmount(amount.trim(), locale)} ${token.symbol}`
+    ? `${formatReviewDecimalAmount(amount.trim(), locale)} ${token.symbol}`
     : null;
 }
 
@@ -142,7 +132,6 @@ function NoWalletState() {
     <WizardFrame steps={EMPTY_STEP} currentStep={0} progressLabel="" hideProgress>
       <ListEmptyState
         message={t("DashboardPayments.requests.noWalletTitle")}
-        description={t("DashboardPayments.requests.noWalletDescription")}
         action={
           <Button asChild variant="outline">
             <Link href={projectHref("/dashboard/wallets")}>
@@ -428,7 +417,10 @@ function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreat
 
         <ExpiryField expiry={expiry} onChange={setExpiry} />
 
-        <ReadsAs amount={readsAsAmount(amount, token, locale)} wallet={walletDisplayName(wallet)} />
+        <RequestSummary
+          amount={summaryAmount(amount, token, locale)}
+          wallet={walletDisplayName(wallet)}
+        />
       </form>
     </WizardFrame>
   );

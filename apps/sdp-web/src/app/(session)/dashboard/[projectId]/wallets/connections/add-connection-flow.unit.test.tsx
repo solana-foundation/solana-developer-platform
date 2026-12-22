@@ -65,6 +65,8 @@ function mockApi() {
       Response.json({ error: { message: "Completion is unavailable." } }, { status: 403 })
     );
   vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+    if (String(url) === "/api/dashboard/custody/setup")
+      return dashboardDataResponse(200, { egressAddresses: ["192.0.2.10"] });
     if (String(url).endsWith("/custody/provider-credentials")) return submit();
     if (String(url).endsWith("/custody/connections/cconn_new/complete-installation"))
       return complete();
@@ -105,6 +107,8 @@ it("lands on the new connection once it verifies", async () => {
   const user = userEvent.setup();
   renderFlow();
 
+  await user.click(screen.getByRole("button", { name: "Show outbound IP addresses" }));
+  expect(await screen.findByText("192.0.2.10")).toBeTruthy();
   await fillAndSubmit(user);
 
   await waitFor(() =>

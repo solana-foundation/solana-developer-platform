@@ -15,6 +15,7 @@ import type {
   EarnCoreStrategy,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
+  EarnStrategyJurisdictionRules,
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -26,11 +27,16 @@ import {
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound } from "@/lib/errors";
+import { internalError, notFound } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { success } from "@/lib/response";
+import type { ValidatedContext } from "@/middleware/validate";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
-import { parseQuery } from "@/routes/earn/handlers/shared";
+import {
+  earnJurisdictionRulesFor,
+  SANCTIONED_JURISDICTIONS,
+} from "@/routes/earn/handlers/jurisdictions";
 import {
   decodeVaultPositionCursor,
   encodeVaultPositionCursor,
@@ -57,6 +63,7 @@ import {
   resolveEarnExecutionClient,
 } from "@/services/earn/execution-registry";
 import {
+  earnJurisdictionCredentialOf,
   earnJurisdictionVerdict,
   loadEarnJurisdictionFacts,
 } from "@/services/earn/jurisdiction-gate";
@@ -64,23 +71,27 @@ import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-re
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
+import { customerHistory } from "./customer-history";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
+import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
+  holdingIdentity,
   hydrateEarnPositionRows,
+  persistPositionRead,
   projectEarnCorePosition,
 } from "./position-hydration";
 import {
   type EarnPositionPrincipal,
   holdingPrincipal,
+  positionPrincipalOf,
   readSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
-import {
+import type {
   earnDashboardDiscoveryQuerySchema,
   earnDashboardPositionsQuerySchema,
-  earnDiscoveryQuerySchema,
   earnPositionsQuerySchema,
 } from "./read-schemas";
 
@@ -94,6 +105,20 @@ function depositUnavailableReason(
   if (!capability.deposit) return "adapter_unavailable";
   if (!regionAvailable) return "region_unavailable";
   return undefined;
+}
+
+/**
+ * The rules the deposit gate applies to a row, published to every caller
+ * whatever its own verdict: an exempt organization's API key screens its
+ * customers against them itself.
+ */
+function jurisdictionRulesOf(row: {
+  provider: string;
+  provider_reference: string;
+}): EarnStrategyJurisdictionRules {
+  return isEarnProviderId(row.provider)
+    ? earnJurisdictionRulesFor(row.provider, row.provider_reference)
+    : { basis: "unreviewed", prohibited: [...SANCTIONED_JURISDICTIONS].sort(), qualifiedOnly: [] };
 }
 
 /** The one source a positions read discovers holdings for, when it names one. */
@@ -124,13 +149,17 @@ export async function readEarnDiscovery(
     environment === "production"
       ? await loadEarnJurisdictionFacts(getDb(c.env), getAuth(c).organizationId)
       : null;
+  // An API key of a vetted business sees what its deposits admit; a dashboard session stays gated.
+  const credential = earnJurisdictionCredentialOf(getAuth(c));
   const regionAvailable = (row: (typeof rows)[number]) =>
     jurisdiction === null ||
     !isEarnProviderId(row.provider) ||
-    earnJurisdictionVerdict(jurisdiction, environment, {
-      provider: row.provider,
-      providerReference: row.provider_reference,
-    }).available;
+    earnJurisdictionVerdict(
+      jurisdiction,
+      environment,
+      { provider: row.provider, providerReference: row.provider_reference },
+      credential
+    ).available;
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -158,6 +187,7 @@ export async function readEarnDiscovery(
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
+        jurisdictionRules: jurisdictionRulesOf(row),
         rate: {
           value: row.current_apy,
           measure: "apy",
@@ -182,10 +212,10 @@ export async function readEarnDiscovery(
  * GET /v1/earn/discovery. An API key reads its project's shelf only; a
  * dashboard session may also name a cluster, for the Strategies tab's mainnet preview.
  */
-export async function listEarnDiscovery(c: AppContext) {
-  const schema =
-    getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
-  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
+export async function listEarnDiscovery(
+  c: ValidatedContext<{ query: typeof earnDashboardDiscoveryQuerySchema }>
+) {
+  return success(c, await readEarnDiscovery(c, c.req.valid("query")));
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
@@ -214,7 +244,8 @@ function positionSummary(
   observedIds: ReadonlySet<string>,
   principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>,
-  unavailable: readonly EarnPositionHolding[]
+  unavailable: readonly EarnPositionHolding[],
+  customerHistory: EarnCorePositionSummary["customerHistory"]
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
@@ -225,13 +256,7 @@ function positionSummary(
   >();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
-    const identity = JSON.stringify([
-      holding.ownerAddress,
-      holding.provider,
-      holding.providerReference,
-      holding.tokenMint,
-      holding.shareMint,
-    ]);
+    const identity = holdingIdentity(holding);
     const principal = settledPrincipalOf(principals, holding.id);
     const existing = unique.get(identity);
     if (!existing) {
@@ -254,7 +279,7 @@ function positionSummary(
       entry.holding.id,
       unknownCostBasisPositionCount > 0
         ? null
-        : holdingPrincipal(entry.claims, live.get(entry.holding.id)?.shares),
+        : holdingPrincipal(entry.claims, live.get(entry.holding.id)),
     ])
   );
   const summary = summarizeEarnPositions(
@@ -268,6 +293,7 @@ function positionSummary(
   );
   return {
     ...summary,
+    customerHistory,
     costBasisCoverage: unknownCostBasisPositionCount > 0 ? "unknown" : "complete",
     unknownCostBasisPositionCount,
     totalsByStrategy: summary.totalsByStrategy.map((strategy) => ({
@@ -302,7 +328,8 @@ export async function readEarnPositions(
         (id) => query.discover === true && parseDiscoveredEarnPositionLocator(id) !== null
       )
     : null;
-  if (query.before && !before) throw badRequest("Invalid Earn position pagination cursor");
+  if (query.before && !before)
+    throw invalidField("before", "invalid_value", "Invalid Earn position pagination cursor");
   const includeCustody = query.sourceType !== "address" && query.ownerAddress === undefined;
   const allWallets = includeCustody ? await listReadableEarnWallets(c, auth, projectId) : [];
   const wallets = query.walletId
@@ -328,6 +355,9 @@ export async function readEarnPositions(
       .sort(([left], [right]) => left.localeCompare(right)),
     c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
     c.env.EARN_JUPITER_LEND_SPONSORSHIP_ENABLED,
+    c.env.EARN_HASTRA_SPONSORSHIP_ENABLED,
+    c.env.EARN_PLUME_SPONSORSHIP_ENABLED,
+    c.env.EARN_VEDA_SPONSORSHIP_ENABLED,
     Boolean(c.env.KORA_DEVNET_URL?.trim()),
     Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);
@@ -346,6 +376,22 @@ export async function readEarnPositions(
   };
   void read.then(clear, clear);
   return read;
+}
+
+/** A dashboard list read's payout suggestions, only where it passed `includePayoutSuggestions`. */
+async function attachRequestedPayoutSuggestions(
+  c: AppContext,
+  query: z.output<typeof earnDashboardPositionsQuerySchema>,
+  positions: EarnCorePosition[],
+  rows: readonly SuggestionRow[],
+  discoveredIds: ReadonlySet<string>
+): Promise<void> {
+  if (query.includePayoutSuggestions !== true) return;
+  await attachPayoutSuggestions(
+    c.env,
+    positions,
+    rows.map((row) => ({ row, discovered: discoveredIds.has(row.id) }))
+  );
 }
 
 async function loadEarnPositions(
@@ -432,18 +478,33 @@ async function loadEarnPositions(
     completedScopes: new Set<string>(),
     rejectedPositionIds: new Set<string>(),
   };
-  const hydrate = (rows: readonly EarnReadablePositionRow[]) =>
-    hydrateEarnPositionRows(c, rows, addresses, {
+  // Reconcile each page before deciding which rows can be skipped. Summaries
+  // and discovery already collect all rows in a single page.
+  const liveReadStartedAt = Date.now();
+  const hydrate = async (rows: readonly EarnReadablePositionRow[]) => {
+    const hydrated = await hydrateEarnPositionRows(c, rows, addresses, {
       sourceType: includeAddress ? "address" : "wallet",
       minimumSlotByPositionId: balanceContext?.minimumSlotByPositionId,
       discoveredIds,
       discoverAll: query.discover,
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
-  // One cutoff for every live read below, continuation pages included.
-  const liveReadStartedAt = Date.now();
-  const { holdings, live, closedPositionIds } = await hydrate(candidateRows);
-  const hydratedRows = [...candidateRows];
+    if (query.includeCustomerRoutes && query.includeOwnerAddresses) {
+      const result = await customerHistory(
+        getDb(c.env),
+        repo,
+        { ...scope, projectId },
+        rows,
+        hydrated,
+        liveReadStartedAt
+      );
+      return { ...hydrated, ...result };
+    }
+    const ledger = await readSettledPrincipals(repo, scope, rows, liveReadStartedAt, hydrated.live);
+    const result = await persistPositionRead(repo, ledger, hydrated);
+    return { ...hydrated, ...result, history: undefined };
+  };
+  const { holdings, live, closedPositionIds, principals, history } = await hydrate(candidateRows);
   const observedRows = candidateRows.filter((row) => {
     if (closedPositionIds.has(row.id)) return false;
     if (!discoveredIds.has(row.id)) return true;
@@ -458,7 +519,9 @@ async function loadEarnPositions(
     if (!lastScanned) throw internalError("Earn position page has no continuation row");
     page = await readPage({ createdAt: lastScanned.created_at, id: lastScanned.id }, query.limit);
     const next = await hydrate(page.rows);
-    hydratedRows.push(...page.rows);
+    next.principals.forEach((principal, id) => {
+      principals.set(id, principal);
+    });
     holdings.push(...next.holdings);
     for (const [id, value] of next.live) live.set(id, value);
     observedRows.push(...page.rows.filter((row) => !next.closedPositionIds.has(row.id)));
@@ -477,17 +540,10 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const [principals, strategies] = await Promise.all([
-    // After every live read, so each movement those reads reflect has a ledger row.
-    readSettledPrincipals(
-      repo,
-      scope,
-      query.includeSummary ? hydratedRows : visible,
-      liveReadStartedAt
-    ),
-    // Only legacy rows missing a strategy ID need retained catalogue metadata.
-    discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
-  ]);
+  // Only legacy rows missing a strategy ID need retained catalogue metadata.
+  const strategies =
+    discoveryCatalogue ??
+    (visible.some((row) => row.strategy_id == null) ? await readCatalogue() : []);
   const strategyIds = earnStrategyIdsByInstrument(strategies);
   const custodyWallets = new Map<string | null, ReadableWallets[number]>(
     wallets.map((wallet) => [wallet.id, wallet])
@@ -503,9 +559,20 @@ async function loadEarnPositions(
         custodyWallets.get(row.custody_wallet_id)
       ),
       strategyIds,
-      principal: settledPrincipalOf(principals, row.id),
+      principal: positionPrincipalOf(principals, row.id),
     });
   });
+  await attachRequestedPayoutSuggestions(c, query, positions, visible, discoveredIds);
+  const summary = positionSummary(
+    holdings,
+    live,
+    discoveredIds,
+    observedIds,
+    principals,
+    query,
+    customers.unavailable,
+    history
+  );
   const last = visible.at(-1);
   return {
     positions,
@@ -517,15 +584,7 @@ async function loadEarnPositions(
           minimumSlot: balanceContext.minimumSlot,
         }
       : undefined,
-    summary: positionSummary(
-      holdings,
-      live,
-      discoveredIds,
-      observedIds,
-      principals,
-      query,
-      customers.unavailable
-    ),
+    summary,
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {
@@ -546,8 +605,8 @@ async function loadEarnPositions(
 }
 
 /** GET /v1/earn/positions. */
-export async function listEarnPositions(c: AppContext) {
-  const schema =
-    getAuth(c).authType === "clerk" ? earnDashboardPositionsQuerySchema : earnPositionsQuerySchema;
-  return success(c, await readEarnPositions(c, parseQuery(c, schema)));
+export async function listEarnPositions(
+  c: ValidatedContext<{ query: typeof earnDashboardPositionsQuerySchema }>
+) {
+  return success(c, await readEarnPositions(c, c.req.valid("query")));
 }

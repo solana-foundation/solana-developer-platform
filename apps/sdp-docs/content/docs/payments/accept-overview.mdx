@@ -11,7 +11,7 @@ In the dashboard, open **Payments** > **Requests**, click **New**, and set the a
 
 The destination wallet receives exactly the requested amount. When the token is a Token-2022 mint that charges a transfer fee, the payer sends the amount plus that fee, and the payment page and wallet prompt show both. If the fee changes while the page is open, the page shows the new total, and a wallet that scanned the old QR code is asked to refresh.
 
-When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
+When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. If SDP already recorded the payment as a deposit, that transfer becomes the request's, with the same `id`. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
 When creating a link through the API, give `expiresAt` an explicit time zone,
 such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
@@ -29,16 +29,16 @@ as `null`. A request that was awaiting payment appears as expired in the list.
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.
 
-SDP does not record these payments. You see them through `GET /v1/payments/transfers` with that wallet's `custodyWalletId` and `includeObserved=true`, which reads the wallet's recent on-chain history. These observed rows carry no memo or reference, and they never reach `finalized`; see [Observed transfers](/docs/payments/accept-indexing#observed-transfers).
+SDP records a payment in SOL, a well-known token such as USDC, or a token your project already uses as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. A payment in any other token is not recorded, though the wallet's balance shows it. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
 
 ### Match payments to orders
 
-An observed payment's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
+A deposit's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
 
 ## What SDP gives you
 
 - **Payment links**: payment requests, from the dashboard or `POST /v1/payments/requests`, recorded as inbound transfers once paid.
-- **Observed payments**: a wallet's recent on-chain activity, from `GET /v1/payments/transfers?custodyWalletId=…&includeObserved=true`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
+- **Deposits**: transfers into a wallet that SDP did not send, from `GET /v1/payments/transfers?custodyWalletId=…&direction=inbound`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
 - **Status reads**: `GET /v1/payments/transfers/{transferId}` for one recorded transfer. See [Verifying a payment](/docs/payments/accept-verification).
 - **Balances**: `GET /v1/payments/wallets/{walletId}/balances`, where `walletId` is the provider wallet id (`walletId` from `GET /v1/wallets`). See [Wallet balances](/docs/wallet-operations/balances).
 
@@ -54,8 +54,8 @@ A minimal accept flow on per-order wallets:
 1. At checkout, create a custody wallet for the order, or take one from a pool you keep. Store its `id`, its `publicKey`, the token and the expected amount on your `orders` row.
 2. Show the payer the address, token and amount, or a Solana Pay QR code you build from them.
 3. The payer's wallet sends the transfer.
-4. Your worker polls each open order's wallet with `custodyWalletId` and `includeObserved=true`, and looks for an inbound transfer whose `token` and `amount` fit the order. Observed reads have their own quota, so space the polls out.
-5. Check with Solana RPC that the transfer's `signature` is `finalized`, then mark the order paid. Store the `signature` so a rerun of the worker never applies the payment twice.
+4. Your worker polls each open order's wallet with `custodyWalletId` and `direction=inbound`, and looks for a deposit whose `token` and `amount` fit the order. Listing reads a wallet again once its last read is a minute old, so polling faster rarely shows more; see [when SDP reads a wallet](/docs/payments/accept-indexing).
+5. Mark the order paid and store the transfer's `id` (and its `signature` for reference), so a rerun of the worker never applies the payment twice. A deposit is already `finalized`; verify it with Solana RPC only if your process requires it.
 
 Treat your `orders` table as the checkout state machine and SDP as the wallet and settlement backend.
 

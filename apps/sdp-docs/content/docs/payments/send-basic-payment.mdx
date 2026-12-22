@@ -162,7 +162,7 @@ Check that the transfer settled.
 <Tabs items={["UI", "API"]} groupId="how-it-works">
 <Tab value="UI">
 
-Click **View on explorer** to open the transaction on Solana Explorer. The transfer also appears under **Payments** > **Transactions** with its status, such as **Finalized**.
+Click **View on explorer** to open the transaction on Solana Explorer. The transfer also appears under **Payments** > **Activity**, and in **Activity**, with its status, such as **Finalized**.
 
 Click a row to open the transaction's record, which has its own **View on explorer** link.
 
@@ -228,7 +228,7 @@ a timeout.
 A [replay](/docs/developing-with-sdp/idempotency) returns the original
 response. Use `GET` for current status.
 
-Persist the returned `Transfer.id` as your local primary key. Once populated, the on-chain `signature` is also unique across SDP transfers and can deduplicate records across SDP and another chain indexer.
+Persist the returned `Transfer.id` as your local primary key. Within your project, a transfer SDP sent is the only operation with its `signature`, so the signature cross-checks another chain indexer. Deposits can share a signature, so key every record by `id`.
 
 See [Payouts and disbursements](/docs/payments/send-payouts#dedup-and-retries-for-single-transfers) for the same pattern applied to a run of transfers.
 

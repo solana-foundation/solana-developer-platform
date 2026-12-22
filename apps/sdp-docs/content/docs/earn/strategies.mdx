@@ -31,7 +31,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
 most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+lists every allowed value. For `depositMint`, use the token's base58 Solana
+mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
@@ -64,11 +65,29 @@ Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
 `jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
 Contact SDP for a review if needed. This check doesn't block withdrawals.
 
+### Screen your customers
+
+SDP checks your organization's declared jurisdiction, not your customers'.
+Each strategy's `jurisdictionRules` lists its screening rules as ISO 3166-1
+alpha-2 codes. Use them to screen the customers you deposit for. They describe
+the strategy, not your organization's access: `capabilities.deposit` and
+`depositUnavailableReason` say whether your organization can deposit.
+
+| Field | Meaning |
+| --- | --- |
+| `prohibited` | An owner may not be located, resident or organized here. Always includes sanctioned countries. A provider that bars part of a country is listed as barring the whole country. |
+| `qualifiedOnly` | Only qualified, professional or accredited investors may take part. |
+| `basis` | `provider_terms`: read from the provider's and the strategy's terms. `provider_screens`: the provider's own KYC/KYB decides, so only sanctioned countries are listed. `unreviewed`: SDP hasn't reviewed the terms, so only sanctioned countries are listed. |
+
+The lists reflect SDP's reading of the provider's terms. Check `termsUrl`
+for the full terms.
+
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
 This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check.
+withdrawals skip this check. Veda vaults skip it too, so discovery lists
+them whatever TVL they report.
 
 SDP uses the last successful provider report in USD. Failed refreshes
 keep the previous figure until it expires.
@@ -78,7 +97,8 @@ keep the previous figure until it expires.
 | Every five minutes for providers with metrics refresh | 15 minutes |
 | Hourly catalogue update, including sandbox mainnet previews | 2 hours |
 
-Default discovery omits strategies without a qualifying figure. SDP checks
+For strategies subject to the TVL check, default discovery omits those without a
+qualifying figure. SDP checks
 at preparation, submission and before broadcasting or requesting provider
 execution. A refusal at preparation
 or submission returns `400 BAD_REQUEST` with `details.reason` set to
@@ -131,8 +151,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
-- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
-  If it's `null`, omit the tolerance control. Check the selected route's
+- `withdrawalSlippage.defaultToleranceBps` is the tolerance an instant
+  withdrawal uses when you omit `slippageBps`. A `null` default sets no payout
+  minimum unless you send one. If `withdrawalSlippage` is `null`, the strategy
+  can't enforce a minimum, so omit the tolerance control. Check the selected route's
   [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's

@@ -1,6 +1,7 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import type { EarnSwapLeg, EarnVaultProvider, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS } from "@sdp/types/earn";
 import {
   EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
@@ -42,6 +43,8 @@ interface DepositRouteCheck {
   depositMint: string | undefined;
   requested: readonly string[];
   deadline: VaultDeadline;
+  /** The highest version the wallet's custody provider signs: preparation's v1 fallback. v0 when unset. */
+  allowedVersion?: SdpTransactionVersion;
 }
 
 /**
@@ -51,6 +54,7 @@ interface DepositRouteCheck {
  */
 export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck) {
   const { client, execution, providerReference, depositMint, requested, deadline } = check;
+  const allowedVersion = check.allowedVersion ?? 0;
   if (!depositMint || !supportsVaultDirect(client)) return { swapMints: [], unavailable: [] };
   const { cluster } = currentClusterScope();
   const provider = client.provider;
@@ -66,11 +70,11 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
       cluster,
       provider,
       movement: "earn.deposit",
-      swapFundedDeposit: true,
+      swapLeg: true,
     });
   const payer = sponsored ? PROBE_PAYER : undefined;
   const allowance = execution.mode === "async" ? execution.additionalTransactionBytes : 0;
-  const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}:${allowance}`;
+  const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}:${allowance}:v${allowedVersion}`;
   const available = await routes.lookup(scope, candidates, async (missing) => {
     const answers = new Map<string, boolean>();
     const legs = new Map<string, EarnSwapLeg>();
@@ -117,7 +121,13 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
       const bound = bindSwapDeposit(deposit, leg, "size", true);
       plans.set(mint, withComputeUnitLimit(bound, MAX_COMPUTE_UNIT_LIMIT));
     }
-    const sizes = await sizeVaultPlans(plans, payer ?? EARN_SWAP_PROBE_OWNER, allowance, deadline);
+    const sizes = await sizeVaultPlans(
+      plans,
+      payer ?? EARN_SWAP_PROBE_OWNER,
+      allowance,
+      deadline,
+      allowedVersion
+    );
     for (const [mint, fits] of sizes) answers.set(mint, fits);
     return answers;
   });

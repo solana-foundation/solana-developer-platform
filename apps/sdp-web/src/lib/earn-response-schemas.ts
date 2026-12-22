@@ -5,12 +5,18 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
 const slippage = z.object({ quoteRequired: z.literal(true), defaultToleranceBps: z.number() });
+// A withdrawal may accept a tolerance without applying one by default.
+const withdrawalSlippage = z.object({
+  quoteRequired: z.literal(true),
+  defaultToleranceBps: z.number().nullable(),
+});
 const intermediate = z.object({
   mint: z.string(),
   amount: z.string(),
@@ -42,12 +48,14 @@ const tokenTotal = z.object({
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: z.string().optional(),
+  sdpTokenValue: z.string().optional(),
   costBasis: ledgerFigure,
   earned: ledgerFigure,
 });
 
 /** Explicit address opt-in preserves the existing project-summary privacy boundary. */
 export const earnCoreSummarySchema: z.ZodType<EarnCorePositionSummary> = z.object({
+  customerHistory: customerHistorySchema.optional(),
   costBasisCoverage: z.enum(["complete", "unknown"]),
   unknownCostBasisPositionCount: z.number().int().nonnegative(),
   walletCount: z.number().int().nonnegative(),
@@ -78,10 +86,23 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   strategyId: z.string().optional(),
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean(),
+  periodStartedAt: z.string().optional(),
+  attribution: z
+    .object({
+      sdpShares: z.string(),
+      externalShares: z.string(),
+      sdpIntermediateAmount: z.string(),
+      externalIntermediateAmount: z.string(),
+      sdpTokenValue: z.string(),
+      externalTokenValue: z.string(),
+      lifetimeEarned: ledgerFigure,
+    })
+    .optional(),
   costBasis: ledgerFigure,
   earned: ledgerFigure,
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   feeSponsored: z.boolean(),
+  suggestedPayoutMint: z.string().nullable().optional(),
 });
 
 /** Runtime validation keeps an invalid or older response from hiding holdings. */
@@ -121,7 +142,7 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       riskMetadata: z.record(z.string(), z.unknown()).optional(),
       status: z.enum(["active", "paused", "deprecated"]),
       depositSlippage: slippage.nullable(),
-      withdrawalSlippage: slippage.nullable(),
+      withdrawalSlippage: withdrawalSlippage.nullable(),
       hostCluster: z.enum(SOLANA_CLUSTERS),
       fundable: z.boolean(),
       feeSponsored: z.boolean(),

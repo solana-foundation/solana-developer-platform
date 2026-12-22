@@ -3,6 +3,7 @@
 import { CUSTODY_PROVIDER_CAPABILITIES, isCustodyProvider } from "@sdp/types/custody";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
+import type { ActivityWallet } from "@sdp/types/unified-transactions";
 import { useCallback, useEffect } from "react";
 import useSWR, { type Cache, unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
@@ -450,7 +451,7 @@ export function custodyWalletName(
     : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
 }
 
-function movementSource(
+export function movementSource(
   operation: Pick<Operation, "intent" | "result">,
   position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined
 ) {
@@ -480,7 +481,7 @@ export function useProviderSetsFee(operation: Operation, position?: EarnVaultPos
 /**
  * The wallet an Earn movement moves, by the one rule Activity and Needs action name it by: a
  * deposit's source, or the source SDP recorded for a withdrawal, else its position's custody
- * wallet. A custody wallet reads as `custodyWalletName` does; an owner wallet by its address.
+ * wallet. A custody wallet reads as `custodyWalletName` does; an owner wallet by its reference or address.
  * Only Solana addresses render, never an SDP id.
  *
  * @param operation - The operation behind the movement.
@@ -490,12 +491,16 @@ export function useProviderSetsFee(operation: Operation, position?: EarnVaultPos
  * @returns The wallet's name.
  */
 export function earnMovementWallet(
-  operation: Pick<Operation, "intent" | "result">,
+  operation: Pick<Operation, "intent" | "result"> & { activityWallet?: ActivityWallet },
   position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined,
   walletById: ReadonlyMap<string, EarnFundingWallet>,
   unknown: string
 ): string {
   const source = movementSource(operation, position);
+  if (operation.activityWallet)
+    return (
+      operation.activityWallet.externalId ?? shortenMarketAddress(operation.activityWallet.address)
+    );
   if (source === undefined) return unknown;
   if ("ownerAddress" in source) return shortenMarketAddress(source.ownerAddress);
   return custodyWalletName(source.walletId, walletById, unknown);

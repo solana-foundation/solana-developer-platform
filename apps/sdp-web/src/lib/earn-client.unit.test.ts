@@ -215,7 +215,9 @@ describe("Earn core client", () => {
     const [path, init] = transport.mock.calls[0] ?? [];
     expect(path).toBe("/v1/earn/deposit");
     expect(JSON.parse(String(init.body))).toEqual(intent);
-    expect(new Headers(init.headers).get("sdp-operation-features")).toBeNull();
+    expect(new Headers(init.headers).get("sdp-operation-features")).toBe(
+      "payout-terms, payout-movement, withdrawal-cancellation"
+    );
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe("stable-prepare-key");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
   });
@@ -230,7 +232,9 @@ describe("Earn core client", () => {
     await client.submit("operation/with space", action, "stable-submit-key");
     expect(transport.mock.calls[0]?.[0]).toBe("/v1/operations/operation%2Fwith%20space/submit");
     const headers = new Headers(transport.mock.calls[0]?.[1]?.headers);
-    expect(headers.get("sdp-operation-features")).toBeNull();
+    expect(headers.get("sdp-operation-features")).toBe(
+      "payout-terms, payout-movement, withdrawal-cancellation"
+    );
     expect(headers.get("Idempotency-Key")).toBe("stable-submit-key");
     expect(transport.mock.calls[0]?.[1]).toEqual(transport.mock.calls[1]?.[1]);
   });
@@ -260,8 +264,49 @@ describe("Earn core client", () => {
       transport.mock.calls.map(([, init]) =>
         new Headers(init?.headers).get("sdp-operation-features")
       )
-    ).toEqual([null, null, null, "custody-deadline", "custody-deadline"]);
+    ).toEqual([
+      "payout-terms, payout-movement, withdrawal-cancellation",
+      "payout-terms, payout-movement, withdrawal-cancellation",
+      "payout-terms, payout-movement, withdrawal-cancellation",
+      "custody-deadline, payout-terms, payout-movement, request-amount",
+      "custody-deadline, payout-terms, payout-movement, request-amount",
+    ]);
   });
+
+  it("reads a retired route choice on replay, by id and in a mixed active page", async () => {
+    const intent = { positionId: "holding", amount: { kind: "all" } } as const;
+    const choice = {
+      ...operation(),
+      id: "choice",
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", ...intent },
+      buildRef: { kind: "earn.withdrawal_options", id: "options" },
+      nextAction: { type: "select_option" },
+    };
+    const client = createEarnClient(async (path) =>
+      Response.json({
+        data: path.startsWith("/v1/operations?")
+          ? { operations: [choice, operation()], nextCursor: null }
+          : { operation: choice },
+      })
+    );
+    const expected = { ...choice, nextAction: { type: "refresh" } };
+    expect(await client.withdraw(intent, "replay")).toEqual(expected);
+    expect(await client.operation(choice.id)).toEqual(expected);
+    expect((await client.operations({ status: "active" })).operations).toEqual([
+      expected,
+      operation(),
+    ]);
+  });
+
+  it.each([{ type: "select_option", unexpected: true }, { type: "unknown" }])(
+    "rejects malformed or unknown actions %j",
+    async (nextAction) => {
+      const row = { ...operation(), nextAction };
+      const client = createEarnClient(async () => Response.json({ data: { operation: row } }));
+      await expect(client.operation(row.id)).rejects.toThrow();
+    }
+  );
 
   it("reads legacy approvals when the API omits custody deadlines", async () => {
     const row = operation();

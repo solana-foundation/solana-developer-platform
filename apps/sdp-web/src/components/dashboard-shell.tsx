@@ -366,7 +366,7 @@ function DashboardShellPageContexts({
 function clipsDashboardHorizontalOverflow(pathname: string): boolean {
   return (
     pathname === "/dashboard/payments" ||
-    pathname === "/dashboard/payments/transactions" ||
+    pathname === "/dashboard/activity" ||
     (pathname.startsWith("/dashboard/payments/") &&
       !pathname.startsWith("/dashboard/payments/counterparty"))
   );
@@ -387,13 +387,12 @@ function usesWorkspaceViewport(pathname: string): boolean {
     pathname.startsWith("/dashboard/markets") ||
     pathname === "/dashboard/wallets" ||
     isWalletSetupRoute ||
-    pathname.startsWith("/dashboard/integrations/private-channels") ||
     /^\/dashboard\/integrations\/[^/]+\/connections\/new$/.test(pathname) ||
     isWalletDetailRoute
   );
 }
 
-/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */ /* react-doctor-disable-next-line no-high-complexity-react-function -- this change only supplies Private Channels route configuration */
+/* biome-ignore lint/complexity/noExcessiveCognitiveComplexity: pre-existing shell orchestration */
 export function DashboardShell({
   children,
   flags,
@@ -405,11 +404,9 @@ export function DashboardShell({
     custody: custodyEnabled,
     dvp: dvpEnabled,
     earn: earnEnabled,
-    heliusRings: heliusRingsEnabled,
     issuance: issuanceEnabled,
     markets: marketsEnabled,
     payments: paymentsEnabled,
-    privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
   } = flags;
   const t = useTranslations();
@@ -482,11 +479,9 @@ export function DashboardShell({
     custodyEnabled,
     dvpEnabled,
     earnEnabled,
-    heliusRingsEnabled,
     issuanceEnabled,
     marketsEnabled,
     paymentsEnabled,
-    privateChannelsEnabled,
     canWrite: dashboardAccess.capabilities.canWrite,
     walletFavorites: walletFavoriteItems,
     rampsEnabled,
@@ -865,7 +860,7 @@ export function DashboardShell({
               <div
                 className={cn(
                   "min-w-0 w-full",
-                  shouldLockViewportScroll && "flex min-h-0 flex-1 flex-col",
+                  shouldLockViewportScroll && "relative flex min-h-0 flex-1 flex-col",
                   contentTakesGutter && pageGutterClass
                 )}
               >
@@ -896,6 +891,13 @@ export function DashboardShell({
                     children
                   )}
                 </div>
+                {shouldLockViewportScroll ? (
+                  <div
+                    aria-hidden
+                    data-dashboard-scroll-fade=""
+                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-7 bg-linear-to-t from-transparent to-surface-raised mask-b-from-25% backdrop-blur-xs md:h-9"
+                  />
+                ) : null}
               </div>
             </div>
           </section>

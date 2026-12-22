@@ -1,9 +1,9 @@
 import type { SdpPreviewableModule } from "@sdp/types/release-channels";
 import type { LucideIcon } from "lucide-react";
 import {
+  ActivityIcon,
   ArrowLeftRightIcon,
   BlocksIcon,
-  CircleDotDashedIcon,
   CoinsIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
@@ -132,10 +132,6 @@ export function getPaymentsActions(
 ): SubNavItem[] {
   const actions: SubNavItem[] = [
     {
-      label: t("Shared.dashboardShell.transactions"),
-      href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions,
-    },
-    {
       label: t("Shared.dashboardShell.contacts"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty,
     },
@@ -197,11 +193,9 @@ export function getNavSections(
     custodyEnabled: boolean;
     dvpEnabled: boolean;
     earnEnabled: boolean;
-    heliusRingsEnabled: boolean;
     issuanceEnabled: boolean;
     marketsEnabled: boolean;
     paymentsEnabled: boolean;
-    privateChannelsEnabled: boolean;
     /** False for a read-only member: sub-destinations that only write are left out. */
     canWrite: boolean;
     /** Wallets pinned from the Wallets page, listed under Wallets in the order they were pinned. */
@@ -219,6 +213,11 @@ export function getNavSections(
           label: t("Shared.dashboardShell.newDesign.home"),
           href: DASHBOARD_SIDE_NAV_HREFS.home,
           icon: LayoutDashboardIcon,
+        },
+        {
+          label: t("Shared.dashboardShell.activity"),
+          href: DASHBOARD_SIDE_NAV_HREFS.activity,
+          icon: ActivityIcon,
         },
         ...(options.custodyEnabled
           ? [
@@ -268,15 +267,6 @@ export function getNavSections(
                 icon: TrendingUpIcon,
                 children: marketsActions,
                 subnavKey: "markets" as const,
-              },
-            ]
-          : []),
-        ...(options.heliusRingsEnabled
-          ? [
-              {
-                label: t("Shared.dashboardShell.heliusRings"),
-                href: DASHBOARD_SIDE_NAV_HREFS.heliusRings,
-                icon: CircleDotDashedIcon,
               },
             ]
           : []),

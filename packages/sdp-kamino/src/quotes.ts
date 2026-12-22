@@ -1,4 +1,5 @@
 import { formatDecimalAmount, MAX_TOKEN_BASE_UNITS } from "@sdp/solana/amount";
+import { DEPOSIT_CAP_EXCEEDED, INSUFFICIENT_WITHDRAWAL_LIQUIDITY } from "@sdp/types/earn";
 import type { Address, Slot } from "@solana/kit";
 
 /**
@@ -129,13 +130,13 @@ function depositIssue(estimate: KaminoDepositEstimate): KaminoQuoteIssue | null 
     formatVaultAmount(amount + fee, estimate.tokenDecimals, estimate.assetSymbol);
   if (limits.remaining < limits.minimum || limits.minimum + fee > MAX_TOKEN_BASE_UNITS) {
     return {
-      code: "DEPOSIT_CAP_EXCEEDED",
+      code: DEPOSIT_CAP_EXCEEDED,
       message: "Deposits are unavailable. Try again later.",
     };
   }
   if (tokens > limits.remaining) {
     return {
-      code: "DEPOSIT_CAP_EXCEEDED",
+      code: DEPOSIT_CAP_EXCEEDED,
       message: `Deposit up to ${format(limits.remaining)} right now.`,
     };
   }
@@ -232,7 +233,7 @@ export function deriveKaminoWithdrawQuote(
   if (observation.remainingBaseUnits > 0n) {
     const available = net - observation.remainingBaseUnits;
     issues.push({
-      code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
+      code: INSUFFICIENT_WITHDRAWAL_LIQUIDITY,
       message:
         available > minimum
           ? `Only ${amount(available)} is available. Try a smaller amount.`

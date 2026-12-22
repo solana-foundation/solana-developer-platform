@@ -1,30 +1,25 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import {
-  isTerminalOperationStatus,
-  type Operation,
-  type OperationOption,
-} from "@sdp/types/operations";
+import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
-import { stubResizeObserver } from "@/test/resize-observer";
 import {
-  EarnOperationReview,
-  EarnOperationReviewModal,
-  EarnWithdrawalRecoveryModal,
-} from "./earn-operation-review";
+  TEST_SHARE_MINT,
+  testCancellation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+} from "@/test/earn-operations";
+import { stubResizeObserver } from "@/test/resize-observer";
+import { EarnOperationReview, EarnOperationReviewModal } from "./earn-operation-review";
 import { earnQueryKeys } from "./earn-query-key";
-import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
-  withdraw: vi.fn(),
   submit: vi.fn(),
   cancel: vi.fn(),
   refresh: vi.fn(),
@@ -93,12 +88,11 @@ function operation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-/** A withdrawal of All waiting for the member to choose between an instant and a delayed route. */
-function routeChoice(): Operation {
+/** A withdrawal of All prepared on an instant route, with a delayed one open beside it. */
+function routedWithdrawal(): Operation {
   return operation({
     kind: "earn.withdraw",
     intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
-    nextAction: { type: "select_option" },
     terms: {
       expiresAt: null,
       estimate: null,
@@ -118,6 +112,7 @@ function routeChoice(): Operation {
           estimatedSeconds: 3600,
         },
       ],
+      selectedOptionId: "instant",
     },
   });
 }
@@ -139,18 +134,11 @@ const escrowedPosition: EarnVaultPosition = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(mocks.withdraw);
   vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
   vi.spyOn(earnDashboardClient, "cancel").mockImplementation(mocks.cancel);
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
   sessionStorage.clear();
   resetIdempotencyKeyStoresForTests();
-  // The consent line's organization and country, as Clerk and SDP answer them.
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
 });
 afterEach(() => {
   cleanup();
@@ -159,6 +147,16 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("attributes a prepared deposit only when the provider is known", () => {
+    const prepared = operation({});
+    const view = render(<EarnOperationReview operation={prepared} provider="hastra" canAct />);
+    expect(screen.getByText("strategyProvider")).toBeDefined();
+    view.rerender(<EarnOperationReview operation={prepared} provider="hastra" canAct={false} />);
+    expect(screen.queryByText("strategyProvider")).toBeNull();
+    view.rerender(<EarnOperationReview operation={prepared} canAct />);
+    expect(screen.queryByText("strategyProvider")).toBeNull();
+  });
+
   it("keeps quote details hidden on a reopened withdrawal", () => {
     const withdrawal = operation({
       kind: "earn.withdraw",
@@ -235,8 +233,9 @@ describe("Earn operation review", () => {
   it("lets the same withdrawal choice retry a failed preparation with the same key", async () => {
     mocks.refresh.mockRejectedValueOnce(new Error("Preparation unavailable"));
     mocks.refresh.mockResolvedValueOnce(operation({ actionId: "selected", version: 2 }));
-    render(<EarnOperationReview operation={routeChoice()} canAct />);
+    render(<EarnOperationReview operation={routedWithdrawal()} canAct />);
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "otherRoutes" }));
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(screen.getByText("Preparation unavailable")).toBeDefined();
     expect(
@@ -255,12 +254,12 @@ describe("Earn operation review", () => {
         finishPreparation = resolve;
       })
     );
-    const choice = routeChoice();
+    const choice = routedWithdrawal();
     const updated = vi.fn();
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} canAct />);
     expect(screen.queryByText("providerFee")).toBeNull();
-    expect(screen.queryByRole("button", { name: "confirmWithdrawal" })).toBeNull();
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "otherRoutes" }));
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledWith(
       "operation",
@@ -268,6 +267,10 @@ describe("Earn operation review", () => {
       expect.any(String)
     );
     expect(mocks.submit).not.toHaveBeenCalled();
+    // Neither route can be submitted or changed until the new one is prepared.
+    expect(
+      screen.getByRole("button", { name: /^confirmWithdrawal/ }).getAttribute("aria-busy")
+    ).toBe("true");
     expect(screen.getByRole("button", { name: /^Standard withdrawal/ }).matches(":disabled")).toBe(
       true
     );
@@ -279,7 +282,7 @@ describe("Earn operation review", () => {
       terms: {
         ...choice.terms,
         description: "Standard withdrawal, approximately one hour.",
-        options: [],
+        selectedOptionId: "delayed",
       },
     });
     await act(async () => finishPreparation?.(prepared));
@@ -291,7 +294,7 @@ describe("Earn operation review", () => {
       operation({ ...prepared, status: "queued", nextAction: { type: "wait", reason: "Queued" } })
     );
     await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "confirmWithdrawal" }))
+      fireEvent.click(screen.getByRole("button", { name: "requestWithdrawal" }))
     );
     expect(mocks.submit).toHaveBeenCalledWith(
       "operation",
@@ -393,20 +396,12 @@ describe("Earn operation review", () => {
       estimatedSeconds: 86400,
       mechanism: "solver_queue",
     };
-    const release = {
-      id: "release_current_redemption",
-      label: "Release current pending redemption",
-      settlement: "instant" as const,
-      estimatedSeconds: null,
-      mechanism: "release_current_redemption",
-    };
-    const consent = "Release the wallet's current pending redemption at execution.";
-    const preparedOn = (option: OperationOption, description: string) =>
+    const preparedOn = (option: typeof queue) =>
       operation({
         kind: "earn.withdraw",
         intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
         terms: {
-          description,
+          description: option.label,
           expiresAt: null,
           estimate: null,
           minimum: null,
@@ -415,11 +410,8 @@ describe("Earn operation review", () => {
           selectedOptionId: option.id,
         },
       });
-    render(<EarnOperationReview operation={preparedOn(queue, queue.label)} canAct />);
+    render(<EarnOperationReview operation={preparedOn(queue)} canAct />);
     expect(screen.getByText(queue.label)).toBeDefined();
-    cleanup();
-    render(<EarnOperationReview operation={preparedOn(release, consent)} canAct />);
-    expect(screen.getByText(consent)).toBeDefined();
     cleanup();
     // A current queue names only its route; its terms sit in the Route row.
     const current = {
@@ -428,7 +420,7 @@ describe("Earn operation review", () => {
       discountBps: 25,
       fillWindowSeconds: 259200,
     };
-    render(<EarnOperationReview operation={preparedOn(current, current.label)} canAct />);
+    render(<EarnOperationReview operation={preparedOn(current)} canAct />);
     expect(screen.queryByText("Queued withdrawal")).toBeNull();
     expect(
       screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
@@ -553,7 +545,7 @@ describe("Earn operation review", () => {
         },
         status: "completed",
         nextAction: null,
-        terms: { ...operation().terms, estimate: { mint, value: "6.999001" } },
+        terms: { ...operation().terms, estimate: { mint, value: "7.059001" } },
         result: {
           source: { walletId: "wallet" },
           signature: "final",
@@ -564,8 +556,8 @@ describe("Earn operation review", () => {
       });
       render(<EarnOperationReview operation={finished} canAct />);
       expect(screen.getByText(paid === null ? "amountUnknown" : "6.999 USDC")).toBeDefined();
-      expect(screen.queryByText("6.999001 USDC")).toBeNull();
-      expect(screen.queryByText("7 USDC")).toBeNull();
+      expect(screen.queryByText("7.05 USDC")).toBeNull();
+      expect(screen.queryByText("7.00 USDC")).toBeNull();
     }
   );
 
@@ -578,7 +570,7 @@ describe("Earn operation review", () => {
     step.terms.description = "Review the atomic swap and deposit.";
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("stepInput")).toBeDefined();
-    expect(screen.getByText("24.8 USDC")).toBeDefined();
+    expect(screen.getByText("24.80 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
     // No swap in the terms, no Swap row.
     expect(screen.queryByText("swapPair")).toBeNull();
@@ -595,7 +587,7 @@ describe("Earn operation review", () => {
       depositAmount: { mint: pyusd, value: "99.854556" },
     };
     render(<EarnOperationReview operation={step} canAct />);
-    expect(screen.getByText("100 USDC")).toBeDefined();
+    expect(screen.getByText("100.00 USDC")).toBeDefined();
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels.slice(0, 3)).toEqual(["stepInput", "swap", "quotedRate"]);
     expect(screen.getByText("swapPair")).toBeDefined();
@@ -603,6 +595,36 @@ describe("Earn operation review", () => {
     expect(screen.getByText("estimate")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("shows a payout swap's terms before a withdrawal opened from Activity can be confirmed", () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "token", mint: usdc, value: "10" },
+        payoutMint: usdt,
+      },
+    });
+    withdrawal.terms.inputAmount = { mint: usdc, value: "10" };
+    withdrawal.terms.estimate = { mint: usdc, value: "9.99" };
+    withdrawal.terms.minimum = { mint: usdc, value: "9.94" };
+    withdrawal.terms.payout = {
+      swapInput: { mint: usdc, value: "9.98999" },
+      quotedOutput: { mint: usdt, value: "9.938" },
+      minimumOutput: { mint: usdt, value: "9.918" },
+    };
+    render(<EarnOperationReview operation={withdrawal} shareMint="shares" canAct />);
+    const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
+    expect(labels.indexOf("payoutSwap")).toBeGreaterThan(labels.indexOf("minimum"));
+    expect(labels).toContain("payoutYouReceive");
+    expect(screen.getByText("payoutSwapRoute")).toBeDefined();
+    expect(screen.getByText("9.938 USDT")).toBeDefined();
+    expect(screen.getByText("9.918 USDT")).toBeDefined();
+    expect(screen.getByRole("button", { name: "confirmWithdrawal" })).toBeDefined();
   });
 
   it("omits a rate for a zero input instead of crashing review", () => {
@@ -795,7 +817,7 @@ describe("Earn operation review", () => {
     view.rerender(<EarnOperationReview operation={cancelled} canAct />);
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
     expect(screen.queryByText("returned")).toBeNull();
-    expect(screen.queryByText("amountUnknown")).toBeNull();
+    expect(screen.queryByText("sharesReturned")).toBeNull();
     expect(screen.queryByText("youGet")).toBeNull();
   });
 
@@ -837,7 +859,7 @@ describe("Earn operation review", () => {
     expect(screen.getByText("estimatedShares")).toBeDefined();
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
-    expect(screen.getByText(/^9\.5 /).textContent).not.toContain("share");
+    expect(screen.getByText(/^9\.50 /).textContent).not.toContain("share");
   });
 
   it.each([undefined, "other-mint"])(
@@ -911,23 +933,7 @@ describe("Earn operation review", () => {
     cleanup();
     render(
       <EarnOperationReview
-        operation={operation({
-          nextAction: { type: "select_option" },
-          terms: {
-            expiresAt: null,
-            estimate: null,
-            minimum: null,
-            fees: null,
-            options: [
-              {
-                id: "direct",
-                label: "Direct withdrawal",
-                settlement: "instant",
-                estimatedSeconds: null,
-              },
-            ],
-          },
-        })}
+        operation={operation({ nextAction: { type: "refresh" } })}
         onDone={onDone}
         canAct
       />
@@ -948,8 +954,7 @@ describe("Earn operation review", () => {
     expect(screen.getByText("requested")).toBeDefined();
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
-    // Nothing is about to be deposited, so the consent line has nothing to govern.
-    expect(screen.queryByText("consent")).toBeNull();
+    expect(screen.queryByText("strategyProvider")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "close" }));
     expect(onDone).toHaveBeenCalledOnce();
     view.rerender(
@@ -960,9 +965,10 @@ describe("Earn operation review", () => {
       />
     );
     expect(screen.queryByRole("button", { name: "refreshTerms" })).toBeNull();
-    view.rerender(<EarnOperationReview operation={routeChoice()} onDone={onDone} canAct={false} />);
-    expect(screen.queryByRole("group", { name: "chooseRoute" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Standard withdrawal/ })).toBeNull();
+    view.rerender(
+      <EarnOperationReview operation={routedWithdrawal()} onDone={onDone} canAct={false} />
+    );
+    expect(screen.queryByRole("button", { name: "otherRoutes" })).toBeNull();
     expect(screen.getByRole("button", { name: "close" })).toBeDefined();
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
@@ -1020,7 +1026,7 @@ describe("Earn movement review dialog", () => {
     });
     render(<EarnOperationReview operation={cancelled} canAct />);
     expect(screen.getByText("returned")).toBeDefined();
-    expect(screen.getByText("6.538246 shareUnit")).toBeDefined();
+    expect(screen.getByText("6.53824 shareUnit")).toBeDefined();
     expect(screen.queryByText("delivered")).toBeNull();
   });
 
@@ -1028,6 +1034,7 @@ describe("Earn movement review dialog", () => {
     render(
       <EarnOperationReviewModal
         operation={escrowedWithdrawal()}
+        rowId="escrowed"
         name="Treasury vault"
         shareMint={undefined}
         canAct
@@ -1042,228 +1049,104 @@ describe("Earn movement review dialog", () => {
     expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
   });
 
-  it.each<[string, Operation]>([
-    ["while its provider request is open", escrowedWithdrawal()],
-    [
-      "after that request expired unfilled",
-      escrowedWithdrawal({
-        terms: {
-          expiresAt: "2026-11-01T00:00:00.000Z",
-          estimate: null,
-          minimum: null,
-          fees: null,
-          options: [],
-        },
-      }),
-    ],
-  ])("offers Recovery options beside Close %s", (_, withdrawal) => {
-    const onRecover = vi.fn();
-    const onClose = vi.fn();
-    render(
-      <EarnOperationReviewModal
-        operation={withdrawal}
-        name="Treasury vault"
-        shareMint={undefined}
-        canAct
-        onClose={onClose}
-        onRecover={onRecover}
-      />
-    );
-    expect(screen.getByText("continuesInActivity")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "recoveryOptions" }));
-    expect(onRecover).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "close" }));
-    expect(onClose).toHaveBeenCalledOnce();
-  });
+  const CANCEL_HREF = "/dashboard/markets/earn/strategy?cancel=withdrawal-1";
 
-  it("offers no recovery the workspace did not pass, none to a viewer, and none once the movement ends", () => {
-    const view = render(
-      <EarnOperationReviewModal
-        operation={escrowedWithdrawal()}
-        name="Treasury vault"
-        shareMint={undefined}
-        canAct
-        onClose={vi.fn()}
-      />
-    );
-    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
-    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
-    // A member who cannot write gets the review and Close, even where recovery was passed.
-    view.rerender(
-      <EarnOperationReviewModal
-        operation={escrowedWithdrawal()}
-        name="Treasury vault"
-        shareMint={undefined}
-        canAct={false}
-        onClose={vi.fn()}
-        onRecover={vi.fn()}
-      />
-    );
-    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
-    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
-    view.rerender(
-      <EarnOperationReviewModal
-        operation={escrowedWithdrawal({ status: "completed", nextAction: null })}
-        name="Treasury vault"
-        shareMint={undefined}
-        canAct
-        onClose={vi.fn()}
-        onRecover={vi.fn()}
-      />
-    );
-    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
-    expect(screen.getByRole("button", { name: "done" })).toBeDefined();
-  });
-});
-
-describe("Earn withdrawal recovery dialog", () => {
-  function renderRecovery(onClose = vi.fn()) {
+  function reviewOf(
+    reviewed: Operation,
+    { canAct = true, onClose = vi.fn() }: { canAct?: boolean; onClose?: () => void } = {}
+  ) {
     return render(
-      <EarnWithdrawalRecoveryModal
-        position={escrowedPosition}
-        fromOperationId="escrowed"
+      <EarnOperationReviewModal
+        operation={reviewed}
+        rowId="withdrawal-1"
         name="Treasury vault"
-        provider="veda"
-        shareMint="shares"
+        shareMint={TEST_SHARE_MINT}
+        canAct={canAct}
+        cancelHref={CANCEL_HREF}
         onClose={onClose}
       />
     );
   }
 
-  /** SDP's answer: the recovery beside the exit still open, waiting for the member to pick. */
-  function recoveryChoice(): Operation {
-    return operation({
-      kind: "earn.withdraw",
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "position",
-        amount: { kind: "all" },
-        slippageBps: 10,
-      },
-      nextAction: { type: "select_option" },
-      terms: {
-        expiresAt: null,
-        estimate: null,
-        minimum: null,
-        fees: null,
-        options: [
-          {
-            id: "recover_expired_escrow:request",
-            label: "Recover expired escrowed shares",
-            settlement: "instant",
-            estimatedSeconds: null,
-            mechanism: "recover_expired_escrow",
-            amount: { mint: "shares", value: "10" },
-            minimum: { mint: "shares", value: "10" },
-          },
-          {
-            id: "direct",
-            label: "Instant withdrawal",
-            settlement: "instant",
-            estimatedSeconds: null,
-            mechanism: "direct",
-          },
-        ],
-      },
-    });
-  }
+  it.each([
+    ["a redemption", testPendingWithdrawal()],
+    ["a request that ended unpaid", testUnpaidWithdrawal()],
+  ])("links %s to where it is cancelled, and closes on the way", (_, withdrawal) => {
+    const onClose = vi.fn();
+    reviewOf(withdrawal, { onClose });
+    expect(screen.getByText("continuesInActivity")).toBeDefined();
+    const cancel = screen.getByRole("link", { name: "cancelWithdrawal" });
+    expect(cancel.getAttribute("href")).toContain("/earn/strategy?cancel=withdrawal-1");
+    // The dialog cancels nothing itself: that is reviewed on the strategy's page.
+    expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    cancel.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "close" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
 
-  it("does not claim a share return when the completed recovery lacks evidence", () => {
-    const recovery = recoveryChoice();
-    recovery.status = "completed";
-    recovery.nextAction = null;
-    recovery.terms.selectedOptionId = "recover_expired_escrow:request";
-    render(<EarnOperationReview operation={recovery} canAct />);
-    expect(screen.getByText("recoveryConfirmed")).toBeDefined();
-    expect(screen.getByText("amountUnknown")).toBeDefined();
+  it.each<[string, Operation, boolean]>([
+    ["before a queued request expires", testPendingWithdrawal({}, "solver_queue"), true],
+    ["for a provider order", testPendingWithdrawal({}, "provider_order"), true],
+    [
+      "once it is being cancelled",
+      testPendingWithdrawal({ canCancel: false, cancelRequestedAt: "2026-11-12T00:06:00Z" }),
+      true,
+    ],
+    ["to a member who cannot write", testPendingWithdrawal(), false],
+    ["once it ended", testPendingWithdrawal({ status: "completed", canCancel: false }), true],
+  ])("offers no Cancel withdrawal %s", (_, withdrawal, canAct) => {
+    reviewOf(withdrawal, { canAct });
+    expect(screen.queryByRole("link", { name: "cancelWithdrawal" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: withdrawal.status === "completed" ? "done" : "close" })
+    ).toBeDefined();
+  });
+
+  it("reviews a cancellation in the dashboard's words, with only what comes back", () => {
+    reviewOf(testCancellation(testUnpaidWithdrawal()));
+    const dialog = within(screen.getByRole("dialog", { name: "cancelWithdrawal" }));
+    // What cancelling does, then the shares; no route, proceeds or minimum, since it pays nothing.
+    expect(dialog.getByText("solver_queue")).toBeDefined();
+    expect(dialog.getByText("youGetBack")).toBeDefined();
+    expect(dialog.getByText("95.00 shareUnit")).toBeDefined();
+    for (const label of ["route", "stepInput", "requested", "estimate", "minimum"])
+      expect(dialog.queryByText(label)).toBeNull();
+    cleanup();
+    // A redemption's states no amount, since no one knows it ahead.
+    reviewOf(testCancellation(testPendingWithdrawal()));
+    expect(screen.getByText("operator_redemption")).toBeDefined();
+    expect(screen.queryByText("youGetBack")).toBeNull();
+  });
+
+  it.each<[string, Partial<Operation>]>([
+    ["nothing is sent", { status: "prepared", nextAction: { type: "submit" } }],
+    ["its approval is pending", { status: "awaiting_signature" }],
+  ])("stops a cancellation while %s, which keeps the withdrawal", async (_, changes) => {
+    const cancellation = testCancellation(testPendingWithdrawal(), { ...changes, canCancel: true });
+    mocks.cancel.mockResolvedValue({ ...cancellation, status: "cancelled", nextAction: null });
+    reviewOf(cancellation);
+    // "Cancel" beside a cancellation could mean either of the two.
+    expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    const keep = screen.getByRole("button", { name: "keepWithdrawal" });
+    await act(async () => fireEvent.click(keep));
+    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("cancel-withdrawal-1", expect.any(String));
+  });
+
+  it("says where the shares are when a finished cancellation states no amount", () => {
+    render(
+      <EarnOperationReview
+        operation={testCancellation(testUnpaidWithdrawal(), {
+          status: "completed",
+          nextAction: null,
+        })}
+        canAct
+      />
+    );
+    expect(screen.getByText("sharesReturned")).toBeDefined();
     expect(screen.queryByText("returned")).toBeNull();
     expect(screen.queryByText("delivered")).toBeNull();
-  });
-
-  it("prepares a withdrawal of All once, as it opens", async () => {
-    const pending = Promise.withResolvers<Operation>();
-    mocks.withdraw.mockReturnValue(pending.promise);
-    const view = renderRecovery();
-    await act(async () => {});
-    expect(screen.getByText("preparing")).toBeDefined();
-    expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { positionId: "position", amount: { kind: "all" }, slippageBps: 10 },
-      expect.any(String)
-    );
-    // A re-render, as a feed poll causes, sends nothing more.
-    view.rerender(
-      <EarnWithdrawalRecoveryModal
-        position={{ ...escrowedPosition }}
-        fromOperationId="escrowed"
-        name="Treasury vault"
-        provider="veda"
-        shareMint="shares"
-        onClose={vi.fn()}
-      />
-    );
-    await act(async () => {});
-    expect(mocks.withdraw).toHaveBeenCalledOnce();
-    await act(async () => pending.resolve(recoveryChoice()));
-  });
-
-  it("shows the review once SDP has prepared it, and moves nothing until a route is taken", async () => {
-    mocks.withdraw.mockResolvedValue(recoveryChoice());
-    renderRecovery();
-    const routes = await screen.findByRole("group", { name: "chooseRoute" });
-    expect(screen.queryByText("preparing")).toBeNull();
-    expect(screen.getByText("prepared")).toBeDefined();
-    expect(
-      within(routes)
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-pressed"))
-    ).toEqual(["false", "false"]);
-    mocks.refresh.mockResolvedValue(
-      operation({
-        ...recoveryChoice(),
-        actionId: "recovery",
-        version: 2,
-        nextAction: { type: "submit" },
-      })
-    );
-    const user = userEvent.setup();
-    await user.click(within(routes).getByRole("button", { name: /^recover_expired_escrow/ }));
-    expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
-      "operation",
-      { actionId: "action", version: 1, optionId: "recover_expired_escrow:request" },
-      expect.any(String)
-    );
-    expect(mocks.submit).not.toHaveBeenCalled();
-  });
-
-  it("names a refused route's reason and prepares again on a route still open", async () => {
-    mocks.withdraw.mockRejectedValueOnce(
-      new EarnApiError(400, "BAD_REQUEST", "The vault can't pay this withdrawal now", undefined, {
-        reason: "withdrawal_route_unavailable",
-        route: "direct",
-        routes: ["solver_queue"],
-      })
-    );
-    mocks.withdraw.mockResolvedValueOnce(recoveryChoice());
-    const onClose = vi.fn();
-    renderRecovery(onClose);
-    expect(await screen.findByText("The vault can't pay this withdrawal now")).toBeDefined();
-    const offered = within(screen.getByRole("group", { name: "openRoutesLead" }));
-    expect(offered.getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "solver_queue",
-    ]);
-    fireEvent.click(screen.getByRole("button", { name: "close" }));
-    expect(onClose).toHaveBeenCalledOnce();
-    await act(async () => fireEvent.click(offered.getByRole("button", { name: "solver_queue" })));
-    expect(mocks.withdraw).toHaveBeenCalledTimes(2);
-    expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual({
-      positionId: "position",
-      amount: { kind: "all" },
-      slippageBps: 10,
-      route: "solver_queue",
-    });
-    // A named route is a different request, so it never reuses the refused one's key.
-    expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
-    expect(await screen.findByRole("group", { name: "chooseRoute" })).toBeDefined();
-    expect(mocks.submit).not.toHaveBeenCalled();
   });
 });

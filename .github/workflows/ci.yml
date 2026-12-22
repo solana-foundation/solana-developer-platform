@@ -32,7 +32,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -79,7 +79,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -106,7 +106,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
 
       - name: Check module boundaries
         run: pnpm check:module-boundaries
@@ -126,7 +126,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -167,7 +167,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
           cache-dependency-path: agents/sdp-translation-agent/pnpm-lock.yaml
 
@@ -194,7 +194,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -290,7 +290,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Restore turbo cache
@@ -379,7 +379,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -446,7 +446,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
           cache-dependency-path: examples/embedded-yield-bank/pnpm-lock.yaml
 
@@ -485,7 +485,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Restore turbo cache
@@ -541,12 +541,6 @@ jobs:
       - name: Scripts tests
         run: pnpm test:scripts
 
-      # Runs here rather than in the Module Boundaries job because it parses
-      # TypeScript with the compiler's own parser, and that job installs no
-      # dependencies.
-      - name: Check SecretRef serialization
-        run: pnpm check:secretref-serialization
-
       - name: Check UI flow matrix
         run: pnpm check:ui-flow-coverage
 
@@ -576,7 +570,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -740,7 +734,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -766,7 +760,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -828,7 +822,7 @@ jobs:
         include:
           - name: Kora / Live Smoke
             provider: kora
-            test_files: src/tests/kora.test.ts src/tests/kora-flow.test.ts src/tests/kora-earn-sponsorship.test.ts src/tests/private-channels.test.ts src/tests/private-channels-deposit.test.ts
+            test_files: src/tests/kora.test.ts src/tests/kora-flow.test.ts src/tests/kora-earn-sponsorship.test.ts
             rpc_provider: alchemy
             custody_provider: privy
           - name: Surfpool / Issuance Core
@@ -919,7 +913,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install
@@ -1099,7 +1093,7 @@ jobs:
         if: env.E2E_AFFECTED == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Install

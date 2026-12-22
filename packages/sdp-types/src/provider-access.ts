@@ -139,6 +139,15 @@ export interface EarnSlippageFloor {
   defaultToleranceBps: number;
 }
 
+/**
+ * A provider's exit tolerance. A value says the exit's program enforces a
+ * caller-chosen payout floor; `defaultToleranceBps` is the floor applied when
+ * the caller names none, and `null` applies none.
+ */
+export interface EarnWithdrawSlippageFloor {
+  defaultToleranceBps: number | null;
+}
+
 /** Whether a provider's deposit can encode a share floor at all. */
 export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 
@@ -152,6 +161,8 @@ export type EarnDepositFloorSupport = "enforceable" | "unsupported";
  * compiler rejects one with a field missing.
  */
 export interface EarnProviderDescriptor {
+  /** A single owner token account covers the whole share position, including any staked units. */
+  readonly singleShareAccount: boolean;
   /** Informational provider requirements; stored strategy metadata cannot override them. */
   readonly participation: EarnStrategyParticipation;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
@@ -192,16 +203,24 @@ export interface EarnProviderDescriptor {
    */
   readonly depositFloorSupport: EarnDepositFloorSupport;
   /**
-   * The EXIT twin of `depositSlippageFloor`: the provider's withdrawal builder
-   * requires an explicit `minAmountOut` and quotes exits
-   * (`supportsVaultWithdrawQuote`), so the dashboard derives the floor from a
-   * live quote — `quotedAssets × (1 − toleranceBps/10⁴)` — never from the share
-   * count. Declared separately because the two directions are separate
-   * capabilities with separate builders: Kamino carries withdrawals today with
-   * no floor contract at all, and folding the declarations together would let a
-   * provider inherit an exit policy from its deposit one.
+   * The EXIT twin of `depositSlippageFloor`: the exit's program enforces a
+   * `minAmountOut` and the provider quotes exits (`supportsVaultWithdrawQuote`),
+   * so a caller's tolerance becomes a floor derived from a live quote —
+   * `quotedAssets × (1 − toleranceBps/10⁴)` — never from the share count.
+   *
+   * `defaultToleranceBps` is what applies when the caller names no tolerance.
+   * Vault exits declare `null`: a vault's exit rate is not a market a sandwich
+   * can move, and a default floor would only fail withdrawals when the rate
+   * falls between preparation and signing (bad debt, a run on the vault),
+   * which is when a customer most needs to leave. Market-swap exits keep a
+   * default, because a swap without one can be sandwiched.
+   *
+   * Declared separately from the deposit because the two directions are
+   * separate capabilities with separate builders: Kamino carries withdrawals
+   * with no floor contract at all, and folding the declarations together would
+   * let a provider inherit an exit policy from its deposit one.
    */
-  readonly withdrawSlippageFloor: EarnSlippageFloor | null;
+  readonly withdrawSlippageFloor: EarnWithdrawSlippageFloor | null;
   /**
    * Clusters where the provider has a deployment SDP can execute against,
    * DERIVED from the provider's own program or deployment table so the two can
@@ -231,6 +250,7 @@ function deployedClusters(
  * deployment anywhere, they take deposits nowhere.
  */
 const UNIMPLEMENTED_PROVIDER = {
+  singleShareAccount: false,
   participation: UNKNOWN_EARN_STRATEGY_PARTICIPATION,
   depositStyle: "vault_direct",
   depositSettlement: "atomic",
@@ -243,6 +263,7 @@ const UNIMPLEMENTED_PROVIDER = {
 
 export const EARN_PROVIDER_DESCRIPTORS = {
   veda: {
+    singleShareAccount: true,
     // The catalogue half reads vaults on chain (@sdp/earn), the execution half
     // builds deposits and withdrawals (@sdp/veda). `VEDA_DEPLOYMENTS` names the
     // vaults that can be indexed; the Earn shelf names the ones offered.
@@ -266,7 +287,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
-    withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    // `minAmountOut` is enforced on chain, but only when the caller asks.
+    withdrawSlippageFloor: { defaultToleranceBps: null },
     deployedClusters: deployedClusters(VEDA_DEPLOYMENTS),
   },
   upshift: {
@@ -292,6 +314,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     },
   },
   kamino: {
+    singleShareAccount: false,
     // Participation verified 2026-12-01: the Terms of Service (updated
     // 2026-08-07) §2 bar U.S. Persons and sanctioned countries and name no KYC
     // requirement.
@@ -317,6 +340,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(KAMINO_KVAULT_PROGRAM_IDS),
   },
   jupiter_lend: {
+    singleShareAccount: true,
     // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT and USDC rows are
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
@@ -336,10 +360,12 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
     depositFloorSupport: "enforceable",
-    withdrawSlippageFloor: { defaultToleranceBps: 10 },
+    // `redeemWithMinAmountOut` enforces a floor, but only when the caller asks.
+    withdrawSlippageFloor: { defaultToleranceBps: null },
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
+    singleShareAccount: false,
     // Off the Earn shelf while new USDY exposure is paused. Catalogue and metrics
     // sync keep running; existing positions retain the reverse-swap withdrawal
     // adapter. The production catalogue carries mainnet USDY and the sandbox
@@ -375,11 +401,10 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(ONDO_DEPLOYMENTS),
   },
   hastra: {
-    // Registered WIP. SDP has verified only Hastra's mainnet token/config
-    // deployment, so sandbox will eventually receive a browse-only mirror while
-    // production execution remains gated on the integration's end-to-end release
-    // review. Add it to the Earn shelf last, per the Earn provider playbook;
-    // exits stay registered while it is off.
+    singleShareAccount: true,
+    // On the mainnet Earn shelf since 2026-12-18 (`EARN_SHELF`). SDP has
+    // verified only Hastra's mainnet token/config deployment, so sandbox gets a
+    // browse-only mirror. Exits stay registered if it ever comes off the shelf.
     //
     // Participation verified 2026-12-11 against the 2026-12-10 Terms of Use.
     // §1 bars US persons and other named jurisdictions and allows Hastra to
@@ -413,6 +438,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(HASTRA_DEPLOYMENTS),
   },
   wisdomtree: {
+    singleShareAccount: false,
     // Earn's provider guide adds a strategy to the shelf after end-to-end
     // validation. WTGXX needs a credentialed mainnet subscription and actual
     // USDC redemption before SDP offers it.
@@ -445,12 +471,16 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: [],
   },
   plume: {
+    singleShareAccount: false,
     // Add to the Earn shelf only after live cross-chain settlement and recovery
     // validation.
     //
     // Participation verified 2026-12-01: Nest's Terms and Conditions (modified
     // 2026-03-20) §2 bar US and Singapore residents, and Nest's FAQ
     // (docs.nest.credit/support/faq) defers KYC to each vault's eligibility.
+    // Rechecked 2026-12-18: Nest's Geographic Restrictions page lists the full
+    // set of barred jurisdictions, which the deposit gate enforces
+    // (`EARN_PROVIDER_JURISDICTION_RULES.plume` in sdp-api).
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -493,6 +523,10 @@ function earnProviderDescriptor(provider: string): EarnProviderDescriptor | unde
   return Object.hasOwn(EARN_PROVIDER_DESCRIPTORS, provider)
     ? EARN_PROVIDER_DESCRIPTORS[provider as EarnProviderId]
     : undefined;
+}
+
+export function earnProviderUsesSingleShareAccount(provider: string): boolean {
+  return earnProviderDescriptor(provider)?.singleShareAccount === true;
 }
 
 /** Each provider's deposit shape (`EarnProviderDescriptor.depositStyle`). */
@@ -600,7 +634,7 @@ export function earnDepositSlippagePolicy(
 }
 
 /** Exit slippage-floor policy for an OPEN provider string — fails closed to none. */
-export function earnWithdrawSlippageFloor(provider: string): EarnSlippageFloor | null {
+export function earnWithdrawSlippageFloor(provider: string): EarnWithdrawSlippageFloor | null {
   return earnProviderDescriptor(provider)?.withdrawSlippageFloor ?? null;
 }
 

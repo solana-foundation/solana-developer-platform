@@ -97,7 +97,7 @@ function StrategyWalletPreview({
             <span className="text-right @2xl:pe-7">{t("DashboardMarkets.customers.valueNow")}</span>
           </div>
           <ul className="flex flex-col">
-            {preview.map(({ address, holding }) => (
+            {preview.map(({ address, holding, reference }) => (
               <li
                 className={cn(
                   "flex flex-col gap-0.5 border-t border-border-subtle py-2.5 @2xl:items-center",
@@ -105,7 +105,7 @@ function StrategyWalletPreview({
                 )}
                 key={address}
               >
-                <CustomerWalletAddress address={address} />
+                <CustomerWalletAddress address={address} reference={reference} />
                 <CustomerHoldingValue
                   bareMint={bareMint}
                   className="hidden text-right @2xl:block @2xl:pe-7"

@@ -66,7 +66,7 @@ async function preparedProviderTransaction(owner: string): Promise<PreparedStrat
     fee_mode: "wallet",
     fee_payer: null,
     movement: "earn.withdraw",
-    swapFundedDeposit: false,
+    swapLeg: false,
   };
 }
 
@@ -79,17 +79,17 @@ afterEach(() => vi.mocked(executionMode.custodyWalletExecutionProfile).mockResto
 
 describe("prepared strategy custody signing", () => {
   it.each([
-    { provider: "plume", movement: "earn.withdraw", swapFundedDeposit: false },
-    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
-    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: true },
-    { provider: "jupiter_lend", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "plume", movement: "earn.withdraw", swapLeg: false },
+    { provider: "kamino", movement: "earn.deposit", swapLeg: true },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapLeg: true },
+    { provider: "jupiter_lend", movement: "earn.withdraw", swapLeg: false },
   ] as const)("refuses unapproved $provider $movement before sponsor signing", async (path) => {
     const owner = await generateKeyPairSigner();
     const built = await preparedProviderTransaction(owner.address);
     const windowEnv = {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-      EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(path.swapFundedDeposit),
+      EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(path.swapLeg),
       // Leaving the other provider enabled must not authorize this signature.
       EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: String(path.provider === "kamino"),
       EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(path.provider === "jupiter_lend"),

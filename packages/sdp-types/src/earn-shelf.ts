@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { EarnStrategyRiskMetadata } from "./earn";
+import { HASTRA_DEPLOYMENTS } from "./hastra-programs";
 import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
 import { VEDA_DEPLOYMENTS, VEDA_MAINNET_VAULTS } from "./veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -11,6 +12,39 @@ export const EARN_MIN_DEPOSIT_TVL_USD = 10_000_000;
 // into a deposit decision. The upper bound also keeps SQL and JS in agreement
 // for JSON numbers outside JavaScript's finite range.
 const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * Providers whose mainnet strategies skip the $10M floor. Everything else still applies: the
+ * strategy must be on the shelf and report a fresh, valid, non-negative USD figure.
+ * - `plume`: launches below $10M (2026-12-21); its Nest vaults are reviewed by reference.
+ */
+export const EARN_TVL_FLOOR_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["plume"];
+
+/**
+ * Providers whose mainnet strategies skip the TVL check entirely: no figure, freshness or floor.
+ * The strategy must still be on the shelf, and every other deposit check still applies.
+ * - `veda`: its PRIME vaults launch small (2026-12-21). It moves to the floor exemption once
+ *   the partner API's TVL has refreshed both mainnet rows.
+ */
+export const EARN_TVL_FIGURE_EXEMPT_PROVIDERS: readonly EarnProviderId[] = ["veda"];
+
+/**
+ * Whether this provider is exempt from the $10M floor, by either list. Its vaults launch small, so
+ * the exposure cap applies only its absolute ceiling, never its share of TVL.
+ */
+export function isEarnTvlFloorExempt(provider: string): boolean {
+  return (
+    EARN_TVL_FLOOR_EXEMPT_PROVIDERS.some((exempt) => exempt === provider) ||
+    isEarnTvlFigureExempt(provider)
+  );
+}
+
+/** Whether a mainnet strategy of this provider skips the TVL figure, freshness and floor. */
+export function isEarnTvlFigureExempt(provider: string): boolean {
+  return EARN_TVL_FIGURE_EXEMPT_PROVIDERS.some((exempt) => exempt === provider);
+}
+
+const exemptDepositTvlSchema = z.number().min(0).max(Number.MAX_SAFE_INTEGER);
 
 // A figure the floor can compare against, before the floor is applied: a
 // finite number the stored schema could hold. Values outside this range are
@@ -33,12 +67,14 @@ export function isComparableEarnTvlUsd(tvlUsd: unknown): boolean {
  */
 export function hasEarnDepositTvl(strategy: {
   hostCluster: SolanaCluster;
+  provider: string;
   riskMetadata: EarnStrategyRiskMetadata;
 }): boolean {
-  return (
-    strategy.hostCluster === "devnet" ||
-    depositTvlSchema.safeParse(strategy.riskMetadata.tvlUsd).success
-  );
+  if (strategy.hostCluster === "devnet" || isEarnTvlFigureExempt(strategy.provider)) return true;
+  const schema = EARN_TVL_FLOOR_EXEMPT_PROVIDERS.some((provider) => provider === strategy.provider)
+    ? exemptDepositTvlSchema
+    : depositTvlSchema;
+  return schema.safeParse(strategy.riskMetadata.tvlUsd).success;
 }
 
 /**
@@ -71,7 +107,10 @@ export function hasEarnDepositTvl(strategy: {
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
  * - Mainnet discovery and new deposits additionally require a reported USD
- *   TVL of at least $10M (`hasEarnDepositTvl`); devnet is exempt.
+ *   TVL of at least $10M (`hasEarnDepositTvl`). The providers in
+ *   `EARN_TVL_FLOOR_EXEMPT_PROVIDERS` are exempt from the amount, not the figure;
+ *   devnet and the providers in `EARN_TVL_FIGURE_EXEMPT_PROVIDERS` skip the whole
+ *   TVL check.
  * - A vault can read as catalogue-only without leaving this list: a mainnet
  *   TVL figure that is missing, invalid or below the floor refuses new
  *   deposits while the row stays indexed. Before editing the list, check why
@@ -92,6 +131,9 @@ export type EarnShelf = {
     readonly [Provider in EarnProviderId]?: readonly string[];
   };
 };
+
+const mainnetHastra = HASTRA_DEPLOYMENTS["mainnet-beta"];
+if (!mainnetHastra) throw new Error("Hastra PRIME is on the shelf but has no mainnet deployment");
 
 const EARN_SHELF = {
   "mainnet-beta": {
@@ -120,8 +162,9 @@ const EARN_SHELF = {
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK",
     ],
-    // Every vault Veda supplied for SDP (USDC PRIME and OUSD PRIME, November
-    // 2026). To hide one, list the others' `vaultStateAddress` instead.
+    // Every vault Veda supplied for SDP: the USDC PRIME and OUSD PRIME
+    // replacements (2026-12-15, PRO-1960). To hide one, list the others'
+    // `vaultStateAddress` instead.
     veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
       // USDT: the original admitted Jupiter Lend market.
@@ -129,6 +172,11 @@ const EARN_SHELF = {
       // USDC: the admitted mainnet market with direct deposits and withdrawals.
       WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
     ],
+    // Hastra PRIME (Figure Democratized Prime): on 2026-12-18 after STRIDE
+    // (2026-12-08), the jurisdiction rule and a Mainnet-fork run of deposit,
+    // par request, operator completion and cancel (`verify:earn-hastra:surfpool`).
+    // Par redemption is its only exit while the Jupiter DEX exit stays off.
+    hastra: [mainnetHastra.primeMint],
     // Ondo USDY (`WELL_KNOWN_TOKENS.USDY`) is off the shelf since 2026-11-27,
     // while new USDY exposure is paused; existing positions still exit.
   },

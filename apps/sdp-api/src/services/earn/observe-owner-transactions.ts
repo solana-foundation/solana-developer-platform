@@ -17,15 +17,23 @@ import { getDb } from "@/db/client";
 import {
   advanceOwnerTransactionScans,
   claimOwnerTransactionScans,
+  holdOwnerCandidate,
   type OwnerTransactionScan,
   pinOwnerCandidate,
   waitsForEarlierDeposit,
 } from "@/db/repositories/earn-owner-transaction-scans";
+import type { EarnWalletTransactionRow } from "@/db/repositories/earn-wallet-transactions.repository";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
+import { internalError } from "@/lib/errors";
 import { isEarnEnabled } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
-import { PendingOwnerReceipt, verifyOwnerTransactionReceipt } from "./owner-transaction-receipt";
+import {
+  ContradictedOwnerReceipt,
+  PendingOwnerReceipt,
+  type VerifiedOwnerTransaction,
+  verifyOwnerTransactionReceipt,
+} from "./owner-transaction-receipt";
 import {
   recordOwnerTransaction,
   requirePreparedStrategyTransaction,
@@ -33,6 +41,7 @@ import {
 import { vaultRequestMemo } from "./vault-execution.service";
 
 const PAGE_SIZE = 200;
+const MISSING_LANDING_TIME = "Missing landing time for finalized Earn owner transaction";
 
 /** Limit sharing to this batch, including failures. The next tick retries. */
 function oncePerBatch<T>() {
@@ -148,12 +157,13 @@ export async function observeOwnerTransactions(env: Env) {
     const stage = scan.owner_scan_status;
     switch (stage) {
       case "completed":
+      case "held":
         return null;
       case "receipt":
       case "awaiting_time":
       case "final_receipt": {
         if (!scan.owner_scan_candidate_signature || scan.owner_scan_candidate_slot === null)
-          throw new Error("Missing pinned Earn owner transaction signature or slot");
+          throw internalError("Missing pinned Earn owner transaction signature or slot");
         return check(stage, {
           signature: signature(scan.owner_scan_candidate_signature),
           slot: BigInt(scan.owner_scan_candidate_slot),
@@ -185,8 +195,21 @@ export async function observeOwnerTransactions(env: Env) {
         return pinned ? check(status, match) : null;
       }
       default:
-        throw new Error(`Unknown Earn owner transaction scan status: ${stage satisfies never}`);
+        throw internalError(`Unknown Earn owner transaction scan status: ${stage satisfies never}`);
     }
+  }
+
+  /** Already recorded, or an exit from discovered shares that waits for earlier
+   * deposits it may spend. Waiting makes no RPC call. The pinned receipt retries
+   * at the next lease. */
+  async function skipsReceipt(
+    scan: OwnerTransactionScan,
+    built: EarnWalletTransactionRow,
+    slot: Slot
+  ) {
+    if (built.movement_id !== null) return true;
+    if (built.direction !== "withdrawal" || built.position_id !== null) return false;
+    return waitsForEarlierDeposit(db, scan, built, slot);
   }
 
   const results = await mapSettledWithConcurrency(scans, 8, async (scan) => {
@@ -197,16 +220,8 @@ export async function observeOwnerTransactions(env: Env) {
       { organizationId: scan.organization_id, projectId: scan.project_id, custodyWalletId: null },
       scan.build_id
     );
-    if (built.movement_id !== null) return null;
     const { signature: id, slot } = step.candidate;
-    // An exit from discovered shares waits for earlier deposits it may spend.
-    // Waiting makes no RPC call. The pinned receipt retries at the next lease.
-    if (
-      built.direction === "withdrawal" &&
-      built.position_id === null &&
-      (await waitsForEarlierDeposit(db, scan, built, slot))
-    )
-      return null;
+    if (await skipsReceipt(scan, built, slot)) return null;
     const receipt = await receipts(id, () => getTransactionWithReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerReceipt(
@@ -214,9 +229,28 @@ export async function observeOwnerTransactions(env: Env) {
       );
     if (receipt.parsed.blockTime != null && Number(receipt.parsed.blockTime) > scan.deadline_epoch)
       return step.rejected;
-    const verified = await verifyOwnerTransactionReceipt(built, receipt);
-    if (verified && step.status === "awaiting_time" && receipt.parsed.blockTime == null)
-      throw new PendingOwnerReceipt("Missing landing time for finalized Earn owner transaction");
+    // Undated, it may have landed after the deadline: neither record nor hold it yet.
+    const undated = step.status === "awaiting_time" && receipt.parsed.blockTime == null;
+    let verified: VerifiedOwnerTransaction | null;
+    try {
+      verified = await verifyOwnerTransactionReceipt(built, receipt);
+    } catch (error) {
+      if (!(error instanceof ContradictedOwnerReceipt)) throw error;
+      if (undated) throw new PendingOwnerReceipt(MISSING_LANDING_TIME);
+      // The owner's own signed message landed, and its finalized receipt
+      // disproves the delivery. Re-reading cannot change it: alert once.
+      if (await holdOwnerCandidate(db, scan, step.status, id))
+        logEvent("error", {
+          event: "sdp_api_earn_owner_transaction_held",
+          operation_id: scan.id,
+          environment: scan.environment,
+          provider: built.provider,
+          direction: scan.direction,
+          reason: error.message,
+        });
+      return null;
+    }
+    if (verified && undated) throw new PendingOwnerReceipt(MISSING_LANDING_TIME);
     logEvent("info", {
       event: "sdp_api_earn_owner_transaction_candidate",
       environment: scan.environment,

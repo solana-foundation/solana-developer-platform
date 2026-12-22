@@ -5,16 +5,23 @@ import {
 import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  buildTransactionMessage,
+  type SdpTransactionVersion,
+} from "@sdp/solana/transaction-message";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
+import { EARN_WITHDRAWAL_ROUTES } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import {
   address,
-  appendTransactionMessageInstruction,
   blockhash,
   compileTransaction,
-  createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
   getBase64Encoder,
@@ -22,9 +29,6 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +39,10 @@ import {
 } from "@/db/repositories/custody-async-transactions.repository";
 import * as earnRepositories from "@/db/repositories/earn.repository.postgres";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
-import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type {
+  EarnVaultWithdrawalRequestReadRow,
+  EarnVaultWithdrawalRequestRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import {
@@ -232,26 +239,23 @@ function operation(): Operation {
   };
 }
 
-async function transaction(message: string) {
+async function transaction(message: string, version: SdpTransactionVersion = 0) {
   const compiled = compileTransaction(
-    pipe(
-      createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
-      (value) =>
-        setTransactionMessageLifetimeUsingBlockhash(
-          { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 100n },
-          value
-        ),
-      (value) =>
-        appendTransactionMessageInstruction(
-          {
-            programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
-            data: new TextEncoder().encode(message),
-          },
-          value
-        )
-    )
+    buildTransactionMessage({
+      feePayer: address(owner),
+      lifetime: {
+        blockhash: blockhash("11111111111111111111111111111111"),
+        lastValidBlockHeight: 100n,
+      },
+      instructions: [
+        {
+          programAddress: MEMO_PROGRAM_ADDRESS,
+          accounts: [],
+          data: new TextEncoder().encode(message),
+        },
+      ],
+      version,
+    })
   );
   const authorized = await partiallySignTransaction([keyPair], compiled);
   return {
@@ -321,7 +325,7 @@ beforeEach(async () => {
     fee_mode: "wallet",
     last_valid_block_height: "100",
     movement: "earn.deposit",
-    swapFundedDeposit: false,
+    swapLeg: false,
   };
   claim = {
     operation: operation(),
@@ -599,7 +603,7 @@ describe("asynchronous operation execution", () => {
       error: {
         code: "SIGNING_REJECTED",
         message:
-          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+          "The pending withdrawal changed after this cancellation was reviewed. If it's still pending, cancel it again.",
       },
     });
     expect(handle.prepare).not.toHaveBeenCalled();
@@ -1074,6 +1078,7 @@ describe("asynchronous operation execution", () => {
       result: null,
     });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",
@@ -1126,6 +1131,7 @@ describe("asynchronous operation execution", () => {
     claim.recoveryRequired = true;
     await submit({ ...body(), signedTransaction: signed });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",
@@ -1160,6 +1166,26 @@ describe("asynchronous operation execution", () => {
       mocks.submit.mock.invocationCallOrder[0] ?? 0
     );
     expect(mocks.submit).toHaveBeenCalledWith(signed, true);
+  });
+
+  it("persists a signed v1 transaction larger than any v0 one before submission", async () => {
+    const large = await transaction("x".repeat(3_000), 1);
+    expect(large.signed.length).toBeGreaterThan(1_700);
+    target.unsigned_transaction = large.unsigned;
+    mocks.sign.mockResolvedValue(large.signed);
+    // The service's own input check runs; only the database write is stubbed.
+    mocks.recordSigned.mockRestore();
+    const persisted = vi
+      .spyOn(operationServices.createOperationsService(env).repository, "recordSignedAttempt")
+      .mockImplementation(async (_scope, current, record) => ({ ...current.attempt, ...record }));
+
+    expect(await advance()).toMatchObject({ status: "submitted" });
+    expect(persisted).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ signedTransaction: large.signed })
+    );
+    expect(mocks.submit).toHaveBeenCalledWith(large.signed, true);
   });
 });
 
@@ -1287,8 +1313,7 @@ describe("custody proposal recovery", () => {
     expect(mocks.eligibility).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ provider: "wisdomtree" }),
       { env, environment: scope.environment },
-      { providerReference: fund.mint, owner },
-      { organizationId: scope.organizationId, projectId: scope.projectId, database: env }
+      { providerReference: fund.mint, owner }
     );
     expect(mocks.resolveClient).toHaveBeenCalledOnce();
 
@@ -1863,7 +1888,7 @@ describe("observation reads", () => {
 });
 
 describe("operation settlement projection", () => {
-  let request: Partial<EarnVaultWithdrawalRequestRow>;
+  let request: Partial<EarnVaultWithdrawalRequestReadRow>;
 
   function queue(
     status: EarnVaultWithdrawalRequestStatus,
@@ -1891,6 +1916,7 @@ describe("operation settlement projection", () => {
       creation_signature: "escrow-signature",
       closing_signature: null,
       cancel_signature: null,
+      cancel_requested_at: null,
       assets_paid: null,
       failure_reason: null,
       updated_at: claim.operation.updatedAt,
@@ -1913,6 +1939,20 @@ describe("operation settlement projection", () => {
     }
   );
 
+  it.each(["solver_queue", "operator_redemption"] as const)(
+    "reports proven expiry of a %s creation from its recorded code",
+    async (mechanism) => {
+      queue("failed", mechanism);
+      request.failure_code = "TRANSACTION_EXPIRED";
+      request.failure_reason = "No transaction landed";
+      expect(await advance()).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_EXPIRED", message: request.failure_reason },
+      });
+    }
+  );
+
   it("projects provider-observed queue entry as semantic progress without changing its signature", async () => {
     queue("creating", "solver_queue");
     claim.operation.status = "submitted";
@@ -1922,15 +1962,18 @@ describe("operation settlement projection", () => {
       ...request,
       status: "pending",
       creation_timestamp: "1763337600",
+      quoted_assets: "9.8",
       updated_at: observedAt,
     };
     const pending = await scoped(() => projectEarnOperation(env, scope, creating));
     expect(creating.status).toBe("submitted");
     expect(creating.updatedAt).toBe(claim.operation.updatedAt);
+    expect(creating.result?.requestAmount).toBeUndefined();
     expect(pending.status).toBe("settling");
     expect(pending.updatedAt).toBe(observedAt);
     expect(pending.result).toEqual({
       ...creating.result,
+      requestAmount: { mint: "underlying", value: "9.8" },
       withdrawalRequest: {
         status: "pending",
         paymentCanStartAt: "2025-11-18T00:00:00.000Z",
@@ -1940,6 +1983,23 @@ describe("operation settlement projection", () => {
     expect(pending.nextAction).toEqual({ type: "wait", reason: "Waiting for provider settlement" });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("names a fulfilled request's recorded payout, and nothing before SDP records it", async () => {
+    queue("fulfilled", "solver_queue");
+    request = {
+      ...request,
+      closing_signature: "payout-signature",
+      assets_paid: "4.1",
+      payout_movement_id: null,
+    };
+    const unrecorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(unrecorded.result?.movementId).toBeUndefined();
+
+    request = { ...request, payout_movement_id: "payout-movement" };
+    const recorded = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(recorded.result?.movementId).toBe("payout-movement");
+    expect(recorded.resourceRef).toEqual({ kind: "earn.withdrawal_request", id: "request" });
   });
 
   it("retains later operation metadata when request evidence has an older timestamp", async () => {
@@ -1994,10 +2054,126 @@ describe("operation settlement projection", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  const mechanisms = EARN_WITHDRAWAL_ROUTES.filter((route) => route.purpose === "recovery").map(
+    (route) => route.takesBack
+  );
+  it.each(
+    mechanisms.flatMap((mechanism) =>
+      EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES.map((status) => ({ mechanism, status }))
+    )
+  )(
+    "checks whether a $mechanism request in $status can be cancelled",
+    async ({ mechanism, status }) => {
+      queue(status, mechanism);
+      const canCancel = status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism];
+      // The stored flag describes the preparation, which this withdrawal is long past.
+      claim.operation.canCancel = !canCancel;
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({ canCancel, cancelRequestedAt: null });
+    }
+  );
+
+  it.each(mechanisms)(
+    "offers no second cancellation while a %s request's own one is on its way",
+    async (mechanism) => {
+      queue(EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism], mechanism);
+      const requestedAt = "2026-11-18T00:00:30.000Z";
+      request = { ...request, cancel_requested_at: requestedAt };
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        cancelRequestedAt: requestedAt,
+      });
+    }
+  );
+
+  it.each([false, true])(
+    "withholds the amount while a closed redemption awaits proof (release %s)",
+    async (released) => {
+      queue(released ? "pending" : "closed_or_unknown", "operator_redemption");
+      if (released)
+        mocks.supersedingRelease.mockResolvedValue({
+          acceptedAt: "2026-11-18T00:00:30.000Z",
+          finalizedAt: "2026-11-18T00:01:00.000Z",
+          cancelsRequest: null,
+          signature: "release-signature",
+        });
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        error: null,
+        result: {
+          settledAmount: null,
+          settlementOutcome: null,
+          withdrawalRequest: {
+            status: "closed_or_unknown",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: null,
+          },
+        },
+      });
+    }
+  );
+
+  it.each(["REDEMPTION_SUPERSEDED", "ORIGINAL_FAILURE"])(
+    "only repairs a proven superseded failure before the sweep (%s)",
+    async (code) => {
+      queue("pending", "operator_redemption");
+      claim.operation.status = "failed";
+      claim.operation.error = { code, message: "Earlier worker" };
+      mocks.supersedingRelease.mockResolvedValue({
+        acceptedAt: "2026-11-18T00:00:30.000Z",
+        finalizedAt: "2026-11-18T00:01:00.000Z",
+        cancelsRequest: true,
+        signature: "release-signature",
+      });
+      const repaired = code === "REDEMPTION_SUPERSEDED";
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: repaired ? "cancelled" : "failed",
+        error: repaired ? null : claim.operation.error,
+        result: { settledAmount: null, settlementOutcome: repaired ? "cancelled" : null },
+      });
+    }
+  );
+
+  it("ends a redemption as cancelled once its own release finalizes", async () => {
+    queue("pending", "operator_redemption");
+    const acceptedAt = "2026-11-18T00:00:30.000Z";
+    const finalizedAt = "2026-11-18T00:01:00.000Z";
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt,
+      finalizedAt,
+      cancelsRequest: true,
+      signature: "release-signature",
+    });
+    const cancelled = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      updatedAt: finalizedAt,
+      nextAction: null,
+      canCancel: false,
+      cancelRequestedAt: acceptedAt,
+      error: null,
+      result: {
+        signature: "release-signature",
+        settledAmount: null,
+        settlementOutcome: "cancelled",
+      },
+    });
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("ends superseded redemption activity without claiming payout or cancellation", async () => {
     queue("pending", "operator_redemption");
     const finalizedAt = "2026-11-18T00:01:00.000Z";
-    mocks.supersedingRelease.mockResolvedValue({ id: "later-release", finalizedAt });
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt: "2026-11-18T00:00:30.000Z",
+      finalizedAt,
+      cancelsRequest: false,
+      signature: "release-signature",
+    });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
       updatedAt: finalizedAt,
@@ -2031,8 +2207,10 @@ describe("operation settlement projection", () => {
     claim.operation.status = "failed";
     claim.operation.error = { code: "ORIGINAL_FAILURE", message: "Original failure" };
     mocks.supersedingRelease.mockResolvedValue({
-      id: "later-release",
+      acceptedAt: "2026-11-18T00:00:30.000Z",
       finalizedAt: "2026-11-18T00:01:00.000Z",
+      cancelsRequest: false,
+      signature: "release-signature",
     });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
@@ -2483,7 +2661,10 @@ describe("projected errors and statuses", () => {
     message: "The operation could not advance; recovery will retry",
   };
 
-  function movementOperation(status: "finalized" | "confirmed" | "failed") {
+  function movementOperation(
+    status: "finalized" | "confirmed" | "failed",
+    reason: string | null = null
+  ) {
     claim.operation.status = "submitted";
     claim.operation.resourceRef = { kind: "earn.movement", id: "movement" };
     claim.operation.error = recoveryError;
@@ -2496,7 +2677,8 @@ describe("projected errors and statuses", () => {
       signature: transactionSignature,
       token_amount_settled: "10",
       chain_finalized_at: null,
-      failure_reason: null,
+      failure_code: null,
+      failure_reason: reason,
     });
     mocks.position.mockResolvedValue({
       id: "position",
@@ -2552,6 +2734,15 @@ describe("projected errors and statuses", () => {
     });
   });
 
+  it("does not infer proven expiry from legacy failure text", async () => {
+    const message = "Transaction blockhash expired before confirmation";
+    movementOperation("failed", message);
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      error: { code: "TRANSACTION_FAILED", message },
+    });
+  });
+
   it("keeps a terminal operation's error when later evidence arrives", async () => {
     movementOperation("finalized");
     claim.operation.status = "failed";
@@ -2603,6 +2794,11 @@ describe("projected errors and statuses", () => {
       mocks.withdrawal.mockResolvedValue({
         project_id: scope.projectId,
         status: requestStatus,
+        mechanism: "solver_queue",
+        creation_timestamp: null,
+        maturity_timestamp: null,
+        deadline_timestamp: null,
+        cancel_requested_at: null,
         position_id: "position",
         custody_wallet_id: "wallet",
         owner_address: owner,

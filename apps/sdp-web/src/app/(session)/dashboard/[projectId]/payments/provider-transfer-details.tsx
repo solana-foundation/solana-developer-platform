@@ -5,6 +5,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { explorerTxUrl } from "@/lib/explorer";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { formatDisplayAmount, shortenAddress } from "./payments-overview.utils";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -56,14 +57,18 @@ const MOONPAY_FIELDS: readonly TransferDetailFieldSpec<MoonpayRampSettlement>[] 
     kind: "text",
     labelKey: "DashboardPayments.transferDetails.providerFee",
     text: (settlement) =>
-      formatDisplayAmount(String(settlement.feeAmount), settlement.baseCurrencyCode),
+      formatExactAmount(String(settlement.feeAmount), undefined, settlement.baseCurrencyCode),
   },
   {
     kind: "text",
     labelKey: "DashboardPayments.transferDetails.networkFee",
     text: (settlement) =>
       settlement.networkFeeAmount > 0
-        ? formatDisplayAmount(String(settlement.networkFeeAmount), settlement.baseCurrencyCode)
+        ? formatExactAmount(
+            String(settlement.networkFeeAmount),
+            undefined,
+            settlement.baseCurrencyCode
+          )
         : null,
   },
   {
@@ -184,7 +189,7 @@ function quotedPayoutRows(
     {
       key: "DashboardPayments.transferDetails.quotedPayout",
       label: t("DashboardPayments.transferDetails.quotedPayout"),
-      value: formatDisplayAmount(transfer.fiatAmount, transfer.fiatCurrency.toUpperCase()),
+      value: formatExactAmount(transfer.fiatAmount, undefined, transfer.fiatCurrency.toUpperCase()),
     },
   ];
 }

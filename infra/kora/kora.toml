@@ -20,7 +20,6 @@ estimate_transaction_fee = true
 get_supported_tokens = true
 sign_transaction = true
 sign_and_send_transaction = false
-transfer_transaction = true
 get_blockhash = true
 get_config = true
 get_payer_signer = true
@@ -45,6 +44,7 @@ allowed_programs = [
     "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",   # Memo Program
     "AddressLookupTab1e1111111111111111111111111",   # Address Lookup Table
     "ComputeBudget111111111111111111111111111111",   # Compute Budget
+    "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",   # Lighthouse (Earn payout-swap balance check)
 
     # ── Earn provider programs ──────────────────────────────────────────────
     # Sponsored Earn vault execution: SDP compiles a provider's instructions
@@ -79,16 +79,8 @@ allowed_programs = [
     "Ed25519SigVerify111111111111111111111111111",   # Ed25519 sig-verify (Veda deposit plans)
 ]
 
-# Mints Kora names in `getSupportedTokens` and accepts in `transferTransaction`.
-# On the pinned Kora tag (f0377c0, here and deployed) sign-side validation
-# does not read this list, so it is the operator's DECLARED set, and SDP pins it
-# to Earn's deposit set so the two cannot drift: every devnet mint in
-# `EARN_DEPOSIT_TOKEN_SYMBOLS` (packages/sdp-types/src/earn.ts) must appear here
-# (asserted by vault-sponsorship-allowlist.test.ts) and in the deployed devnet
-# config (asserted live by kora-earn-sponsorship.test.ts). Mints come from
-# packages/sdp-types/src/well-known-tokens.ts, never from a chat or a search
-# result. USDT has no devnet mint. Keep kora-surfpool-shim.mjs in step.
-#
+# Kora 3.1 checks mutable transfer-hook mints here during signing. The
+# devnet Test Vault share mint is needed for Veda queue requests.
 # Wrapped SOL stays FIRST: the fee-payment adapter's `resolveFeeToken` takes
 # `tokens[0]` as the fee token.
 allowed_tokens = [
@@ -96,6 +88,7 @@ allowed_tokens = [
     "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",  # USDC (devnet)
     "4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7",  # USDG (devnet, Token-2022)
     "CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM",  # PYUSD (devnet, Token-2022)
+    "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",  # Veda Test Vault shares
 ]
 
 # SPL tokens that can be used to pay fees (empty for SOL-only)
@@ -152,10 +145,7 @@ allow_thaw_account = false
 type = "free"
 
 [validation.token2022]
-# The harness runs the deployed tag (f0377c0), whose default is `deny_all` and
-# whose sign-only flow rejects any Token-2022 transfer of a mutable-hook mint.
-# PYUSD and USDG (mutable hook authority, Paxos) need `allow_all`, matching the
-# deployed configs in sdp-infra (PRO-1962).
+# Sign-only sponsorship of listed mutable hooks requires allow_all.
 transfer_hook_policy = "allow_all"
 allow_confidential_transfers = true
 blocked_mint_extensions = []

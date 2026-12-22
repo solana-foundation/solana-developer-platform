@@ -720,11 +720,7 @@ function CreatedWithSummary({
   providerLabel: string | null;
   t: ReturnType<typeof useTranslations>;
 }) {
-  const { projects, selectedProjectId } = useDashboardWorkspace();
   const cluster = useSolanaCluster();
-  const projectName =
-    projects.find((project) => project.id === selectedProjectId)?.name ??
-    t("DashboardCustody.projectValue");
   const environmentLabel = `${t(ENVIRONMENT_LABEL_KEYS[environment])} · ${
     cluster === "mainnet-beta" ? "mainnet" : cluster
   }`;
@@ -749,16 +745,7 @@ function CreatedWithSummary({
         {fixedPurposeLabel ? (
           <CreatedWithRow label={t("DashboardCustody.purpose")} value={fixedPurposeLabel} />
         ) : null}
-        <CreatedWithRow
-          label={t("DashboardCustody.project")}
-          hint={t("DashboardCustody.walletSetupProjectHint")}
-          value={projectName}
-        />
-        <CreatedWithRow
-          label={t("DashboardCustody.environment")}
-          hint={t("DashboardCustody.walletSetupEnvironmentHint")}
-          value={environmentLabel}
-        />
+        <CreatedWithRow label={t("DashboardCustody.environment")} value={environmentLabel} />
       </dl>
     </section>
   );

@@ -7,6 +7,7 @@ import type {
   DashboardData,
   SlippagePolicy,
   WithdrawalIntent,
+  WithdrawalSlippagePolicy,
   YieldStrategy,
 } from "@/types";
 import { getConfig, getDemoSigner, getFeePayerSigner } from "./env";
@@ -158,11 +159,12 @@ interface PreparationTerms {
 }
 
 function preparationTerms(
-  slippage: SlippagePolicy | null,
+  slippage: SlippagePolicy | WithdrawalSlippagePolicy | null,
   feePayer: KeyPairSigner | undefined
 ): PreparationTerms {
   const terms: PreparationTerms = {};
-  if (slippage) terms.slippageBps = slippage.defaultToleranceBps;
+  if (slippage?.defaultToleranceBps != null)
+    terms.slippageBps = slippage.defaultToleranceBps;
   if (feePayer) terms.feePayer = feePayer.address;
   return terms;
 }
@@ -299,15 +301,4 @@ export async function cancelCoreOperation(id: string, idempotencyKey: string) {
   const client = new EmbeddedYieldClient(getConfig());
   await getOwnedOperation(client, id, (await getDemoSigner()).address);
   return client.cancelOperation(id, idempotencyKey);
-}
-
-/** Preparing a selected route or replacement terms never requests a signature. */
-export async function refreshCoreOperation(
-  id: string,
-  action: { actionId: string; version: number; optionId?: string },
-  idempotencyKey: string
-) {
-  const client = new EmbeddedYieldClient(getConfig());
-  await getOwnedOperation(client, id, (await getDemoSigner()).address);
-  return client.refreshOperation(id, action, idempotencyKey);
 }

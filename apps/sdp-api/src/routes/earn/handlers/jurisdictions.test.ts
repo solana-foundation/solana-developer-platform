@@ -7,6 +7,7 @@ import {
   EARN_PROVIDER_JURISDICTION_RULES,
   EARN_STRATEGY_JURISDICTION_RULES,
   type EarnProviderJurisdictionPolicy,
+  earnJurisdictionRulesFor,
   PROVIDER_RUNS_ELIGIBILITY,
   SANCTIONED_JURISDICTIONS,
 } from "./jurisdictions";
@@ -210,8 +211,59 @@ describe("decideEarnJurisdiction", () => {
     });
   });
 
-  it("an unreviewed provider refuses until reviewed or overridden", () => {
+  it("a vetted business's API key is admitted wherever the business declared, sanctions aside", () => {
+    for (const route of [ONDO, JUPITER, { provider: "plume", providerReference: "x" } as const]) {
+      expect(
+        decideEarnJurisdiction({ ...route, countryCode: "US", overrides: [], apiExempt: true })
+      ).toEqual({ available: true, override: false, apiExemption: true });
+    }
+    for (const countryCode of SANCTIONED_JURISDICTIONS) {
+      expect(
+        decideEarnJurisdiction({ ...ONDO, countryCode, overrides: ["ondo"], apiExempt: true })
+      ).toEqual({ available: false, reason: "jurisdiction_sanctioned" });
+    }
+    expect(
+      decideEarnJurisdiction({ ...ONDO, countryCode: null, overrides: [], apiExempt: true })
+    ).toEqual({ available: false, reason: "jurisdiction_undeclared" });
+    expect(
+      decideEarnJurisdiction({ ...ONDO, countryCode: "US", overrides: [], apiExempt: false })
+    ).toMatchObject({ available: false, reason: "jurisdiction_prohibited" });
+  });
+
+  it("Plume refuses the jurisdictions on Nest's restriction page and admits others", () => {
     const route = { provider: "plume", providerReference: "x" } as const;
+    for (const countryCode of [
+      "US",
+      "PR",
+      "SG",
+      "CY",
+      "GE",
+      "UA",
+      "MH",
+      "LB",
+      "ET",
+      "AO",
+      "RU",
+      "VE",
+    ]) {
+      expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] }), countryCode).toEqual(
+        { available: false, reason: "jurisdiction_prohibited" }
+      );
+    }
+    for (const countryCode of ["AE", "GB", "DE", "CH", "HK", "BR"]) {
+      expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] }), countryCode).toEqual(
+        { available: true, override: false }
+      );
+    }
+    expect(decideEarnJurisdiction({ ...route, countryCode: "KP", overrides: ["plume"] })).toEqual({
+      available: false,
+      reason: "jurisdiction_sanctioned",
+    });
+  });
+
+  it("an unreviewed provider refuses until reviewed or overridden", () => {
+    const route = { provider: "upshift", providerReference: "x" } as const;
+    expect(EARN_PROVIDER_JURISDICTION_RULES.upshift).toBeNull();
     expect(decideEarnJurisdiction({ ...route, countryCode: "AE", overrides: [] })).toMatchObject({
       reason: "terms_unreviewed",
     });
@@ -219,7 +271,7 @@ describe("decideEarnJurisdiction", () => {
       decideEarnJurisdiction({
         ...route,
         countryCode: "AE",
-        overrides: ["plume"],
+        overrides: ["upshift"],
       })
     ).toMatchObject({ available: true, override: true });
   });
@@ -246,5 +298,45 @@ describe("EARN_PROVIDER_JURISDICTION_RULES", () => {
       }
       expect(rule.sources.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("earnJurisdictionRulesFor", () => {
+  const FLOOR = [...SANCTIONED_JURISDICTIONS].sort();
+
+  it("publishes exactly the countries the gate refuses, sanctions included", () => {
+    const rules = earnJurisdictionRulesFor(ONDO.provider, ONDO.providerReference);
+    expect(rules.basis).toBe("provider_terms");
+    expect(rules.prohibited).toEqual([...rules.prohibited].sort());
+    for (const country of FLOOR) expect(rules.prohibited).toContain(country);
+    for (const country of rules.prohibited) {
+      expect(
+        decideEarnJurisdiction({ ...ONDO, countryCode: country, overrides: [] })
+      ).toMatchObject({ available: false });
+    }
+    expect(rules.qualifiedOnly).toContain("SG");
+    expect(decideEarnJurisdiction({ ...ONDO, countryCode: "SG", overrides: [] })).toMatchObject({
+      available: true,
+    });
+  });
+
+  it("adds a route's rule to its provider's", () => {
+    const vault = VEDA_MAINNET_VAULTS[0];
+    if (!vault) throw new Error("missing Veda vault");
+    expect(earnJurisdictionRulesFor("veda", vault.vaultStateAddress).prohibited).toContain("US");
+    expect(earnJurisdictionRulesFor("veda", "another-vault").prohibited).not.toContain("US");
+  });
+
+  it("lists only the sanctioned floor where the provider screens or nobody has reviewed", () => {
+    expect(earnJurisdictionRulesFor("wisdomtree", "any")).toEqual({
+      basis: "provider_screens",
+      prohibited: FLOOR,
+      qualifiedOnly: [],
+    });
+    expect(earnJurisdictionRulesFor("upshift", "any")).toEqual({
+      basis: "unreviewed",
+      prohibited: FLOOR,
+      qualifiedOnly: [],
+    });
   });
 });

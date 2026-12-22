@@ -30,7 +30,9 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
+import { INSUFFICIENT_WITHDRAWAL_LIQUIDITY } from "@sdp/types/earn";
 import {
+  JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
   type JupiterLendMarket,
 } from "@sdp/types/jupiter-lend-programs";
@@ -203,7 +205,10 @@ function depositAtoms(value: string, market: AdmittedMarket): BN {
   // Both admitted markets have interest-bearing supply. This also excludes
   // u64::MAX, which would otherwise deposit the wallet's entire balance.
   if (amount.gt(MAX_TOKEN_AMOUNT_CAP))
-    throw new SdpJupiterLendError("INVALID_AMOUNT", "This exceeds Jupiter Lend's deposit limit.");
+    throw new SdpJupiterLendError(
+      "DEPOSIT_LIMIT_EXCEEDED",
+      "This exceeds Jupiter Lend's deposit limit."
+    );
   return amount;
 }
 
@@ -431,7 +436,7 @@ export class JupiterLendVaultDirectClient
             .add(reserve.totalSupplyInterestFree.mul(EXCHANGE_PRICE_PRECISION));
           if (scaledSupply.gt(MAX_TOKEN_AMOUNT_CAP.mul(EXCHANGE_PRICE_PRECISION))) {
             throw new SdpJupiterLendError(
-              "INVALID_AMOUNT",
+              "DEPOSIT_LIMIT_EXCEEDED",
               `This deposit would exceed Jupiter Lend's ${market.symbol} supply limit.`
             );
           }
@@ -458,6 +463,13 @@ export class JupiterLendVaultDirectClient
         { cause: error }
       );
     }
+  }
+
+  /** The owner's input in the SDK's deposit_with_min_amount_out instruction. */
+  depositSource(cluster: SolanaCluster) {
+    const programAddress = JUPITER_LEND_EARN_PROGRAM_IDS[cluster];
+    if (!programAddress) return undefined;
+    return { programAddress, name: "depositor_token_account", slot: 1 };
   }
 
   async buildVaultDeposit(
@@ -537,18 +549,16 @@ export class JupiterLendVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultWithdrawInput
   ): Promise<EarnVaultTransactionPlan> {
-    if (input.minAmountOut === undefined) {
-      throw new SdpJupiterLendError(
-        "INVALID_AMOUNT",
-        "Jupiter Lend withdrawals require minAmountOut: SDP will not choose a slippage floor on the caller's behalf."
-      );
-    }
     const market = this.market(input.providerReference);
     const asset = market.asset;
     const owner = publicKey("owner", input.owner);
     const rentPayer = publicKey("rentPayer", input.rentPayer ?? input.owner);
     const shares = redemptionShares(input.shares, market);
-    const minAmountOut = toAtoms("minAmountOut", input.minAmountOut, market.decimals);
+    // The caller's payout floor, or none: a zero floor never fails the exit.
+    const minAmountOut =
+      input.minAmountOut === undefined
+        ? null
+        : toAtoms("minAmountOut", input.minAmountOut, market.decimals);
 
     try {
       return await this.withConnection(
@@ -567,13 +577,13 @@ export class JupiterLendVaultDirectClient
           assertActive();
           // `getRedeemIxs` has the same legacy behavior on exits. The guarded
           // instruction compares the actual assets returned with this exact
-          // caller-selected floor inside the transaction.
+          // caller-selected floor inside the transaction; zero when none.
           const redeemIx = await getLendingProgram({
             connection,
             market: "main",
             signer: owner,
           })
-            .methods.redeemWithMinAmountOut(shares, minAmountOut)
+            .methods.redeemWithMinAmountOut(shares, minAmountOut ?? new BN(0))
             .accounts(context)
             .instruction();
           assertActive();
@@ -589,7 +599,8 @@ export class JupiterLendVaultDirectClient
             },
             accepted: {
               shares: fromAtoms(shares, market.decimals),
-              minAmountOut: fromAtoms(minAmountOut, market.decimals),
+              minAmountOut:
+                minAmountOut === null ? undefined : fromAtoms(minAmountOut, market.decimals),
             },
           });
         }
@@ -648,7 +659,7 @@ export class JupiterLendVaultDirectClient
           if (message !== undefined) {
             return {
               ...quote,
-              blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+              blockingIssues: [{ code: INSUFFICIENT_WITHDRAWAL_LIQUIDITY, message }],
             };
           }
           // Allow a possible exit, but only call a remainder large enough

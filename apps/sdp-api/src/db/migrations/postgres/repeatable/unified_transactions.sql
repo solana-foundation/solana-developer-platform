@@ -15,12 +15,14 @@ SELECT
   unified.signature,
   unified.created_at,
   unified.module,
-  unified.status
+  unified.status,
+  unified.ledger_kind
 FROM (
 SELECT
   id,
   module_id,
   kind,
+  ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -47,16 +49,12 @@ FROM (
 SELECT
   pt.id,
   pt.id AS module_id,
-  CASE
-  WHEN pt.type = 'onramp' THEN 'onramp'
-  WHEN pt.type = 'offramp' THEN 'offramp'
-  WHEN pt.type = 'transfer_batch' THEN 'batch_pay'
-  WHEN pt.type = 'transfer_confidential' THEN 'confidential_pay'
-  WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca WHERE psca.transfer_id = pt.id) THEN 'recurring_pay'
-  WHEN EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id) THEN 'request_deposit'
-  WHEN pt.direction = 'inbound' THEN 'deposit'
-  ELSE 'pay'
-END AS kind,
+  CASE k.ledger_kind
+    WHEN 'external_send' THEN 'pay'
+    WHEN 'internal_transfer' THEN 'deposit'
+    ELSE k.ledger_kind
+  END AS kind,
+  k.ledger_kind,
   pt.status AS module_status,
   pt.organization_id,
   pt.project_id,
@@ -67,12 +65,32 @@ END AS kind,
   pt.signature,
   pt.created_at
 FROM payment_transfers pt
+CROSS JOIN LATERAL (SELECT CASE
+  WHEN pt.type = 'onramp' THEN 'onramp'
+  WHEN pt.type = 'offramp' THEN 'offramp'
+  WHEN pt.type = 'transfer_batch' THEN 'batch_pay'
+  WHEN pt.type = 'transfer_confidential' THEN 'confidential_pay'
+  WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca WHERE psca.transfer_id = pt.id) THEN 'recurring_pay'
+  WHEN EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id) THEN 'request_deposit'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'inbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.source_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' AND EXISTS (
+    SELECT 1 FROM custody_wallets cw
+     WHERE cw.organization_id = pt.organization_id AND cw.project_id = pt.project_id
+       AND cw.public_key = pt.destination_address) THEN 'internal_transfer'
+  WHEN pt.observed_at IS NOT NULL AND pt.direction = 'outbound' THEN 'external_send'
+  WHEN pt.direction = 'inbound' THEN 'deposit'
+  ELSE 'pay'
+END AS ledger_kind) k
 ) payments
 UNION ALL
 SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -128,6 +146,7 @@ SELECT
   id,
   module_id,
   kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -192,35 +211,7 @@ SELECT
   id,
   module_id,
   kind,
-  module_status,
-  organization_id,
-  project_id,
-  custody_wallet_id,
-  token,
-  amount,
-  counterparty_id,
-  signature,
-  created_at,
-  'private_channels' AS module,
-  CASE module_status
-    WHEN 'pending' THEN 'pending'
-    WHEN 'submitted' THEN 'pending'
-    WHEN 'confirmed' THEN 'succeeded'
-    WHEN 'settled' THEN 'succeeded'
-    WHEN 'failed' THEN 'failed'
-  END AS status
-FROM (
-SELECT id, id AS module_id, 'transfer' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_transfers
-UNION ALL
-SELECT id, id AS module_id, 'deposit' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_deposits
-UNION ALL
-SELECT id, id AS module_id, 'withdraw' AS kind, status AS module_status, organization_id, project_id, NULL::text AS custody_wallet_id, mint AS token, amount, NULL::text AS counterparty_id, signature, created_at FROM private_channel_withdrawals
-) private_channels
-UNION ALL
-SELECT
-  id,
-  module_id,
-  kind,
+  kind AS ledger_kind,
   module_status,
   organization_id,
   project_id,
@@ -255,50 +246,5 @@ SELECT
 FROM issuance_transactions it
 JOIN issued_tokens tok ON tok.id = it.token_id
 ) issuance
-UNION ALL
-SELECT
-  id,
-  module_id,
-  kind,
-  module_status,
-  organization_id,
-  project_id,
-  custody_wallet_id,
-  token,
-  amount,
-  counterparty_id,
-  signature,
-  created_at,
-  'rings' AS module,
-  CASE module_status
-    WHEN 'draft' THEN 'pending'
-    WHEN 'preparing' THEN 'pending'
-    WHEN 'approval_required' THEN 'failed'
-    WHEN 'proving' THEN 'pending'
-    WHEN 'ready_to_sign' THEN 'pending'
-    WHEN 'submitted' THEN 'pending'
-    WHEN 'indexing' THEN 'pending'
-    WHEN 'completed' THEN 'succeeded'
-    WHEN 'failed' THEN 'failed'
-    WHEN 'voided' THEN 'canceled'
-  END AS status
-FROM (
-SELECT
-  o.id,
-  o.id AS module_id,
-  o.op_type AS kind,
-  CASE o.state WHEN 'approval_required' THEN 'failed' ELSE o.state END AS module_status,
-  o.organization_id,
-  o.project_id,
-  wallet.custody_wallet_id,
-  o.asset_mint AS token,
-  trim_scale(o.amount_raw::numeric / (10::numeric ^ al.decimals))::text AS amount,
-  NULL::text AS counterparty_id,
-  o.outer_tx_signature AS signature,
-  o.created_at
-FROM helius_rings_operations o
-JOIN helius_rings_wallets wallet ON wallet.id = o.wallet_id AND wallet.organization_id = o.organization_id AND wallet.project_id = o.project_id
-LEFT JOIN helius_rings_asset_allowlist al ON al.mint = o.asset_mint
-) rings
 ) unified
 LEFT JOIN custody_wallets cw ON cw.id = unified.custody_wallet_id;

@@ -36,26 +36,29 @@ export type ValidatedContext<T extends ValidatedSchemas> = Context<
 
 export type ValidatedBodyContext<S extends z.ZodType> = ValidatedContext<{ json: S }>;
 
+type ValidationFailure = (error: z.ZodError) => AppError;
+type RequestSchema<S extends z.ZodType> = S | ((c: Context<{ Bindings: Env }>) => S);
+
 /**
  * Builds the zod validation function shared by the route-level validators:
  * parse with the schema (async, so refinements may be async — mirroring
  * `@hono/zod-validator`'s `safeParseAsync`), throw the target-appropriate 400
  * on failure, and hand the typed output to `c.req.valid(target)`.
  *
- * On failure the 400's message carries `z.prettifyError`'s rendering — one
- * `✖ <message>` line per issue with its full `→ at profile.address.line1`
- * path — deliberately the whole contract: one readable string, no parallel
- * machine-readable detail payload.
- *
- * @param schema - The zod schema the target must satisfy.
- * @param toError - Error factory receiving the prettified zod error.
- * @returns The validation function for hono's core `validator`.
+ * Preserve the original message-only contract unless a route provides a
+ * formatter for structured field errors.
  */
-function zodValidation<S extends z.ZodType>(schema: S, toError: (prettified: string) => AppError) {
-  return async (value: unknown): Promise<z.output<S>> => {
-    const parsed = await schema.safeParseAsync(value);
+function zodValidation<S extends z.ZodType>(
+  schema: RequestSchema<S>,
+  label: string,
+  onFailure?: ValidationFailure
+) {
+  return async (value: unknown, c: Context<{ Bindings: Env }>): Promise<z.output<S>> => {
+    const selected = typeof schema === "function" ? schema(c) : schema;
+    const parsed = await selected.safeParseAsync(value);
     if (!parsed.success) {
-      throw toError(z.prettifyError(parsed.error));
+      if (onFailure) throw onFailure(parsed.error);
+      throw badRequest(`${label}:\n${z.prettifyError(parsed.error)}`);
     }
     return parsed.data;
   };
@@ -79,13 +82,12 @@ function zodValidation<S extends z.ZodType>(schema: S, toError: (prettified: str
  * @returns Route-level middleware that rejects invalid bodies with a 400.
  */
 export function validateBody<S extends z.ZodType<object>>(
-  schema: S | ((c: Context<{ Bindings: Env }>) => S)
+  schema: RequestSchema<S>,
+  onFailure?: ValidationFailure
   // biome-ignore lint/suspicious/noExplicitAny: mirrors hono's own validator() env default.
 ): MiddlewareHandler<any, string, { in: { json: z.input<S> }; out: { json: z.output<S> } }> {
+  const parse = zodValidation(schema, "Invalid request body", onFailure);
   return markValidation(async (c, next) => {
-    const parse = zodValidation(typeof schema === "function" ? schema(c) : schema, (prettified) =>
-      badRequest(`Invalid request body:\n${prettified}`)
-    );
     const raw = await c.req.text();
     let value: unknown = {};
     if (raw.trim().length > 0) {
@@ -95,7 +97,7 @@ export function validateBody<S extends z.ZodType<object>>(
         throw badRequest("Malformed JSON in request body");
       }
     }
-    c.req.addValidatedData("json", await parse(value));
+    c.req.addValidatedData("json", await parse(value, c));
     await next();
   }, "json");
 }
@@ -104,15 +106,15 @@ export function validateBody<S extends z.ZodType<object>>(
  * Validates the query string against a zod schema at the route level.
  * Handlers read the typed query via `c.req.valid("query")`.
  *
- * @param schema - The zod schema the query parameters must satisfy.
+ * @param schema - The zod schema, or a selector for the authenticated caller.
  * @returns Route-level middleware that rejects invalid queries with a 400.
  */
-export function validateQuery<S extends z.ZodType>(schema: S) {
+export function validateQuery<S extends z.ZodType>(
+  schema: RequestSchema<S>,
+  onFailure?: ValidationFailure
+) {
   return markValidation(
-    validator(
-      "query",
-      zodValidation(schema, (prettified) => badRequest(`Invalid query parameters:\n${prettified}`))
-    ),
+    validator("query", zodValidation(schema, "Invalid query parameters", onFailure)),
     "query"
   );
 }
@@ -124,12 +126,9 @@ export function validateQuery<S extends z.ZodType>(schema: S) {
  * @param schema - The zod schema the path parameters must satisfy.
  * @returns Route-level middleware that rejects invalid params with a 400.
  */
-export function validateParams<S extends z.ZodType>(schema: S) {
+export function validateParams<S extends z.ZodType>(schema: S, onFailure?: ValidationFailure) {
   return markValidation(
-    validator(
-      "param",
-      zodValidation(schema, (prettified) => badRequest(`Invalid path parameters:\n${prettified}`))
-    ),
+    validator("param", zodValidation(schema, "Invalid path parameters", onFailure)),
     "param"
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "solana-developer-platform",
-  "version": "0.90.0",
+  "version": "0.92.0",
   "private": true,
   "packageManager": "pnpm@10.16.0",
   "engines": {
@@ -47,7 +47,8 @@
     },
     "patchedDependencies": {
       "next-themes@0.4.6": "patches/next-themes@0.4.6.patch",
-      "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch"
+      "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch",
+      "@solana/codecs-core@7.1.1": "patches/@solana__codecs-core@7.1.1.patch"
     },
     "packageExtensions": {
       "@kamino-finance/klend-sdk@10.0.0": {
@@ -77,7 +78,6 @@
     "check:value-movement": "node scripts/check-value-movement.mjs",
     "check:pinned-dependencies": "node scripts/check-pinned-dependency-versions.mjs",
     "check:ui-flow-coverage": "node scripts/check-ui-flow-coverage.mjs",
-    "check:secretref-serialization": "node scripts/check-secretref-serialization.mjs",
     "check:well-known-mints": "pnpm --filter @sdp/api exec tsx ../../scripts/check-well-known-mints.mjs",
     "check:api-playground": "pnpm -C apps/sdp-api playground:check",
     "generate:api-playground": "pnpm -C apps/sdp-api playground:generate",
@@ -88,7 +88,6 @@
     "format": "biome format --write .",
     "test": "scripts/doppler/run-with-config.sh node scripts/run-workspace-tests.mjs unit",
     "test:integration": "scripts/doppler/run-with-config.sh node scripts/run-workspace-tests.mjs integration",
-    "test:private-channels": "SDP_PRIVATE_CHANNELS_SMOKE=1 pnpm --filter @sdp/private-channels test",
     "test:scripts": "node --test scripts/*.test.mjs",
     "check": "biome check --write . && turbo run typecheck",
     "db:postgres:up": "docker compose -f infra/postgres/docker-compose.yml up -d",

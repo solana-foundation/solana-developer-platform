@@ -16,9 +16,7 @@ export const UNIFIED_TRANSACTION_MODULE_ACTIONS = {
   payments: "transactions.read",
   earn: "earn.read",
   dvp: "dvp.read",
-  private_channels: "private_channels.read",
   issuance: "issuance.read",
-  rings: "helius_rings.read",
 } as const satisfies Record<UnifiedTransactionModule, Action>;
 
 /**
@@ -31,6 +29,8 @@ export const PAYMENT_TRANSACTION_KIND_ACTIONS = {
   pay: "transfers.read",
   confidential_pay: "transfers.read",
   deposit: "transfers.read",
+  external_send: "transfers.read",
+  internal_transfer: "transfers.read",
   batch_pay: "transfer_batches.read",
   recurring_pay: "recurring.read",
   request_deposit: "payment_requests.read",

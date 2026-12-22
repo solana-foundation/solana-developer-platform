@@ -32,6 +32,14 @@ export const organizationEntitlementsSchema = z.object({
     .optional(),
   earnJurisdictionOverrides: z.array(earnJurisdictionOverrideSchema).optional(),
   /**
+   * A vetted business (`private_metadata.sdp.earnApiJurisdictionExempt`, `true` only): its API
+   * keys deposit into Earn routes whatever jurisdiction it declared, because SDP's jurisdiction
+   * check stops at the business and its customers are its own to screen under the Terms. Dashboard
+   * sessions stay gated, and a sanctioned or undeclared jurisdiction still refuses. Removing it in
+   * Clerk retires it.
+   */
+  earnApiJurisdictionExempt: z.literal(true).optional(),
+  /**
    * The `beta` modules this organization may use on a `stable` deployment, its private
    * preview allowlist (`private_metadata.sdp.previewModules` in Clerk). The release channel
    * decides whether a listed module is in preview at all (`isModuleInPrivatePreview`), so an

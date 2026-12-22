@@ -1,13 +1,16 @@
 import { prorateDecimalAmount } from "@sdp/payments/decimal";
-import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import { type EarnStrategy, type EarnVaultPosition, earnSwapSourceTokens } from "@sdp/types/earn";
 import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationIntent } from "@sdp/types/operations";
 import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
-import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
-import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
+import {
+  isEarnMovementInFlight,
+  isWithdrawalPosition,
+  movementTokenAmount,
+} from "./earn-movement-status";
 
 /**
  * A withdrawal's request: what it can take from one position, worked out with exact decimals from
@@ -15,12 +18,18 @@ import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
  * directive: nothing here renders.
  */
 
-/** Only off-shelf positions lack discovery's answer. An explicit null means no floor. */
+/**
+ * The tolerance a withdrawal opens with, or undefined for none, which hides the control. Only
+ * off-shelf positions lack discovery's answer. A null policy means the exit can't enforce a
+ * floor; a null default means it can but applies none, so a vault exit never fails because its
+ * rate fell between preparation and signing.
+ */
 export function defaultWithdrawalSlippageBps(
   provider: string,
   policy: EarnStrategy["withdrawalSlippage"] | undefined
 ): number | undefined {
-  return (policy === undefined ? earnWithdrawSlippageFloor(provider) : policy)?.defaultToleranceBps;
+  const resolved = policy === undefined ? earnWithdrawSlippageFloor(provider) : policy;
+  return resolved?.defaultToleranceBps ?? undefined;
 }
 
 /** Where a withdrawal takes from: the position's shares, or the par intermediate it holds. */
@@ -65,9 +74,6 @@ export const earnWithdrawMaxSchema = z.object({
 });
 
 export type EarnWithdrawMax = z.infer<typeof earnWithdrawMaxSchema>;
-
-// Recovery asks for the whole position even when no shares are currently free.
-const MAX_ALL = { kind: "all" } as const;
 
 /**
  * Max for a limit: the amount the field shows, and what is sent for it.
@@ -219,11 +225,16 @@ export interface EarnWithdrawRequestInput {
   /** The amount typed, in the limit's unit (`EarnWithdrawLimit.unit`). */
   readonly amount: string;
   /** What Max asked for (`earnWithdrawMax`); any edit to the amount clears it. */
-  readonly max: EarnWithdrawMax | typeof MAX_ALL | undefined;
+  readonly max: EarnWithdrawMax | undefined;
   readonly unit: EarnWithdrawUnit;
   readonly slippageBps: number | undefined;
   /** The exit taken after the one SDP tried was refused; SDP picks the route otherwise. */
   readonly route: EarnWithdrawalExitRouteId | undefined;
+  /**
+   * The stablecoin to receive, when it is not the position's token: SDP swaps the proceeds in
+   * the same transaction. Undefined, or the position's token, pays in the position's token.
+   */
+  readonly payoutMint?: string;
 }
 
 type WithdrawIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
@@ -266,6 +277,11 @@ export function earnWithdrawalRequest(
   };
   if (input.slippageBps !== undefined) intent.slippageBps = input.slippageBps;
   if (input.route !== undefined) intent.route = input.route;
+  const payoutMint =
+    input.payoutMint !== undefined && input.payoutMint !== position.tokenMint
+      ? input.payoutMint
+      : undefined;
+  if (payoutMint !== undefined) intent.payoutMint = payoutMint;
   const intermediate = input.source === "intermediate";
   const all = input.max?.kind === "all";
   // Max's free shares claim the key a typed shares amount of the same value would: one request.
@@ -285,36 +301,42 @@ export function earnWithdrawalRequest(
     // request and claim one key.
     input.slippageBps === undefined ? null : String(input.slippageBps),
     input.route ?? null,
+    // Only a payout swap adds a field, so every other request keeps the key it claimed before.
+    ...(payoutMint === undefined ? [] : [payoutMint]),
   ]);
   return { intent, fingerprint };
 }
 
 /**
- * The withdrawal that returns a position's set-aside shares: All, which is the only amount SDP
- * offers a recovery for. SDP answers with the recovery beside any exit still open
- * (`select_option`), and nothing moves until one is picked.
- *
- * @param projectId - The project the request runs in.
- * @param position - The position the shares return to.
- * @param route - An exit taken after SDP refused the one it tried.
- * @param policy - The same default as Max for any instant exit offered beside recovery.
- * @returns The intent and its fingerprint.
+ * The stablecoins a withdrawal can pay out in: the position's token first, then the other
+ * stablecoins a deposit can swap from on the strategy's cluster. One entry (the token alone)
+ * means no choice: a cluster without swaps, or a token Jupiter swaps aren't approved for.
  */
-export function earnWithdrawalRecoveryRequest(
-  projectId: string | undefined,
-  position: Pick<
-    EarnVaultPosition,
-    "custodyWalletId" | "id" | "parIntermediate" | "provider" | "tokenMint"
-  >,
-  route?: EarnWithdrawalExitRouteId,
-  policy?: EarnStrategy["withdrawalSlippage"]
-) {
-  return earnWithdrawalRequest(projectId, position, {
-    source: "shares",
-    amount: "",
-    max: MAX_ALL,
-    unit: "token",
-    slippageBps: defaultWithdrawalSlippageBps(position.provider, policy),
-    route,
-  });
+export function earnPayoutMints(
+  cluster: SolanaCluster | undefined,
+  tokenMint: string
+): readonly string[] {
+  if (cluster === undefined) return [tokenMint];
+  const swappable = earnSwapSourceTokens(cluster).map(({ mint }) => mint);
+  if (!swappable.includes(tokenMint)) return [tokenMint];
+  return [tokenMint, ...swappable.filter((mint) => mint !== tokenMint)];
+}
+
+/**
+ * The stablecoin a withdrawal sends as its payout: the one a held request names, so the field
+ * shows what Submit sends; else the member's choice; else SDP's suggestion when it is offered;
+ * else the position's token. Without a choice to make it is always the position's token.
+ */
+export function earnPayoutMint(input: {
+  mints: readonly string[];
+  tokenMint: string;
+  held: string | undefined;
+  chosen: string | undefined;
+  suggested: string | undefined;
+}): string {
+  const { mints, tokenMint, held, chosen, suggested } = input;
+  if (mints.length <= 1) return tokenMint;
+  if (held !== undefined) return held;
+  if (chosen !== undefined) return chosen;
+  return suggested !== undefined && mints.includes(suggested) ? suggested : tokenMint;
 }

@@ -48,7 +48,7 @@ import {
   useEarnOperations,
   useLatestEarnMovementHistory,
 } from "@/lib/earn-operations";
-import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementRowHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
@@ -331,7 +331,7 @@ function MarketsZero({ custody, dvp }: { custody: boolean; dvp: boolean }) {
   );
 }
 
-/** One recent movement, opening its row on Activity. */
+/** One recent movement, opening its transaction's page once it has ended (`earnMovementRowHref`). */
 function RecentMovementRow({
   operation,
   positions,
@@ -358,7 +358,7 @@ function RecentMovementRow({
         {/* The row opens the movement: the link stretches over it, and names it whole. */}
         <Link
           className={DASHBOARD_TABLE_ROW_LINK.link}
-          href={href(earnMovementHref(operation.id))}
+          href={href(earnMovementRowHref(operation))}
           prefetch={false}
         >
           <time dateTime={operation.createdAt}>{time}</time>
@@ -366,7 +366,7 @@ function RecentMovementRow({
         </Link>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block truncate" tone={status.tone}>
+        <StatusText className="block whitespace-normal" tone={status.tone}>
           {word}
         </StatusText>
       </TableCell>
@@ -378,7 +378,7 @@ function RecentMovementRow({
               {name}
             </span>
             {/* On a phone the status column drops out, so the word reads here. */}
-            <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
+            <StatusText className="block whitespace-normal @2xl:hidden" tone={status.tone}>
               {word}
             </StatusText>
           </span>
@@ -556,27 +556,13 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
-  const t = useTranslations();
   const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions, wallets, walletsError } = balances;
-  const {
-    error: feedError,
-    historyExpanded,
-    operations,
-    retry: retryOperations,
-  } = useEarnOperations();
+  const { error: feedError, historyExpanded, operations } = useEarnOperations();
 
-  const hero = resolveMarketsHeroState({
-    readStage,
-    allocation,
-    movements: { operations, failed: Boolean(feedError) },
-  });
+  const hero = resolveMarketsHeroState({ readStage, allocation, operations });
   const tiles = marketsOverviewTiles({ earn: true, dvp, canWrite, zero: hero === "zero" });
-  const retry = () => {
-    void retryFailedReads();
-    if (operations === undefined && feedError) void retryOperations();
-  };
   const feedAnswered = operations !== undefined || Boolean(feedError);
 
   return (
@@ -590,7 +576,7 @@ function EarnMarketsOverview({
             earned={earnedUsd}
             earnedPending={earnedPending}
             hero={hero}
-            onRetry={retry}
+            onRetry={() => void retryFailedReads()}
             positions={positions}
             refreshing={balancesRefreshing}
             strategies={shelf.strategies}
@@ -598,13 +584,8 @@ function EarnMarketsOverview({
           {hero === "loading" ? (
             <MarketsTilesSkeleton count={tiles.length} />
           ) : (
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0">
               <MarketsTiles tiles={tiles} />
-              {!dvp && canWrite ? (
-                <p className="text-meta text-secondary">
-                  {t("DashboardMarkets.overview.tradingUnavailable")}
-                </p>
-              ) : null}
             </div>
           )}
         </div>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ComponentProps, MouseEvent } from "react";
-import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
+import { pushDashboardSearchParams, replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 
 /** A click the browser handles itself: another button, or a key asking for a new tab or window. */
 function opensElsewhere(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -17,13 +17,22 @@ function opensElsewhere(event: MouseEvent<HTMLAnchorElement>): boolean {
  *
  * @param props - Next `Link` props.
  * @param props.href - The tab's project-scoped href, its `?tab=` included.
+ * @param props.pushHistory - Keep the previous view in history when opening a detail.
+ * @param props.clears - Params the switch removes unless the href sets them, such as the
+ *   destination tab's filters, so a link names the whole view it opens.
  * @returns The tab link.
  */
 export function DashboardTabLink({
   href,
+  clears = [],
+  pushHistory = false,
   onClick,
   ...props
-}: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string }) {
+}: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & {
+  href: string;
+  clears?: readonly string[];
+  pushHistory?: boolean;
+}) {
   return (
     <Link
       {...props}
@@ -37,7 +46,9 @@ export function DashboardTabLink({
         if (target.pathname !== window.location.pathname) return;
         event.preventDefault();
         // The strip's update: the href's params, the default tab as no `?tab=`, page 1.
-        replaceDashboardSearchParams({
+        const update = pushHistory ? pushDashboardSearchParams : replaceDashboardSearchParams;
+        update({
+          ...Object.fromEntries(clears.map((key) => [key, null])),
           ...Object.fromEntries(target.searchParams),
           tab: target.searchParams.get("tab"),
           page: null,

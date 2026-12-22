@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { EARN_OWNER_RECEIPT_STATUSES } from "@sdp/types/earn";
+import { EARN_OWNER_RECEIPT_STATUSES, type EarnVaultWithdrawalMechanism } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
 import { findEarnProviderId } from "@sdp/types/provider-access";
@@ -28,16 +28,13 @@ import {
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type { OwnerTransactionScan } from "@/db/repositories/earn-owner-transaction-scans";
-import type {
-  EarnVaultWithdrawalMechanism,
-  EarnWalletWithdrawalRequestTransactionRow,
-} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
-import { conflict, internalError, notFound } from "@/lib/errors";
+import { AppError, conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
 import type { Env } from "@/types/env";
@@ -52,7 +49,10 @@ import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
 import { recordVerifiedVaultMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
+import {
+  verifySignedWalletTransaction,
+  verifySponsoredOwnerTransaction,
+} from "./vault-wallet.service";
 
 /** The durable result of one prepared strategy action. */
 export interface PreparedStrategyTransactionResult {
@@ -68,6 +68,26 @@ export interface StrategyTransactionScope {
   custodyWalletId: string | null;
 }
 
+/**
+ * Stamp a withdrawal build's payout swap on the movement it just recorded, in the same
+ * transaction, so settlement can add the swap's input back (0318).
+ */
+async function attachBuiltPayoutSwap(
+  ledger: ReturnType<typeof createPostgresEarnMovementsRepository>,
+  built: Pick<EarnWalletTransactionRow, "payout_swap_mint" | "payout_swap_input">,
+  movement: EarnMovementRow
+): Promise<EarnMovementRow> {
+  const { payout_swap_mint: mint, payout_swap_input: input } = built;
+  if (mint == null || input == null) return movement;
+  await ledger.attachPayoutSwap({
+    movementId: movement.id,
+    organizationId: movement.organization_id,
+    mint,
+    input,
+  });
+  return { ...movement, payout_swap_mint: mint, payout_swap_input: input };
+}
+
 /** Exact prepared bytes plus their named admission action, shared by all steps. */
 export type PreparedStrategySigningTarget = Pick<
   EarnWalletTransactionRow,
@@ -81,7 +101,7 @@ export type PreparedStrategySigningTarget = Pick<
   | "fee_payer"
 > & {
   movement: MovementOf<"earn">;
-  swapFundedDeposit: boolean;
+  swapLeg: boolean;
   release?: Pick<
     EarnWalletWithdrawalRequestTransactionRow,
     | "request_address"
@@ -168,18 +188,22 @@ export async function sponsorPreparedStrategyTransaction(
   workerBudget?: OperationWorkerBudget
 ): Promise<string> {
   if (built.fee_mode !== "sponsored") return ownerSignedTransaction;
-  if (scope.custodyWalletId === null) throw internalError("Owner signing has no SDP sponsor");
+  if (scope.custodyWalletId === null)
+    await verifySponsoredOwnerTransaction(built, ownerSignedTransaction);
   workerBudget?.assertCanStart();
   const deadline = createVaultDeadline();
   const fee = await resolveVaultSponsorship(env, {
     ...scope,
     walletId: scope.custodyWalletId,
+    owner: address(built.owner_address),
     deadline,
     movement: built.movement,
     provider: findEarnProviderId(built.provider),
-    swapFundedDeposit: built.swapFundedDeposit,
+    swapLeg: built.swapLeg,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
+    if (scope.custodyWalletId === null)
+      throw new AppError("SIGNING_REJECTED", "SDP sponsorship changed. Prepare a new transaction.");
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");
   }
   workerBudget?.assertCanStart();
@@ -416,6 +440,7 @@ async function recordStrategyTransaction(
               custodyWalletId,
               walletAddress: built.owner_address,
             });
+      recorded.movement = await attachBuiltPayoutSwap(ledger, built, recorded.movement);
     }
     // The wallet ledger writer consumes its own build under the same lock.
     if (custodyWalletId !== null) {
@@ -448,7 +473,8 @@ async function recordStrategyTransaction(
         env,
         ledger,
         recorded.movement,
-        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined
+        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined,
+        finalizedExecution.slot
       );
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {

@@ -1,10 +1,9 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { asTransactionalClient, getDb } from "@/db/client";
+import { getDb } from "@/db/client";
 import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { getLogger } from "@/runtime/logger";
-import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
@@ -39,11 +38,11 @@ function versionRef(id: string) {
 
 async function insertCredential(params: {
   id: string;
-  provider: "privy" | "fireblocks" | "helius_rings";
+  provider: "privy" | "fireblocks" | "local";
   status?: Extract<ProviderCredentialStatus, "active" | "retired">;
   retentionExpiresAt?: string | null;
 }) {
-  const scanned = params.provider !== "helius_rings";
+  const scanned = params.provider !== "local";
   await db().execute(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source,
@@ -112,14 +111,7 @@ async function seedSecrets() {
   });
   await insertCredential({ id: "cred_privy", provider: "privy" });
   await insertCustodyConnection("conn_privy", "cred_privy", "privy");
-  await insertCredential({ id: "cred_rings", provider: "helius_rings" });
-  await db().execute(
-    `INSERT INTO helius_rings_connections
-       (id, organization_id, project_id, name, provider_credential_id,
-        provider_credential_scope_key, status, is_default, activated_at, created_by)
-     VALUES ('hrconn_deleted', ?, ?, 'Rings', 'cred_rings', ?, 'active', TRUE, sdp_iso_now(), ?)`,
-    [ORG, PROJECT, PROJECT, USER]
-  );
+  await insertCredential({ id: "cred_unscanned", provider: "local" });
   await db().execute(
     `INSERT INTO fireblocks_csr_requests
        (id, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
@@ -138,11 +130,6 @@ async function seedSecrets() {
                     ('csr_archived', 'archived', 'pem', 'pcred_csr_archived', ?))
          AS v(id, status, csr_pem, credential, key_ref)`,
     [ORG, PROJECT, USER, versionRef("pcred_csr_archived")]
-  );
-  await db().execute(
-    `INSERT INTO private_channel_users (id, organization_id, project_id, spc_credential_ciphertext)
-     VALUES ('pcu_deleted', ?, ?, 'v2.password')`,
-    [ORG, PROJECT]
   );
 }
 
@@ -250,7 +237,7 @@ let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 beforeEach(async () => {
   vi.restoreAllMocks();
   safeProxy = stubSafeProxyCredentials();
-  for (const id of ["cred_fb", "cred_privy", "cred_privy_retired", "cred_rings"]) {
+  for (const id of ["cred_fb", "cred_privy", "cred_privy_retired", "cred_unscanned"]) {
     safeProxy.seedVersion(secretRef(id));
   }
   await seedTestDatabase(env);
@@ -353,9 +340,8 @@ describe("retireOrganizationSecrets", () => {
       retired: {
         credentials: 4,
         queuedVersions: 1,
-        connections: 3,
+        connections: 2,
         csrKeys: 2,
-        privateChannelCredentials: 1,
       },
     });
     expect(await credentials()).toEqual([
@@ -377,7 +363,7 @@ describe("retireOrganizationSecrets", () => {
         secret_retention_expires_at: expect.any(String),
       }),
       expect.objectContaining({
-        id: "cred_rings",
+        id: "cred_unscanned",
         status: "deactivated",
         secret_version_ref: null,
         secret_retention_expires_at: null,
@@ -389,11 +375,6 @@ describe("retireOrganizationSecrets", () => {
         [ORG]
       )
     ).toEqual([{ status: "deactivated" }, { status: "deactivated" }]);
-    expect(
-      await db().queryOne(
-        "SELECT status, is_default FROM helius_rings_connections WHERE id = 'hrconn_deleted'"
-      )
-    ).toEqual({ status: "deactivated", is_default: false });
     expect(
       await db().queryMany(
         `SELECT id, status, provider_credential_id, key_version_ref,
@@ -425,17 +406,11 @@ describe("retireOrganizationSecrets", () => {
       },
     ]);
     expect(
-      await db().queryOne(
-        `SELECT spc_credential_ciphertext, disabled_at IS NOT NULL AS disabled
-         FROM private_channel_users WHERE id = 'pcu_deleted'`
-      )
-    ).toEqual({ spc_credential_ciphertext: null, disabled: true });
-    expect(
       await db().queryMany(
         "SELECT source_id, secret_version_ref FROM secret_retirements WHERE organization_id = ?",
         [ORG]
       )
-    ).toEqual([{ source_id: "cred_rings", secret_version_ref: versionRef("cred_rings") }]);
+    ).toEqual([{ source_id: "cred_unscanned", secret_version_ref: versionRef("cred_unscanned") }]);
 
     // The existing jobs destroy what the retirement handed them.
     await cleanupRetiredProviderCredentialSecrets(env);
@@ -445,7 +420,7 @@ describe("retireOrganizationSecrets", () => {
         versionRef("cred_fb"),
         versionRef("cred_privy"),
         versionRef("cred_privy_retired"),
-        versionRef("cred_rings"),
+        versionRef("cred_unscanned"),
       ].sort()
     );
     expect((await credentials()).filter((row) => row.secret_retention_expires_at !== null)).toEqual(
@@ -472,17 +447,15 @@ describe("retireOrganizationSecrets", () => {
       ),
       csr: await csrRow(),
     };
-    // The private channel write is the retirement's last; fail it after every
-    // Credential, Connection and queued version has moved.
-    await db().execute(`CREATE FUNCTION test_fail_spc_erasure() RETURNS trigger
-      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'spc erasure failed'; END $$`);
-    await db().execute(`CREATE TRIGGER test_fail_spc_erasure BEFORE UPDATE ON private_channel_users
-      FOR EACH ROW EXECUTE FUNCTION test_fail_spc_erasure()`);
+    await db().execute(`CREATE FUNCTION test_fail_csr_expiry() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'CSR expiry failed'; END $$`);
+    await db().execute(`CREATE TRIGGER test_fail_csr_expiry BEFORE UPDATE ON fireblocks_csr_requests
+      FOR EACH ROW EXECUTE FUNCTION test_fail_csr_expiry()`);
     try {
-      await expect(retireOrganizationSecrets(env, ORG)).rejects.toThrow("spc erasure failed");
+      await expect(retireOrganizationSecrets(env, ORG)).rejects.toThrow("CSR expiry failed");
     } finally {
-      await db().execute("DROP TRIGGER test_fail_spc_erasure ON private_channel_users");
-      await db().execute("DROP FUNCTION test_fail_spc_erasure()");
+      await db().execute("DROP TRIGGER test_fail_csr_expiry ON fireblocks_csr_requests");
+      await db().execute("DROP FUNCTION test_fail_csr_expiry()");
     }
 
     expect(await credentials()).toEqual(before.credentials);
@@ -604,12 +577,16 @@ describe("retireOrganizationSecrets", () => {
     await markDeleted();
     const held = await holdRetirementPastItsCheck();
 
-    const creating = pendingSigningProposal();
+    // Its refusal is awaited from the start: the insert can be refused while the test still
+    // waits on the retirement, and an unhandled rejection fails the run.
+    const refused = expect(pendingSigningProposal()).rejects.toThrow(
+      "Fireblocks proposal wallet is unavailable"
+    );
     await untilLockBlocked("INSERT INTO custody_proposals");
     held.release();
 
     expect(await held.retirement).toMatchObject({ outcome: "retired" });
-    await expect(creating).rejects.toThrow("Fireblocks proposal wallet is unavailable");
+    await refused;
   });
 
   it("refuses a sign-only request from a revision without the repository guard", async () => {
@@ -622,6 +599,8 @@ describe("retireOrganizationSecrets", () => {
 
     // The previous revision's insert names the Connection without locking or
     // checking it.
+    // Awaited from the start, like the request above: its refusal can land before the test
+    // reaches the assertion.
     const creating = db().execute(
       `INSERT INTO custody_proposals
        SELECT (jsonb_populate_record(NULL::custody_proposals, to_jsonb(p)
@@ -629,11 +608,12 @@ describe("retireOrganizationSecrets", () => {
        FROM custody_proposals p WHERE p.id = ?`,
       [finished]
     );
+    const refused = expect(creating).rejects.toThrow("deactivated custody connection");
     await untilLockBlocked("INSERT INTO custody_proposals");
     held.release();
 
     expect(await held.retirement).toMatchObject({ outcome: "retired" });
-    await expect(creating).rejects.toThrow("deactivated custody connection");
+    await refused;
   });
 
   it("waits on an unfinished Earn operation bound to a provider proposal", async () => {
@@ -663,101 +643,6 @@ describe("retireOrganizationSecrets", () => {
       "UPDATE operations SET status = 'completed', next_action = NULL WHERE id = 'op_deleted'"
     );
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
-  });
-
-  it("keeps a Rings connection until its submitted operation settles", async () => {
-    await seedSecrets();
-    await db().execute(
-      `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name)
-       VALUES ('hrw_deleted', ?, ?, 'sdpw_deleted', 'Treasury')`,
-      [ORG, PROJECT]
-    );
-    await db().execute(
-      `INSERT INTO helius_rings_operations
-         (id, organization_id, project_id, wallet_id, rings_connection_id, op_type, state,
-          intent_key, ring_program_id)
-       VALUES ('hrop_deleted', ?, ?, 'hrw_deleted', 'hrconn_deleted', 'shield', 'indexing',
-         'sha256:hrop_deleted', 'RingProgram1111111111111111111111111111111')`,
-      [ORG, PROJECT]
-    );
-    await markDeleted();
-
-    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
-      outcome: "awaiting_custody_work",
-    });
-    expect(
-      await db().queryOne("SELECT status FROM helius_rings_connections WHERE id = 'hrconn_deleted'")
-    ).toEqual({ status: "active" });
-
-    // A signed failure may have landed, so it still waits for reconciliation.
-    await db().execute(
-      "UPDATE helius_rings_operations SET state = 'failed', failure_code = 'manual_reconciliation_required', failure_message = 'test', retryable = FALSE, outer_tx_signature = 'sig' WHERE id = 'hrop_deleted'"
-    );
-    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
-      outcome: "awaiting_custody_work",
-    });
-    // A failure that never signed or submitted reaches no chain and stops the wait.
-    await db().execute(
-      "UPDATE helius_rings_operations SET outer_tx_signature = NULL WHERE id = 'hrop_deleted'"
-    );
-    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
-  });
-
-  it("waits on an unsigned Rings operation only while its preparation may still be running", async () => {
-    await seedSecrets();
-    await db().execute(
-      `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name)
-       VALUES ('hrw_deleted', ?, ?, 'sdpw_deleted', 'Treasury')`,
-      [ORG, PROJECT]
-    );
-    await db().execute(
-      `INSERT INTO helius_rings_operations
-         (id, organization_id, project_id, wallet_id, rings_connection_id, op_type, state,
-          intent_key, ring_program_id)
-       VALUES ('hrop_draft', ?, ?, 'hrw_deleted', 'hrconn_deleted', 'shield', 'preparing',
-         'sha256:hrop_draft', 'RingProgram1111111111111111111111111111111')`,
-      [ORG, PROJECT]
-    );
-    await markDeleted();
-
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
-      outcome: "awaiting_custody_work",
-      waitingMs: expect.any(Number),
-    });
-    await db().execute(
-      "UPDATE helius_rings_operations SET updated_at = 'unreadable' WHERE id = 'hrop_draft'"
-    );
-    await db().execute("UPDATE organizations SET deleted_at = 'unreadable' WHERE id = ?", [ORG]);
-    // The wait goes on with an unknown age, which may already be past a day.
-    const info = vi.spyOn(getLogger(), "info");
-    const warn = vi.spyOn(getLogger(), "warn");
-    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
-      retired: 0,
-      waiting: 1,
-      failed: 0,
-    });
-    expect(info).toHaveBeenCalledWith(
-      { organizationId: ORG, waitingMs: null },
-      "deleted_organization_secrets_awaiting_custody_work"
-    );
-    expect(warn).toHaveBeenCalledWith(
-      { waiting: 1, oldestWaitingMs: null, unknownWaits: 1, blockedByUnreadableDeadlines: 0 },
-      "deleted_organization_secrets_wait_summary"
-    );
-    // A crash left it behind and nothing advances it: no bytes, so no chain to
-    // reconcile against, and the wait ends.
-    await db().execute(
-      `UPDATE helius_rings_operations
-          SET updated_at = to_char(timezone('UTC', now() - interval '31 minutes'), 'YYYY-MM-DD HH24:MI:SS')
-        WHERE id = 'hrop_draft'`
-    );
-    await db().transaction(async (tx) => {
-      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-      ]);
-      const store = new DeletedOrganizationSecretsStore(asTransactionalClient(tx));
-      expect(await store.retire(ORG)).toMatchObject({ outcome: "retired" });
-    });
   });
 });
 

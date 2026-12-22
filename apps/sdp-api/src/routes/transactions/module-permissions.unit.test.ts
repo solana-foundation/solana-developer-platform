@@ -19,14 +19,7 @@ describe("unified transaction module actions", () => {
   });
 
   it("shows every module to a key holding everything", () => {
-    expect(forGrants(API_KEY_GRANTABLE_ACTIONS)).toEqual([
-      "payments",
-      "earn",
-      "dvp",
-      "private_channels",
-      "issuance",
-      "rings",
-    ]);
+    expect(forGrants(API_KEY_GRANTABLE_ACTIONS)).toEqual(["payments", "earn", "dvp", "issuance"]);
   });
 });
 
@@ -40,7 +33,13 @@ describe("Payments row kinds by the read of their module", () => {
   });
 
   it("maps each kind to its module's read", () => {
-    expect(kindsFor(["transfers.read"])).toEqual(["pay", "confidential_pay", "deposit"]);
+    expect(kindsFor(["transfers.read"])).toEqual([
+      "pay",
+      "confidential_pay",
+      "deposit",
+      "external_send",
+      "internal_transfer",
+    ]);
     expect(kindsFor(["transfer_batches.execute"])).toEqual(["batch_pay"]);
     expect(kindsFor(["recurring.manage"])).toEqual(["recurring_pay"]);
     expect(kindsFor(["payment_requests.read"])).toEqual(["request_deposit"]);

@@ -2,7 +2,7 @@ import { type CustodyCipher, createCipherRouter } from "@/services/custody-ciphe
 import { EncryptionError } from "@/services/encryption.service";
 import type { Env } from "@/types/env";
 
-/** Separate keys from custody and SPC. Only upload references are encrypted. */
+/** Separate keys from custody. Only upload references are encrypted. */
 export function createEarnOnboardingCipher(
   env: Pick<
     Env,

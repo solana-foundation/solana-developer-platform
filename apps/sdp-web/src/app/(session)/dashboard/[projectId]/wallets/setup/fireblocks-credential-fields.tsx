@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { useTranslations } from "@/i18n/provider";
+import { CustodyAllowlist } from "./custody-allowlist";
 import { fetchPendingFireblocksCsr } from "./fireblocks-csr.data";
 import { type FireblocksCsr, generateFireblocksCsrAction } from "./fireblocks-csr-actions";
 import { FireblocksVaultPicker } from "./fireblocks-vault-picker";
@@ -177,6 +178,7 @@ export function FireblocksCredentialFields(props: RegistrationProps) {
           <li>{t("DashboardCustody.fireblocksInstructionUpload")}</li>
           <li>{t("DashboardCustody.fireblocksInstructionApprove")}</li>
         </ol>
+        <CustodyAllowlist provider="fireblocks" />
 
         {ready ? (
           <p role="status" className="text-sm text-secondary">

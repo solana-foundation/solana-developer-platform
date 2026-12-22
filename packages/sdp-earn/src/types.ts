@@ -40,6 +40,8 @@ export interface EarnRuntimeEnvironment {
   WISDOMTREE_SANDBOX_API_KEY?: string;
   /** Read-only WisdomTree Fund Data key, independent of Connect OAuth. */
   WISDOMTREE_DATASPAN_API_KEY?: string;
+  /** Optional read-only Veda partner API key: mainnet vault TVL. */
+  VEDA_API_KEY?: string;
 }
 
 export interface EarnRuntimeContext {
@@ -218,6 +220,10 @@ export interface EarnLiveMetricsProvider extends EarnVaultProvider {
  * failure must not look like a provider outage to code matching on that class.
  */
 export type VaultProviderErrorCode =
+  /** The vault's capacity or per-deposit maximum would be exceeded. */
+  | "DEPOSIT_LIMIT_EXCEEDED"
+  /** The owner holds fewer shares than requested, independent of route liquidity. */
+  | "WITHDRAWAL_LIMIT_EXCEEDED"
   /** A caller amount that is malformed, zero, over-precise, or out of range. */
   | "INVALID_AMOUNT"
   /** The vault refuses this deposit right now (paused, capped, asset off). */
@@ -339,6 +345,13 @@ export interface EarnVaultAccountRef {
   role: number;
 }
 
+/** The Anchor name and zero-based account index of the owner's deposit token account. */
+export interface EarnVaultDepositSource {
+  programAddress: string;
+  name: string;
+  slot: number;
+}
+
 /** One built instruction, as plain data. `data` is base64. */
 export interface EarnVaultInstruction {
   programAddress: string;
@@ -356,6 +369,8 @@ export interface EarnVaultTransactionPlan {
   /** Already verified provider signatures bind this exact message. It cannot be recomposed. */
   providerTransaction?: {
     transactionBase64: string;
+    /** Lookup contents already read to verify this immutable message. */
+    resolvedLookupTables: Record<string, string[]>;
     additionalSigners: readonly string[];
     /** Conservative upper bound, proven against the managed pool after the build. */
     lastValidBlockHeight: string;
@@ -472,9 +487,9 @@ export interface EarnVaultWithdrawInput {
   rentPayer?: string;
   /**
    * Minimum deposit-token amount to accept for those shares — the exit's
-   * slippage floor, in the deposit token's own units. Optional on the
-   * contract; a provider whose builder refuses an implicit tolerance (Veda)
-   * refuses its absence with a typed error rather than inventing one.
+   * slippage floor, in the deposit token's own units. Optional: a vault exit
+   * (Veda, Jupiter Lend) encodes no floor without one, while a market-swap
+   * exit (Ondo, Hastra) refuses its absence rather than inventing one.
    */
   minAmountOut?: string;
 }
@@ -639,6 +654,11 @@ export interface EarnVaultQueuedWithdrawalRequest {
   status: Exclude<EarnVaultQueuedWithdrawalRequestStatus, "closedOrUnknown">;
 }
 
+/** A queue cancellation and the live request it takes back, both from one read. */
+export interface EarnVaultQueuedWithdrawalCancelPlan extends EarnVaultTransactionPlan {
+  request: EarnVaultQueuedWithdrawalRequest;
+}
+
 export type EarnVaultQueuedWithdrawalRequestLookup =
   | {
       requestAddress: string;
@@ -651,16 +671,32 @@ export type EarnVaultQueuedWithdrawalRequestLookup =
       request: EarnVaultQueuedWithdrawalRequest;
     };
 
-/**
- * Provider-neutral input for decoding one finalized transaction's queued-exit
- * lifecycle logs. The provider owns the trusted program/configuration used to
- * authenticate those logs; the reconciler supplies only durable request
- * identity and mint scales.
- */
+/** Finalized JSON receipt fields needed to identify log and inner instruction emitters. */
+export interface EarnVaultQueuedWithdrawalReceipt {
+  transaction: { message: { accountKeys: readonly string[] } };
+  meta: {
+    err: unknown;
+    logMessages?: readonly string[] | null;
+    loadedAddresses?: { writable: readonly string[]; readonly: readonly string[] };
+    innerInstructions?:
+      | readonly {
+          instructions: readonly { programIdIndex: number | bigint; data: string }[];
+        }[]
+      | null;
+  };
+}
+
+export interface EarnVaultQueuedWithdrawalLifecycleResult {
+  events: readonly EarnVaultQueuedWithdrawalLifecycleEvent[];
+  /** A missing event rules out a close only when all emission paths were readable. */
+  conclusive: boolean;
+}
+
 export interface EarnVaultQueuedWithdrawalLifecycleInput {
   providerReference: string;
   requestAddress: string;
-  logs: readonly string[] | null;
+  receipt: EarnVaultQueuedWithdrawalReceipt;
+  logsReadable: boolean;
   shareDecimals: number;
   assetDecimals: number;
 }
@@ -928,6 +964,9 @@ export interface EarnVaultPositionSnapshot {
  * never provider-id checks.
  */
 export interface EarnVaultDirectProvider extends EarnVaultProvider {
+  /** Static account declaration for diagnosing an uninitialized deposit source.
+   * Only the named account in the failed instruction can match. No RPC reads. */
+  depositSource?(cluster: SolanaCluster): EarnVaultDepositSource | undefined;
   buildVaultDeposit(
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositInput
@@ -1005,8 +1044,6 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 export interface EarnDepositEligibilityInput {
   /** Only immediately before buildVaultDeposit, which checks its own destination. */
   phase?: "before_build";
-  /** API-resolved customer identity, never supplied directly by an API caller. */
-  customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */
   providerReference: string;
   /** The wallet whose deposit would settle — the address the provider must have verified. */
@@ -1032,7 +1069,6 @@ export interface EarnDepositEligibilityInput {
  * every permissionless vault.
  */
 export interface EarnDepositEligibilityProvider extends EarnVaultProvider {
-  readonly depositEligibilityCustomerScope?: { required: true; ineligibleReason: string };
   /**
    * Where a wallet this gate rejected goes to get approved: the issuer's own
    * KYC/KYB and wallet-whitelisting destination. Required, so a provider cannot
@@ -1096,7 +1132,7 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
   buildQueuedWithdrawalCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalCancelInput
-  ): Promise<EarnVaultTransactionPlan>;
+  ): Promise<EarnVaultQueuedWithdrawalCancelPlan>;
   readQueuedWithdrawalRequests(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalRequestsInput
@@ -1106,14 +1142,14 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
     input: EarnVaultQueuedWithdrawalRequestInputByAddress
   ): Promise<EarnVaultQueuedWithdrawalRequestLookup>;
   /**
-   * Authenticate and decode finalized lifecycle logs using this provider's
+   * Authenticate and decode finalized lifecycle events using this provider's
    * own program/configuration. Required with the queue capability so the
    * durable reconciler never imports or branches on a concrete provider.
    */
   decodeQueuedWithdrawalLifecycleEvents(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalLifecycleInput
-  ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]>;
+  ): Promise<EarnVaultQueuedWithdrawalLifecycleResult>;
 }
 
 /**

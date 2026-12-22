@@ -2,12 +2,12 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
-import { testEarnOperationsFeed } from "@/test/earn-operations";
+import { testCancellation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
@@ -307,14 +307,14 @@ describe("Activity rows", () => {
     renderActivity();
 
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent?.trim())).toEqual(
-      ["Movement", "Amount", "Status", "Wallet", "Created"]
+      ["Movement", "Amount", "Status", "Strategy", "Wallet", "Created"]
     );
     expect(rowIds()).toEqual(["landed", "leaving"]);
     // A deposit leaves the wallet, as delivered once SDP proved it, not as asked.
     const landed = row("landed").textContent;
     expect(landed).toContain("Deposit");
     expect(landed).toContain("Treasury USDC");
-    expect(landed).toContain("−99.5 USDC");
+    expect(landed).toContain("−99.50 USDC");
     expect(landed).not.toContain("100 USDC");
     expect(landed).toContain("Deposited");
     expect(landed).toContain("Treasury");
@@ -323,12 +323,12 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Withdrawal");
     expect(leaving).toContain("Treasury vault");
     expect(leaving).toContain("All holdings");
-    expect(leaving).toContain("Withdrawing");
+    expect(leaving).toContain("Withdrawal pending");
     expect(leaving).toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
 
-  it("shows exact delivered amounts and leaves an unknown payout unresolved", () => {
+  it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
     const terms = {
       ...deposit("swap", "completed").terms,
       inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
@@ -358,29 +358,35 @@ describe("Activity rows", () => {
     renderActivity();
     const amount = (id: string) =>
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
-    expect(amount("paid")).toBe("+6.999 USDC");
+    expect(amount("paid")).toBe("+6.99 USDC");
     expect(amount("unknown")).toBe("—");
     expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
-    expect(amount("swap")).toBe("6.999999 USDC");
+    expect(amount("swap")).toBe("6.99 USDC");
     expect(amount("swap-missing")).toBe("—");
   });
 
-  it("never displays the requested shares as a completed recovery without evidence", () => {
-    const recovery = withdrawal("recovery", "completed");
-    recovery.terms.inputAmount = { mint: SHARES, value: "9.999065" };
-    recovery.terms.options = [
-      {
-        id: "recover_expired_escrow:request",
-        label: "Recover escrowed shares",
-        settlement: "instant",
-        estimatedSeconds: null,
-        mechanism: "recover_expired_escrow",
-      },
+  it("keeps a withdrawal one row while it is cancelled, saying where the cancellation stands", () => {
+    const leaving = withdrawal("leaving", "settling", {
+      resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
+      cancelRequestedAt: at(31),
+    });
+    feed.operations = [
+      testCancellation(leaving, { status: "awaiting_signature", createdAt: at(31) }),
+      leaving,
     ];
-    feed.operations = [recovery];
     renderActivity();
-    expect(row("recovery").textContent).toContain("The exact amount is unavailable.");
-    expect(row("recovery").textContent).not.toContain("9.999065");
+    expect(rowIds()).toEqual(["leaving"]);
+    expect(row("leaving").textContent).toContain("Cancelling");
+    expect(row("leaving").textContent).toContain("Waiting for a signature");
+  });
+
+  it("says what a cancelled withdrawal left, never the shares it asked for", () => {
+    const cancelled = withdrawal("cancelled", "cancelled", { result: settled("cancelled", null) });
+    cancelled.terms.inputAmount = { mint: SHARES, value: "9.999065" };
+    feed.operations = [cancelled];
+    renderActivity();
+    expect(row("cancelled").textContent).toContain("Your shares have been restored.");
+    expect(row("cancelled").textContent).not.toContain("9.999065");
   });
 
   it("reads each word from the status, never from which fields are present", () => {
@@ -405,18 +411,18 @@ describe("Activity rows", () => {
     ];
     renderActivity();
 
-    expect(row("settling-early").textContent).toContain("Withdrawing");
+    expect(row("settling-early").textContent).toContain("Withdrawal pending");
     expect(row("settling-early").textContent).not.toContain("Withdrawn");
-    expect(row("returned").textContent).toContain("Shares returned");
-    expect(row("returned").textContent).toContain("10 shares");
+    expect(row("returned").textContent).toContain("Cancelled");
+    expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
     expect(row("lapsed").textContent).toContain("The transaction expired before signing");
     expect(row("refused").textContent).toContain("Withdrawal failed");
     expect(row("refused").textContent).toContain("The fee sponsor rejected this transaction.");
     expect(row("done").textContent).toContain("Withdrawn");
-    // A recovery belongs to the review, never to a row.
-    expect(screen.queryByRole("button", { name: "Recovery options" })).toBeNull();
+    // Cancelling belongs to the strategy's page, never to a row.
+    expect(screen.queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
 
   it("keeps a failure's reason under Amount, where a phone reads the status", () => {
@@ -478,6 +484,29 @@ describe("Activity rows", () => {
     expect(onReview).not.toHaveBeenCalled();
   });
 
+  it("opens an ended movement SDP recorded at its transaction's page, as every activity list does", () => {
+    feed.operations = [
+      deposit("recorded-deposit", "completed", {
+        resourceRef: { kind: "earn.movement", id: "em_recorded" },
+        createdAt: at(2),
+      }),
+    ];
+    const { onReview } = renderActivity();
+
+    const link = within(row("recorded-deposit")).getByRole("link");
+    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/activity/em_recorded");
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("offers every module's activity from its toolbar", () => {
+    feed.operations = [deposit("treasury-deposit", "completed", { createdAt: at(2) })];
+    renderActivity();
+
+    expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity"
+    );
+  });
+
   it("names a custody wallet by its label, else its address, and an owner wallet by its address", () => {
     feed.operations = [
       deposit("labelled", "completed", { createdAt: at(3) }),
@@ -507,13 +536,59 @@ describe("Activity rows", () => {
     ];
     renderActivity();
 
-    const wallet = (id: string) => row(id).querySelectorAll("td")[3]?.textContent;
+    const wallet = (id: string) => row(id).querySelectorAll("td")[4]?.textContent;
     expect(wallet("labelled")).toBe("Treasury");
     expect(wallet("unlabelled")).toBe("OpsWa1…111111");
     expect(wallet("owner")).toBe("Owner1…111111");
     expect(wallet("exit")).toBe("OpsWa1…111111");
     expect(row("exit").textContent).not.toContain("cwlt_");
   });
+
+  it.each(["customers", "all"] as const)(
+    "lists both embedded movements in %s after exit, with the strategy and owner",
+    (scope) => {
+      window.history.replaceState(null, "", `/?tab=activity&scope=${scope}`);
+      const source = { ownerAddress: OWNER };
+      const amount = { mint: USDC, value: "1" };
+      const result = settled("delivered", amount, { source, positionId: "closed" });
+      const activityWallet = { address: OWNER, externalId: "customer_12345" };
+      const movements = [
+        {
+          ...withdrawal("exit", "completed", {
+            intent: { kind: "earn.withdraw", positionId: "closed", amount: { kind: "all" } },
+            result,
+            createdAt: at(2),
+          }),
+          activityWallet,
+        },
+        {
+          ...deposit("entry", "completed", {
+            intent: { kind: "earn.deposit", strategyId: "treasury", source, amount },
+            result,
+            createdAt: at(1),
+          }),
+          activityWallet,
+        },
+      ];
+      const custody = deposit("custody", "completed", { createdAt: at(0) });
+      feed.operations = [custody];
+      reads.history.operations = scope === "all" ? [...movements, custody] : movements;
+      renderActivity({ positions: [] });
+      expect(reads.historyFilters.at(-1)).toMatchObject({ scope, status: "movement" });
+      expect(rowIds()).toEqual(scope === "all" ? ["exit", "entry", "custody"] : ["exit", "entry"]);
+      for (const id of ["entry", "exit"]) {
+        const [movement, , , strategy, wallet] = within(row(id)).getAllByRole("cell");
+        expect(strategy.textContent).toBe("Treasury USDC");
+        expect(wallet.textContent).toBe("customer_12345");
+        expect(wallet.title).toBe(OWNER);
+        expect(movement.textContent).toContain("Treasury USDC");
+        expect(movement.textContent).toContain("customer_12345");
+      }
+      expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(
+        `/dashboard/prj_test_sandbox/activity?scope=${scope}`
+      );
+    }
+  );
 
   it("keeps the strategy name after a full exit removes its position", () => {
     feed.operations = [withdrawal("closed", "completed", { result: settled(null, null) })];
@@ -523,13 +598,40 @@ describe("Activity rows", () => {
 });
 
 describe("Activity states", () => {
-  it("says there is no activity yet without a toolbar, and loads in its footprint until read", () => {
-    const view = renderActivity();
-    expect(screen.getByText("No activity yet")).toBeDefined();
-    expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+  it.each([
+    [
+      "organization",
+      "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+    [
+      "customers",
+      "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "Open Embed",
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration",
+    ],
+    [
+      "all",
+      "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+  ] as const)(
+    "says %s has no activity yet without a toolbar, and links to the tab where it starts",
+    (scope, line, action, href) => {
+      window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
+      renderActivity();
+      expect(screen.getByText("No activity yet")).toBeDefined();
+      expect(screen.getByText(line)).toBeDefined();
+      expect(screen.getByRole("link", { name: action }).getAttribute("href")).toBe(href);
+      expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+    }
+  );
 
+  it("loads in its footprint until the feed reads", () => {
     feed.operations = undefined;
-    view.rerender();
+    renderActivity();
     expect(document.querySelector('[data-earn-loading="movements"]')).not.toBeNull();
     expect(screen.queryByText("No activity yet")).toBeNull();
   });
@@ -547,9 +649,65 @@ describe("Activity states", () => {
     feed.error = new Error("Read unavailable");
     renderActivity();
     expect(rowIds()).toEqual(["current"]);
-    expect(
-      screen.getByText("Status could not be refreshed. Showing the last known state.")
-    ).toBeDefined();
+    expect(screen.getByText("Couldn’t refresh. Showing the last known status.")).toBeDefined();
+  });
+
+  it("clamps the URL once rows arrive and never jumps past the next loaded rows", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityPage=4");
+    feed.operations = undefined;
+    const view = renderActivity();
+    expect(window.location.search).toContain("activityPage=4");
+
+    const deposits = Array.from({ length: 55 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    feed.operations = deposits.slice(0, 30);
+    feed.hasMore = true;
+    view.rerender();
+    expect(window.location.search).toContain("activityPage=2");
+    expect(rowIds()[0]).toBe("deposit-25");
+    feed.operations = deposits;
+    view.rerender();
+    expect(rowIds()[0]).toBe("deposit-25");
+  });
+
+  it("waits for the strategy shelf before showing results for a restored filter", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=reserve");
+    feed.operations = [deposit("other", "completed")];
+    const props: Partial<ActivityProps> = { shelf: undefined };
+    const view = renderActivity(props);
+    expect(rowIds()).toEqual([]);
+    expect(window.location.search).toContain("activityStrategy=reserve");
+    props.shelf = [treasury, reserve];
+    view.rerender();
+    expect(reads.historyFilters.at(-1)?.strategyId).toBe("reserve");
+    expect(window.location.search).toContain("activityStrategy=reserve");
+  });
+
+  it("drops a retired strategy from the URL before it can filter the history", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=gone&activityPage=4");
+    feed.operations = [deposit("current", "completed")];
+    renderActivity();
+    expect(window.location.search).toBe("?tab=movements");
+    expect(reads.historyFilters.every((filter) => !filter?.strategyId)).toBe(true);
+    expect(rowIds()).toEqual(["current"]);
+  });
+
+  it("filters immediately but debounces search changes in the URL", () => {
+    vi.useFakeTimers();
+    try {
+      feed.operations = [deposit("one", "completed")];
+      renderActivity();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
+      expect(rowIds()).toEqual([]);
+      expect(window.location.search).not.toContain("activitySearch");
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(window.location.search).toContain("activitySearch=missing");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pages 25 at a time and loads older history from the last page", async () => {
@@ -566,6 +724,24 @@ describe("Activity states", () => {
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(feed.loadMore).toHaveBeenCalledOnce();
+  });
+
+  it("restores the filtered Activity page after navigating to an entity and back", async () => {
+    feed.operations = Array.from({ length: 30 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "Deposit");
+    await user.type(screen.getByRole("searchbox"), "deposit");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    const rows = rowIds();
+    expect(rows).toHaveLength(5);
+    view.unmount();
+    renderActivity();
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("activityKind")).toBe("earn.deposit");
+    expect(rowIds()).toEqual(rows);
   });
 
   it("goes back to the newest rows when a refresh starts, filtered or not", async () => {
@@ -611,7 +787,7 @@ describe("Activity filter and search", () => {
     expect(rowIds()).toEqual(["in", "older-in"]);
   });
 
-  it("lists every active withdrawal across pages under Withdrawing, from the feed alone", async () => {
+  it("lists every pending withdrawal across pages, from the feed alone", async () => {
     // The feed holds all active work, the oldest exits included, beside its newest history.
     const exits = Array.from({ length: 30 }, (_, index) =>
       withdrawal(`exit-${index}`, "settling", { createdAt: at(59 - index) })
@@ -626,7 +802,7 @@ describe("Activity filter and search", () => {
     renderActivity();
     const user = userEvent.setup();
 
-    await choose(user, "Withdrawing");
+    await choose(user, "Withdrawal pending");
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(reads.activeFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(exits.slice(0, 25).map(({ id }) => id));
@@ -688,6 +864,7 @@ describe("Activity filter and search", () => {
     reads.history.hasMore = false;
     view.rerender();
     expect(screen.getByText("Drop a filter or change the search to widen the list.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "View strategies" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(["in"]);
@@ -779,12 +956,12 @@ describe("View in Earn links", () => {
   });
 
   it("spends a link to a preparation, which Activity never lists", () => {
-    window.history.replaceState(null, "", "/?tab=movements&transaction=route-choice");
+    window.history.replaceState(null, "", "/?tab=movements&transaction=under-review");
     feed.operations = [
-      withdrawal("route-choice", "prepared", { nextAction: { type: "select_option" } }),
+      withdrawal("under-review", "prepared", { nextAction: { type: "submit" } }),
       withdrawal("other", "completed"),
     ];
-    feed.activeIds = ["route-choice"];
+    feed.activeIds = ["under-review"];
     renderActivity();
 
     expect(rowIds()).toEqual(["other"]);
@@ -806,6 +983,10 @@ describe("View in Earn links", () => {
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
+    expect(window.location.search).toBe("?tab=movements&activityPage=2");
+    view.unmount();
+    renderActivity();
+    expect(rowIds()).toContain("deposit-27");
   });
 
   it("turns to the linked row's page in the cleared list, not the one its Filter showed", async () => {
@@ -862,6 +1043,55 @@ describe("View in Earn links", () => {
     renderActivity();
     expect(rowIds()).toHaveLength(2);
     expect(document.querySelectorAll('tr[aria-current="true"]')).toHaveLength(1);
+  });
+
+  it("opens a fulfilled queued withdrawal's recorded payout, or its strategy before then", () => {
+    const payout = (movementId?: string) =>
+      withdrawal("payout", "completed", {
+        resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+        result: settled(
+          "delivered",
+          { mint: USDC, value: "4.1" },
+          movementId ? { movementId } : {}
+        ),
+      });
+    feed.operations = [payout("earn_queue_fulfillment_request")];
+    const view = renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity/earn_queue_fulfillment_request"
+    );
+    view.unmount();
+
+    feed.operations = [payout()];
+    renderActivity();
+    expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/treasury"
+    );
+  });
+
+  it("lets a search take over an unresolved link even if its movement arrives later", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing&activitySearch=old");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    const view = renderActivity();
+    const search = screen.getByRole("searchbox");
+    await userEvent.setup().type(search, "deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(rowIds()).toEqual(["entry"]);
+    linked.operation = withdrawal("missing", "completed");
+    view.rerender();
+    expect(rowIds()).toEqual(["entry"]);
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+  });
+
+  it("lets a direction filter take over when a linked movement is unavailable", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    linked.operation = null;
+    renderActivity();
+    await choose(userEvent.setup(), "Deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(reads.historyFilters.at(-1)?.kind).toBe("earn.deposit");
+    expect(rowIds()).toEqual(["entry"]);
   });
 
   it("names nothing and keeps the link when no operation is behind its movement", () => {

@@ -5,6 +5,7 @@ import {
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANGES_CHANNEL } from "@/db/change-notifications";
@@ -99,6 +100,8 @@ const signed = {
   lastValidBlockHeight: "100",
 };
 
+const authorization = { ...signed, stage: "fully_signed" as const };
+
 describe("durable operations repository", () => {
   it.each(["cancel", "lease expiry"])("checks %s at the async dispatch fence", async (stop) => {
     const claim = await createClaim();
@@ -166,6 +169,46 @@ describe("durable operations repository", () => {
       );
     }
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
+  });
+
+  it("keeps a payout swap's intent and terms beside the strict JSON older revisions read", async () => {
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const prepared = input({
+      source: { ownerAddress: "owner" },
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position_1",
+        amount: { kind: "all" },
+        payoutMint: USDT,
+        payoutSlippageBps: 5,
+      },
+      requestKey: "withdraw-payout",
+    });
+    prepared.prepared.terms.payout = {
+      swapInput: { mint: USDC, value: "9.94" },
+      quotedOutput: { mint: USDT, value: "9.938" },
+      minimumOutput: { mint: USDT, value: "9.936" },
+    };
+
+    const { record } = await repository().createOrReplay(prepared);
+    expect(record.operation.intent).toMatchObject({ payoutMint: USDT, payoutSlippageBps: 5 });
+    expect(record.operation.terms.payout?.quotedOutput.value).toBe("9.938");
+    // The strict columns hold nothing a previous revision's schema would refuse.
+    await expect(
+      getDb(env).queryOne(
+        `SELECT (intent ->> 'payoutMint') IS NOT NULL AS intent_names_payout,
+                (terms -> 'payout') IS NOT NULL AS terms_name_payout,
+                payout_intent FROM operations WHERE id = ?`,
+        [record.operation.id]
+      )
+    ).resolves.toEqual({
+      intent_names_payout: false,
+      terms_name_payout: false,
+      payout_intent: { payoutMint: USDT, payoutSlippageBps: 5 },
+    });
+    const read = await repository().get(scope, record.operation.id);
+    expect(read?.operation.intent).toEqual(record.operation.intent);
   });
 
   it("writes canonical UTC expiries and replays historical quote and signing expiries", async () => {
@@ -737,7 +780,13 @@ describe("durable operations repository", () => {
     const claim = await createClaim();
     await expect(
       getDb(env).transaction(async (tx) => {
-        await repository().requestExecutionWithin(tx, scope, claim, "audit-rollback", signed);
+        await repository().requestExecutionWithin(
+          tx,
+          scope,
+          claim,
+          "audit-rollback",
+          authorization
+        );
         throw new Error("audit append failed");
       })
     ).rejects.toThrow("audit append failed");
@@ -755,12 +804,12 @@ describe("durable operations repository", () => {
     const claim = await createClaim();
     expect(
       await getDb(env).transaction((tx) =>
-        repository().requestExecutionWithin(tx, scope, claim, "audit-first", signed)
+        repository().requestExecutionWithin(tx, scope, claim, "audit-first", authorization)
       )
     ).toBe(true);
     expect(
       await getDb(env).transaction((tx) =>
-        repository().requestExecutionWithin(tx, scope, claim, "audit-replay", signed)
+        repository().requestExecutionWithin(tx, scope, claim, "audit-replay", authorization)
       )
     ).toBe(false);
     expect(await repository().getAttempt(scope, claim.operation.id)).toMatchObject({
@@ -778,11 +827,27 @@ describe("durable operations repository", () => {
     await expect(
       getDb(env).transaction((tx) =>
         repository().requestExecutionWithin(tx, scope, claim, "audit-replay", {
-          ...signed,
+          ...authorization,
           signedTransaction: "different",
         })
       )
     ).rejects.toThrow("different signed bytes");
+  });
+
+  it("never gives recovery an archived owner signature or replaces it on replay", async () => {
+    const claim = await createClaim({ intent: { ...input().intent, sponsorFees: true } });
+    const owner = { stage: "owner_signed", ownerSignedTransaction: "b3duZXI=" } as const;
+    const repo = repository();
+    const attempt = await repo.requestExecution(scope, claim, owner);
+    expect(attempt.embeddedSigning).toEqual(owner);
+    await getDb(env).execute(
+      "UPDATE operation_attempt_owner_signatures SET status = 'archived' WHERE attempt_id = ?",
+      [attempt.id]
+    );
+    await expect(repo.requestExecution(scope, claim, owner)).rejects.toThrow("no longer active");
+    await repo.release(scope, claim);
+    const worker = await repo.claimRecovery(scope, claim.operation.id);
+    expect(worker?.attempt.embeddedSigning).toBeNull();
   });
 
   it("queues execution durably without dispatch and lets a worker claim it once", async () => {
@@ -1298,8 +1363,8 @@ describe("durable operations repository", () => {
         intent: { kind: "earn.withdraw", positionId: "position_1", amount: { kind: "all" } },
         prepared: {
           ...input().prepared,
-          nextAction: { type: "select_option" },
-          buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
+          nextAction: { type: "refresh" },
+          buildRef: null,
         },
       })
     );
@@ -1538,7 +1603,7 @@ describe("durable operations repository", () => {
 
   it("retains the submission barrier across action versions", async () => {
     const claim = await createClaim();
-    await repository().requestExecution(scope, claim, signed);
+    await repository().requestExecution(scope, claim, authorization);
     await repository().release(scope, claim);
     await getDb(env).execute(
       `UPDATE operations SET action_id = 'new-review', action_version = action_version + 1,
@@ -1574,7 +1639,7 @@ describe("durable operations repository", () => {
       signalAccepted = resolve;
     });
     const acceptance = getDb(env).transaction(async (tx) => {
-      await repository().requestExecutionWithin(tx, scope, claim, "acceptance-race", signed);
+      await repository().requestExecutionWithin(tx, scope, claim, "acceptance-race", authorization);
       signalAccepted();
       await holdAcceptance;
     });
@@ -1718,6 +1783,16 @@ describe("durable operations repository", () => {
       allowedWalletIds: ["wallet_1"],
     });
     expect(visible.map((row) => row.operation.id)).toEqual([custody.record.operation.id]);
+    const filters = { before: null, limit: 10, allowedWalletIds: ["wallet_1"] };
+    const customers = await repository().list(scope, { ...filters, scope: "customers" });
+    expect(customers.map((row) => row.operation.id)).toEqual([ownerOperation.record.operation.id]);
+    const combined = await repository().list(scope, { ...filters, scope: "all" });
+    expect(combined.map((row) => row.operation.id).sort()).toEqual(
+      [custody.record.operation.id, ownerOperation.record.operation.id].sort()
+    );
+    expect(
+      await repository().list({ ...scope, projectId: "other" }, { ...filters, scope: "customers" })
+    ).toEqual([]);
     const owner = await repository().list(scope, {
       before: null,
       limit: 10,
@@ -1730,7 +1805,7 @@ describe("durable operations repository", () => {
     ).toEqual([]);
   });
 
-  it("cancels unexposed choices and custody builds while exposed owner bytes remain uncertain", async () => {
+  it("cancels custody builds while exposed owner bytes remain uncertain", async () => {
     const ownerOperation = await repository().createOrReplay(input());
     expect(ownerOperation.record.operation.canCancel).toBe(false);
     await expect(
@@ -1740,23 +1815,6 @@ describe("durable operations repository", () => {
     expect(
       await repository().cancelUndispatched(scope, ownerOperation.record.operation.id)
     ).toBeNull();
-    const choice = await repository().createOrReplay(
-      input({
-        requestKey: "unexposed-choice",
-        intent: { kind: "earn.withdraw", positionId: "position_1", amount: { kind: "all" } },
-        prepared: {
-          ...input().prepared,
-          nextAction: { type: "select_option" },
-          buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
-        },
-      })
-    );
-    expect(choice.record.operation.canCancel).toBe(true);
-    const cancelled = await repository().cancelPreparation(scope, choice.record.operation.id);
-    expect(cancelled).toMatchObject({ status: "cancelled", canCancel: false });
-    expect(await repository().cancelPreparation(scope, choice.record.operation.id)).toEqual(
-      cancelled
-    );
     const custody = await repository().createOrReplay(
       input({
         requestKey: "custody",
@@ -1770,9 +1828,48 @@ describe("durable operations repository", () => {
       })
     );
     expect(custody.record.operation.canCancel).toBe(true);
-    expect(await repository().cancelPreparation(scope, custody.record.operation.id)).toMatchObject({
+    const cancelled = await repository().cancelPreparation(scope, custody.record.operation.id);
+    expect(cancelled).toMatchObject({ status: "cancelled", canCancel: false });
+    expect(await repository().cancelPreparation(scope, custody.record.operation.id)).toEqual(
+      cancelled
+    );
+  });
+
+  it("still lists a project holding a route choice an earlier revision stored", async () => {
+    const intent = { kind: "earn.withdraw", positionId: "p", amount: { kind: "all" } } as const;
+    const [choice, other] = await Promise.all(
+      ["choice", "other"].map((requestKey) =>
+        repository().createOrReplay(input({ requestKey, intent }))
+      )
+    );
+    const id = choice?.record.operation.id ?? "";
+    await getDb(env).execute(
+      "UPDATE operations SET next_action = ?::jsonb, build_ref = ?::jsonb WHERE id = ?",
+      [
+        JSON.stringify({ type: "select_option" }),
+        JSON.stringify({ kind: "earn.withdrawal_options", id: "choices_1" }),
+        id,
+      ]
+    );
+    const listed = await repository().list(scope, {
+      before: null,
+      limit: 10,
+      ownerAddress: "owner",
+      status: "active",
+    });
+    expect(listed.map((row) => row.operation.id).sort()).toEqual(
+      [id, other?.record.operation.id].sort()
+    );
+    // This choice exposed no transaction, even for an external owner.
+    expect((await repository().get(scope, id))?.operation).toMatchObject({
+      status: "prepared",
+      nextAction: { type: "refresh" },
+      canCancel: true,
+    });
+    expect(await repository().cancelPreparation(scope, id)).toMatchObject({
       status: "cancelled",
       canCancel: false,
+      nextAction: null,
     });
   });
 
@@ -1881,11 +1978,11 @@ describe("durable operations repository", () => {
     }
   });
 
-  it("retains authorized withdrawal source across option selection without relying on a build row", async () => {
+  it("retains authorized withdrawal source across a refresh without relying on a build row", async () => {
     const prepared = {
       ...input().prepared,
-      nextAction: { type: "select_option" as const },
-      buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
+      nextAction: { type: "refresh" as const },
+      buildRef: null,
     };
     const withdrawal = input({
       intent: { kind: "earn.withdraw", positionId: "discovered-selector", amount: { kind: "all" } },

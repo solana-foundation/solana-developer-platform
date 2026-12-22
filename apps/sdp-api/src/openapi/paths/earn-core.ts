@@ -1,7 +1,9 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
-import { errorResponseSchema, successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { EARN_PAYOUT_SWAP_CAUSES } from "@sdp/types/earn";
+import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   earnCorePositionDetailSchema,
+  earnDashboardPositionsResponseSchema,
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
@@ -24,10 +26,13 @@ import {
   earnPositionsQuerySchema,
 } from "@/routes/earn/core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  earnPreparationExamples,
+  preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
@@ -49,7 +54,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists Earn strategies, their rates and whether they accept deposits. Check `fundable` and `capabilities.deposit` before [choosing a strategy](/docs/earn/strategies).",
+      "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.",
     request: {
       query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
     },
@@ -58,7 +63,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         description: "One page of strategies. A missing rate means the APY is unknown.",
         content: jsonContent(earnDiscoveryResponseSchema),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },
   });
   registry.registerPath({
@@ -74,9 +79,11 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       200: {
         description:
           "One page of holdings. Track shares in a pending withdrawal through its operation.",
-        content: jsonContent(earnPositionsResponseSchema),
+        content: jsonContent(
+          publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
+        ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "ownerAddress", EARN_QUOTAS.positions),
     },
   });
   registry.registerPath({
@@ -100,13 +107,25 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           )
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses(
+        [400, 401, 403, 404, 429, 500, 503],
+        "positionId",
+        EARN_QUOTAS.positions
+      ),
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
-    const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      "amount.value",
+      direction === "deposit" ? EARN_QUOTAS.deposit : undefined
+    );
+    errors[400].description +=
+      " For `invalid_signing_address`, use a signing wallet. Omit `feePayer` for `transaction_too_large`.";
     if (direction === "deposit") {
+      errors[400].description +=
+        " Check `source.ownerAddress`, `amount.mint`, precision and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `insufficient_token_balance`, fund `details.mint` (including `missing_token_account`). For `deposit_limit_exceeded`, deposit less.";
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
@@ -115,9 +134,14 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
     } else {
+      errors[400].description +=
+        " For `withdrawal_limit_exceeded`, reduce the amount. Keep intermediate mints unchanged. For shares or tokens, consider [all shares](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, check `details.routes`. For `payout_swap_unavailable`, withdraw the deposit token. Check `details.cause` (" +
+        EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
+        ").";
       errors[503].description =
         "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
     }
+    errors[400].description += preparationRefusals;
     registry.registerPath({
       ...common,
       method: "post",
@@ -126,8 +150,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       summary: direction === "deposit" ? "Prepare a deposit" : "Prepare a withdrawal",
       description:
         direction === "deposit"
-          ? "Prepares a deposit. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
-          : "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
+          ? "Veda skips the [mainnet TVL floor](/docs/earn/strategies#minimum-mainnet-vault-size). Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
+          : "Prepares a withdrawal net of fees and queue discounts. To take one back later, [cancel it](/docs/earn/withdrawals#cancel-a-pending-withdrawal). Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",
@@ -164,18 +188,19 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         },
         202: {
           description:
-            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
+            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.",
           content: jsonContent(response),
         },
-        400: {
-          description:
-            (direction === "deposit"
-              ? "Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`."
-              : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`.") +
-            " A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.",
-          content: jsonContent(errorResponseSchema),
-        },
         ...errors,
+        400: {
+          ...errors[400],
+          content: {
+            "application/json": {
+              ...errors[400].content["application/json"],
+              examples: earnPreparationExamples(direction),
+            },
+          },
+        },
       },
     });
   }

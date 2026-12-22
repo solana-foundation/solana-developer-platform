@@ -19,8 +19,8 @@ and six WisdomTree onboarding operations:
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
-  project's custody wallet and strategy. It shares live money-in admission and
-  customer mapping; it never prepares or authorizes a transfer. `earn.read`,
+  project's custody wallet and strategy. It shares live money-in admission; it
+  never prepares or authorizes a transfer. `earn.read`,
   wallet bindings and actor/organization metered quotas apply. Provider
   eligibility stays out of the pinned public OpenAPI contract. Dashboard
   route checks return verified mints in `swapMints` and inconclusive checks in
@@ -36,10 +36,18 @@ Protocol-specific builders and ledger repositories remain shared domain code.
 Use `operationSuccess` for every operation response. The API ships before web,
 so dashboard sessions omit hidden quote fields before idempotency stores the
 response. API keys receive the available inline quote. Keep this projection
-until every supported proxy strips these fields for older tabs.
+until every supported proxy strips these fields for older tabs. A stored
+dashboard body replays through `operationReplayBody` (`idempotent`'s
+`replayBody`), which drops the payout swap's fields for a retry that no longer
+advertises `payout-terms`, and a queued payout's `result.movementId` for one that
+doesn't advertise `payout-movement`. The observed `result.requestAmount` needs
+`request-amount`. The key and its outcome are unchanged. A new
+optional operation field gets its own feature: the previous web already sends the
+existing ones.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
-use `earn.execute`; safe preparation cancellation uses `earn.manage`.
+use `earn.execute`; cancellation uses `earn.manage`, plus `earn.execute` once a
+provider holds the withdrawal, because it then prepares a transaction.
 
 ### Public OpenAPI promotion
 
@@ -84,16 +92,22 @@ Rules live in `handlers/jurisdictions.ts` (one per provider, exhaustive; `null`
 means unreviewed and refuses; `PROVIDER_RUNS_ELIGIBILITY` means the provider's
 own KYC/KYB decides, as WisdomTree's does, and SDP refuses only sanctioned
 countries). `services/earn/jurisdiction-gate.ts` reads the
-country and overrides fresh at both admissions (`assertVaultDepositAdmissible`
-and the worker's `assertRecordedStrategyDepositAdmitted`); discovery reports
-the same verdict as `region_unavailable`. Exits never read it (ADR 0002).
+country, overrides and API exemption fresh at every admission
+(`assertVaultDepositAdmissible`, submit, and the worker's
+`assertRecordedStrategyDepositAdmitted`), each with the credential acting on
+the deposit: the request's caller, or the worker's recorded attempt principal.
+Discovery reports the same verdict for its caller as `region_unavailable`,
+and publishes every row's lists to every caller as `jurisdictionRules`
+(`earnJurisdictionRulesFor`), so an integrator can screen its own customers.
+Exits never read it (ADR 0002).
 Rules record only what published terms say; a region bar blocks its whole
 country; qualified-investor-only countries are admitted (organizations count as
 qualified for now); ambiguous names follow the US government's treatment.
 
 Precedence, in `decideEarnJurisdiction` order: a sanctioned country
 (`SANCTIONED_JURISDICTIONS`) refuses; a `PROVIDER_RUNS_ELIGIBILITY` provider
-admits; an undeclared country refuses; an organization override naming the
+admits; an undeclared country refuses; an API key of an organization holding
+`earnApiJurisdictionExempt` admits; an organization override naming the
 provider or route admits; an unreviewed (`null`) provider refuses; the
 provider's and route's `prohibited` lists refuse; otherwise admit. The
 participation descriptor's `geographicallyRestricted` only describes terms
@@ -104,6 +118,19 @@ is not tied to a country: each entry is a provider id (every route it fronts)
 or `provider:providerReference` (one route), and it admits that route whatever
 the organization declared, except a sanctioned or undeclared jurisdiction.
 Removing the entry in Clerk retires it.
+
+A vetted business gets `"earnApiJurisdictionExempt": true` under `sdp`
+instead: SDP's jurisdiction check stops at the business, so its API keys
+deposit whatever it declared, while its dashboard sessions stay gated (route
+overrides still open routes there). Sanctioned and undeclared jurisdictions
+still refuse. Only a literal `true` grants it; the sync audits each change as
+`earn_api_jurisdiction_exemption_changed`, unless the same sync also changes
+production access or preview modules: then the entry's event is
+`production_entitlement_changed` or `preview_modules_changed`, and the
+exemption change is in its `metadata.earnApiJurisdictionExempt`. Search audit
+entries by that key, not by event name, to find every grant and revocation.
+Discovery's `jurisdictionRules` still lists the route's barred countries for an
+exempt caller; its `capabilities.deposit` is the caller's own verdict.
 Every grant and revocation is recorded in the internal Earn route override
 register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
 gate and route overrides"), which also holds the operator procedure. Organization
@@ -137,8 +164,8 @@ admission follows replay. A replay cannot skip fresh credential and wallet
 binding checks. Wallet bindings come from authentication, not an independent
 route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row via `replayFromRecord`, before quota, with `projectEarnOperation`'s
-view (the row can trail its movement). Any other same-key answer goes through
-`answerFromRecord`.
+view (the row can trail its movement). That includes a `/cancel` that prepared a
+second operation. Any other same-key answer goes through `answerFromRecord`.
 
 The operations service checks the configured project deposit limit after
 replay and before building an owner-address deposit. Its admission hook
@@ -151,7 +178,12 @@ It quotes, derives protection floors and simulates without signing, opening a
 custody proposal or broadcasting. Token quantities carry a mint and decimal
 string; withdrawal quantities explicitly name all, shares, token or intermediate.
 Keep live balance/precision/minimum checks in domain services, not only the UI.
-Preparation and refresh call `getFeeForMessage` once for the final transaction.
+Custody preparation and refresh derive `terms.transactionSummary` from the final
+message using the build's resolved lookup tables. The review lives beside the
+strict terms JSON, bound to the wallet, action and version. Only API keys in
+wallet scope receive it. Never include signing bytes or raw instruction data.
+Preparation and refresh call `getFeeForMessage` once for the final transaction
+unless the custody provider broadcasts it and sets the fees.
 The quote identifies its resolved fee payer and excludes account rent. An
 unavailable quote leaves the fee unknown.
 
@@ -169,6 +201,44 @@ On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
 
+A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
+only): the build appends an ExactIn Jupiter leg after the exit, sized to the
+exit's quote less 10 base units, with the same compact retry and sponsored-venue
+checks as a swap-funded deposit. Around the exit and the swap, Lighthouse
+(`payout-balance-check.ts`) snapshots the owner's deposit-token balance inside the
+transaction: `CreateIdempotent` makes sure the account exists, `MemoryWrite` copies
+its amount into a memory account derived from the rent payer and a random id, and
+after the swap `AssertAccountDelta` fails the transaction if the balance fell, then
+`MemoryClose` refunds the rent to that payer. A vault that pays under its quote
+(Kamino's exit has no on-chain floor) can never pull the owner's own tokens into
+the swap, and nothing is read ahead of time, so parallel transactions on the same
+account don't matter. The memory account is the rent payer's (the sponsor on
+sponsored withdrawals), so Kora must allow its fee payer to create an account.
+Lighthouse must be in each Kora config's `allowed_programs` for sponsored
+withdrawals. A simulation that fails that check, or runs short inside Jupiter,
+refuses as `short_payout`; a shortfall inside the vault stays
+`withdrawal_route_unavailable`. Any other route, or a swap that won't compose,
+refuses with `payout_swap_unavailable` and its `cause`. The dashboard's failed
+outcome for a payout withdrawal that failed on chain suggests retrying in the
+deposit token. The
+build stores the swap's input; settlement adds it back to the deposit-token
+change, so `token_amount_settled` stays the full exit
+(migration 0318), and `payout_swap_settled` records what the swap delivered.
+Settlement records both or neither, so the repair sweep (which retries rows
+with no `token_amount_settled`) also retries an unread swap delivery.
+Withdrawals carry no balance check of their own: a run or bad debt must never
+stop a holder from exiting, so Lighthouse appears only with a payout swap.
+`EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
+preparation and `suggestedPayoutMint` (left out on a cluster with no swap
+stablecoins, as on devnet, and null for a strategy that can also queue an exit,
+whose instant route may close). `suggestPayoutMints` (`core/payout-suggestion.ts`)
+answers it for a detail read and for a dashboard list read that passes
+`includePayoutSuggestions=true`, reading every page row's last 51 finalized
+deposits in one query (`readDepositFundingMintsByPosition`), so the withdraw form
+needs no live detail read; API keys can't pass the flag. An older revision
+settles a payout swap as a plain withdrawal and records only the remainder, so
+turn it on only once every API and worker revision is swap-aware.
+
 The dashboard's deposit eligibility read sizes a sample compact transaction
 per requested funding mint. Keep the vault's fallback table on compact
 retries even for a single signer. Provider-executed wallets reserve their
@@ -180,7 +250,8 @@ is unreadable, leave only the routes that need it uncached for retry.
 
 With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
 `pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair
-without signing. Add `--sponsored` to model sponsorship where supported.
+without signing. Add `--sponsored` to model sponsorship where supported, and
+`--v1` to model a custody wallet whose provider signs v1.
 An unavailable check exits nonzero. A route that cannot fit is a valid result.
 
 The picker previously made no route reads. A cache hit still adds none.
@@ -189,9 +260,24 @@ build and one lookup-table batch. With a warm RPC pool, the mainnet check
 used two Solana requests for Jupiter Lend and three for Kamino or Veda.
 Veda's first compatibility check raised that to 28 per vault (PRO-2728).
 
+Strategy transactions build v0. A custody wallet whose provider signs v1
+(`custodyProviderMaxTransactionVersion`) falls back to v1 only when v0 can't fit:
+a plan without lookup tables is sized before any read, and one with tables moves
+to v1 after its tables leave the v0 message oversized, keeping the blockhash and
+dropping the tables (`compileVaultSimulation`). So a sponsored payout swap on
+Jupiter Lend, which compacts to 1,248 bytes at v0, lands as one v1 transaction,
+and v0-only providers and owner-address wallets keep the compact retry. That retry
+compacts in two steps (`VaultBuildWidth`): first the compact memo and the vault's
+fallback table on the same Jupiter route, which costs the caller nothing and asks
+Jupiter nothing new, then a narrowed route (`COMPACT_SWAP_ROUTE`), which can price
+worse, as the last resort; each step may still move to v1. The
+dashboard's funding route check (`sizeVaultPlans`) applies the same rule with the
+wallet's version, cached per version. This is
+independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at v0.
+
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
-1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+1290 bytes full and 1205 compact. Queued actions (request, recovery, release)
 re-bind the same provider plan, so nothing is re-read, and a plan without lookup
 tables is sized before any RPC, so the retry costs no round trip. One still too
 large refuses before signing with `400` `details.reason: transaction_too_large`
@@ -214,9 +300,9 @@ passes a route over (logged as `sdp_api_earn_withdrawal_route_closed`); an
 unreadable route stops with its 503. A swap Jupiter won't route is a refusal
 (`SWAP_REFUSED`); its outage is unreadable. `terms.selectedOptionId` names the
 prepared option and `terms.options` lists it first, then the other open exits;
-`intent.route` keeps what the request named. A recovery on record answers
-`nextAction: select_option` (an exit SDP can't read then answers its 503, never
-dropped from the choice) and is reviewed alone. A build whose simulation
+`intent.route` keeps what the request named. A recovery is never among them:
+only `/cancel` on the withdrawal it takes back prepares one. `select_option` is
+retired: the row parser reads a stored one as `refresh`. A build whose simulation
 runs a token account short throws `WithdrawalTokenShortfall` in its balance
 words. Preparation answers `details.reason: withdrawal_route_unavailable` with
 `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`) only for an
@@ -276,8 +362,9 @@ The minute sweep repairs the record from the original attempt.
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
 nonexecution. Exposed owner transactions may have been broadcast independently.
-After submit acceptance, only track the outcome. Refresh and cancellation must
-return `409 CONFLICT`. A definite signing rejection or proven nonexecution is
+After submit acceptance, only track the outcome. Refresh must return
+`409 CONFLICT`, and so must cancellation unless the operation says `canCancel`.
+A definite signing rejection or proven nonexecution is
 terminal `failed`, with no refresh action. Retrying after that known failure
 uses a new deposit/withdrawal request and idempotency key. Unknown outcomes
 retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
@@ -288,8 +375,22 @@ capability. The public route checks `earn.manage`. Discard a preparation only
 before submit and before exposing an owner transaction. Serialize that barrier
 against submission and retain it across action versions. After submit, allow a
 best-effort cancellation request only for `CUSTODY_ASYNC_CANCELLABLE_STATUSES`
-before dispatch or during pending provider approval. A landed queued withdrawal
-cannot be cancelled through the operation. Refresh stays unavailable after submit.
+before dispatch or during pending provider approval. Refresh stays unavailable
+after submit.
+
+**`/cancel` is the one way to cancel, for every provider.** Once a provider
+holds the withdrawal (`resourceRef` names an `earn.withdrawal_request`),
+`canCancel` comes from that row: its status is the one its mechanism can be
+cancelled from (`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS`) and no cancellation
+is under way (`cancelRequestedAt`, set from the moment one is submitted).
+`/cancel` then answers `202` with a second operation
+(`prepareEarnWithdrawalCancel`), reviewed, signed and tracked like any other; the
+withdrawal ends `cancelled` when that one lands. Every refusal is one `409`,
+`operation_not_cancellable` (`withdrawalNotCancellable`), a provider's own
+included. A provider order has no such row, so `/cancel` refuses it. A new
+cancellable mechanism adds its status there, its recovery row to
+`EARN_WITHDRAWAL_ROUTES` and its branch in `prepareQueuedStrategyCancel`, never a
+route or a flag.
 
 Permission/expiry cleanup remains an internal worker safety mechanism.
 Observation-only attempts never regain broadcast authority. Signed bytes such
@@ -366,13 +467,18 @@ Pin and complete the receipt against the exposed signing action. Read it with
 An RPC memo selects a candidate. Verify signatures over the prepared
 message with the landed blockhash. Require finalized share delivery for a
 deposit, or both the expected share debit and the owner's actual payout for a
-withdrawal. The ledger writer consumes the build in the same transaction as
+withdrawal. A receipt whose present token metadata or Kamino instructions
+disprove that delivery (or a credit under the floor) moves the scan to
+`held`: it is never read again, keeps its candidate and the holding's earnings
+withheld, and logs `sdp_api_earn_owner_transaction_held` once. Omitted metadata
+stays retryable, as does a contradiction with no landing time yet.
+The ledger writer consumes the build in the same transaction as
 the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
 Scans run in due order, not chain order. A withdrawal from discovered shares
 (no `position_id`) records only once each earlier open deposit scan on its
 owner and vault has recorded its deposit or searched through the withdrawal's
-slot (`owner_scan_until_slot`, 0316). Recorded first, it would import the
+slot (`owner_scan_until_slot`, 0329). Recorded first, it would import the
 holding with an unknown cost basis that the deposit never restores. Waiting
 reads no RPC, and an abandoned deposit holds it only until that scan's next
 full pass.
@@ -387,19 +493,46 @@ as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never
 hides it.
 
-`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
-value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. SDP records
-movements before sending. A wallet broadcast can precede its observation.
-Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement, a pending wallet receipt or an open queued request. Compare net
-settled share units with the live balance after the settlement window. Group
-claims on the same holding before comparing summary balances. A change within
-`LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
-withholds `earned` only: the balance may predate it. Only financial transitions
-move `updated_at`, so polling never flaps it. A position uses only its own
-ledger. The summary combines every claim it collapses into one physical
-holding, and its totals are null while `costBasisCoverage` is `unknown`.
+Read `aggregatePositionLedgers` once after all live reads. Replay deposits,
+payouts and request reservations in time order. `costBasis` and `earned` cover
+the current SDP deposit period. Only `attribution.lifetimeEarned` carries prior
+realized gains across a full exit. Sum attributed values per physical holding
+before grouping by deposit token. Full wallet totals and withdrawal limits
+still include external units. Free intermediates have a separate inventory.
+
+Record sparse balance changes only for settled holdings.
+Sum `count` on `sdp_api_earn_external_positions_detected` for first verified
+external discoveries. Deduplicate by organization, environment and physical
+holding across list and detail reads. Never log wallet identifiers.
+
+When custody and address claims share a balance, record the combined change
+on one visible claim so the next summary can replay it. For a filtered list
+or detail read, include settled, open siblings in that comparison only.
+Never project their principal onto the visible claim. A sibling exit
+alone cannot make that balance exclusive. Check the combined history for
+unpriced outflows and matching ownership before replaying one claim. A
+receipt pre-balance can prove an outflow even without a prior read.
+Lock all claims on the holding in position ID order before saving a change
+or closing at zero. Check each claim for overlapping or newer observations
+in a fresh snapshot after locking. Both hydration and settlement close a
+tracked row only with a versioned zero. The close saves
+that zero in the same transaction if hydration skipped it. If a write
+fails or loses a race, keep the row visible for the next list or detail read.
+After an exit with no pre-balance, save the first matching balance too. An
+unexplained surplus at that point could have preceded or followed the exit,
+so withhold it until the timing is known.
+A verified receipt can supply the pre-balance for single-account providers.
+Order queue payouts and cancellations by the closing transaction's slot.
+A standalone release returns the intermediate only for the redemption whose
+creation signature it proves. Reusing the address proves no payout or return.
+When only escrow links two deposits, withhold the period estimate if the
+receipts cannot establish which landed first, the deposit or the payout.
+A prepared owner build blocks balance inference until its scan resolves. A
+matched receipt, unknown basis, missing payout, settling movement or open
+queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`
+of a read withholds valuation. Never treat an unpriced outflow as a loss or a
+positive balance change as profit. Balance observations cannot detect offsetting
+moves between reads. This is proportional attribution, not transaction history.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts
@@ -441,33 +574,28 @@ escrow distinct from payout and unknown amounts unknown.
 The observer may skip optional holding closure; a detail read that closes an
 empty holding must return its persisted closure in that same response.
 
-Expired solver recovery adds zero provider reads without an eligible recorded
-request and one live proof read on the usual path. Skip stale closed or no-longer
-expired candidates in position-scoped creation order, capped at three proof
-reads instead of unbounded N+1 reads. Stop at the first proven recovery; never
-scan another position. After three stale candidates, one database lookahead
-returns no recovery if exhausted or defers recovery if more remain. Deferred
-recovery omits only that option; other available routes remain usable. With no
-surviving route, return retryable `503 SERVICE_UNAVAILABLE`. Actual proof or
-provider-read failures still fail closed. Reusing that call's validated proof
-in build admission avoids a duplicate proof read before existing provider
-validation and simulation. Never persist
-that evidence or accept it from a caller; every later preparation or refresh
-reads fresh provider state.
-Offer one recovery choice per review.
+Cancelling a queued request proves only the escrow it names, from the live
+request the provider's cancel build reads and hands back: two RPC requests per
+review or refresh with a warm pool, where reading it separately took four. Never
+scan other requests, persist that evidence or accept it from a caller; every
+later preparation or refresh reads fresh provider state. At submission, lock
+the withdrawal request and recheck cancellation before accepting a second
+review. Migration 0338 checks for open requests without an operation before
+removing recovery by position. If it fails, keep the previous API serving
+until the request settles or its original operation can be verified and restored.
 Route reads degrade independently, but when no route survives, an unreadable
 provider or an unusable swap quote (`SWAP_UNAVAILABLE`) answers `503`, never
 the no-route `400`. Reads of a recorded
 obligation (expired escrow, pending release) fail closed through
 `rethrowVaultProviderFailure`.
-Returning shares is `settlementOutcome: recovered`, not delivered asset payout.
-The new reviewed withdrawal retains source grants and leaves the original
-operation's post-submit cancellation barrier intact.
+Returning shares is `settlementOutcome: recovered` on the cancellation, never a
+delivered payout. A cancellation keeps the position's source grants.
 
-Hastra release uses `release_current_redemption`, with explicit selection even
-when it is the only route. A bounded project/position lookup must find a known
-pending operator redemption. Bind consent to the live amount, creation time
-and authenticated creation signature. Recheck before signing or broadcasting.
+Cancelling a Hastra redemption prepares `release_current_redemption` for the
+request its operation names. Refreshing that review only rebuilds it for the same
+redemption: once that one is closed the refresh is refused, whatever the address
+holds by then. Bind consent to the live amount, creation time and authenticated
+creation signature. Recheck before signing or broadcasting.
 The provider instruction targets the reusable address, so an external broadcast
 can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its
@@ -484,22 +612,31 @@ endpoints answering, fails it `TRANSACTION_EXPIRED`. A single endpoint leaves
 it pending; two pooled misses can come from a lagging or pruned backend. An observation-only
 release is adopted for the same proof. Match the organization, project, environment,
 position, owner, custody source, provider, PDA and mints. Causal row ordering is local bookkeeping, never onchain cycle
-proof. Leave the historical financial row unchanged; end its operation with
-`REDEMPTION_SUPERSEDED`, null settled amount and null settlement outcome. This
-terminates tracking without proving nonexecution or permitting an automatic
-retry. Covered requests and actions leave background polling. Close the current request and
+proof. Leave the financial request row unchanged. The request the release
+closed, matched by the last authenticated creation before the finalized
+cancellation, ends its operation `cancelled` with no
+settled amount. Any earlier one it covers ends `REDEMPTION_SUPERSEDED` with a
+null outcome too, which stops tracking without proving nonexecution or
+permitting an automatic retry. Covered requests and actions leave background
+polling. Close the current request and
 revoke only Hastra's burn delegation if still present; preserve unrelated
 delegates. Guarantee no unlocked
 amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
-Keep the existing exact-byte signing and post-submit cancel/refresh barriers.
+Keep the existing exact-byte signing and post-submit refresh barriers.
+
+While a redemption is closed with an unknown outcome, the operation returns
+`withdrawalRequest.status: closed_or_unknown` with both dates null. The dashboard
+withholds the total until history proves the outcome.
 
 Manual recovery of a finalized release with unreadable events requires an
 authenticated operator and a second reviewer for the exact request. The
 command alerts on-call before writing and verifies the finalized receipt.
 Both identities, evidence, completion and cooldown commit together under a
 fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
-The normal worker verifies provider events automatically.
+The normal worker verifies provider events automatically. After manual recovery,
+match the amount in the finalized cancellation receipt to the creation it
+closed. If it differs from the quote, always read that creation's receipt.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

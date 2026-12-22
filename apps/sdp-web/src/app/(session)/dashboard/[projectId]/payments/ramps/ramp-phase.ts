@@ -4,7 +4,7 @@ import type {
   RampDirection,
 } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatExactDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { getRampProviderLabel } from "@/lib/ramps";
@@ -278,7 +278,7 @@ export function rampPhaseCopy(
     t("DashboardPayments.transactionDetail.theTokens");
   // Every digit: a review compares amounts that may differ past six places.
   const amountOf = (value: string | undefined, unit: string) =>
-    value === undefined ? null : `${formatDecimalAmount(value, options.locale)} ${unit}`;
+    value === undefined ? null : `${formatExactDecimalAmount(value, options.locale)} ${unit}`;
   const values: TranslationValues = {
     provider,
     token,

@@ -34,6 +34,7 @@ function row(overrides: Record<string, unknown> = {}) {
   return {
     action_status: "finalized",
     signature: "exact-signature",
+    failure_code: null,
     failure_reason: null,
     request_status: "cancelled",
     cancel_signature: "exact-signature",
@@ -72,6 +73,24 @@ describe("exact withdrawal recovery projection", () => {
       "project",
       "sandbox",
     ]);
+  });
+
+  it("reports expiry of the recovery while the original escrow stays open", async () => {
+    mocks.read.mockResolvedValue(
+      row({
+        action_status: "failed",
+        failure_code: "TRANSACTION_EXPIRED",
+        failure_reason: "The request remained open",
+        request_status: "expired_cancelable",
+        closing_signature: null,
+      })
+    );
+    expect(await projectWithdrawalRecovery(env, scope, operation, "exact-action")).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "TRANSACTION_EXPIRED", message: "The request remained open" },
+      result: { settledAmount: null, settlementOutcome: null },
+    });
   });
 
   it("does not complete from a different action's cancellation", async () => {

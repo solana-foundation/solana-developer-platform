@@ -25,6 +25,7 @@ import {
   PAYMENT_STATUS_TONE,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
@@ -32,6 +33,8 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { formatDate, formatDateTime } from "@/lib/date-format";
+import { paymentsActivityHref } from "@/lib/payments-routes";
+import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { AddExternalAccountDialog } from "./add-external-account-dialog";
 import { SETTLED_PAYOUT_STATUSES } from "./counterparty-detail.data";
@@ -282,7 +285,11 @@ function AddressesTable({ accounts }: { accounts: CounterpartyAccount[] }) {
               <TableCell className="text-body text-secondary">
                 <span className="inline-flex max-w-full items-center gap-1.5">
                   <span className="truncate tabular-nums" title={account.details.address}>
-                    {shortenAddress(account.details.address)}
+                    <DashboardIdentity
+                      target={{ kind: "address", address: account.details.address }}
+                    >
+                      {shortenAddress(account.details.address)}
+                    </DashboardIdentity>
                   </span>
                   <WalletMetadataCopyButton
                     value={account.details.address}
@@ -334,7 +341,6 @@ function SavedAddresses({
     return (
       <ListEmptyState
         message={t("DashboardPayments.counterparty.detail.noAddresses")}
-        description={t("DashboardPayments.counterparty.detail.noAddressesDescription")}
         action={addAddressButton}
       />
     );
@@ -376,7 +382,7 @@ function PaymentAmount({ transfer }: { transfer: PaymentTransferSummary }) {
       <>
         <span className="font-medium text-primary">
           {sign}
-          {formatDecimalAmount(transfer.fiatAmount, locale)}
+          {formatExactAmount(transfer.fiatAmount, locale)}
         </span>
         <span className="text-secondary"> {transfer.fiatCurrency.toUpperCase()}</span>
       </>
@@ -429,7 +435,10 @@ function PaymentsTable({
               <TableRow
                 key={transfer.id}
                 className="cursor-pointer"
-                onClick={() => onSelect(transfer)}
+                onClick={(event) => {
+                  if (event.target instanceof Element && event.target.closest("a,button")) return;
+                  onSelect(transfer);
+                }}
               >
                 <TableCell className="text-body whitespace-nowrap">
                   <StatusText tone={PAYMENT_STATUS_TONE[transfer.status]}>
@@ -453,7 +462,22 @@ function PaymentsTable({
                   <PaymentAmount transfer={transfer} />
                 </TableCell>
                 <TableCell className="truncate text-body text-secondary tabular-nums">
-                  {wallet ? <span title={wallet}>{shortenAddress(wallet)}</span> : "—"}
+                  {wallet ? (
+                    <span title={wallet}>
+                      <DashboardIdentity
+                        target={
+                          transfer.custodyWalletId
+                            ? { kind: "wallet", id: transfer.custodyWalletId }
+                            : { kind: "address", address: wallet }
+                        }
+                        copyAddress={wallet}
+                      >
+                        {shortenAddress(wallet)}
+                      </DashboardIdentity>
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </TableCell>
                 <TableCell className="text-body whitespace-nowrap text-secondary">
                   {formatDateTime(locale, timeZone, transfer.createdAt)}
@@ -496,12 +520,7 @@ function RecentPayments({
       />
     );
   }
-  return (
-    <ListEmptyState
-      message={t("DashboardPayments.counterparty.detail.noPayments")}
-      description={t("DashboardPayments.counterparty.detail.noPaymentsDescription")}
-    />
-  );
+  return <ListEmptyState message={t("DashboardPayments.counterparty.detail.noPayments")} />;
 }
 
 /**
@@ -599,11 +618,7 @@ export function CounterpartyDetailWorkspace({
           aside={
             recentTransfers.length === 0 ? undefined : (
               <Button asChild variant="outline" size="sm">
-                <Link
-                  href={href(
-                    `/dashboard/payments/transactions?counterpartyId=${encodeURIComponent(counterparty.id)}`
-                  )}
-                >
+                <Link href={href(paymentsActivityHref({ counterpartyId: counterparty.id }))}>
                   {t("DashboardPayments.counterparty.detail.seeAllInTransactions")}
                 </Link>
               </Button>
@@ -615,12 +630,6 @@ export function CounterpartyDetailWorkspace({
             failed={transfersFailed}
             onSelect={setSelectedTransfer}
           />
-        </DetailBlock>
-
-        <DetailBlock title={t("DashboardPayments.counterparty.detail.notKeptHere")}>
-          <p className="mt-2 max-w-[32em] text-body text-secondary">
-            {t("DashboardPayments.counterparty.detail.notKeptHereDescription")}
-          </p>
         </DetailBlock>
 
         {canWrite ? (

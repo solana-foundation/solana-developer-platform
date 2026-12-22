@@ -4,22 +4,17 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   type EarnWithdrawalExitRouteId,
-  earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation } from "@sdp/types/operations";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Callout } from "@sdp/ui/callout";
+import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
+import { HeightReveal } from "@sdp/ui/height-reveal";
 import { Select, SelectItem } from "@sdp/ui/select";
-import {
-  type FormEvent,
-  type Ref,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import { type FormEvent, type Ref, useId, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -34,7 +29,6 @@ import {
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
-import { EarnOperationPending } from "./earn-operation-review";
 import { reviewDescription } from "./earn-review-rules";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -60,8 +54,9 @@ import {
   type EarnWithdrawLimit,
   type EarnWithdrawMax,
   type EarnWithdrawSource,
+  earnPayoutMint,
+  earnPayoutMints,
   earnPositionOutgoing,
-  earnWithdrawalRecoveryRequest,
   earnWithdrawalRequest,
   earnWithdrawLimit,
   earnWithdrawLimitIn,
@@ -73,20 +68,9 @@ import {
 import { type EarnWithdrawStrategy, EarnWithdrawSummary } from "./earn-withdraw-summary";
 import { withdrawNote, withdrawSubmitLabel } from "./earn-withdraw-terms";
 import { EarnWithdrawalOpenRoutes, EarnWithdrawalRoutePicker } from "./earn-withdrawal-routes";
-import { useAutoPrepare } from "./use-earn-prepared-operation";
 import { useEarnSubmissionHandoff } from "./use-earn-submission-handoff";
 
 type Translate = ReturnType<typeof useTranslations>;
-
-/**
- * Get shares back: the withdrawal that returns a position's set-aside shares. SDP answers it
- * with the recovery beside any exit still open (`select_option`); the member already said which
- * they want, so a lone recovery is prepared for review, and nothing moves until they submit it.
- */
-interface EarnWithdrawRecovery {
-  /** The route choice already waiting on the position (Needs action names it), adopted as is. */
-  readonly adopt?: Operation;
-}
 
 /**
  * A withdrawal drawn in place on its strategy's page: the position it takes from, when more than
@@ -99,7 +83,6 @@ interface EarnWithdrawRecovery {
  * @param props.initialPosition - The position it opens on, kept while a submitted withdrawal takes
  *   it off the positions read.
  * @param props.source - Whether it takes the position's shares or redeems its par intermediate.
- * @param props.recover - Opens on Get shares back: no amount, prepared as it opens.
  * @param props.strategy - The strategy's name, provider and share mint.
  * @param props.operations - The shared operations feed, for what is already on its way out.
  * @param props.walletName - Names a custody wallet.
@@ -114,7 +97,6 @@ export function EarnWithdrawSection({
   positions,
   initialPosition,
   source,
-  recover,
   strategy,
   operations,
   walletName,
@@ -127,7 +109,6 @@ export function EarnWithdrawSection({
   positions: readonly EarnVaultPosition[];
   initialPosition: EarnVaultPosition;
   source: EarnWithdrawSource;
-  recover?: EarnWithdrawRecovery;
   strategy: EarnWithdrawStrategy;
   operations: readonly Operation[] | undefined;
   walletName: (walletId: string) => string;
@@ -138,7 +119,7 @@ export function EarnWithdrawSection({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
-  const section = useEarnSectionOperation(onUpdated, recover?.adopt, onPendingChange);
+  const section = useEarnSectionOperation(onUpdated, onPendingChange);
   const { position, listed, choosePosition } = useWithdrawPosition(
     positions,
     initialPosition,
@@ -147,14 +128,12 @@ export function EarnWithdrawSection({
   const form = useEarnWithdrawForm({
     position,
     source,
-    recover,
     section,
     operations,
     withdrawalSlippage: strategy.withdrawalSlippage,
+    cluster: strategy.cluster,
   });
-  useRecoveryChoice(section, recover !== undefined);
   const { operation, step } = section;
-  const recovering = recover !== undefined;
   useEarnSubmissionHandoff(
     section,
     {
@@ -181,7 +160,6 @@ export function EarnWithdrawSection({
             form={form}
             position={position}
             positions={listed}
-            recovering={recovering}
             section={section}
             strategy={strategy}
             walletName={walletName}
@@ -196,20 +174,16 @@ export function EarnWithdrawSection({
           <EarnWithdrawSummary
             operation={operation}
             position={position}
-            // With several positions, the From field names the wallet; Get shares back has none.
-            showPaidTo={recovering || listed.length <= 1}
-            slippage={
-              recovering ? null : (
-                <EarnWithdrawSlippageRow form={form} section={section} strategy={strategy} />
-              )
-            }
+            // With several positions, the From field names the wallet.
+            showPaidTo={listed.length <= 1}
+            slippage={<EarnWithdrawSlippageRow form={form} section={section} strategy={strategy} />}
             step={step}
             strategy={strategy}
             walletName={walletName}
           />
         }
         terms={step === "review" ? reviewTerms(operation) : undefined}
-        title={withdrawTitle(strategy, source, position, recovering, t)}
+        title={withdrawTitle(strategy, source, position, t)}
       />
     </form>
   );
@@ -217,15 +191,13 @@ export function EarnWithdrawSection({
 
 /**
  * What the withdrawal takes: From the position of, when more than one wallet holds the strategy,
- * and the amount; Get shares back takes neither. Once SDP has prepared it, the route choice:
- * every route while SDP waits for one, else the other open routes, folded.
+ * and the amount. Once SDP has prepared it, the other open routes, folded.
  */
 function EarnWithdrawFields({
   choosePosition,
   form,
   position,
   positions,
-  recovering,
   section,
   strategy,
   walletName,
@@ -234,21 +206,11 @@ function EarnWithdrawFields({
   form: EarnWithdrawForm;
   position: EarnVaultPosition;
   positions: readonly EarnVaultPosition[];
-  recovering: boolean;
   section: EarnSectionOperation;
   strategy: EarnWithdrawStrategy;
   walletName: (walletId: string) => string;
 }) {
-  const t = useTranslations();
   const { operation } = section;
-  if (recovering) {
-    if (operation === undefined) {
-      return section.busy ? (
-        <EarnOperationPending live reason={t("DashboardEarn.core.preparing")} />
-      ) : null;
-    }
-    return <EarnWithdrawRoutes section={section} strategy={strategy} />;
-  }
   return (
     <>
       {positions.length > 1 ? (
@@ -261,26 +223,20 @@ function EarnWithdrawFields({
         />
       ) : null}
       <EarnWithdrawAmountField form={form} />
-      {operation ? <EarnWithdrawRoutes section={section} strategy={strategy} /> : null}
+      <EarnWithdrawPayoutField
+        form={form}
+        positionId={position.id}
+        tokenMint={position.tokenMint}
+      />
+      {operation ? (
+        <EarnWithdrawalRoutePicker
+          busy={section.pending}
+          onChoose={(optionId) => void section.review.chooseRoute(optionId)}
+          operation={operation}
+          shareMint={strategy.shareMint}
+        />
+      ) : null}
     </>
-  );
-}
-
-function EarnWithdrawRoutes({
-  section,
-  strategy,
-}: {
-  section: EarnSectionOperation;
-  strategy: EarnWithdrawStrategy;
-}) {
-  if (section.operation === undefined) return null;
-  return (
-    <EarnWithdrawalRoutePicker
-      busy={section.pending}
-      onChoose={(optionId) => void section.review.chooseRoute(optionId)}
-      operation={section.operation}
-      shareMint={strategy.shareMint}
-    />
   );
 }
 
@@ -316,15 +272,13 @@ function reviewTerms(operation: Operation | undefined): string | undefined {
   return operation === undefined ? undefined : reviewDescription(operation);
 }
 
-/** Withdraw from the strategy, Redeem its par intermediate, or Get shares back. */
+/** Withdraw from the strategy, or Redeem its par intermediate. */
 function withdrawTitle(
   strategy: EarnWithdrawStrategy,
   source: EarnWithdrawSource,
   position: EarnVaultPosition,
-  recovering: boolean,
   t: Translate
 ): string {
-  if (recovering) return t("DashboardMarkets.strategyRecord.getSharesBack");
   // The par intermediate is Hastra's wYLDS, which the token list doesn't name; the copy does,
   // as the Redeem button and the holdings row do.
   if (source === "intermediate" && position.parIntermediate !== undefined) {
@@ -372,6 +326,8 @@ const withdrawFormSchema = z.object({
   max: earnWithdrawMaxSchema.optional(),
   slippage: earnSlippageChoiceSchema.optional(),
   route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+  /** The stablecoin chosen to receive; undefined until chosen, so the suggestion applies. */
+  payout: z.string().optional(),
 });
 
 type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
@@ -402,17 +358,17 @@ function withdrawAmountRefresh(
 function useEarnWithdrawForm({
   position,
   source,
-  recover,
   section,
   operations,
   withdrawalSlippage,
+  cluster,
 }: {
   position: EarnVaultPosition;
   source: EarnWithdrawSource;
-  recover: EarnWithdrawRecovery | undefined;
   section: EarnSectionOperation;
   operations: readonly Operation[] | undefined;
   withdrawalSlippage: EarnWithdrawStrategy["withdrawalSlippage"];
+  cluster: SolanaCluster | undefined;
 }) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
@@ -425,15 +381,23 @@ function useEarnWithdrawForm({
     max: undefined,
     slippage: undefined,
     route: undefined,
+    payout: undefined,
   });
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { values } = form;
   const limit = section.inputsHeld
     ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
     : live;
+  const { payoutMints, payoutMint } = useEarnPayoutChoice({
+    cluster,
+    position,
+    offered: limit.unit === "token",
+    section,
+    chosen: values.payout,
+  });
   const maxOffer = earnWithdrawMax(limit);
   // Keep prepared terms intact for retries.
-  if (recover === undefined && !section.inputsHeld) {
+  if (!section.inputsHeld) {
     const refresh = withdrawAmountRefresh(values, limit.unit, maxOffer);
     if (refresh?.kind === "clear") {
       edit({ amount: "", unit: limit.unit, max: undefined });
@@ -464,15 +428,6 @@ function useEarnWithdrawForm({
   );
 
   function send(nextRoute: EarnWithdrawalExitRouteId | undefined) {
-    if (recover !== undefined) {
-      const { fingerprint, intent } = earnWithdrawalRecoveryRequest(
-        projectId,
-        position,
-        nextRoute,
-        withdrawalSlippage
-      );
-      return section.run(fingerprint, intent);
-    }
     const parsed = form.validate();
     if (!parsed.ok || amountError !== undefined || overFree) {
       document.getElementById(amountId)?.focus();
@@ -486,15 +441,10 @@ function useEarnWithdrawForm({
       unit: parsed.data.unit,
       slippageBps: tolerance.bps,
       route: nextRoute,
+      payoutMint,
     });
     return section.run(fingerprint, intent);
   }
-
-  // Get shares back has nothing to fill in, so it prepares as it opens, unless it adopted the
-  // route choice already waiting on the position.
-  useAutoPrepare(async () => {
-    if (recover !== undefined && recover.adopt === undefined) await send(undefined);
-  });
 
   function edit(patch: Partial<WithdrawFormValues>) {
     // Nobody edits a locked field: a change then is a select settling after a read took its
@@ -523,9 +473,11 @@ function useEarnWithdrawForm({
     overFree,
     slippage: tolerance.choice,
     slippageOpen,
+    payoutMint,
+    payoutMints,
+    choosePayout: (mint: string) => edit({ payout: mint }),
     locked: section.inputsLocked,
-    reviewBlocked:
-      recover === undefined && (amountError !== undefined || overFree || tolerance.invalid),
+    reviewBlocked: amountError !== undefined || overFree || tolerance.invalid,
     prepare,
     /** Prepares again on an exit the refusal named as still open. */
     takeRoute: (next: EarnWithdrawalExitRouteId) => {
@@ -533,12 +485,15 @@ function useEarnWithdrawForm({
       void send(next);
     },
     changeAmount: (value: string) => edit({ amount: value, max: undefined }),
-    /** Takes another wallet's position; the amount asked of the last one goes with it. */
+    /**
+     * Takes another wallet's position; the amount and payout asked of the last one go with it,
+     * so the new position's own suggestion applies.
+     */
     switchPosition: (choose: () => void) => {
       // As in edit: a locked From only moves when a read took its position away.
       if (section.inputsLocked) return;
       choose();
-      edit({ amount: "", max: undefined });
+      edit({ amount: "", max: undefined, payout: undefined });
     },
     takeMax: (offer: { amount: string; max: EarnWithdrawMax | undefined }) =>
       edit({ amount: offer.amount, max: offer.max }),
@@ -550,30 +505,42 @@ function useEarnWithdrawForm({
 type EarnWithdrawForm = ReturnType<typeof useEarnWithdrawForm>;
 
 /**
- * Get shares back, answered with a route choice: the member already said they want the shares,
- * so a lone recovery among the routes is prepared for review, once per operation. Anything else
- * (several recoveries, none, or a failed attempt) stays a choice they make.
+ * The stablecoins the withdrawal can pay out in, and the one it sends: what a held request
+ * names, else the choice, else SDP's suggestion, else the position's token.
  */
-function useRecoveryChoice(section: EarnSectionOperation, recovering: boolean) {
-  const chosen = useRef<string>(undefined);
-  const { operation } = section;
-  const recoveries =
-    operation?.nextAction?.type === "select_option"
-      ? operation.terms.options.filter(
-          (option) => earnWithdrawalRouteOf(option)?.purpose === "recovery"
-        )
-      : [];
-  const only = recoveries.length === 1 ? recoveries[0]?.id : undefined;
-  const operationId = operation?.id;
-  const choose = useEffectEvent((optionId: string) => {
-    void section.review.chooseRoute(optionId);
-  });
-  useEffect(() => {
-    if (!recovering || only === undefined || operationId === undefined) return;
-    if (chosen.current === operationId) return;
-    chosen.current = operationId;
-    choose(only);
-  }, [only, operationId, recovering]);
+function useEarnPayoutChoice({
+  cluster,
+  position,
+  offered,
+  section,
+  chosen,
+}: {
+  cluster: SolanaCluster | undefined;
+  position: EarnVaultPosition;
+  offered: boolean;
+  section: EarnSectionOperation;
+  chosen: string | undefined;
+}) {
+  const candidates = offered ? earnPayoutMints(cluster, position.tokenMint) : [];
+  // The positions read carries the suggestion, and leaves it out where this deployment
+  // doesn't offer payout swaps: then there is no menu and the withdrawal pays in the token.
+  const payoutMints = position.suggestedPayoutMint !== undefined ? candidates : [];
+  const suggested = position.suggestedPayoutMint ?? undefined;
+  const intent = section.operation?.intent;
+  const held =
+    section.inputsHeld && intent?.kind === "earn.withdraw"
+      ? (intent.payoutMint ?? position.tokenMint)
+      : undefined;
+  return {
+    payoutMints,
+    payoutMint: earnPayoutMint({
+      mints: payoutMints,
+      tokenMint: position.tokenMint,
+      held,
+      chosen,
+      suggested,
+    }),
+  };
 }
 
 /** From the position of: one per wallet that holds the strategy; a change clears the amount. */
@@ -670,6 +637,83 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       unit={limitUnit(form.limit, t)}
       value={form.amount}
     />
+  );
+}
+
+/**
+ * Receive as, folded under More options as Other ways to withdraw is: the stablecoin the
+ * withdrawal pays out in, apart from the amount, which always counts in the position's token.
+ * Shown only where payout swaps are offered for this position. It opens on its own while the
+ * payout differs from the position's token (SDP's suggestion, or a held request's), so a swap
+ * is never chosen out of sight; the review states the swap's terms. Closing it holds only for
+ * the payout it showed: another position, or a payout that changes without a choice, opens it
+ * again. Opening it holds, so choosing the position's token inside it never folds it away.
+ */
+function EarnWithdrawPayoutField({
+  form,
+  positionId,
+  tokenMint,
+}: {
+  form: EarnWithdrawForm;
+  positionId: string;
+  tokenMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const id = useId();
+  const panelId = useId();
+  const [toggled, setToggled] = useState<{ open: boolean; payout: string; position: string }>();
+  if (form.payoutMints.length < 2) return null;
+  const swaps = form.payoutMint !== tokenMint;
+  const held =
+    toggled !== undefined &&
+    toggled.position === positionId &&
+    (toggled.open || toggled.payout === form.payoutMint);
+  const open = held && toggled !== undefined ? toggled.open : swaps;
+  return (
+    <div>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setToggled({ open: !open, payout: form.payoutMint, position: positionId })}
+      >
+        {t("DashboardEarn.core.moreOptions")}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-4 transition-transform duration-(--motion-duration-slow) ease-reveal",
+            open && "rotate-90"
+          )}
+        />
+      </button>
+      <div id={panelId}>
+        <AnimatePresence initial={false}>
+          {open ? (
+            <HeightReveal key="payout">
+              <div className="pt-3">
+                <EarnFormField id={id} label={t("DashboardEarn.core.payoutReceiveAs")}>
+                  <Select
+                    disabled={form.locked}
+                    id={id}
+                    onValueChange={(value) => {
+                      if (value !== null && value !== form.payoutMint) form.choosePayout(value);
+                    }}
+                    value={form.payoutMint}
+                  >
+                    {form.payoutMints.map((mint) => (
+                      <SelectItem key={mint} value={mint}>
+                        {tokenSymbol(mint)}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                </EarnFormField>
+              </div>
+            </HeightReveal>
+          ) : null}
+        </AnimatePresence>
+      </div>
+    </div>
   );
 }
 

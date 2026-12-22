@@ -9,15 +9,18 @@ import {
 } from "@/db/repositories/operations.repository";
 import * as auditServices from "@/services/audit.service";
 import { repairEarnAcceptanceAudits } from "@/services/operation-execution-audit.service";
+import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import * as registry from "./execution-registry";
 import * as approval from "./redemption-release-approval";
 import {
   parseRedemptionReleaseRecoveryArgs,
   type RedemptionReleaseRecoveryInput,
   recoverCurrentRedemptionRelease,
 } from "./redemption-release-recovery";
+import { repairRedemptionReleaseOutcomes } from "./strategy-redemption-release.service";
 
 const credential = { runId: "123", token: "fixture" };
 const scope: OperationScope = {
@@ -29,8 +32,9 @@ const USER = "user_operator_release";
 const OWNER = "11111111111111111111111111111111";
 const POSITION = "position_operator_release";
 const BUILD = "build_operator_release";
-const PDA = "pda_operator_release";
+const PDA = getBase58Decoder().decode(new Uint8Array(32).fill(3));
 const SIGNATURE = getBase58Decoder().decode(new Uint8Array(64).fill(1));
+const INTERMEDIATE = getBase58Decoder().decode(new Uint8Array(32).fill(4));
 const OTHER_SIGNATURE = getBase58Decoder().decode(new Uint8Array(64).fill(2));
 const operations = () => createOperationsRepository(getDb(env));
 const queues = () => createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
@@ -108,7 +112,7 @@ beforeEach(async () => {
     mechanism: "operator_redemption",
     shareDecimals: 6,
     assetDecimals: 6,
-    intermediateMint: "intermediate",
+    intermediateMint: INTERMEDIATE,
     releaseAmount: "9",
     releaseCreationSignature: "creation",
     releaseCreatedAt: "2026-12-01T00:00:00.000Z",
@@ -149,6 +153,7 @@ beforeEach(async () => {
   });
   const claim = await operations().claimAction(scope, record.operation.id, record.operation);
   await operations().requestExecution(scope, claim, {
+    stage: "fully_signed",
     signedTransaction: "AQ==",
     signature: SIGNATURE,
     lastValidBlockHeight: "1000",
@@ -176,6 +181,74 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("operator redemption release recovery", () => {
+  const rpc = installClusterRpcResponder();
+
+  it("proves the replacement after manual recovery returns 12 instead of the reviewed 9", async () => {
+    enableCorroboratingTestRpc();
+    const db = getDb(env);
+    await db.execute(
+      `INSERT INTO earn_vault_withdrawal_requests (
+         id, organization_id, project_id, environment, provider, position_id, owner_address,
+         vault_address, token_mint, share_mint, request_address, status, mechanism, shares,
+         quoted_assets, share_decimals, asset_decimals, intermediate_mint, intermediate_amount,
+         client_request_id, idempotency_fingerprint, creation_signature, created_at)
+       VALUES ('replacement', ?, ?, 'sandbox', 'hastra', ?, ?, 'vault', 'token', 'shares', ?,
+         'pending', 'operator_redemption', '0', '12', 6, 6, ?, '12',
+         'replacement', 'replacement', ?, '2026-01-01T00:00:00.000Z')`,
+      [scope.organizationId, scope.projectId, POSITION, OWNER, PDA, INTERMEDIATE, OTHER_SIGNATURE]
+    );
+    await scoped(() =>
+      recoverCurrentRedemptionRelease(env, input, credential, async () => receipt())
+    );
+    const replacement = { ...scope, withdrawalRequestId: "replacement" };
+    expect(await queues().findSupersedingRedemptionRelease(replacement)).toMatchObject({
+      cancelsRequest: null,
+    });
+
+    rpc.answer("getSignaturesForAddress", [{ signature: OTHER_SIGNATURE, slot: 123, err: null }]);
+    rpc.respond("getTransaction", ({ params }) => ({
+      result: {
+        slot: 123,
+        blockTime: 1_700_000_000,
+        transaction: {
+          message: { accountKeys: [], instructions: [], recentBlockhash: PDA },
+          signatures: [String(params[0])],
+        },
+        meta: {
+          err: null,
+          logMessages: [params[0] === SIGNATURE ? "cancel" : "create"],
+          fee: 5000,
+          preBalances: [],
+          postBalances: [],
+          preTokenBalances: [],
+          postTokenBalances: [],
+        },
+      },
+    }));
+    vi.mocked(vi.spyOn(registry, "resolveVaultParRedemptionClient"), {
+      partial: true,
+    }).mockReturnValue({
+      decodeParRedemptionLifecycleEvents: async (_ctx, observation) => [
+        {
+          kind: observation.logs?.[0] === "cancel" ? "redemptionCancelled" : "redemptionRequested",
+          requestAddress: PDA,
+          owner: OWNER,
+          intermediateMint: INTERMEDIATE,
+          intermediateAmount: "12",
+          occurredAt: "1700000000",
+        },
+      ],
+    });
+    await scoped(() =>
+      repairRedemptionReleaseOutcomes(env, scope.environment, Date.now() + 1_800_000)
+    );
+    expect(await queues().findSupersedingRedemptionRelease(replacement)).toMatchObject({
+      cancelsRequest: true,
+      signature: SIGNATURE,
+    });
+    expect((await state()).movements).toEqual([]);
+  });
+
   it("backfills missing exit acceptance atomically with the original identity, once across overlapping sweeps", async () => {
     const repair = () =>
       scoped(() => repairEarnAcceptanceAudits(env, scope.environment, Date.now() + 120_000));

@@ -14,10 +14,10 @@ or with an explicit `GAP`.
 | Section        | Critical flows                               | Spec                                                                                               |
 | -------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | account        | profile, security, and preferences           | GAP                                                                                                |
+| activity       | search, filter and open the ledger           | payments-command-center.e2e.spec.ts                                                                |
 | allowlist      | manage the address allowlist                 | GAP                                                                                                |
 | feedback       | send feedback to the SDP team                | GAP                                                                                                |
 | api-keys       | create, reveal, and revoke API keys          | api-keys.e2e.spec.ts                                                                               |
-| helius-rings   | ring configuration                           | GAP                                                                                                |
 | integrations   | connect and manage integrations              | GAP                                                                                                |
 | issuance       | issue a token end to end                     | issuance.e2e.spec.ts                                                                               |
 | markets        | market listings and detail                   | GAP                                                                                                |
@@ -27,6 +27,4 @@ or with an explicit `GAP`.
 | wallets        | create and manage wallets                    | wallets.e2e.spec.ts                                                                                |
 | [...unmatched] | a missing page keeps the Project's shell     | project-url-scope.e2e.spec.ts                                                                      |
 
-Non-dashboard flows with dedicated specs: sign-in/sign-up entry
-(`auth-entry.e2e.spec.ts`), theming (`theme.e2e.spec.ts`), private channels
-(`private-channels.e2e.spec.ts`).
+Dedicated specs also cover sign-in and sign-up (`auth-entry.e2e.spec.ts`) and theming (`theme.e2e.spec.ts`).

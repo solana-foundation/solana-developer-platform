@@ -294,7 +294,7 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
       owner: OWNER,
       providerReferences: [],
     });
-    expect(live.get("p1")).toEqual(VALUE);
+    expect(live.get("p1")).toEqual({ ...VALUE, slots: { oldest: 201, newest: 201 } });
     expect(live.has("p2")).toBe(false);
     expect(observations.completedScopes.has(vaultPositionDiscoveryScope("kamino", OWNER))).toBe(
       true
@@ -342,7 +342,9 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
         }
       );
       const available = bank === 201;
-      expect(live.get("p1")).toEqual(available ? VALUE : undefined);
+      expect(live.get("p1")).toEqual(
+        available ? { ...VALUE, slots: { oldest: 201, newest: 201 } } : undefined
+      );
       expect(live.has("p2")).toBe(false);
       expect(observations.completedScopes.has(vaultPositionDiscoveryScope("kamino", OWNER))).toBe(
         available
@@ -571,7 +573,7 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
   });
 
   it.each([
-    [101, VALUE],
+    [101, { ...VALUE, slots: { oldest: 101, newest: 101 } }],
     [100, undefined],
   ])(
     "shares one minimum-slot scope whose verdict holds for every caller: bank %s",
