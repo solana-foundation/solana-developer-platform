@@ -60,11 +60,12 @@ function useCompactMenu() {
 }
 
 const MENU_ITEM = '[role^="menuitem"]';
+const MENU_STOP = `[data-slot="menu-search"], ${MENU_ITEM}`;
 
 /**
  * The arrows stop at a menu's search fields as well as its items, which are all Radix moves between.
- * A key an input method is using stays in its field. Runs before Radix sees the key, in the menu and
- * in each submenu.
+ * Any other field a section holds, such as a date, keeps them. A key an input method is using stays
+ * in its field. Runs before Radix sees the key, in the menu and in each submenu.
  */
 function handleMenuKey(event: KeyboardEvent<HTMLElement>) {
   if (isComposing(event)) {
@@ -77,7 +78,7 @@ function handleMenuKey(event: KeyboardEvent<HTMLElement>) {
   // Radix takes no arrow held with another key either. In a field, Shift selects text with it.
   if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
   const menu = from.closest('[role="menu"]');
-  const stops = [...(menu?.querySelectorAll<HTMLElement>(`input, ${MENU_ITEM}`) ?? [])];
+  const stops = [...(menu?.querySelectorAll<HTMLElement>(MENU_STOP) ?? [])];
   const index = stops.indexOf(from);
   // A menu holds focus itself as it opens, and Radix takes the first step from there.
   const next = index === -1 ? undefined : stops[isUp ? index - 1 : index + 1];
@@ -107,6 +108,7 @@ function MenuSearchField({
       <SearchIcon className="size-4 shrink-0 text-tertiary" aria-hidden="true" />
       <input
         ref={ref}
+        data-slot="menu-search"
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {

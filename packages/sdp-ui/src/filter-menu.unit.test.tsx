@@ -373,6 +373,34 @@ describe("Filter section with its own search", () => {
     }
   );
 
+  it.each([768, 390])("leaves a section's date field its own arrows at %ipx", async (width) => {
+    setViewport(width);
+    const user = userEvent.setup();
+    const content = ["From", "To"].map((label) => (
+      <input aria-label={label} key={label} type="date" />
+    ));
+    render(
+      <FilterMenu
+        label="Filter"
+        searchPlaceholder="Filter by…"
+        sections={[{ id: "date", label: "Date", content }]}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    if (width === 768) {
+      screen.getByRole("menuitem", { name: "Date" }).focus();
+      await user.keyboard("{ArrowRight}");
+    }
+    for (const field of [await screen.findByLabelText("From"), screen.getByLabelText("To")]) {
+      field.focus();
+      for (const key of ["ArrowUp", "ArrowDown"]) {
+        // False once a handler prevents the key, which then never reaches the date's parts.
+        expect(fireEvent.keyDown(field, { key })).toBe(true);
+        expect(document.activeElement).toBe(field);
+      }
+    }
+  });
+
   it("waits to be asked at phone width, where opening it would raise the keyboard", async () => {
     setViewport(390);
     const user = userEvent.setup();
