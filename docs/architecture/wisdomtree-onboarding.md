@@ -75,7 +75,9 @@ key covers:
 
 Connect [shows an order][by-hash] only to the organization that registered the
 paying wallet and to a Moderator-Gateway with that organization as a client.
-For any other wallet SDP gets a 404, and the operation stays `settling` even
+In production SDP is neither. WisdomTree told us the customer's business
+contracts with it directly and would be the gateway, not SDP. So SDP's own login
+gets a 404 for every customer order, and the operation stays `settling` even
 after the shares arrive. The shares still count in the position and can be
 redeemed, but its earnings stay blank until the order completes.
 
@@ -101,11 +103,19 @@ that is SDP's own access failing.
 
 **Before launch:**
 
-- Set SDP up as a Moderator-Gateway with each customer's organization as a
-  client, so SDP can see their orders. A business onboarded through SDP becomes
-  a client automatically. WisdomTree's [webhook guide][webhooks] mentions
-  mapping clients to a gateway but not how, so ask whether it can map a
-  customer that onboarded directly.
+- Give SDP a way to see each customer's orders, with that customer's agreement.
+  Until it has one, every order ends up unreported. Ask WisdomTree which of
+  these it supports:
+  - **A webhook.** The customer adds an SDP receiver to its own Connect
+    organization, and WisdomTree [signs the order events][webhooks] it sends
+    there. A settled event carries the payment and delivery hashes SDP matches
+    on. SDP would have to build the receiver.
+  - **Read access.** WisdomTree lets SDP's login read that customer's orders.
+    The lookup SDP already has would then work as it is.
+- Confirm that SDP can have an ordinary Connect login without being a gateway,
+  and that the login reports `can_trade` for WTGXX. Deposits and redemptions
+  need it to look up the payment address, and the catalogue drops a fund it
+  can't trade.
 - Add an sdp-infra alert on `provider_unreported`. Without it, nobody hears
   about an order Connect never shows, including one WisdomTree never
   delivered.
@@ -139,12 +149,12 @@ The dashboard flow below requires WTGXX in the production project.
 Deposits don't need this link. It maps an SDP counterparty and its wallet to
 the Connect customer that owns them, so the
 [onboarding API](#existing-sdp-onboarding-api) can read that customer's status.
-You can prepare it before WTGXX is offered. Hosted runner setup and end-to-end
-validation are pending. The bundled API command requires an approved hosted
-runner with production SDP Postgres, the audit ledger's Redis checkpoint,
-managed mainnet RPC and the production `WISDOMTREE_API_KEY` for the assigned
-Connect Moderator. Apply the Earn onboarding migrations (`0213` and `0214`) to
-the target database.
+Like that API, it needs a Moderator login, so it can't run in production today.
+Hosted runner setup and end-to-end validation are also pending. The bundled API
+command requires an approved hosted runner with production SDP Postgres, the
+audit ledger's Redis checkpoint, managed mainnet RPC and the production
+`WISDOMTREE_API_KEY` for the assigned Connect Moderator. Apply the Earn
+onboarding migrations (`0213` and `0214`) to the target database.
 
 1. From the SDP records, take the production project ID (`$project`), its owning
    organization ID (`$org`) and the existing active business counterparty ID
@@ -191,6 +201,10 @@ returns `replayed: true`.
   before retrying. The linked records commit only with the audit entry.
 
 ## Existing SDP onboarding API
+
+SDP [won't be a Moderator](#orders-connect-doesnt-show), so this API has no
+production login to run on. Customers onboard with WisdomTree directly, as in
+the [launch flow](#launch-flow).
 
 Earn uses WisdomTree Connect **Moderator credentials**, separately for sandbox
 and production. An SDP customer is an existing project-scoped **counterparty**.
