@@ -860,7 +860,7 @@ export function DashboardShell({
               <div
                 className={cn(
                   "min-w-0 w-full",
-                  shouldLockViewportScroll && "flex min-h-0 flex-1 flex-col",
+                  shouldLockViewportScroll && "relative flex min-h-0 flex-1 flex-col",
                   contentTakesGutter && pageGutterClass
                 )}
               >
@@ -891,6 +891,13 @@ export function DashboardShell({
                     children
                   )}
                 </div>
+                {shouldLockViewportScroll ? (
+                  <div
+                    aria-hidden
+                    data-dashboard-scroll-fade=""
+                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-7 bg-linear-to-t from-transparent to-surface-raised backdrop-blur-[2px] [mask-image:linear-gradient(to_bottom,black_25%,transparent)] md:h-9"
+                  />
+                ) : null}
               </div>
             </div>
           </section>
