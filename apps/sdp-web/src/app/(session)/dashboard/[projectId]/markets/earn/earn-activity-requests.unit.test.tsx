@@ -190,14 +190,19 @@ function strategyOf(operation: Operation): string | undefined {
   return [treasury, reserve].find(({ providerReference }) => providerReference === vault)?.id;
 }
 
-/**
- * The wallet behind an operation, which the API stores before SDP records a movement. A position
- * the page never read is Operations'.
- */
+/** Whose each position is, as the API knows it: the ones the page reads, and one it never has. */
+const walletByPosition = new Map([
+  ...positions.map(({ id, custodyWalletId }) => [id, custodyWalletId] as const),
+  ["position-never-read", "cwlt_ops"],
+]);
+
+/** The wallet behind an operation, which the API stores before SDP records a movement. */
 function sourceOf(operation: Operation): OperationSource {
   if (operation.intent.kind === "earn.deposit") return operation.intent.source;
   const { positionId } = operation.intent;
-  return { walletId: positions.find(({ id }) => id === positionId)?.custodyWalletId ?? "cwlt_ops" };
+  const walletId = walletByPosition.get(positionId);
+  if (walletId === undefined) throw new Error(`No wallet holds position ${positionId}`);
+  return { walletId };
 }
 
 function matchesWallet(operation: Operation, query: URLSearchParams): boolean {
