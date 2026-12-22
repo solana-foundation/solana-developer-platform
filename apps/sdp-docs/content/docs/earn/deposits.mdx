@@ -40,10 +40,11 @@ to `transaction_too_large`. If you set `feePayer`, retry without it. For
 `source.walletId`, when the wallet's custody provider signs v1 transactions,
 SDP builds one v1 transaction instead when the deposit fits v1.
 
-If the wallet paying fees is a program the transaction invokes, preparation
-returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
-address, correct `source.ownerAddress` to use the owner's signing wallet.
-For a separate `feePayer`, use a signing wallet or omit the field.
+Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
+A program-derived address or a program the transaction invokes can't sign.
+Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address`. Correct the named address before retrying.
+If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 
 ### Funding swaps
 

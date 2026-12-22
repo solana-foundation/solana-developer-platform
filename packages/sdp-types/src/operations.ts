@@ -181,7 +181,7 @@ const identifier = z.string().min(1).max(256);
 const decimal = z
   .string()
   .max(128)
-  .regex(/^\d+(?:\.\d+)?$/)
+  .regex(/^\d+(?:\.\d+)?$/, "Use a decimal amount such as 10.5")
   .transform(normalizeDecimalString);
 const positiveDecimal = decimal.refine((value) => /[1-9]/.test(value), "Amount must be positive");
 
@@ -189,18 +189,21 @@ const positiveDecimal = decimal.refine((value) => /[1-9]/.test(value), "Amount m
 export const operationAmountSchema = z.strictObject({ mint: identifier, value: decimal });
 
 /** The owner's wallet signs; an SDP custody wallet is the optional alternative. */
-export const operationSourceSchema = z.union([
-  z.strictObject({
-    ownerAddress: identifier.describe(
-      "The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
-    ),
-  }),
-  z.strictObject({
-    walletId: identifier.describe(
-      "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution."
-    ),
-  }),
-]);
+export const operationSourceSchema = z.union(
+  [
+    z.strictObject({
+      ownerAddress: identifier.describe(
+        "The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
+      ),
+    }),
+    z.strictObject({
+      walletId: identifier.describe(
+        "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution."
+      ),
+    }),
+  ],
+  { error: "Choose either source.ownerAddress or source.walletId" }
+);
 
 /** Every withdrawal quantity declares whether it names shares, tokens or held intermediate. */
 export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
@@ -657,7 +660,7 @@ export const submitOperationSchema = z.strictObject({
     .string()
     .min(1)
     .max(1700)
-    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Use a base64-encoded signed transaction")
     .optional()
     .describe(
       "For `ownerAddress`, return the unchanged transaction signed by the owner and any caller-provided fee payer, encoded as base64. For sponsorFees, leave the SDP signature empty. Omit for `walletId`."

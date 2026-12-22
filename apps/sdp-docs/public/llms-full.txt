@@ -1311,7 +1311,9 @@ For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
 The owner pays by default. You can name a separate `feePayer` that also
 signs, or [request SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee).
-A program the transaction invokes cannot pay its fees.
+The owner must still sign when SDP pays. You can look up a program-derived
+address in positions and activity, but it can't sign as the owner or fee
+payer. Neither can a program the transaction invokes.
 
 For `source.walletId`, [review the custody transaction](/docs/earn/integration-details#review-a-custody-transaction)
 and submit without `signedTransaction`. Your
@@ -1664,7 +1666,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
 most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+lists every allowed value. For `depositMint`, use the token's base58 Solana
+mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
@@ -1843,10 +1846,11 @@ to `transaction_too_large`. If you set `feePayer`, retry without it. For
 `source.walletId`, when the wallet's custody provider signs v1 transactions,
 SDP builds one v1 transaction instead when the deposit fits v1.
 
-If the wallet paying fees is a program the transaction invokes, preparation
-returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
-address, correct `source.ownerAddress` to use the owner's signing wallet.
-For a separate `feePayer`, use a signing wallet or omit the field.
+Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
+A program-derived address or a program the transaction invokes can't sign.
+Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address`. Correct the named address before retrying.
+If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 
 ### Funding swaps
 
@@ -2015,6 +2019,11 @@ Source: https://platform.solana.com/docs/earn/balances
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 Pass `ownerAddress` to `GET /v1/earn/positions` for one wallet's holdings.
+Both positions and [activity](#activity) accept any base58 Solana address
+that decodes to 32 bytes, including a program-derived address. A malformed
+address returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_address`. A valid address with no matches returns `200` and an empty list.
+
 These examples use `api` and `headers` from the [quickstart](/docs/earn/quickstart).
 
 **TypeScript**
@@ -2356,9 +2365,11 @@ is signed. If you set `feePayer`, retry without it. For a position held by a
 custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
-If the fee payer is a program the transaction invokes, preparation returns
-`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
-omit the field to let the position owner pay.
+An external owner and any separate `feePayer` must be signing wallets.
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address` on `positionId`, check who owns the position.
+For an invalid `feePayer`, use a signing wallet or omit the field to let
+the position owner pay.
 
 ## Take another route
 
@@ -2946,6 +2957,44 @@ with at least two answering. With only one, the operation stays pending.
 
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
+
+## Field errors
+
+When an Earn or operation request returns `400 BAD_REQUEST` with `error.details.errors`, use each `path` to find the input and `reason` to decide how to fix it.
+Nested fields use dots. A path of `$` refers to the whole request.
+Show the `message` to the caller. Its wording can change. See [Errors](/docs/reference/conventions/errors) for the shared response format.
+
+```json
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
+  },
+  "meta": { "requestId": "req_..." }
+}
+```
+
+| Reason | What to check |
+| --- | --- |
+| `invalid_address` | The base58 address must decode to 32 bytes. |
+| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
+| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
+| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
+| `unrecognized_key` | Remove the unknown field. |
+
+For `signedTransaction`, check that the base64 string decodes to a Solana
+transaction. Sign the exact message in `nextAction.transaction`. Include the
+owner's signature and any partner fee payer's signature. For sponsored fees,
+leave SDP's signature slot empty.
 
 ## Retries and idempotency
 
@@ -35623,9 +35672,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Only strategies from this provider, such as kamino.
 
-- **`depositMint`** · `string` · min length 1 · max length 64
+- **`depositMint`** · `string` · min length 32 · max length 44 · pattern `^[1-9A-HJ-NP-Za-km-z]+$`
 
-  Only strategies that take this token mint directly.
+  Only strategies that take this token mint directly. Use its base58 Solana address.
 
 - **`minApy`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$`
 
@@ -35899,7 +35948,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -35925,25 +36012,21 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -36061,13 +36144,19 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.read",
+    "code": "BAD_REQUEST",
+    "message": "Invalid depositMint. Use a base58 Solana address",
     "details": {
-      "action": "earn.read"
+      "errors": [
+        {
+          "path": "depositMint",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
     }
   },
   "meta": {
@@ -36099,9 +36188,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   One SDP custody wallet's positions. Can't be combined with ownerAddress.
 
-- **`ownerAddress`** · `string` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
+- **`ownerAddress`** · `string` · min length 32 · max length 44 · pattern `^[1-9A-HJ-NP-Za-km-z]+$` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
-  One owner address's positions, never a custody wallet's. Can't be combined with walletId.
+  One owner's positions, never a custody wallet's. Use a base58 Solana address, including a program-derived address. Can't be combined with walletId.
 
 - **`sourceType`** · `string` · one of `wallet`, `address`
 
@@ -36413,7 +36502,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -36439,25 +36566,21 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -36541,13 +36664,19 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzD
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.read",
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
     "details": {
-      "action": "earn.read"
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
     }
   },
   "meta": {
@@ -36709,7 +36838,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -36735,29 +36902,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -36821,13 +36984,19 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions/position_example"
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.read",
+    "code": "BAD_REQUEST",
+    "message": "Invalid positionId. Use a position ID of at most 1024 characters",
     "details": {
-      "action": "earn.read"
+      "errors": [
+        {
+          "path": "positionId",
+          "reason": "too_big",
+          "message": "Use a position ID of at most 1024 characters"
+        }
+      ]
     }
   },
   "meta": {
@@ -37403,7 +37572,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -37429,33 +37636,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.execute` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`. For `region_unavailable`, check `details.jurisdictionReason` against the [deposit rules](/docs/earn/strategies#pick-one-that-accepts-deposits).
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. For `PARTNER_DEPOSIT_LIMIT` on API-key deposits from `source.ownerAddress`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For `VAULT_EXPOSURE_CAP`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`422`** Unprocessable Entity
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`501`** The provider does not support this operation.
 
@@ -37483,7 +37686,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`503`** SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -37691,7 +37894,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid amount.value. Use a decimal amount such as 10.5",
+    "details": {
+      "errors": [
+        {
+          "path": "amount.value",
+          "reason": "invalid_format",
+          "message": "Use a decimal amount such as 10.5"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -38278,7 +38490,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is `no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`. A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (`no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -38304,33 +38554,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.execute` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`409`** Conflict
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`422`** Unprocessable Entity
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`501`** The provider does not support this operation.
 
@@ -38358,7 +38604,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`503`** SDP couldn't verify a withdrawal route. Retry with the same key and body.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -38572,7 +38818,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid amount.value. Use a decimal amount such as 10.5",
+    "details": {
+      "errors": [
+        {
+          "path": "amount.value",
+          "reason": "invalid_format",
+          "message": "Use a decimal amount such as 10.5"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -38617,9 +38872,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Choose an exact status, `active` for unfinished operations including preparations, or `movement` to exclude preparations.
 
-- **`ownerAddress`** · `string` · min length 32 · max length 44
+- **`ownerAddress`** · `string` · min length 32 · max length 44 · pattern `^[1-9A-HJ-NP-Za-km-z]+$`
 
-  Include only this owner's operations. Omit to list custody wallet operations.
+  One owner's base58 Solana address. Reads also accept program-derived addresses. Omit to list custody wallet operations.
 
 - **`walletId`** · `string` · min length 1 · max length 256
 
@@ -39137,7 +39392,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -39163,29 +39456,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -39393,13 +39682,19 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.read",
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
     "details": {
-      "action": "earn.read"
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
     }
   },
   "meta": {
@@ -39923,7 +40218,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -39949,29 +40282,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -40108,13 +40437,19 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.read",
+    "code": "BAD_REQUEST",
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
     "details": {
-      "action": "earn.read"
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
     }
   },
   "meta": {
@@ -40654,7 +40989,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`400`** For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -40680,33 +41053,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.execute` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`. For `region_unavailable`, check `details.jurisdictionReason` against the [deposit rules](/docs/earn/strategies#pick-one-that-accepts-deposits).
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`409`** Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`422`** Unprocessable Entity
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`501`** The provider does not support this operation.
 
@@ -40734,7 +41103,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -40856,7 +41225,16 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/su
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid signedTransaction. Use a base64-encoded signed transaction",
+    "details": {
+      "errors": [
+        {
+          "path": "signedTransaction",
+          "reason": "invalid_format",
+          "message": "Use a base64-encoded signed transaction"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -41395,7 +41773,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`400`** The selected route may have closed. Without `optionId`, refresh keeps the current route.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). The selected route may have closed. Without `optionId`, refresh keeps the current route.
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -41421,33 +41837,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.execute` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`409`** Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). For `deposit_ineligible`, retry only after the wallet becomes eligible.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`422`** Unprocessable Entity
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`501`** The provider does not support this operation.
 
@@ -41475,7 +41887,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`503`** SDP couldn't verify eligibility or prepare the new terms.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -41622,7 +42034,16 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
+    "details": {
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -42149,7 +42570,45 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      - **`errors`** · `object[]`
+
+        - **`path`** · `string` · required
+
+          Dot-separated request field, or $ for the whole request.
+
+        - **`reason`** · `string` · required · one of `invalid_address`, `invalid_signing_address`, `invalid_format`, `invalid_type`, `invalid_value`, `too_big`, `too_small`, `too_precise`, `out_of_range`, `unrecognized_key`
+
+          Stable reason for this field.
+
+        - **`message`** · `string` · required
+
+          Human-readable explanation.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
 
   - **`error`** · `object` · required
 
@@ -42175,33 +42634,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       Request identifier for tracing.
 
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
 - **`403`** Forbidden. Requires the `earn.manage` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`404`** Not Found
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`409`** Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). `operation_not_cancellable` means the preparation can't be cancelled in its current state.
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`422`** Unprocessable Entity
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`429`** Too Many Requests
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`500`** Internal Server Error
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 - **`501`** The provider does not support this operation.
 
@@ -42229,7 +42684,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 - **`503`** Service Unavailable
 
-  Same fields as `400`.
+  Same fields as `401`.
 
 ## Example request
 
@@ -42358,13 +42813,19 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.manage",
+    "code": "BAD_REQUEST",
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
     "details": {
-      "action": "earn.manage"
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
     }
   },
   "meta": {
