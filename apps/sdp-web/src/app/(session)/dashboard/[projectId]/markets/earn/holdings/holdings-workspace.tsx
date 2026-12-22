@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
+import { useActivityScope } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   EarnHoldingsDialogs,
@@ -18,6 +19,7 @@ import {
   firstRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import {
+  canReviewInTreasury,
   type EarnActivityLink,
   useEarnActivityLink,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-activity-link";
@@ -27,6 +29,7 @@ import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { TabRowReadStamp } from "@/components/read-stamp";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
+import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import { EarnHoldingsWorkspaceContent } from "./holdings-workspace-content";
@@ -45,6 +48,7 @@ export type EarnHoldingsView = Extract<EarnTabId, "strategies" | "movements">;
  * @returns The open dialog and what opens or closes it.
  */
 function useEarnHoldingsDialog(link: EarnActivityLink) {
+  const scope = useActivityScope();
   const dialogState = useEarnHoldingsDialogState();
   const { openReview } = dialogState;
   const [linkReviewed, setLinkReviewed] = useState<string | null>(null);
@@ -53,7 +57,11 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
     (link.movementId === null || link.operation !== undefined)
   ) {
     setLinkReviewed(link.movementId);
-    if (link.operation !== undefined && !isEarnOperationTerminal(link.operation)) {
+    if (
+      link.operation !== undefined &&
+      canReviewInTreasury(link.operation, scope) &&
+      !isEarnOperationTerminal(link.operation)
+    ) {
       openReview(link.operation);
     }
   }
@@ -152,6 +160,7 @@ export function EarnHoldingsWorkspace({
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
   // newest page. The stamp spins until every read has settled.
   const refreshHoldings = async () => {
+    replaceDashboardSearchParams({ activityPage: null });
     await Promise.allSettled([
       refreshHoldingsBalances(),
       shelf.refresh(),
@@ -207,6 +216,7 @@ export function EarnHoldingsWorkspace({
           onReview={openReview}
           positions={positions}
           shelf={shelf.strategies}
+          shelfFailed={Boolean(shelf.error)}
           strategies={catalogueStrategies}
           wallets={activeWallets}
         />

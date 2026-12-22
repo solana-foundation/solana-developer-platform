@@ -40,6 +40,8 @@ const COLUMNS: readonly (readonly [string, (transaction: UnifiedTransaction) => 
     ["custodyWalletId", (transaction) => transaction.custodyWalletId],
     ["custodyWalletLabel", (transaction) => transaction.custodyWalletLabel],
     ["signature", (transaction) => transaction.signature],
+    ["walletAddress", (transaction) => transaction.activityWallet?.address ?? null],
+    ["externalId", (transaction) => transaction.activityWallet?.externalId ?? null],
   ];
 
 /**

@@ -42,6 +42,7 @@ const TERMS = {
   discountBps: 0,
   deadlineSeconds: 60,
 } as const;
+const SCALE = { shareDecimals: 9, assetDecimals: 6 };
 const CUSTODY_WALLET = "cwlt_packet_size";
 const ACTOR = { organizationId: "org_packet_size", projectId: "prj_packet_size" };
 const POSITION = {
@@ -96,6 +97,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   cancel_signature: null,
   closing_signature: null,
   assets_paid: null,
+  failure_code: null,
   failure_reason: null,
   last_index_error: null,
   fulfilled_at: null,
@@ -147,6 +149,7 @@ function prepareSponsored() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: CUSTODY_WALLET },
       terms: TERMS,
+      scale: SCALE,
       custodyWalletId: CUSTODY_WALLET,
       fee: SPONSORED,
     })
@@ -160,6 +163,7 @@ function preparePartnerPaid() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: null },
       terms: TERMS,
+      scale: SCALE,
       feePayer: SPONSOR,
     })
   );
@@ -215,17 +219,6 @@ function oversizedPlan(): EarnVaultQueuedWithdrawalRequestPlan {
 
 beforeEach(() => {
   mocks = spyOnCollaborators();
-  mocks.quote.mockResolvedValue({
-    assetMint: POSITION.tokenMint,
-    shares: "0.000001",
-    shareDecimals: 6,
-    assets: "0.000001",
-    assetDecimals: 6,
-    discountBps: 0,
-    maturityTimestamp: PLAN.expectedRequest.maturityTimestamp,
-    deadlineTimestamp: PLAN.expectedRequest.deadlineTimestamp,
-    blockingIssues: [],
-  });
   mocks.build.mockResolvedValue(PLAN);
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
@@ -291,11 +284,14 @@ describe("sponsored queued withdrawal packet size", () => {
       expect.anything(),
       expect.objectContaining({ owner: OWNER, rentPayer: SPONSOR })
     );
+    expect(mocks.quote).not.toHaveBeenCalled();
     const stored = storedTransaction();
     expect(stored).toMatchObject({
       feeMode: "sponsored",
       feePayer: SPONSOR,
       custodyWalletId: CUSTODY_WALLET,
+      shareDecimals: 9,
+      assetDecimals: 6,
     });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
     expect(bytes.length).toBe(1163);

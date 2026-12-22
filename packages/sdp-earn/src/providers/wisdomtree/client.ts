@@ -1,17 +1,11 @@
 import type { CounterpartyEntityType } from "@sdp/types/counterparties";
 import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
-import {
-  EARN_DEPOSIT_INELIGIBLE_MESSAGE,
-  type EarnDepositEligibility,
-} from "@sdp/types/earn-deposit-eligibility";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
-import { wisdomTreeFundByMint, wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
+import { wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import type { SdpEarnError } from "#/errors";
 import { StubEarnClient } from "#/providers/stub";
 import type {
   EarnDeclaredStrategySupport,
-  EarnDepositEligibilityInput,
-  EarnDepositEligibilityProvider,
   EarnOnboardingApplicationResult,
   EarnOnboardingCorrectionAnswer,
   EarnOnboardingCustomerDetail,
@@ -23,19 +17,15 @@ import type {
   EarnRuntimeContext,
   ProviderStrategySnapshot,
 } from "#/types";
-import {
-  checkWisdomTreeDepositEligibility,
-  listWisdomTreeProducts,
-  wisdomTreeDepositIneligible,
-} from "./connect";
+import { listWisdomTreeProducts } from "./connect";
 import { readWisdomTreeFundAumUsd } from "./dataspan";
 import { wisdomTreeOnboardingClient } from "./onboarding";
 
 /**
- * WisdomTree Connect vault-infra client — catalogue plus the deposit-eligibility
- * capability. Instruction building (the on-receipt transfer legs) lives in
- * `@sdp/wisdomtree`, which extends this class; this package stays chain-SDK-free
- * for the hourly catalogue cron.
+ * WisdomTree Connect vault-infra client: catalogue plus customer onboarding.
+ * The deposit-eligibility check (an on-chain credential) and instruction building
+ * (the on-receipt transfer legs) live in `@sdp/wisdomtree`, which extends this
+ * class; this package stays chain-SDK-free for the hourly catalogue cron.
  *
  * ── What a WisdomTree strategy IS ───────────────────────────────────────────
  * A tokenized SEC-registered fund: a Token-2022 mint with a compliance transfer
@@ -58,21 +48,8 @@ import { wisdomTreeOnboardingClient } from "./onboarding";
  * separate Connect credential continues to determine tradability. Yield stays
  * unknown until the issuer's seven-day yield response and units are verified.
  */
-export class WisdomTreeEarnClient
-  extends StubEarnClient
-  implements EarnDepositEligibilityProvider, EarnOnboardingProvider
-{
+export class WisdomTreeEarnClient extends StubEarnClient implements EarnOnboardingProvider {
   readonly provider = "wisdomtree" as const;
-  readonly depositEligibilityCustomerScope = {
-    required: true,
-    ineligibleReason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
-  } as const;
-  // The dashboard links to Connect's homepage. Confirm the direct KYB URL
-  // and how WisdomTree assigns the business before offering the fund.
-  readonly depositEligibilityOnboarding = {
-    label: "WisdomTree Connect",
-    url: "https://www.wisdomtreeconnect.com",
-  } as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     sourceKinds: ["rwa"],
     depositTokens: ["USDC"],
@@ -218,26 +195,5 @@ export class WisdomTreeEarnClient
         };
       })
     );
-  }
-
-  /**
-   * WisdomTree's admission gate, asked API-side before money moves — see
-   * `EarnDepositEligibilityProvider` for why. The catalogue reference is first
-   * resolved through SDP's curated registry. Connect must approve the wallet,
-   * allow trading the fund and report no freeze for that mint in the mapped
-   * child's context (or direct context for standalone tooling). All negative
-   * verdicts share one reason to avoid revealing the customer's status.
-   */
-  async checkDepositEligibility(
-    ctx: EarnRuntimeContext,
-    input: EarnDepositEligibilityInput
-  ): Promise<EarnDepositEligibility> {
-    const fund = wisdomTreeFundByMint(input.providerReference);
-    if (!fund) return wisdomTreeDepositIneligible();
-    return checkWisdomTreeDepositEligibility(ctx, {
-      address: input.owner,
-      fund,
-      customer: input.customer,
-    });
   }
 }

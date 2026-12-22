@@ -149,6 +149,7 @@ beforeEach(async () => {
   });
   const claim = await operations().claimAction(scope, record.operation.id, record.operation);
   await operations().requestExecution(scope, claim, {
+    stage: "fully_signed",
     signedTransaction: "AQ==",
     signature: SIGNATURE,
     lastValidBlockHeight: "1000",

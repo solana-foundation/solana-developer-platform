@@ -30,12 +30,12 @@ import { middlewareTestApp, TEST_CLIENT_IP } from "@/test/helpers/middleware-app
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/kv";
 
-async function keyedRequest(): Promise<Response> {
+async function keyedRequest(key = TEST_API_KEY): Promise<Response> {
   return await app.request(
     "/v1/integrations",
     {
       headers: {
-        Authorization: `Bearer ${TEST_API_KEY.raw}`,
+        Authorization: `Bearer ${key.raw}`,
         "x-forwarded-for": TEST_CLIENT_IP,
       },
     },
@@ -83,16 +83,26 @@ describe("Rate limiting", () => {
   });
 
   describe("per-key limit", () => {
-    it("returns 429 once a key has used its window's requests", async () => {
+    it("keeps key quotas separate on a shared IP and identifies the API rejection", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
+      const other = testApiKey("key_shared_ip");
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, other, { ...TEST_SEEDED_API_KEY, id: other.id });
       await seedRateLimit(env, keyCounter, API_KEY_MAX_REQUESTS);
 
       const res = await keyedRequest();
 
       expect(res.status).toBe(429);
-      expect(res.headers.get("Retry-After")).not.toBeNull();
-      const body = (await res.json()) as { error: { code: string } };
-      expect(body.error.code).toBe("RATE_LIMITED");
+      expect(res.headers.get("Content-Type")).toContain("application/json");
+      expect(res.headers.get("Retry-After")).toBe("30");
+      const requestId = res.headers.get("X-Request-ID");
+      expect(requestId).toMatch(/^req_/);
+      expect(await res.json()).toMatchObject({
+        error: { code: "RATE_LIMITED" },
+        meta: { requestId },
+      });
+      expect((await keyedRequest(other)).status).toBe(200);
     });
 
     it("counts the previous window proportionally (sliding window)", async () => {

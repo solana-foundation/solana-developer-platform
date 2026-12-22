@@ -114,8 +114,12 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   exact snapshotted amount into the canonical wYLDS ATA, then closes the fresh
   account. A lower live output fails the transfer and a higher one fails the
   close, so neither direction can consume or strand unrelated canonical funds.
-  The fresh account's close refunds its current `rentPayer`. A historical
-  share-account funder never receives rent paid for a new transient account.
+  The fresh account closes to the owner. When a sponsor funded it, the owner
+  sends exactly that rent back to the sponsor in the next instruction: Kora
+  reads a closed account's balance before signing a close that pays its fee
+  payer, and an account created in the same transaction is not there yet
+  (`AccountNotFound`). A historical share-account funder never receives rent
+  paid for a new transient account.
   See `docs/earn/hastra-prime-inventory.md`.
 - `RedemptionRequest` has no cycle nonce (still true of Hastra's main after
   v0.0.7). Before reusing its owner-derived PDA, prove it absent at finalized
@@ -134,10 +138,14 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   quote and build asks `stakeVaultShortIssue` (`issues.ts`), so they can't drift.
 - `request_redeem` hardcodes the owner as request-account rent payer and rent
   recipient — the program has no payer knob. Sponsored par requests therefore
-  charge the builder-controlled creates (idempotent ATAs, the transient redeem
-  account) to the `rentPayer` and pre-fund the owner with exactly the request
-  account's rent, which the program's create consumes in the same transaction;
-  the completion/cancellation refund still goes to the owner.
+  charge the builder-controlled creates (the transient redeem account, and an
+  idempotent ATA only where the build read it as missing) to the `rentPayer`
+  and pre-fund the owner with exactly the request account's rent, which the
+  program's create consumes in the same transaction; the
+  completion/cancellation refund still goes to the owner. Kora charges full
+  rent for every fee-payer-funded `CreateIdempotent`, even a no-op, against
+  mainnet's 3,000,000-lamport `max_allowed_lamports`, so two needless ATA
+  creates put a par request over it.
 - A composed PRIME-to-par request can fit an ordinary transaction but exceed an async
   custodian's reserved packet allowance. The current native plan has no lookup tables;
   the API must compact or refuse it before approval. The Fireblocks regression asserts

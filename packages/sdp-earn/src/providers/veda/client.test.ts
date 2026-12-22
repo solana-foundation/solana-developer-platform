@@ -30,10 +30,9 @@ import {
  * Canonical no-network harness (see src/fetch.test.ts): `globalThis.fetch` is
  * stubbed per test and restored in `afterEach`. Nothing here reaches an RPC.
  *
- * Note what is absent and is the point of this provider: no API key in any
- * context. Veda is read entirely on chain, so the only thing that can be
- * misconfigured is the DEPLOYMENT — which is what `PROVIDER_NOT_CONFIGURED`
- * reports here.
+ * Vault state is read on chain, so the only thing that can be misconfigured is
+ * the DEPLOYMENT, which is what `PROVIDER_NOT_CONFIGURED` reports here. The
+ * optional `VEDA_API_KEY` adds mainnet TVL; `vedaApi` stubs that API.
  */
 
 const client = new VedaEarnClient();
@@ -165,11 +164,21 @@ interface RpcStub {
   stripAssetData?: boolean;
   /** Force a JSON-RPC error body on this method. */
   errorOn?: string;
+  /** Answers Veda partner API requests; records each URL in `apiCalls`. */
+  vedaApi?: (url: string) => Response;
 }
+
+const apiCalls: string[] = [];
 
 function stubRpc(stub: RpcStub) {
   const calls: { method: string; params: unknown[] }[] = [];
-  mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+  apiCalls.length = 0;
+  mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://api.veda.tech/")) {
+      apiCalls.push(url);
+      if (!stub.vedaApi) throw new Error(`unexpected Veda API request ${url}`);
+      return stub.vedaApi(url);
+    }
     const body = JSON.parse(String(init.body)) as { method: string; params: unknown[] };
     calls.push({ method: body.method, params: body.params });
 
@@ -414,6 +423,88 @@ describe("VedaEarnClient.listStrategies", () => {
       }
       assert.equal(isVedaDepositMint(vault.assetMint, "devnet", vault.vaultStateAddress), false);
     }
+  });
+
+  describe("Veda API figures", () => {
+    const mainnetRpc = () => ({
+      genesis: GENESIS_HASH_BY_CLUSTER.mainnet,
+      accounts: VEDA_MAINNET_VAULTS.map((vault) =>
+        encodeBoringVault({
+          vaultId: BigInt(vault.vaultId),
+          shareMint: vault.shareMint,
+          baseAsset: vault.assetMint,
+          withdrawAuthority: NAMED_AUTHORITY,
+        })
+      ),
+      assets: VEDA_MAINNET_VAULTS.map((vault, index) => ({
+        pubkey: fixtureAddress(40 + index),
+        data: encodeAssetData(vault.assetMint, { vaultId: BigInt(vault.vaultId) }),
+      })),
+    });
+    const vaultIn = (url: string) =>
+      VEDA_MAINNET_VAULTS.find((vault) => url.includes(`/solana/${vault.vaultStateAddress}/`));
+    const vedaApi = (url: string) => {
+      const vault = vaultIn(url);
+      assert.ok(vault);
+      assert.ok(url.includes("/dailyData"));
+      const asOf = new Date(Date.now() - 3_600_000).toISOString();
+      const body = {
+        data: [
+          {
+            vault_address: vault.vaultStateAddress,
+            as_of: asOf,
+            tvl_usd: `${vault.vaultId + 4}.5`,
+          },
+        ],
+      };
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    const production = (env: { VEDA_API_KEY?: string }) => ({
+      env,
+      environment: "production" as const,
+      catalogueRpcUrl: () => RPC_URL,
+    });
+
+    it("adds TVL to each mainnet vault with one request per vault, and no rate", async () => {
+      stubRpc({ ...mainnetRpc(), vedaApi });
+      const strategies = await client.listStrategies(production({ VEDA_API_KEY: " key " }));
+      assert.equal(apiCalls.length, VEDA_MAINNET_VAULTS.length);
+      for (const vault of VEDA_MAINNET_VAULTS) {
+        const row = strategies.find((s) => s.providerReference === vault.vaultStateAddress);
+        assert.equal(row?.currentApy, undefined);
+        assert.equal(row?.riskMetadata?.tvlUsd, vault.vaultId + 4.5);
+        assert.equal(row?.riskMetadata?.platformFeeBps, 25);
+      }
+    });
+
+    it("makes no API request and reports no figures without a key", async () => {
+      stubRpc(mainnetRpc());
+      for (const env of [{}, { VEDA_API_KEY: "  " }]) {
+        const strategies = await client.listStrategies(production(env));
+        assert.equal(apiCalls.length, 0);
+        for (const row of strategies) {
+          assert.equal(row.currentApy, undefined);
+          assert.equal(row.riskMetadata?.tvlUsd, undefined);
+        }
+      }
+    });
+
+    it("fails the pass when a configured API request fails", async () => {
+      stubRpc({ ...mainnetRpc(), vedaApi: () => new Response("{}", { status: 503 }) });
+      await assert.rejects(client.listStrategies(production({ VEDA_API_KEY: "key" })), {
+        code: "PROVIDER_UNAVAILABLE",
+      });
+    });
+
+    it("never calls the API for devnet vaults", async () => {
+      stubRpc({
+        accounts: [encodeBoringVault()],
+        assets: [{ pubkey: "asset-1", data: encodeAssetData(USDC_DEVNET) }],
+      });
+      const [only] = await client._listVaultStrategies(RPC_URL, "devnet", DEPLOYMENT, "key");
+      assert.equal(apiCalls.length, 0);
+      assert.equal(only?.currentApy, undefined);
+    });
   });
 
   it("maps a vault to a snapshot", async () => {

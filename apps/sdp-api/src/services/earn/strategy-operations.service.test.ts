@@ -1073,6 +1073,7 @@ describe("asynchronous operation execution", () => {
       result: null,
     });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",
@@ -1125,6 +1126,7 @@ describe("asynchronous operation execution", () => {
     claim.recoveryRequired = true;
     await submit({ ...body(), signedTransaction: signed });
     expect(mocks.request).toHaveBeenCalledWith(expect.anything(), scope, claim, {
+      stage: "fully_signed",
       signedTransaction: signed,
       signature: transactionSignature,
       lastValidBlockHeight: "100",
@@ -1306,8 +1308,7 @@ describe("custody proposal recovery", () => {
     expect(mocks.eligibility).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ provider: "wisdomtree" }),
       { env, environment: scope.environment },
-      { providerReference: fund.mint, owner },
-      { organizationId: scope.organizationId, projectId: scope.projectId, database: env }
+      { providerReference: fund.mint, owner }
     );
     expect(mocks.resolveClient).toHaveBeenCalledOnce();
 
@@ -1932,6 +1933,20 @@ describe("operation settlement projection", () => {
     }
   );
 
+  it.each(["solver_queue", "operator_redemption"] as const)(
+    "reports proven expiry of a %s creation from its recorded code",
+    async (mechanism) => {
+      queue("failed", mechanism);
+      request.failure_code = "TRANSACTION_EXPIRED";
+      request.failure_reason = "No transaction landed";
+      expect(await advance()).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_EXPIRED", message: request.failure_reason },
+      });
+    }
+  );
+
   it("projects provider-observed queue entry as semantic progress without changing its signature", async () => {
     queue("creating", "solver_queue");
     claim.operation.status = "submitted";
@@ -2519,7 +2534,10 @@ describe("projected errors and statuses", () => {
     message: "The operation could not advance; recovery will retry",
   };
 
-  function movementOperation(status: "finalized" | "confirmed" | "failed") {
+  function movementOperation(
+    status: "finalized" | "confirmed" | "failed",
+    reason: string | null = null
+  ) {
     claim.operation.status = "submitted";
     claim.operation.resourceRef = { kind: "earn.movement", id: "movement" };
     claim.operation.error = recoveryError;
@@ -2532,7 +2550,8 @@ describe("projected errors and statuses", () => {
       signature: transactionSignature,
       token_amount_settled: "10",
       chain_finalized_at: null,
-      failure_reason: null,
+      failure_code: null,
+      failure_reason: reason,
     });
     mocks.position.mockResolvedValue({
       id: "position",
@@ -2585,6 +2604,15 @@ describe("projected errors and statuses", () => {
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
       error: { code: "TRANSACTION_FAILED", message: "Strategy transaction failed" },
+    });
+  });
+
+  it("does not infer proven expiry from legacy failure text", async () => {
+    const message = "Transaction blockhash expired before confirmation";
+    movementOperation("failed", message);
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      error: { code: "TRANSACTION_FAILED", message },
     });
   });
 

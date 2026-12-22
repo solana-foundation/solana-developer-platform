@@ -31,6 +31,7 @@ import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
 import { address, getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
+import { conflictsWithCustomerReference } from "@/db/repositories/earn-customer-references.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -44,11 +45,13 @@ import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
 import {
   type AppError,
   badRequest,
+  conflict,
   internalError,
   notFound,
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
 import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
+import { invalidField } from "@/lib/field-errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
@@ -91,6 +94,7 @@ import {
   assertStrategyTokenAmount,
   strategySharesForTokenAmount,
 } from "@/services/earn/strategy-terms";
+import { custodyTransactionSummary } from "@/services/earn/transaction-summary";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
@@ -102,12 +106,14 @@ import {
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
 import { createOperationsService } from "@/services/operations.service";
+import { isSponsorshipBudgetEnabled } from "@/services/sponsorship-budget.service";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
   parseDiscoveredEarnPositionLocator,
 } from "./discovered-position";
 import { discoveredEarnPositionRow } from "./position-discovery";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./schemas";
+import { assertSigningAddress } from "./signing-address";
 
 export interface EarnOperationActor extends OperationScope {
   auth: ApiKeyContext;
@@ -124,6 +130,7 @@ type EarnDepositIntent = Extract<OperationIntent, { kind: "earn.deposit" }>;
 type EarnWithdrawalIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
 
 export interface AuthorizedEarnDeposit {
+  externalId?: string;
   kind: "earn.deposit";
   actor: EarnOperationActor;
   intent: EarnDepositIntent;
@@ -152,26 +159,49 @@ export function earnOperationActor(c: AppContext): EarnOperationActor {
   };
 }
 
-export async function resolveStrategySource(
+async function resolveStrategySource(
   c: AppContext,
   actor: EarnOperationActor,
-  source: { walletId: string } | { ownerAddress: string }
+  source: { walletId: string } | { ownerAddress: string },
+  ownerField: "source.ownerAddress" | "positionId"
 ): Promise<EarnStrategySource> {
   if ("ownerAddress" in source) {
-    if (!isAddress(source.ownerAddress)) throw badRequest("ownerAddress must be a Solana address");
+    assertSigningAddress(source.ownerAddress, ownerField);
     return { source, ownerAddress: source.ownerAddress, wallet: null };
   }
+  return resolveStrategyWallet(c, actor, source.walletId);
+}
+
+export async function resolveStrategyWallet(
+  c: AppContext,
+  actor: EarnOperationActor,
+  walletId: string
+): Promise<EarnStrategySource> {
   const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets(actor);
-  const wallet = resolveEarnCustodyWallet(wallets, source.walletId);
+  const wallet = resolveEarnCustodyWallet(wallets, walletId);
   assertCallerWalletInScope(actor.auth, wallet.id);
-  return { source, ownerAddress: wallet.publicKey, wallet };
+  return { source: { walletId }, ownerAddress: wallet.publicKey, wallet };
 }
 
 /** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
-function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource): void {
+function assertFeePayer(
+  { feePayer, sponsorFees }: { feePayer?: string; sponsorFees?: boolean },
+  source: EarnStrategySource
+): void {
+  if (sponsorFees && (source.wallet !== null || feePayer !== undefined))
+    throw invalidField(
+      "sponsorFees",
+      "invalid_value",
+      "sponsorFees requires an owner address and cannot be combined with feePayer"
+    );
   if (feePayer === undefined) return;
-  if (!isAddress(feePayer)) throw badRequest("feePayer must be a Solana address");
-  if (source.wallet !== null) throw badRequest("A custody wallet uses its configured fee payer");
+  if (source.wallet !== null)
+    throw invalidField(
+      "feePayer",
+      "invalid_value",
+      "A custody wallet uses its configured fee payer"
+    );
+  if (feePayer !== source.ownerAddress) assertSigningAddress(feePayer, "feePayer");
 }
 
 /**
@@ -191,15 +221,23 @@ export async function authorizeEarnDeposit(
   c: AppContext,
   input: AuthorizeInput
 ): Promise<AuthorizedEarnDeposit> {
-  const body = prepareEarnDepositSchema.parse(input.body);
+  const { externalId, ...body } = prepareEarnDepositSchema.parse(input.body);
+  if (externalId !== undefined && !("ownerAddress" in body.source))
+    throw badRequest("externalId requires an ownerAddress");
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, body.strategyId);
-  const source = await resolveStrategySource(c, actor, body.source);
-  if (!isAddress(body.amount.mint)) throw badRequest("amount.mint must be a Solana mint address");
-  assertFeePayer(body.feePayer, source);
+  const source = await resolveStrategySource(c, actor, body.source, "source.ownerAddress");
+  if (!isAddress(body.amount.mint))
+    throw invalidField(
+      "amount.mint",
+      "invalid_address",
+      "amount.mint must be a Solana mint address"
+    );
+  assertFeePayer(body, source);
   return {
     kind: "earn.deposit",
     actor,
+    externalId,
     intent: { kind: "earn.deposit", ...body },
     source,
     strategy,
@@ -234,7 +272,7 @@ export async function authorizeStoredEarnWithdrawal(
     // Delisted strategies retain their authoritative instrument metadata. No
     // browse curation or deposit admission belongs on this exit path.
     if (strategy.host_cluster !== currentClusterScope().cluster) throw notFound("Earn position");
-    source = await resolveStrategySource(c, actor, selector.source);
+    source = await resolveStrategySource(c, actor, selector.source, "positionId");
     position = discoveredEarnPositionRow(strategy, {
       source: selector.source,
       organizationId: actor.organizationId,
@@ -249,15 +287,20 @@ export async function authorizeStoredEarnWithdrawal(
     });
     if (position === null || position.kind !== "vault_direct") throw notFound("Earn position");
     if (position.custody_wallet_id !== null) {
-      source = await resolveStrategySource(c, actor, { walletId: position.custody_wallet_id });
+      source = await resolveStrategyWallet(c, actor, position.custody_wallet_id);
     } else {
       if (position.project_id !== actor.projectId || position.owner_address === null)
         throw notFound("Earn position");
-      source = await resolveStrategySource(c, actor, { ownerAddress: position.owner_address });
+      source = await resolveStrategySource(
+        c,
+        actor,
+        { ownerAddress: position.owner_address },
+        "positionId"
+      );
     }
   }
   if (position === null) throw notFound("Earn position");
-  assertFeePayer(intent.feePayer, source);
+  assertFeePayer(intent, source);
   return {
     kind: "earn.withdraw",
     actor,
@@ -275,18 +318,31 @@ async function preparedTransactionAction(
   fee: VaultFeeMode | undefined,
   kind: "earn.strategy_transaction" | "earn.queued_transaction"
 ): Promise<PreparedOperationAction> {
-  const { transaction, lastValidBlockHeight, feeMode } =
+  const { transaction, lastValidBlockHeight, feeMode, lookupTables } =
     "unsignedTransaction" in built
       ? {
           transaction: built.unsignedTransaction,
           lastValidBlockHeight: built.lastValidBlockHeight,
           feeMode: built.feeMode,
+          lookupTables: built.build.lookupTables,
         }
       : {
           transaction: built.unsigned_transaction,
           lastValidBlockHeight: built.last_valid_block_height,
           feeMode: built.fee_mode,
+          lookupTables: built.lookupTables,
         };
+  const bytes = Uint8Array.from(getBase64Encoder().encode(transaction));
+  if (source.wallet !== null) {
+    terms.transactionSummary = custodyTransactionSummary({
+      walletId: source.wallet.id,
+      bytes,
+      lookupTables,
+      feeMode,
+      providerExecuted: fee?.kind === "provider-executed",
+      lastValidBlockHeight,
+    });
+  }
   // The provider sets compute pricing and can add instructions after approval.
   // Pricing SDP's input message would understate the wallet's liability.
   if (fee?.kind === "provider-executed") {
@@ -297,7 +353,7 @@ async function preparedTransactionAction(
   try {
     const { fee } = await getTransactionNetworkFee(
       createClusterRpc({ timeoutMs: 2_000 }),
-      Uint8Array.from(getBase64Encoder().encode(transaction)),
+      bytes,
       "confirmed"
     );
     terms.fees = [
@@ -347,7 +403,7 @@ const DEFAULT_DEPOSIT_SLIPPAGE_BPS = 50;
 
 /**
  * Resolve fee payment for all Earn builders. SDP selects the payer for a
- * custody wallet. An owner-address operation can name a co-signer.
+ * custody wallet. An owner can request sponsorship or name its own co-signer.
  */
 async function strategySigning(
   c: AppContext,
@@ -364,18 +420,24 @@ async function strategySigning(
   // The caller's own wallets sign v0: no request can yet say they take v1. A custody wallet signs
   // through its provider, so SDP knows; the sponsor signs either. Earn still builds v0 wherever it
   // fits, and v1 only for a transaction too large for v0.
-  if (source.wallet === null) return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
-  const custodyWalletId = source.wallet.id;
-  const allowedTransactionVersion = custodyProviderMaxTransactionVersion(source.wallet.provider);
+  if (source.wallet === null && !intent.sponsorFees)
+    return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
+  if (source.wallet === null && !(await isSponsorshipBudgetEnabled(c.env, actor)))
+    throw badRequest("SDP sponsorship is disabled for this project");
+  const custodyWalletId = source.wallet?.id;
+  const allowedTransactionVersion =
+    source.wallet === null ? 0 : custodyProviderMaxTransactionVersion(source.wallet.provider);
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
     swapLeg,
     owner: address(source.ownerAddress),
     ...preparationContext(actor),
-    walletId: custodyWalletId,
+    walletId: custodyWalletId ?? null,
     deadline: createVaultDeadline(),
   });
+  if (source.wallet === null && fee.kind !== "sponsored")
+    throw badRequest("SDP sponsorship is unavailable for this project or route");
   return { custodyWalletId, fee, allowedTransactionVersion };
 }
 
@@ -538,7 +600,11 @@ async function withdrawalAmounts(
   const { amount } = intent;
   if (amount.kind === "token") {
     if (amount.mint !== position.token_mint)
-      throw badRequest("Withdrawal amount must use the strategy's deposit token");
+      throw invalidField(
+        "amount.mint",
+        "invalid_value",
+        "Withdrawal amount must use the strategy's deposit token"
+      );
     assertStrategyTokenAmount(amount, "withdraw");
   }
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
@@ -605,7 +671,12 @@ function resolvePayoutSwapRequest(
 ): PayoutSwapRequest | null {
   const { payoutMint, payoutSlippageBps } = intent;
   if (payoutMint === undefined) {
-    if (payoutSlippageBps !== undefined) throw badRequest("payoutSlippageBps requires payoutMint");
+    if (payoutSlippageBps !== undefined)
+      throw invalidField(
+        "payoutSlippageBps",
+        "invalid_value",
+        "payoutSlippageBps requires payoutMint"
+      );
     return null;
   }
   if (payoutMint === position.token_mint) return null;
@@ -798,12 +869,13 @@ async function buildSelectedWithdrawalAction(
     return buildRecoveryAction(c, resolved, position, selected, terms);
   const provider = findEarnProviderId(position.provider);
   if (selected.kind === "queued") {
-    if (selected.terms === undefined) throw internalError("Queued withdrawal terms are missing");
+    if (selected.queued === undefined) throw internalError("Queued withdrawal terms are missing");
     const signing = await strategySigning(c, resolved, "earn.queued_withdraw_request", provider);
     const built = await prepareQueuedStrategyWithdrawal(c.env, {
       actor: context,
       position: queuedPosition,
-      terms: selected.terms,
+      terms: selected.queued.terms,
+      scale: selected.queued.scale,
       ...signing,
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
@@ -929,6 +1001,7 @@ async function recordPreparedOperation(
   const result = await createOperationsService(c.env).prepare(resolved.actor, {
     intent: resolved.intent,
     source: resolved.source.source,
+    externalId: resolved.kind === "earn.deposit" ? resolved.externalId : undefined,
     requestKey: claim.recordKey,
     fingerprint: claim.fingerprint,
     prepared,
@@ -949,6 +1022,19 @@ export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
   const resolved = getAuthorized<AuthorizedEarnDeposit>(c);
   const claim = requireIdempotencyClaim(c);
   const service = createOperationsService(c.env);
+  if (
+    resolved.externalId !== undefined &&
+    (await conflictsWithCustomerReference(
+      getDb(c.env),
+      resolved.actor,
+      resolved.source.ownerAddress,
+      resolved.externalId
+    ))
+  ) {
+    const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
+    if (answer !== null) return answerFromRecord(c, answer);
+    throw conflict("This wallet already has a different externalId");
+  }
   if (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent)) {
     // A same-key row may have landed after the replay step looked.
     const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);

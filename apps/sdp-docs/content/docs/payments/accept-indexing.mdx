@@ -102,13 +102,13 @@ A paid payment request needs none of this: SDP records it as an inbound `finaliz
 
 ## A polling worker
 
-A worker that checks each open order's wallet on every tick:
+Retry a page once after a short API wait. If the worker throws on a `429`,
+pause the scheduler and coordinate the next attempt across workers using
+[Rate limits](/docs/reference/conventions/rate-limits#handling-a-429).
 
 <Tabs items={["TypeScript"]}>
 <Tab value="TypeScript">
 ```typescript title="reconcile-tick.ts"
-// Each page is one read against the key's rate limit. Past it, the worker
-// waits out Retry-After and reads the same page again, so no order is skipped.
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reconcileTick(openOrders: Order[]) {
@@ -121,13 +121,18 @@ async function reconcileTick(openOrders: Order[]) {
       url.searchParams.set("pageSize", "100");
       url.searchParams.set("page", String(page));
 
-      const res = await fetch(url, {
+      const readPage = () => fetch(url, {
         headers: { Authorization: `Bearer ${process.env.SDP_API_KEY}` },
       });
+      let res = await readPage();
       if (res.status === 429) {
-        await sleep(Number(res.headers.get("Retry-After")) * 1000);
-        continue; // the same page again
+        const seconds = Number(res.headers.get("Retry-After"));
+        if (Number.isInteger(seconds) && seconds > 0 && seconds <= 60) {
+          await sleep(seconds * 1000 + Math.random() * 1000);
+          res = await readPage();
+        }
       }
+      if (!res.ok) throw res; // let the scheduler inspect the status and headers
       const { data, meta } = await res.json();
 
       for (const tr of data) {

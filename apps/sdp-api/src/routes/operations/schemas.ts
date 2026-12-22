@@ -1,9 +1,11 @@
 import { OPERATION_KINDS, operationStatusFilterSchema } from "@sdp/types/operations";
+import { ACTIVITY_SCOPES } from "@sdp/types/unified-transactions";
 import { z } from "zod";
+import { solanaAddressFilterSchema } from "@/routes/earn/schemas";
 
 /** Every lifecycle mutation names an exact prepared operation. */
 export const operationIdParamsSchema = z.object({
-  operationId: z.string().min(1).max(256),
+  operationId: z.string().min(1).max(256, "Use an operation ID of at most 256 characters"),
 });
 
 /** Cancellation derives intent from the stored operation. */
@@ -30,11 +32,10 @@ export const operationsListQuerySchema = z
         "Choose an exact status, `active` for unfinished operations including preparations, or `movement` to exclude preparations."
       )
       .optional(),
-    ownerAddress: z
-      .string()
-      .min(32)
-      .max(44)
-      .describe("Include only this owner's operations. Omit to list custody wallet operations.")
+    ownerAddress: solanaAddressFilterSchema
+      .describe(
+        "One owner's base58 Solana address. Reads also accept program-derived addresses. Omit to list custody wallet operations."
+      )
       .optional(),
     walletId: z
       .string()
@@ -80,7 +81,31 @@ export const operationsListQuerySchema = z
       .optional(),
   })
   .strict()
+  .refine((value) => value.walletId === undefined || value.ownerAddress === undefined, {
+    path: ["walletId"],
+    message: "Choose walletId or ownerAddress",
+  });
+
+/** Project-wide owner enumeration is confined to dashboard sessions. */
+export const dashboardOperationsListQuerySchema = operationsListQuerySchema
+  .safeExtend({
+    includeLegacy: z.literal("true").optional(),
+    scope: z
+      .enum(ACTIVITY_SCOPES)
+      .optional()
+      .describe("Dashboard only. Organization (default), customer or combined operation history."),
+  })
   .refine(
-    (value) => value.walletId === undefined || value.ownerAddress === undefined,
-    "Choose walletId or ownerAddress"
+    (q) =>
+      !(q.scope === "customers" && q.walletId) && !(q.scope === "organization" && q.ownerAddress),
+    "Scope must match the selected source"
+  )
+  .refine(
+    (q) =>
+      !q.includeLegacy ||
+      (q.ownerAddress !== undefined &&
+        Object.keys(q).every((k) =>
+          ["ownerAddress", "includeLegacy", "limit", "cursor"].includes(k)
+        )),
+    "Legacy history requires only an owner address and pagination"
   );

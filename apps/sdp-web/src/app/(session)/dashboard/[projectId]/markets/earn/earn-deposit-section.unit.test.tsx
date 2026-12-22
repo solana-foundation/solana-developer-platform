@@ -1012,7 +1012,7 @@ describe("Earn deposit eligibility", () => {
     expect(mocks.deposit).not.toHaveBeenCalled();
     await act(async () => pending.resolve({ eligible: false }));
     expect(eligibility()).toBe(
-      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
+      "Complete onboarding with WisdomTree Connect and register this wallet with them, then check again."
     );
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
@@ -1031,7 +1031,7 @@ describe("Earn deposit eligibility", () => {
     renderDeposit(wisdomTree);
     await act(async () => {});
     expect(eligibility()).toBe(
-      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
+      "Complete onboarding with WisdomTree Connect and register this wallet with them, then check again."
     );
     const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
     expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");

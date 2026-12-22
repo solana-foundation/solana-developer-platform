@@ -13,7 +13,7 @@ export type TransactionModuleFlags = Pick<
 >;
 
 /** Whether each transaction module's dashboard area is on, mirroring the sidebar. */
-const TRANSACTION_MODULE_ENABLED = {
+export const TRANSACTION_MODULE_ENABLED = {
   payments: (flags) => flags.payments,
   earn: (flags) => flags.markets && flags.earn,
   dvp: (flags) => flags.markets && flags.dvp,

@@ -487,21 +487,21 @@ export const wisdomTreeDepositIneligible = (
 });
 
 /**
- * Can this approved wallet receive the selected fund under the customer's
- * current trading permissions and Connect's token freeze list?
+ * Does Connect say this customer owns the wallet and can trade the fund with it?
  *
- * The hosted API supplies its durable customer mapping for Moderator mode.
+ * The operator link asks this before recording a customer's wallet. It does
+ * not gate deposits: `@sdp/wisdomtree` checks the wallet's on-chain credential
+ * for those, so they need no Connect login.
+ *
  * `/me` must still name that moderator and assign that child on EVERY check;
- * wallet paths and product queries then use the child GUID. No caller-supplied
- * GUID reaches this boundary. Standalone direct-org tooling may omit customer,
- * in which case it checks the authenticated organization's own wallet registry.
+ * wallet paths and product queries then use the child GUID. Standalone
+ * direct-org tooling may omit customer, in which case it checks the
+ * authenticated organization's own wallet registry.
  *
- * The execution client checks the on-chain credential separately. The
- * fund's transfer hook never runs on the initial USDC payment.
  * Structurally malformed provider responses throw PROVIDER_UNAVAILABLE;
  * well-formed negative results all return the same non-enumerating reason.
  */
-export async function checkWisdomTreeDepositEligibility(
+export async function checkWisdomTreeConnectApproval(
   ctx: EarnRuntimeContext,
   input: {
     address: string;
@@ -511,8 +511,7 @@ export async function checkWisdomTreeDepositEligibility(
 ): Promise<EarnDepositEligibility> {
   // Resolve the customer context before either admission read. Moderator
   // assignment is live; never cache a child's access for the token lifetime.
-  // The reads are independent of each other, so they are issued in parallel:
-  // one fewer provider round-trip on the money-in hot path.
+  // The reads are independent of each other, so they are issued in parallel.
   let guid: string;
   if (input.customer === undefined) {
     guid = await getWisdomTreeOrganizationGuid(ctx);

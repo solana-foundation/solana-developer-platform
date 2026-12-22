@@ -89,6 +89,7 @@ async function prepare(id: string, s = scope) {
   });
   const claim = await operations().claimAction(s, record.operation.id, record.operation);
   const signed = {
+    stage: "fully_signed" as const,
     signedTransaction: `signed-${id}`,
     signature: `signature-${id}`,
     lastValidBlockHeight: "1000",
@@ -655,6 +656,7 @@ describe("current redemption release storage", () => {
       queues().failActionAndRecoverRequest({
         actionId: "action_historical_A",
         organizationId: scope.organizationId,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Stale absence observation",
       })
     ).resolves.toBeNull();

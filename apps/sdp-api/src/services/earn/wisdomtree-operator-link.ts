@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { supportsDepositEligibility } from "@sdp/earn/capabilities";
+import { checkWisdomTreeConnectApproval } from "@sdp/earn/providers/wisdomtree/connect";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import { isAddress } from "@solana/kit";
@@ -114,18 +115,28 @@ async function verifyIssuerApproval(
   const fund = wisdomTreeFundsForCluster(cluster).find(
     (candidate) => candidate.exchangeCode === "WTGXX"
   );
-  const client = resolveEarnExecutionClient(env, "wisdomtree", createVaultDeadline());
+  const deadline = createVaultDeadline();
+  const client = resolveEarnExecutionClient(env, "wisdomtree", deadline);
   if (!fund || !client || !supportsDepositEligibility(client)) {
     throw internalError("WisdomTree mainnet trading eligibility is unavailable");
   }
   const runtime = earnRuntime(env);
   try {
-    const verdict = await client.checkDepositEligibility(runtime, {
+    // The deposit gate only proves the wallet's credential. This link also names the Connect
+    // customer that owns the wallet, and only Connect can confirm that pair.
+    const approval = await deadline.run("Checking WisdomTree Connect approval", () =>
+      checkWisdomTreeConnectApproval(runtime, {
+        address: input.owner,
+        fund,
+        customer: { moderatorReference: input.moderatorGuid, customerReference: input.childGuid },
+      })
+    );
+    if (!approval.eligible) return false;
+    const credential = await client.checkDepositEligibility(runtime, {
       providerReference: fund.mint,
       owner: input.owner,
-      customer: { moderatorReference: input.moderatorGuid, customerReference: input.childGuid },
     });
-    return verdict.eligible;
+    return credential.eligible;
   } catch {
     throw serviceUnavailable("WisdomTree trading eligibility could not be verified");
   }

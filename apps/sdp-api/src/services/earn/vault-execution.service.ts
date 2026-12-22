@@ -14,6 +14,7 @@ import {
   MAX_V1_TRANSACTION_ACCOUNTS,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
+import { assertNever } from "@sdp/types/payments";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
@@ -40,7 +41,7 @@ import {
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { z } from "zod";
-import { badRequest } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
@@ -486,12 +487,33 @@ function validatedVaultFeePayer(
   fee: VaultFeeMode
 ): Address {
   const payer = vaultRentPayer(fee) ?? owner;
-  if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
-  if (plan.instructions.some((instruction) => instruction.programAddress === payer)) {
-    throw badRequest(
-      payer === owner
-        ? "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
-        : "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+  switch (fee.kind) {
+    case "provider-executed":
+      return payer;
+    case "wallet-pays":
+    case "sponsored":
+    case "caller-provided":
+      break;
+    default:
+      return assertNever(fee);
+  }
+  // A sponsored external wallet still signs as owner.
+  if (plan.instructions.some((instruction) => instruction.programAddress === owner)) {
+    throw invalidField(
+      "source.ownerAddress",
+      "invalid_signing_address",
+      "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
+    );
+  }
+  if (
+    fee.kind === "caller-provided" &&
+    payer !== owner &&
+    plan.instructions.some((instruction) => instruction.programAddress === payer)
+  ) {
+    throw invalidField(
+      "feePayer",
+      "invalid_signing_address",
+      "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
     );
   }
   return payer;
@@ -557,6 +579,8 @@ export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecution
 }
 
 export interface UnsignedVaultTransaction {
+  /** Reuse the simulated addresses to review the final wire message without another RPC. */
+  lookupTables: AddressesByLookupTableAddress;
   /**
    * Wire bytes awaiting owner and any fee-payer signatures. Required provider
    * signatures are already verified and preserved on their exact message.
@@ -588,7 +612,11 @@ export function compileUnsignedVaultTransaction(
     const bytes = Uint8Array.from(
       Buffer.from(input.plan.providerTransaction.transactionBase64, "base64")
     );
-    return { bytes, lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight };
+    return {
+      bytes,
+      lookupTables: input.prepared.lookupTables,
+      lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight,
+    };
   }
   if (input.prepared.plan !== input.plan) {
     throw new Error("Vault execution preparation belongs to a different plan");
@@ -626,7 +654,7 @@ export function compileUnsignedVaultTransaction(
   }
   assertVaultTransactionFits(transaction, feePayer === undefined ? false : "caller-provided");
   const bytes = new Uint8Array(getTransactionEncoder().encode(transaction));
-  return { bytes, lastValidBlockHeight: String(lastValidBlockHeight) };
+  return { bytes, lookupTables, lastValidBlockHeight: String(lastValidBlockHeight) };
 }
 
 /**
@@ -799,7 +827,11 @@ export async function simulateVaultPlan(
       ok: true,
       prepared: {
         plan: input.plan,
-        lookupTables: {},
+        lookupTables: Object.fromEntries(
+          Object.entries(input.plan.providerTransaction.resolvedLookupTables).map(
+            ([key, entries]) => [address(key), entries.map((entry) => address(entry))]
+          )
+        ),
         // Unused: the provider's bytes are handed out as the provider built them.
         version: 0,
         blockhash: parseBlockhash(compiled.lifetimeToken),

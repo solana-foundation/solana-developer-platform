@@ -1,4 +1,4 @@
--- Validate the host_cluster CHECKs 0320 added NOT VALID. 0320 rewrote every
+-- Validate the host_cluster CHECKs 0334 added NOT VALID. 0334 rewrote every
 -- mainnet-beta row in the same transaction that added them, and its trigger
 -- rewrites any later mainnet-beta write, so the scan finds nothing to refuse.
 ALTER TABLE earn_vault_compositions VALIDATE CONSTRAINT earn_vault_compositions_host_cluster_check;

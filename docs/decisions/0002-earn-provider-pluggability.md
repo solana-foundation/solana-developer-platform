@@ -1407,3 +1407,43 @@ it; the dashboard follows discovery's answer.
   that mirrors a production pick.
 - Exposure caps moved unchanged to
   `apps/sdp-api/src/services/earn/vault-exposure-caps.ts` (ADR 0004).
+
+## Embedded Earn sponsorship (PRO-1744)
+
+An owner-address deposit or withdrawal can request `sponsorFees: true`.
+The customer keeps signing authority and owns the position. The project
+opts in per preparation. Omission preserves owner payment or an explicit
+partner `feePayer`. A partner naming the Kora address still owes a fully
+signed transaction. A custody wallet keeps its existing provider policy.
+
+1. Embedded and custody requests share the existing cluster, provider,
+   movement and swap gates. Preparing a sponsored embedded action also
+   checks the managed budget switches before returning a signable quote.
+   Reuse the resolved sponsor for rent, simulation and fee payment.
+   Reject unavailable sponsorship without charging the owner.
+2. Submission binds the reviewed action and version to the stored build.
+   Verify the exact message including the blockhash, the owner's signature
+   and the empty sponsor slot. Save the owner authorization in
+   `operation_attempt_owner_signatures` atomically with queue acceptance.
+   Only a fully signed transaction has a transaction ID.
+3. The worker checks authority and expiry, verifies the saved authorization,
+   resolves the eligible payer again and requires the same address. Kora
+   co-signs through the existing sponsorship service. A disabled policy
+   at signing ends the operation with `SIGNING_REJECTED`. A policy read
+   failure remains retryable. Owners share one project quota. Managed
+   deployments apply the usual admission, budget reservation, rent policy
+   and reconciliation. Size the project budget for fees and account rent.
+4. Verify both signatures and the message before saving the broadcast bytes.
+   SDP sends through the normal Earn worker and records settlement against
+   the same operation. Retries reuse the signed attempt. A sponsor signature
+   does not change activity ownership. The wallet-broadcast scanner continues
+   to exclude sponsored builds.
+
+Apply the migration and upgrade workers before serving sponsored requests
+from the new API. Earlier revisions can keep using prepared wildcard
+queries on `operation_attempts` because its row type stays unchanged.
+
+For an immediate stop in managed deployments,
+use the existing sponsorship budget operator to disable the organization or
+project policy on the affected network. That stops new sponsorship across
+products in that scope. Already signed attempts can still land.

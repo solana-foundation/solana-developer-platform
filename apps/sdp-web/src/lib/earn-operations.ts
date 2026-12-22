@@ -386,8 +386,13 @@ export function useEarnOperations() {
         await mutate((current) => (current ? { ...current, expanded: false } : current), {
           revalidate: false,
         });
-        // Activity's filtered reads go back to their newest page with the feed.
-        const [feed] = await Promise.all([mutate(), config.mutate(isEarnFilteredMovementKey)]);
+        // Strategies also owns this refresh. Revalidation alone skips unmounted Activity
+        // readers, so invalidate their snapshots and cursors even when the tab is closed.
+        const [feed] = await Promise.all([
+          mutate(),
+          config.mutate(earnQueryKeys.movementOlderPages(), undefined, { revalidate: false }),
+          config.mutate(isEarnFilteredMovementKey, undefined, { revalidate: true }),
+        ]);
         return feed;
       } finally {
         // A later refresh owns the stage from here.
@@ -422,11 +427,15 @@ export function useLatestEarnMovementHistory(enabled: boolean) {
  * @returns The operation; null when none is behind the movement or the read failed; undefined
  *   while it reads or with nothing to look up.
  */
-export function useEarnLinkedOperation(movementId: string | null): Operation | null | undefined {
+export function useEarnLinkedOperation(
+  movementId: string | null,
+  scope: import("@sdp/types/unified-transactions").ActivityScope = "organization"
+): Operation | null | undefined {
   const { data, error } = useSWR(
-    movementId === null ? null : earnQueryKeys.linkedOperation(movementId),
-    async ([, id]: readonly [string, string]) =>
-      (await earnDashboardClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
+    movementId === null ? null : earnQueryKeys.linkedOperation(movementId, scope),
+    async ([, id]: readonly [string, string, string]) =>
+      (await earnDashboardClient.operations({ movementId: id, limit: 1, scope })).operations[0] ??
+      null,
     {
       // The dashboard keeps a key's data while the next key reads, which would mark the last
       // link's row while a new one loads.
