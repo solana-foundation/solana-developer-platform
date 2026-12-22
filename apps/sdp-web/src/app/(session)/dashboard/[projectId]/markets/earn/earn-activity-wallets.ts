@@ -11,21 +11,27 @@ export type EarnActivityOwners = ReadonlyMap<string, string>;
 
 /**
  * Adds the customer wallets these rows name to the ones known, so a filter that lists fewer rows
- * never offers fewer wallets.
+ * never offers fewer wallets, and calls each by the ID its newest row carries. A customer can be
+ * given its ID after a row first listed it by address. That ID is permanent, so a row showing only
+ * the address was read without it and never takes it away.
  *
  * @param known - The wallets rows have named so far.
- * @param rows - Activity's rows: `owner` is a customer wallet's address, `wallet` what it is called.
- * @returns The wallets known now, `known` itself when the rows name no new one.
+ * @param rows - Activity's rows, newest first: `owner` is a customer wallet's address, `wallet`
+ *   what it is called.
+ * @returns The wallets known now, `known` itself when the rows change none.
  */
 export function rememberActivityOwners(
   known: EarnActivityOwners,
   rows: readonly { owner?: string; wallet: string }[]
 ): EarnActivityOwners {
-  const added = new Map<string, string>();
-  for (const { owner, wallet } of rows) {
-    if (owner !== undefined && !known.has(owner)) added.set(owner, wallet);
+  const next = new Map(known);
+  for (const { owner, wallet } of rows.toReversed()) {
+    if (owner === undefined) continue;
+    const hasId = wallet !== shortenMarketAddress(owner);
+    if (hasId || !next.has(owner)) next.set(owner, wallet);
   }
-  return added.size === 0 ? known : new Map([...known, ...added]);
+  const isChanged = [...next].some(([owner, wallet]) => known.get(owner) !== wallet);
+  return isChanged ? next : known;
 }
 
 /** One wallet as the Filter lists it: its name, its short address beside it, all of it searched. */

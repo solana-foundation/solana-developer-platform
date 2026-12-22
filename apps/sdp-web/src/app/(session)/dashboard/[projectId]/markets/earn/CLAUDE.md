@@ -134,13 +134,13 @@ Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
 custody wallets (the API returns no inactive one, nor its movements) and, in
-Customers and All, the customers rows have named so far: no read lists every
-customer, so any other is found by pasting its address. One address can be a
-custody wallet's and a customer's at once: a customer picked by its entry stays
-that customer (`earnActivityWalletPick`), and only an address no row has named
-goes to the custody wallet it belongs to, even one pasted before the wallets are
-read (`resolveActivityWallet`). In Organization any other address says to switch
-to All.
+Customers and All, the customers rows have named so far, by ID once a row
+carries it: no read lists every customer, so any other is found by pasting its
+address. One address can be a custody wallet's and a customer's at once: a
+customer picked by its entry stays that customer (`earnActivityWalletPick`), and
+only an address no row has named goes to the custody wallet it belongs to, even
+one pasted before the wallets are read (`resolveActivityWallet`). In
+Organization any other address says to switch to All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it

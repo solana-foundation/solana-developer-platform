@@ -153,6 +153,21 @@ describe("rememberActivityOwners", () => {
     expect([...second.keys()]).toEqual([ACME, UNNAMED]);
   });
 
+  it("calls a customer by the ID its newest row carries, and never by its address again", () => {
+    const byAddress = { owner: UNNAMED, wallet: "HN7cAB…e4YWrH" };
+    const byId = { owner: UNNAMED, wallet: "beta-fund" };
+    const before = rememberActivityOwners(new Map(), [byAddress]);
+    const named = rememberActivityOwners(before, [byId, byAddress]);
+    expect([...named]).toEqual([[UNNAMED, "beta-fund"]]);
+    // Not every read carries the ID, so a row without it says nothing new.
+    expect(rememberActivityOwners(named, [byAddress])).toBe(named);
+
+    const rows = [{ owner: UNNAMED, wallet: "beta-fund-2" }, byId];
+    const renamed = rememberActivityOwners(named, rows);
+    expect([...renamed]).toEqual([[UNNAMED, "beta-fund-2"]]);
+    expect(rememberActivityOwners(renamed, rows)).toBe(renamed);
+  });
+
   it("hands back the same wallets when the rows name no new one, so a render settles", () => {
     expect(rememberActivityOwners(owners, [{ owner: ACME, wallet: "acme" }])).toBe(owners);
     expect(rememberActivityOwners(owners, [])).toBe(owners);
