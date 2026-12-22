@@ -352,19 +352,19 @@ validations, the facts fill and the asset listing come first by necessity.
 
 ## Many owners are read in one operation
 
-`readVaultPositionsForOwners` opens one operation for every holding. It reads
-each referenced vault's quote accounts (vault, asset data, both mints) in one
-`getMultipleAccounts`, then each chunk of owners' Token-2022 associated share
-accounts and allowed-user records in one more (`readOwnerHoldings`). The SDK's
-own `getUserPosition` and `previewWithdraw` then run per owner, answered from
-those held batches, so a snapshot carries exactly the fields and conversion of
-`readVaultPositions`. It counts only the associated share account; it never
-lists an owner's token accounts. A holding's shares and its value can come from
-two slots, where the single read uses one. Measured 2026-12-22, warm, through
-`verify:earn-owner-batch`: devnet Test Vault, 20 owners, 26 requests per owner
-→ 3; each mainnet PRIME vault, 2 owners, 3 → 4. Each batch is followed by the
-SDK's block time for its slot, shared when two batches land on one slot, so N
-owners of one chunk (up to 50) cost 4 at most.
+`readVaultPositionsForOwners` opens one operation for every holding. Each
+request (`readOwnerHoldings`) reads a chunk of owners' Token-2022 associated
+share accounts and allowed-user records together with their vaults' quote
+accounts (vault, asset data, both mints), so a holding's shares and its value
+come from one answer. The SDK's own `getUserPosition` and `previewWithdraw`
+then run per owner, answered from that held answer, so a snapshot carries
+exactly the fields and conversion of `readVaultPositions`. It counts only the
+associated share account; it never lists an owner's token accounts. Each
+request is followed by the SDK's block time for its slot, shared when two
+requests land on one slot, so one vault's owners cost two requests per 48.
+Measured 2026-12-22, warm, through `verify:earn-owner-batch`: devnet Test
+Vault, 20 owners, 26 requests per owner → 2; each mainnet PRIME vault, 2
+owners, 3 → 2.
 
 ## Compliance approvals are not implemented
 
