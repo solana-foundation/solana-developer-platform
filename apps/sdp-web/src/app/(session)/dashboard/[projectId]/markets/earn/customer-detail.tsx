@@ -427,6 +427,7 @@ function CustomerWallet({
   referenceState: ReferenceState;
   onReferenceChange: (next: ReferenceState) => void;
 }) {
+  const t = useTranslations();
   const customers = useEarnCustomers(
     { view: "all", ownerAddress: address, page: 1, pageSize: 1 },
     { refreshInterval }
@@ -435,6 +436,11 @@ function CustomerWallet({
   const strategyIds = strategyIdsByReference(definitions);
   return (
     <>
+      {customers.customers && customers.error ? (
+        <div role="status">
+          <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
+        </div>
+      ) : null}
       <CustomerReadState
         address={address}
         definitions={definitions}

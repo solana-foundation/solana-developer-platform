@@ -973,7 +973,7 @@ export function useEarnCustomers(
   const project = useProjectId();
   const key = query === null ? null : earnQueryKeys.customers(project, query);
   const read = JSON.stringify(key);
-  const { data, error, mutate } = useSWR(
+  const { data, error, isValidating, mutate } = useSWR(
     key,
     query === null
       ? null
@@ -983,6 +983,7 @@ export function useEarnCustomers(
   return {
     customers: data?.customers,
     isCurrent: data?.read === read,
+    isReading: isValidating,
     error,
     retry: () => void mutate(),
   };
