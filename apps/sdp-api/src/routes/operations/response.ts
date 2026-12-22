@@ -1,11 +1,11 @@
 import {
+  type dashboardOperationsPageSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationFeature,
   type OperationResponse,
   operationFeatures,
-  type operationsPageSchema,
   splitOperationQuote,
   withAdvertisedKeys,
 } from "@sdp/types/operations";
@@ -37,7 +37,9 @@ function dashboardOperation(
   operation: Operation,
   features: readonly OperationFeature[]
 ): Operation {
-  const shown = withAdvertisedKeys(operation, features);
+  // The dashboard uses custody wallets. Existing tabs parse intent strictly.
+  const { sponsorFees, ...intent } = operation.intent;
+  const shown = withAdvertisedKeys({ ...operation, intent }, features);
   // API-only custody review. Existing dashboard readers reject new terms.
   const { transactionSummary, ...terms } = splitOperationQuote(shown.terms).terms;
   return { ...shown, terms };
@@ -53,7 +55,7 @@ function dashboardOperation(
  */
 export function operationSuccess(
   c: AppContext,
-  data: OperationResponse | z.infer<typeof operationsPageSchema>,
+  data: OperationResponse | z.infer<typeof dashboardOperationsPageSchema>,
   status: 200 | 202 = 200
 ) {
   const auth = getAuth(c);

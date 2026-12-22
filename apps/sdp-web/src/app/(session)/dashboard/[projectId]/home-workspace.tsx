@@ -457,7 +457,7 @@ function OverviewActions({ tiles }: { tiles: readonly OverviewTile[] }) {
 }
 
 /** The newest rows of the ledger: Home lists what Transactions lists first, read the same way. */
-const RECENT_TRANSACTIONS_QUERY = "limit=10";
+const RECENT_TRANSACTIONS_QUERY = "limit=10&scope=organization";
 
 /**
  * Recent activity: the first rows of `/v1/transactions`, drawn as every activity list draws

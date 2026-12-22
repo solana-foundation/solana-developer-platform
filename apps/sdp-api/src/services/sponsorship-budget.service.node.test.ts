@@ -29,6 +29,7 @@ import type { Env } from "@/types/env";
 import type { SponsorshipMovementScope } from "./sponsorship.service";
 import {
   BudgetedFeePayment,
+  SponsorshipDisabledError,
   sponsorshipProviderConfigFingerprint,
 } from "./sponsorship-budget.service";
 
@@ -167,6 +168,27 @@ function harnessIn(environment: SdpEnvironment, scope: SponsorshipMovementScope)
 
 describe("BudgetedFeePayment", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it.each(["organization", "project"] as const)(
+    "stops embedded Earn before Kora signs when the %s budget is disabled",
+    async (disabled) => {
+      const { feePayment, repository, provider } = harness({
+        ...SCOPE,
+        movement: "earn.deposit",
+        custodyWalletId: null,
+        actor: { type: "project", id: SCOPE.projectId },
+      });
+      repository.resolvePolicies.mockResolvedValue([
+        policy("global"),
+        policy("organization", disabled !== "organization"),
+        policy("project", disabled !== "project"),
+      ]);
+      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toBeInstanceOf(
+        SponsorshipDisabledError
+      );
+      expect(provider.signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
 
   it("preserves the underlying provider contract identifier", () => {
     expect(harness().feePayment.providerId).toBe("kora");

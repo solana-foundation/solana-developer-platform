@@ -457,6 +457,11 @@ function mapKoraErrorCode(code: number): import("./port").FeePaymentErrorCode {
     // withdrawals), where every retry is refused, so it is treated as a verdict
     // on these bytes. Nothing was signed either way.
     case -32092:
+    // AccountNotFound: Kora's pre-sign validation read an account these bytes
+    // name and it did not exist (a close paying the fee payer from an account
+    // the same transaction creates). Kora signs nothing before it answers, so
+    // the sponsorship is released rather than left ambiguous.
+    case -32050:
       return "PROVIDER_REJECTED";
     case -32600: // JSON-RPC invalid request
     case -32602: // JSON-RPC invalid params

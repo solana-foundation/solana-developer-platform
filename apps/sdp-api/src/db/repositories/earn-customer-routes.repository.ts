@@ -3,11 +3,14 @@ import {
   EARN_CUSTOMER_ROUTE_TRANSITIONS,
   EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } from "@sdp/types/earn";
+import type { LegacyEarnMovement } from "@sdp/types/operations";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
 import { EARN_PROVIDERS, type EarnProviderId } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
+import type { EarnPositionRow } from "./earn-movements.repository";
 import { earnOrganizationIdsSql } from "./earn-organizations";
+import { earnTitleListReadSql } from "./earn-title-overrides";
 import type { EarnWalletTransactionRow } from "./earn-wallet-transactions.repository";
 import type { OperationRecord, OperationScope } from "./operations.repository";
 
@@ -156,10 +159,174 @@ export async function reconcileCustomerRoutes(
             SELECT 1 FROM earn_movements m WHERE m.position_id = earn_positions.id
               AND m.direction = 'deposit' AND m.status = 'finalized'
           ))
-     )) THEN UPDATE SET status = 'archived'
+     )) THEN UPDATE SET status = 'archived',
+       observed_holding = r.observed_holding OR r.status = 'active' OR o.held
      WHEN MATCHED AND o.held
        AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.active)})
-       THEN UPDATE SET status = 'active'`,
+       THEN UPDATE SET status = 'active', observed_holding = true`,
     [JSON.stringify(observations)]
+  );
+}
+
+type HistoryRow = Pick<EarnPositionRow, "id" | "provider" | "cost_basis_known" | "closed_at"> & {
+  tracked: boolean;
+  has_deposit: boolean;
+  owner_address: string;
+  token_mint: string;
+  vault_address: string;
+  display_label: string;
+};
+
+type ActivityDates = {
+  owner_address: string;
+  first_activity: string | null;
+  last_activity: string | null;
+};
+
+const OWNER_POSITION = `earn_positions.kind = 'vault_direct'
+  AND earn_positions.custody_wallet_id IS NULL AND earn_positions.owner_address IS NOT NULL`;
+const OWNER_DEPOSIT = `m.custody_wallet_id IS NULL AND m.owner_address IS NOT NULL
+  AND m.direction = 'deposit' AND m.status = 'finalized'`;
+
+/** A watch created before migration 0321 can have been retired by a withdrawal-only import.
+ * The activated position proves that handoff even after exit. A watch that
+ * simply expired, or an import with no matching watch, proves no deposit. */
+const WATCH_EVIDENCE = `(r.observed_holding OR r.status = 'active'
+  OR (earn_positions.activated_at IS NOT NULL AND NOT earn_positions.cost_basis_known))`;
+
+export const CUSTOMER_HISTORY_POSITION_SQL = `${OWNER_POSITION}
+  AND (EXISTS (SELECT 1 FROM earn_movements m
+    WHERE m.position_id = earn_positions.id AND m.organization_id = earn_positions.organization_id
+      AND m.project_id = earn_positions.project_id AND m.environment = earn_positions.environment
+      AND m.owner_address = earn_positions.owner_address AND ${OWNER_DEPOSIT})
+    OR EXISTS (SELECT 1 FROM earn_customer_routes r
+      WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${WATCH_EVIDENCE}))`;
+
+/** History includes closed positions and previously observed external balances. */
+export async function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope) {
+  const tenant = [scope.organizationId, scope.projectId, scope.environment];
+  const titles = earnTitleListReadSql("earn_positions");
+  // One route per physical holding. Group settled deposits before joining so
+  // re-entry never duplicates a position or its lifetime totals.
+  const [customers, dates] = await Promise.all([
+    db.queryMany<HistoryRow>(
+      `WITH deposits AS (
+        SELECT DISTINCT m.position_id, m.owner_address FROM earn_movements m
+        WHERE m.organization_id = ? AND m.project_id = ? AND m.environment = ?
+          AND ${OWNER_DEPOSIT}
+      ), tracked AS (
+        SELECT ${titles.columns}, deposits.position_id IS NOT NULL AS has_deposit
+        FROM ${titles.from}
+        LEFT JOIN deposits ON deposits.position_id = earn_positions.id
+          AND deposits.owner_address = earn_positions.owner_address
+        LEFT JOIN earn_customer_routes r ON ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}
+        WHERE earn_positions.organization_id = ? AND earn_positions.project_id = ?
+          AND earn_positions.environment = ? AND ${OWNER_POSITION}
+          AND (deposits.position_id IS NOT NULL OR (r.build_id IS NOT NULL AND ${WATCH_EVIDENCE}))
+      )
+      SELECT id, provider, cost_basis_known, closed_at, owner_address, token_mint,
+             vault_address, display_label, true AS tracked, has_deposit
+      FROM tracked
+      UNION ALL
+      -- Every observed route with a matching owner position qualifies above.
+      -- Probe the indexed position table, never rescan the tracked result per watch.
+      SELECT r.build_id, r.provider, false, NULL, r.owner_address, r.token_mint,
+             r.vault_address, COALESCE(b.label,r.vault_address), false, false
+      FROM earn_customer_routes r
+      LEFT JOIN earn_wallet_transactions b ON b.id = r.build_id
+        AND b.organization_id = r.organization_id AND b.project_id = r.project_id
+        AND b.environment = r.environment AND b.owner_address = r.owner_address
+      WHERE r.organization_id = ? AND r.project_id = ? AND r.environment = ?
+        AND (r.observed_holding OR r.status = 'active')
+        AND NOT EXISTS (SELECT 1 FROM earn_positions
+                         WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${OWNER_POSITION})
+      ORDER BY id`,
+      [...tenant, ...tenant, ...tenant]
+    ),
+    db.queryMany<ActivityDates>(
+      `WITH events AS (
+        SELECT owner_address, sdp_try_parse_timestamp(created_at) AS instant
+        FROM earn_movements WHERE organization_id = ? AND project_id = ? AND environment = ?
+          AND owner_address IS NOT NULL AND custody_wallet_id IS NULL
+        UNION ALL
+        SELECT source ->> 'ownerAddress', sdp_try_parse_timestamp(created_at)
+        FROM operations WHERE organization_id = ? AND project_id = ? AND environment = ?
+          AND source ->> 'ownerAddress' IS NOT NULL AND source ->> 'walletId' IS NULL
+      )
+      SELECT owner_address, sdp_format_timestamp(min(instant)) AS first_activity,
+        sdp_format_timestamp(max(instant)) AS last_activity
+      FROM events GROUP BY owner_address`,
+      [...tenant, ...tenant]
+    ),
+  ]);
+  // The planner can underestimate the owner count and scan all dates per
+  // position. Index by owner once, including when several strategies share it.
+  const byOwner = new Map(dates.map((row) => [row.owner_address, row]));
+  return customers.map((row) => {
+    const activity = byOwner.get(row.owner_address);
+    return {
+      ...row,
+      first_activity: activity?.first_activity ?? null,
+      last_activity: activity?.last_activity ?? null,
+    };
+  });
+}
+
+/** Only older movements without a direct or queued operation. Preserve the
+ * same UTC millisecond keyset as /operations for a single chronological detail page. */
+export function listLegacyCustomerMovements(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  owner: string,
+  limit: number,
+  before: { createdAt: string; id: string } | null
+) {
+  return db.queryMany<LegacyEarnMovement>(
+    `SELECT m.id,sdp_format_timestamp(sdp_parse_timestamp(m.created_at)) AS "createdAt",m.position_id AS "positionId",m.direction,m.status,
+ p.token_mint AS mint, CASE WHEN m.status='finalized' THEN
+   CASE WHEN m.direction='withdrawal' THEN m.token_amount_settled
+     WHEN m.provider <> 'kamino' OR m.deposit_receipt_observed_at IS NOT NULL THEN m.amount_settled END END AS settled
+ FROM earn_movements m
+ LEFT JOIN earn_positions p ON p.id=m.position_id AND p.organization_id=m.organization_id
+   AND p.project_id=m.project_id AND p.environment=m.environment AND p.owner_address=m.owner_address
+ LEFT JOIN earn_vault_withdrawal_requests r ON r.id=m.withdrawal_request_id AND r.organization_id=m.organization_id
+   AND r.project_id=m.project_id AND r.environment=m.environment
+ WHERE m.organization_id=? AND m.project_id=? AND m.environment=? AND m.owner_address=?
+   AND m.custody_wallet_id IS NULL AND m.execution_model='vault_direct'
+   AND NOT EXISTS (SELECT 1 FROM operation_attempts a
+     WHERE a.id IN (m.request_id,r.client_request_id) AND a.organization_id=m.organization_id
+       AND a.project_id=m.project_id AND a.environment=m.environment)
+   ${before ? "AND (date_trunc('milliseconds',sdp_parse_timestamp(m.created_at)),m.id) < (sdp_parse_timestamp(?),?)" : ""}
+ ORDER BY date_trunc('milliseconds',sdp_parse_timestamp(m.created_at)) DESC,m.id DESC LIMIT ?`,
+    [
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+      owner,
+      ...(before ? [before.createdAt, before.id] : []),
+      limit,
+    ]
+  );
+}
+
+/** Address sources of the already-authorized page, including withdrawals without a result. */
+export async function operationOwnerWallets(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  ids: string[]
+) {
+  if (!ids.length) return {};
+  const rows = await db.queryMany<{ id: string; address: string; external_id: string | null }>(
+    `
+   SELECT o.id, o.source ->> 'ownerAddress' AS address, ref.external_id
+   FROM operations o LEFT JOIN earn_customer_references ref
+     ON ref.status='active' AND ref.organization_id=o.organization_id AND ref.project_id=o.project_id
+     AND ref.environment=o.environment AND ref.owner_address=o.source ->> 'ownerAddress'
+   WHERE o.organization_id=? AND o.project_id=? AND o.environment=? AND o.id=ANY(?::text[])
+     AND o.source ->> 'walletId' IS NULL AND o.source ->> 'ownerAddress' IS NOT NULL`,
+    [scope.organizationId, scope.projectId, scope.environment, ids]
+  );
+  return Object.fromEntries(
+    rows.map((row) => [row.id, { address: row.address, externalId: row.external_id ?? undefined }])
   );
 }

@@ -31,6 +31,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstruction,
   blockhash,
@@ -74,6 +75,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
+import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
@@ -111,6 +113,7 @@ import type {
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
+import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -383,11 +386,15 @@ let unsigned: string;
 let signed: string;
 let requestEnv: Env = env;
 
-async function transaction(message: string, recentBlockhash = "11111111111111111111111111111111") {
+async function transaction(
+  message: string,
+  recentBlockhash = "11111111111111111111111111111111",
+  payer = owner
+) {
   const compiled = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
+      (value) => setTransactionMessageFeePayer(address(payer), value),
       (value) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: blockhash(recentBlockhash), lastValidBlockHeight: 100n },
@@ -397,7 +404,10 @@ async function transaction(message: string, recentBlockhash = "11111111111111111
         appendTransactionMessageInstruction(
           {
             programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
+            accounts:
+              payer === owner
+                ? []
+                : [{ address: address(owner), role: AccountRole.READONLY_SIGNER }],
             data: new TextEncoder().encode(message),
           },
           value
@@ -509,6 +519,8 @@ beforeEach(async () => {
         environment: currentClusterScope().environment,
         provider: input.provider,
         custodyWalletId: input.custodyWalletId,
+        feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+        feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
         strategyId: input.strategyId,
         direction: "deposit",
         ownerAddress: input.ownerAddress,
@@ -537,6 +549,8 @@ beforeEach(async () => {
       direction: "withdrawal",
       positionId: input.positionId,
       custodyWalletId: input.custodyWalletId,
+      feeMode: input.fee?.kind === "sponsored" ? "sponsored" : "wallet",
+      feePayer: input.fee?.kind === "sponsored" ? input.fee.sponsor : null,
       ownerAddress: input.ownerAddress,
       vaultAddress: input.vaultAddress,
       tokenMint: input.tokenMint,
@@ -862,6 +876,19 @@ describe("Earn customer balances", () => {
     return { operation, entry, receipt, landed };
   }
 
+  it("shares one signature lookup across two preparations in the same observer batch", async () => {
+    await externalDeposit(false);
+    expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
+    // SKIP LOCKED can split two preparations between concurrent workers.
+    // Only preparations claimed by the same worker share the history read.
+    await observe();
+    await observe();
+    expect(
+      clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
+    ).toHaveLength(1);
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+  });
+
   it.each([false, true])(
     "recovers a finalized owner deposit once (compact and rehashed: %s)",
     async (compact) => {
@@ -870,9 +897,6 @@ describe("Earn customer balances", () => {
       expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
       await Promise.all([observe(), observe()]);
       await observe();
-      expect(
-        clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
-      ).toHaveLength(1);
       // One receipt read, sent to both independent providers.
       expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
       expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
@@ -1012,6 +1036,41 @@ describe("Earn customer balances", () => {
     clusterRpc.answer("getTransaction", receipt);
     return { operation, entry, receipt };
   }
+
+  it("shows the same embedded deposit and withdrawal in Earn and global Activity", async () => {
+    const { receipt } = await externalWithdrawal();
+    clusterRpc.answer("getTransaction", receipt);
+    await observe();
+    for (const scope of ["organization", "customers", "all"]) {
+      const earn = await dashboard(`operations?status=movement&scope=${scope}`);
+      const global = await dashboard(`transactions?module=earn&scope=${scope}`);
+      expect(earn.status).toBe(200);
+      expect(global.status).toBe(200);
+      const { operations } = (await earn.json()).data;
+      const { transactions } = (await global.json()).data;
+      if (scope === "organization") {
+        expect(operations).toEqual([]);
+        expect(transactions).toEqual([]);
+        continue;
+      }
+      expect(operations).toHaveLength(2);
+      expect(transactions).toHaveLength(2);
+      for (const kind of ["deposit", "withdraw"]) {
+        const operation = operations.find((op: Operation) => op.kind === `earn.${kind}`);
+        expect(operation).toMatchObject({
+          status: "completed",
+          result: { signature: expect.any(String) },
+        });
+        expect(transactions).toContainEqual(
+          expect.objectContaining({
+            kind,
+            signature: operation.result.signature,
+            activityWallet: { address: owner },
+          })
+        );
+      }
+    }
+  });
 
   it("records an instant owner withdrawal once after finalized debit and payout", async () => {
     const { operation, entry, receipt } = await externalWithdrawal();
@@ -1678,6 +1737,121 @@ describe("Earn customer balances", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
 
+  const saveReference = (reference: string, auth = tenant) =>
+    app.request(
+      "/v1/earn/customer-reference",
+      {
+        method: "PUT",
+        headers: {
+          ...clerkHeaders(auth.token, auth.project.id),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ownerAddress: owner, reference }),
+      },
+      requestEnv
+    );
+
+  it("audits one dashboard claim and enforces the same ID on later deposits", async () => {
+    expect((await saveReference("label")).status).toBe(404);
+    await externalDeposit(false);
+    await observe();
+    const other = await seedEarnAuthzTenant(env, "reference_other", { environment: "sandbox" });
+    expect((await saveReference("label", other)).status).toBe(404);
+    expect((await saveReference("person@example.org")).status).toBe(400);
+    const added = await saveReference("customer_1");
+    expect(added.status, await added.clone().text()).toBe(200);
+    expect((await saveReference("stale")).status).toBe(409);
+    const bind = (externalId: string, key: string) =>
+      request("earn/deposit", "POST", { ...depositBody("10"), externalId }, key);
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE organization_members SET role = 'viewer' WHERE organization_id=? AND user_id=?",
+      [tenant.org.id, tenant.user.id]
+    );
+    expect((await saveReference("no_access")).status).toBe(403);
+    await db.execute(
+      "UPDATE organization_members SET role = 'admin' WHERE organization_id=? AND user_id=?",
+      [tenant.org.id, tenant.user.id]
+    );
+    expect((await bind("customer_1", "repeat")).status).toBe(202);
+    expect((await bind("api_1", "conflict")).status).toBe(409);
+    const history = (await (await dashboard()).json()).data.summary.customerHistory;
+    expect(history.references[owner]).toBe("customer_1");
+    const ledger = await (await dashboard("transactions?scope=customers&module=earn")).json();
+    expect(ledger.data.transactions[0].activityWallet.externalId).toBe("customer_1");
+    const rows = await (await dashboard("operations?scope=customers&status=movement")).json();
+    expect(Object.values(rows.data.ownerWallets)).toEqual([
+      { address: owner, externalId: "customer_1" },
+    ]);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT action FROM audit_logs WHERE resource_type='earn_customer_reference' AND resource_id=? ORDER BY ledger_sequence",
+        [owner]
+      )
+    ).toEqual([{ action: "create" }]);
+  });
+
+  it("prevents the dashboard from replacing a deposit ID", async () => {
+    await externalDeposit(false);
+    await observe();
+    expect(
+      (await request("earn/deposit", "POST", { ...depositBody("10"), externalId: "api_1" }, "bind"))
+        .status
+    ).toBe(202);
+    expect((await saveReference("replacement")).status).toBe(409);
+    expect((await (await dashboard()).json()).data.summary.customerHistory.references[owner]).toBe(
+      "api_1"
+    );
+  });
+
+  it("binds an optional opaque reference without changing the operation or accepting reassignment", async () => {
+    const body = { ...depositBody("10"), externalId: "customer_12345" };
+    const deposit = (key: string, externalId: string) =>
+      request("earn/deposit", "POST", { ...body, externalId }, key);
+    expect((await deposit("invalid", "name@example.com")).status).toBe(400);
+    expect(
+      (
+        await request(
+          "earn/deposit",
+          "POST",
+          { ...body, source: { walletId: "custody" } },
+          "wallet"
+        )
+      ).status
+    ).toBe(400);
+    const first = await deposit("first", body.externalId);
+    expect(first.status).toBe(202);
+    expect(await first.text()).not.toContain(body.externalId);
+    const owners = await (await dashboard("operations?scope=customers")).json();
+    expect(Object.values(owners.data.ownerWallets)).toEqual([
+      { address: owner, externalId: body.externalId },
+    ]);
+    expect((await deposit("first", "other")).status).toBe(422);
+    expect((await deposit("second", body.externalId)).status).toBe(202);
+    mocks.build.mockClear();
+    expect((await deposit("third", "other")).status).toBe(409);
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(await getDb(env).queryMany("SELECT id FROM earn_wallet_transactions")).toHaveLength(2);
+    expect((await request("earn/deposit", "POST", depositBody("10"), "fourth")).status).toBe(202);
+    expect(
+      await getDb(env).queryMany("SELECT owner_address,external_id FROM earn_customer_references")
+    ).toEqual([{ owner_address: owner, external_id: body.externalId }]);
+    expect(await getDb(env).queryMany("SELECT id FROM operations")).toHaveLength(3);
+  });
+
+  it("pages wallet movements past newer unsigned preparations without hiding them from API owners", async () => {
+    const { operation } = await externalDeposit(false);
+    await observe();
+    expect((await request("earn/deposit", "POST", depositBody("12"), "second")).status).toBe(202);
+    const path = `operations?ownerAddress=${owner}&limit=1`;
+    expect(await (await dashboard(`${path}&includeLegacy=true`)).json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], legacyMovements: [], nextCursor: null },
+    });
+    expect(await (await request(path)).json()).toMatchObject({
+      data: { operations: [{ status: "prepared" }], nextCursor: expect.any(String) },
+    });
+  });
+
   it("counts the whole prepared route once, even unsigned, only in this project's Customers summary", async () => {
     const operation = await prepare();
     await prepare();
@@ -1813,6 +1987,24 @@ describe("Earn customer balances", () => {
     slot = 150;
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: {
+        summary: {
+          walletCount: 0,
+          customerHistory: {
+            positions: [
+              {
+                ownerAddress: owner,
+                tracked: false,
+                deposits: null,
+                withdrawals: null,
+                earned: null,
+              },
+            ],
+          },
+        },
+      },
+    });
     balance = "500";
     mocks.readPositions.mockClear();
     await refresh();
@@ -1830,41 +2022,96 @@ describe("Earn customer balances", () => {
     });
   });
 
-  it("keeps a prepared route visible after cron hands it to a withdrawal-only claim", async () => {
-    await prepare();
-    await refresh();
-    const position = await getDb(env).transaction((tx) =>
-      claimDiscoveredStrategyPosition(
-        {
-          organizationId: tenant.org.id,
-          projectId: tenant.project.id,
-          environment: "sandbox",
-          provider: "kamino",
-          strategyId,
-          strategyReference: VAULT,
-          tokenMint: TOKEN,
-          shareMint: SHARE,
-          label: "Test strategy",
-          source: { ownerAddress: owner },
+  it.each([true, false])(
+    "keeps a prepared route visible after cron hands it to a withdrawal-only claim (observed_holding=%s)",
+    async (observed) => {
+      await prepare();
+      await refresh();
+      const position = await getDb(env).transaction((tx) =>
+        claimDiscoveredStrategyPosition(
+          {
+            organizationId: tenant.org.id,
+            projectId: tenant.project.id,
+            environment: "sandbox",
+            provider: "kamino",
+            strategyId,
+            strategyReference: VAULT,
+            tokenMint: TOKEN,
+            shareMint: SHARE,
+            label: "Test strategy",
+            source: { ownerAddress: owner },
+          },
+          tx
+        )
+      );
+      await refresh();
+      expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
+      // Simulate a handoff before migration 0321. Old archived watches start with no observation flag.
+      const db = getDb(env);
+      if (!observed) {
+        await db.execute(
+          "UPDATE earn_customer_routes SET observed_holding=false WHERE owner_address=?",
+          [owner]
+        );
+      }
+      expect((await saveReference("legacy_owner")).status).toBe(200);
+      mocks.readPositions.mockClear();
+      expect(await (await dashboard()).json()).toMatchObject({
+        data: {
+          positions: [{ id: position.id }],
+          summary: {
+            customerHistory: { positions: [{ id: position.id, tracked: true, earned: null }] },
+            positionCount: 1,
+            totalsByToken: [{ tokenValue: "1100", costBasis: null }],
+          },
         },
-        tx
-      )
-    );
-    await refresh();
-    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
-    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
-    mocks.readPositions.mockClear();
-    expect(await (await dashboard()).json()).toMatchObject({
-      data: {
-        positions: [{ id: position.id }],
-        summary: { positionCount: 1, totalsByToken: [{ tokenValue: "1100", costBasis: null }] },
-      },
-    });
-    expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-      owner,
-      providerReferences: [VAULT],
-    });
-  });
+      });
+      expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        owner,
+        providerReferences: [VAULT],
+      });
+      // A withdrawal records the payout, never the outside deposit that funded it.
+      await db.execute(
+        `INSERT INTO earn_movements
+           (id,organization_id,project_id,environment,provider,execution_model,direction,position_id,
+            status,confirmed_at,settled_at,denomination,amount_requested,amount_settled,
+            token_amount_settled,owner_address,vault_address,signature,signed_transaction,
+            last_valid_block_height,request_id,idempotency_fingerprint,created_at,updated_at)
+         SELECT 'external-exit', organization_id, project_id, environment, provider, kind,
+            'withdrawal',id,'finalized',sdp_iso_now(),sdp_iso_now(),share_mint,'100','100',
+            '105.25',owner_address,vault_address,'exit-signature','AQ==','100','exit','exit',
+            '2020-01-01 00:00:00',sdp_iso_now()
+         FROM earn_positions WHERE id = ?`,
+        [position.id]
+      );
+      await db.execute("UPDATE earn_positions SET closed_at=sdp_iso_now() WHERE id=?", [
+        position.id,
+      ]);
+      balance = "0";
+      expect(await (await dashboard()).json()).toMatchObject({
+        data: {
+          summary: {
+            walletCount: 0,
+            customerHistory: {
+              references: { [owner]: "legacy_owner" },
+              positions: [
+                {
+                  id: position.id,
+                  ownerAddress: owner,
+                  deposits: null,
+                  withdrawals: "105.25",
+                  earned: null,
+                  pending: false,
+                  firstActivity: "2020-01-01T00:00:00.000Z",
+                },
+              ],
+            },
+          },
+        },
+      });
+    }
+  );
 
   it("lets /submit take over the same balance without double counting or another broadcast", async () => {
     const operation = await prepare();
@@ -1880,6 +2127,16 @@ describe("Earn customer balances", () => {
       runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
     );
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    const other = await seedEarnAuthzTenant(env, "legacy_other", { environment: "sandbox" });
+    const path = `operations?includeLegacy=true&ownerAddress=${owner}`;
+    expect((await dashboard("operations?includeLegacy=true")).status).toBe(400);
+    expect((await dashboard(`${path}&status=active`)).status).toBe(400);
+    expect(await (await dashboard(path)).json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], legacyMovements: [], nextCursor: null },
+    });
+    expect(await (await dashboard(path, other)).json()).toMatchObject({
+      data: { operations: [], legacyMovements: [], nextCursor: null },
+    });
     await refresh();
     expect(await routes()).toHaveLength(1);
     mocks.readPositions.mockClear();
@@ -1951,6 +2208,10 @@ describe("Earn customer balances", () => {
     balance = amount;
     await refresh();
     expect(await routes()).toEqual([expect.objectContaining({ status })]);
+    if (status === "archived") {
+      expect((await saveReference("never_funded")).status).toBe(404);
+      expect((await (await dashboard()).json()).data.summary.customerHistory.positions).toEqual([]);
+    }
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { positionCount: status === "active" ? 1 : 0 } },
     });
@@ -2035,6 +2296,264 @@ describe("Earn customer balances", () => {
   });
 });
 
+async function seedOwnerPosition() {
+  mocks.withdrawalEnabled = true;
+  const positionId = generateEarnPositionId();
+  await getDb(env).execute(
+    `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+    [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
+  );
+  return positionId;
+}
+
+describe("embedded Earn sponsorship", () => {
+  async function configureSponsor() {
+    const sponsor = await generateKeyPair();
+    const payer = await getAddressFromPublicKey(sponsor.publicKey);
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const getFeePayer = vi.fn(async () => payer);
+    const signAsFeePayer = vi.fn(async (bytes: Uint8Array) => {
+      const tx = await partiallySignTransaction([sponsor], getTransactionDecoder().decode(bytes));
+      return Uint8Array.from(getTransactionEncoder().encode(tx));
+    });
+    vi.spyOn(sponsorshipService, "createSponsorshipFeePayment").mockReturnValue({
+      providerId: "kora",
+      getFeePayer,
+      signAsFeePayer,
+      getSponsorshipConfiguration: vi.fn(),
+      prepareOwnedSubmission: vi.fn(),
+    });
+    ({ unsigned, signed } = await transaction("embedded", undefined, payer));
+    return { signAsFeePayer, getFeePayer, payer, sponsor };
+  }
+
+  async function setupSponsor(withdraw = false) {
+    const payment = await configureSponsor();
+    const body = withdraw
+      ? { positionId: await seedOwnerPosition(), amount: { kind: "shares", value: "10" } }
+      : depositBody("10");
+    const prepared = await request(
+      withdraw ? "earn/withdraw" : "earn/deposit",
+      "POST",
+      { ...body, sponsorFees: true },
+      "prepare-sponsored"
+    );
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const op = await readOperation(prepared);
+    expect(op.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(op.terms.fees).toMatchObject([{ kind: "network_sponsored" }]);
+    expect(op.intent.sponsorFees).toBe(true);
+    expect(
+      await getDb(env).queryOne(
+        "SELECT jsonb_exists(intent, 'sponsorFees') AS leaked, sponsor_fees FROM operations WHERE id = ?",
+        [op.id]
+      )
+    ).toEqual({ leaked: false, sponsor_fees: true });
+    const submit = (bytes = signed, key = "submit-sponsored") =>
+      request(`operations/${op.id}/submit`, "POST", action(op, bytes), key);
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(requestEnv)
+        )
+      );
+    return { op, submit, advance, ...payment };
+  }
+
+  it.each(["global", "organization", "project"] as const)(
+    "refuses preparation before requesting a signature when the %s budget is disabled",
+    async (scopeType) => {
+      const { getFeePayer, signAsFeePayer } = await configureSponsor();
+      requestEnv.SDP_DEPLOYMENT_MODE = "managed";
+      const scopeIds = { global: null, organization: tenant.org.id, project: tenant.project.id };
+      await new SponsorshipBudgetRepository(getDb(env)).upsertPolicy({
+        network: "devnet",
+        scopeType,
+        scopeId: scopeIds[scopeType],
+        enabled: false,
+        perTransactionLamports: 10000,
+        hourlyLamports: 20000,
+        dailyLamports: 30000,
+        operator: "test",
+        reason: "pause sponsorship",
+      });
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true },
+        "disabled"
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.text()).toContain("sponsorship is disabled");
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(getFeePayer).not.toHaveBeenCalled();
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
+
+  it("ends the operation on a definitive budget disable after acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    signAsFeePayer.mockRejectedValueOnce(new SponsorshipDisabledError());
+    await advance();
+    await advance();
+    expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SIGNING_REJECTED",
+        message: expect.stringContaining("sponsorship is disabled"),
+      },
+    });
+    expect(signAsFeePayer).toHaveBeenCalledOnce();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(["deposit", "withdraw"])(
+    "co-signs the owner's exact %s once, in the worker",
+    async (kind) => {
+      const { op, submit, advance, signAsFeePayer } = await setupSponsor(kind === "withdraw");
+      const accepted = await submit();
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      const attempt = () =>
+        getDb(env).queryOne(
+          `SELECT auth.stage, auth.owner_signed_transaction, a.signature, a.signed_transaction
+           FROM operation_attempts a JOIN operation_attempt_owner_signatures auth ON auth.attempt_id = a.id
+           WHERE a.operation_id = ?`,
+          [op.id]
+        );
+      expect(await attempt()).toMatchObject({
+        stage: "owner_signed",
+        owner_signed_transaction: signed,
+        signature: null,
+        signed_transaction: null,
+      });
+      await advance();
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+      expect(await attempt()).toMatchObject({
+        stage: "sponsored",
+        owner_signed_transaction: signed,
+        signature: expect.any(String),
+        signed_transaction: expect.any(String),
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+      expect((await submit()).status).toBe(202);
+      expect(signAsFeePayer).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("refuses altered messages, missing signatures and filled sponsor slots before acceptance", async () => {
+    const { submit, payer, sponsor, signAsFeePayer } = await setupSponsor();
+    const complete = await partiallySignTransaction(
+      [sponsor],
+      getTransactionDecoder().decode(Buffer.from(signed, "base64"))
+    );
+    const badSignature = Buffer.from(signed, "base64");
+    badSignature[65] ^= 1;
+    const invalid = [
+      unsigned,
+      badSignature.toString("base64"),
+      (await transaction("embedded", VAULT, payer)).signed,
+      (await transaction("different", undefined, payer)).signed,
+      Buffer.from(getTransactionEncoder().encode(complete)).toString("base64"),
+    ];
+    for (const [index, bytes] of invalid.entries()) {
+      const refused = await submit(bytes, `invalid-sponsored-${index}`);
+      expect(refused.status, await refused.clone().text()).toBe(400);
+    }
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(["expired", "rotated", "disabled"])(
+    "stops an %s sponsorship before signing",
+    async (reason) => {
+      const { op, submit, advance, signAsFeePayer, getFeePayer } = await setupSponsor();
+      expect((await submit()).status).toBe(202);
+      if (reason === "expired")
+        vi.mocked(observationRpc.createOperationObservationRpc).mockReturnValue({
+          confirmedHeight: async () => 101n,
+          hasSignature: async () => false,
+          unsentVerdict: async () => "pending",
+        });
+      if (reason === "rotated") getFeePayer.mockResolvedValue(address(VAULT));
+      if (reason === "disabled") requestEnv.EARN_VAULT_FEE_SPONSORSHIP_ENABLED = "false";
+      await advance();
+      expect(await readOperation(await request(`operations/${op.id}`))).toMatchObject({
+        status: "failed",
+        error: { code: reason === "expired" ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED" },
+      });
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    }
+  );
+
+  it("withholds sponsorship when cancellation is recorded alongside acceptance", async () => {
+    const { op, submit, advance, signAsFeePayer } = await setupSponsor();
+    expect((await submit()).status).toBe(202);
+    // The HTTP API refuses a fresh cancellation after acceptance. Exercise
+    // the worker recovery state when a cancellation has already been recorded.
+    await getDb(env).execute(
+      "UPDATE operations SET cancel_requested_at = sdp_iso_now() WHERE id = ?",
+      [op.id]
+    );
+    await advance();
+    expect((await readOperation(await request(`operations/${op.id}`))).status).toBe("cancelled");
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit opt-out readable by previous API and dashboard versions", async () => {
+    const response = await request(
+      "earn/deposit",
+      "POST",
+      { ...depositBody("10"), sponsorFees: false },
+      "opt-out"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(
+      await getDb(env).queryOne("SELECT intent, sponsor_fees FROM operations WHERE id = ?", [op.id])
+    ).toEqual({ intent: { kind: "earn.deposit", ...depositBody("10") }, sponsor_fees: null });
+  });
+
+  it("keeps the owner as payer when an eligible app omits sponsorFees", async () => {
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
+    const sponsor = vi.spyOn(sponsorshipService, "createSponsorshipFeePayment");
+    const response = await request("earn/deposit", "POST", depositBody("10"), "owner-pays");
+    expect(response.status, await response.clone().text()).toBe(202);
+    const op = await readOperation(response);
+    expect(op.intent).not.toHaveProperty("sponsorFees");
+    expect(sponsor).not.toHaveBeenCalled();
+  });
+
+  it("rejects disabled sponsorship, partner payers and custody overrides", async () => {
+    requestEnv = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" };
+    const walletId = await seedOperationCustodyWallet("embedded");
+    for (const [index, extra] of [{}, { feePayer: VAULT }, { source: { walletId } }].entries()) {
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { ...depositBody("10"), sponsorFees: true, ...extra },
+        `unsupported-${index}`
+      );
+      expect(response.status, await response.clone().text()).toBe(400);
+    }
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+});
+
 describe("Earn core operation HTTP flow", () => {
   it("refuses an eligibility read for a wallet outside the API key's binding", async () => {
     const walletId = await seedOperationCustodyWallet("eligibility_unbound");
@@ -2079,8 +2598,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(check).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ environment: "sandbox" }),
-      { providerReference: VAULT, owner },
-      { organizationId: tenant.org.id, projectId: tenant.project.id, database: expect.anything() }
+      { providerReference: VAULT, owner }
     );
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
@@ -3645,17 +4163,6 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   describe("withdrawal payout swaps", () => {
-    async function seedOwnerPosition() {
-      mocks.withdrawalEnabled = true;
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
-      );
-      return positionId;
-    }
     const amount = { kind: "shares", value: "10" } as const;
 
     it("refuses a payout swap off mainnet before planning or building", async () => {
@@ -5280,6 +5787,20 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await prepare();
     const unfiltered = await request("operations");
     expect(await unfiltered.json()).toMatchObject({ data: { operations: [] } });
+    for (const scope of ["customers", "all"]) {
+      expect((await request(`operations?scope=${scope}`)).status).toBe(400);
+      const list = await app.request(
+        `/v1/operations?scope=${scope}`,
+        { headers: clerkHeaders(tenant.token, tenant.project.id) },
+        requestEnv
+      );
+      expect(await list.json()).toMatchObject({
+        data: {
+          operations: [{ id: operation.id }],
+          ownerWallets: { [operation.id]: { address: owner } },
+        },
+      });
+    }
     const scoped = await request(`operations?ownerAddress=${owner}`);
     expect(await scoped.json()).toMatchObject({ data: { operations: [{ id: operation.id }] } });
     const active = await request(`operations?ownerAddress=${owner}&status=active&limit=1`);

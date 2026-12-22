@@ -1,8 +1,13 @@
+import { z } from "zod";
 import { DVP_TRADE_STATUSES } from "./dvp";
 import { EARN_MOVEMENT_STATUSES } from "./earn";
 import { PAYMENT_TRANSFER_STATUSES } from "./payments";
 import type { SdpModule } from "./release-channels";
 import { TOKEN_TRANSACTION_STATUSES, TOKEN_TRANSACTION_TYPES } from "./tokens";
+
+/** Whose assets move. Dashboard defaults to organization, ledger API to all. */
+export const ACTIVITY_SCOPES = ["organization", "customers", "all"] as const;
+export type ActivityScope = (typeof ACTIVITY_SCOPES)[number];
 
 export const UNIFIED_TRANSACTION_MODULES = ["payments", "earn", "dvp", "issuance"] as const;
 export type UnifiedTransactionModule = (typeof UNIFIED_TRANSACTION_MODULES)[number];
@@ -149,7 +154,15 @@ export type UnifiedTransactionKind<Module extends UnifiedTransactionModule> =
 export type UnifiedTransactionModuleStatus<Module extends UnifiedTransactionModule> =
   UnifiedTransactionContracts[Module]["moduleStatuses"][number];
 
+/** Scoped dashboard display data. It never changes custody identity or grants. */
+export const activityWalletSchema = z.object({
+  address: z.string().min(1),
+  externalId: z.string().optional(),
+});
+export type ActivityWallet = z.infer<typeof activityWalletSchema>;
+
 interface UnifiedTransactionCommon {
+  activityWallet?: ActivityWallet;
   id: string;
   moduleId: string;
   status: UnifiedTransactionStatus;

@@ -9,44 +9,80 @@ for catalogue and offering changes.
 
 ### Purchase eligibility
 
-The wallet's soulbound token (SBT) and WTGXX account have independent
-freeze states. At finalized mainnet
-slot `481558973`, the [fund's compliance config][config] identified a
-[credential mint][credential] with no freeze authority. The [WTGXX mint][fund]
-had one. A [frozen account][freeze] cannot receive shares. The initial USDC
-transfer can still succeed because WisdomTree delivers the shares separately.
+One check decides a deposit: the wallet must hold WisdomTree's soulbound token
+(SBT) on Solana. WisdomTree mints it only after the wallet's owner
+[passes KYC][audit]. If the wallet already has a WTGXX account, that account
+must also be [unfrozen][freeze].
 
-[config]: ../../packages/sdp-wisdomtree/src/deposit-eligibility.test.ts
-[credential]: ../../packages/sdp-wisdomtree/src/credential-fixtures.test-helper.ts
-[fund]: ../../packages/sdp-types/src/wisdomtree-programs.ts
+The check reads only Solana. It needs no Connect login, API key or SDP
+customer link, so any wallet WisdomTree verified can pass. Asking Connect too
+would need a Moderator login and would refuse verified wallets that belong to
+another Connect organization.
+
+Nothing else stops a bad deposit. The fund's
+[transfer hook](../../packages/sdp-wisdomtree/src/transfer-hook.ts) demands the
+same SBT, but it never runs on the USDC payment. WisdomTree delivers the
+shares separately.
+
+At finalized mainnet slot `484360863` (2026-12-21), every wallet with a WTGXX
+balance held the SBT and no WTGXX account was frozen.
+
+What the SBT doesn't tell SDP:
+
+- **Which funds the wallet may buy.** All of WisdomTree's Solana funds share
+  one SBT. WisdomTree told us directly that a freeze is the only other reason
+  a holder can't buy, and that a freeze also lands on chain.
+- **Whether WisdomTree can match the payment.** Connect ties an order to the
+  organization that registered the wallet and [warns][on-receipt] that a
+  transfer from a wallet it doesn't recognize may not be attributable.
+  **Before launch**, confirm that every SBT holder can buy this way, so no
+  USDC arrives without an order behind it.
+- **A freeze with nothing to freeze.** A wallet that never held WTGXX has no
+  account to freeze. **Before launch**, confirm with WisdomTree that it burns
+  the SBT in that case.
+- **A freeze in flight.** Connect [announces a freeze][webhooks] before Solana
+  confirms it. A deposit in that window passes.
+
+See the [deposit checks](#deposit-boundary-and-request-budget) for the exact
+rules.
+
+[audit]: https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/
 [freeze]: https://solana.com/developers/docs/tokens/basics/freeze-account
-
-The [Moderator guide](https://docs.wisdomtreeconnect.com/guides/moderator-gateway-org.md)
-says a wallet can stay `Approved` while a specific token is frozen.
-Connect [reports freezes before chain confirmation](https://docs.wisdomtreeconnect.com/guides/webhooks.md).
-The guide describes `is_frozen` and `frozen_tokens`, but the
-[wallet list schema](https://docs.wisdomtreeconnect.com/openapi/connect.openapi.json)
-omits both from `WalletDetails`. **Before launch**, verify the assigned
-customer's Solana wallet response when clear, frozen and thawed. If Connect
-omits either field, SDP cannot authorize a purchase.
-
-SDP refuses new deposits if Connect reports a WTGXX freeze for the sender
-or the sender's WTGXX token account is frozen on Solana. Either signal is
-sufficient, even with an active SBT. A freeze on another fund does not block
-WTGXX. A first purchase can create the missing WTGXX account. See the
-[deposit checks](#deposit-boundary-and-request-budget) for the exact rules.
+[on-receipt]: https://docs.wisdomtreeconnect.com/connect/orders/on-receipt
+[webhooks]: https://docs.wisdomtreeconnect.com/guides/webhooks.md
 
 ### Connect access and settlement
 
-- Verify the onboarding URL, business assignment and wallet approval in
-  each environment. The [Connect client](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
-  currently uses `grant_type=password` and requests `read write`. The
-  onboarding API can write even though deposit eligibility only reads.
-- The [catalogue](../../packages/sdp-earn/src/providers/wisdomtree/client.ts)
-  checks the authenticated organization's own `can_trade` separately from
-  the customer's eligibility. Builds resolve `/api/orders/on-receipt-wallet/`.
-  Verify purchase and redemption settlement through `/api/orders/hash/{hash}`.
-  A 403 or 404 leaves settlement pending.
+The eligibility check and position reads work without Connect. A deposit
+doesn't. With no production `WISDOMTREE_API_KEY`, the API answers 503
+`PROVIDER_NOT_CONFIGURED` before it reaches the check, so no USDC moves. The
+key covers:
+
+- **Where to pay.** Each build asks Connect for the
+  [on-receipt address][on-receipt], which WisdomTree says to resolve right
+  before use and never hard-code. The address is the same for every
+  organization and the call needs only read access, so an ordinary Connect
+  login works. It doesn't have to be a Moderator.
+- **Catalogue.** The [catalogue](../../packages/sdp-earn/src/providers/wisdomtree/client.ts)
+  lists the fund only while Connect reports `can_trade` for SDP's own
+  organization.
+- **Settlement.** SDP follows each order through `/api/orders/hash/{hash}`.
+  A 403 or 404 leaves settlement pending. Verify both a purchase and a
+  redemption.
+
+**Before launch**, decide how SDP settles a deposit from a wallet registered
+under another Connect organization. Connect shows an order only to the
+organization the paying wallet belongs to. For any other wallet SDP gets a
+404, and the operation stays `settling` even after the shares arrive. Either
+register those wallets under SDP's organization, or confirm delivery from the
+finalized WTGXX credit on Solana.
+
+Also before launch:
+
+- Verify the onboarding URL and wallet approval in each environment. The
+  [Connect client](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
+  uses `grant_type=password` and requests `read write`, because the onboarding
+  API writes.
 - Confirm the redemption cutoff and trading calendar before changing the
   one-day estimate. SDP uses dated NAV for
   [fund AUM](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl).
@@ -56,29 +92,29 @@ WTGXX. A first purchase can create the missing WTGXX account. See the
 
 ## Launch flow
 
-The dashboard flow below requires WTGXX in the production project and a
-business assigned to SDP's Connect Moderator. Direct KYB alone does not
-create the [project wallet link](#link-the-wallet-as-an-sdp-operator).
+The dashboard flow below requires WTGXX in the production project.
 
 1. Open **Deposit** and select **Start onboarding with WisdomTree Connect**
    when prompted, or go directly to the portal. Complete business KYB and
    register the funding wallet's Solana address.
    [WisdomTree Connect](https://www.wisdomtreeconnect.com)
-2. Ask SDP to link the approved wallet to the business counterparty in that
-   project. Share the project, counterparty and wallet references with SDP.
-   Keep application documents in Connect.
-3. After SDP confirms the link, select that wallet in the WTGXX deposit form
-   and click **Check again**. A wallet that passes eligibility can proceed to
-   deposit review once the strategy is available in that project.
+2. Wait for WisdomTree to approve the wallet and issue its SBT. Keep
+   application documents in Connect.
+3. Select that wallet in the WTGXX deposit form and click **Check again**. A
+   wallet that passes can proceed to deposit review once the strategy is
+   available in that project.
 
 ### Link the wallet as an SDP operator
 
-You can prepare a verified wallet link before WTGXX is offered. Hosted runner
-setup and end-to-end validation are pending. The bundled API command requires
-an approved hosted runner with production SDP Postgres, the audit ledger's
-Redis checkpoint, managed mainnet RPC and the production `WISDOMTREE_API_KEY`
-for the assigned Connect Moderator. Apply the Earn onboarding migrations
-(`0213` and `0214`) to the target database.
+Deposits don't need this link. It maps an SDP counterparty and its wallet to
+the Connect customer that owns them, so the
+[onboarding API](#existing-sdp-onboarding-api) can read that customer's status.
+You can prepare it before WTGXX is offered. Hosted runner setup and end-to-end
+validation are pending. The bundled API command requires an approved hosted
+runner with production SDP Postgres, the audit ledger's Redis checkpoint,
+managed mainnet RPC and the production `WISDOMTREE_API_KEY` for the assigned
+Connect Moderator. Apply the Earn onboarding migrations (`0213` and `0214`) to
+the target database.
 
 1. From the SDP records, take the production project ID (`$project`), its owning
    organization ID (`$org`) and the existing active business counterparty ID
@@ -103,16 +139,22 @@ node /app/link-wisdomtree-wallet.js \
   --evidence "$evidence_url" --attestation verified_wisdomtree_portal_kyb_and_wallet
 ```
 
-The command checks live Moderator assignment, wallet approval, WTGXX
-tradability, the Solana credential and both freeze signals. It locks and
-rechecks the SDP records, then commits both links and one audit entry
-together. The JSON result contains `counterpartyId`, `custodyWalletId` and
-`replayed: false`. Repeating the same approved pair returns `replayed: true`.
+The command asks Connect whether the Moderator still has this customer, the
+wallet is approved and WTGXX is tradable, then runs the deposit check on
+Solana. It locks and rechecks the SDP records, then commits both links and one
+audit entry together. The JSON result contains `counterpartyId`,
+`custodyWalletId` and `replayed: false`. Repeating the same approved pair
+returns `replayed: true`.
 
 - If the scope check fails, confirm that the organization, project, business
   counterparty, wallet and custody connection are active and match.
 - If trading eligibility fails, verify the child assignment, Connect wallet
   approval, WTGXX trading access, credential and freeze state.
+- If eligibility can't be verified, check Connect's freeze data. The command
+  needs one matching Solana wallet whose `is_frozen` agrees with
+  `frozen_tokens`, but the
+  [wallet list schema](https://docs.wisdomtreeconnect.com/openapi/connect.openapi.json)
+  omits both fields from `WalletDetails`. Confirm the live response first.
 - If an identity is already linked elsewhere or a claim is unresolved, follow
   [Durable state and recovery](#durable-state-and-recovery).
 - If the audit write fails, restore access to Postgres and the audit checkpoint
@@ -236,44 +278,36 @@ organization, project, environment and counterparty; filenames stay encrypted.
 
 ## Deposit boundary and request budget
 
-Custody and owner-signed deposits require a
-[project wallet link](../../apps/sdp-api/src/services/earn/deposit-eligibility.ts).
-Without it SDP stops before calling Connect. A cold check needs one OAuth
-grant. SDP verifies the stored Moderator and child in `/api/organizations/me`,
-then reads the child's wallets and products concurrently. The exact sender
-must be approved and the fund must have `can_trade: true`.
-
-The [Connect reader](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
-requires one matching Solana wallet. Its `is_frozen` must agree with whether
-`frozen_tokens` contains any entries. For WTGXX, the registered mint must
-match `contract_address`, the ticker must match the fund and `chain_id`
-must be null. A matching ticker on an EVM chain with a different address
-does not identify the Solana fund. Missing or contradictory freeze data on
-an otherwise eligible wallet blocks preparation with a retryable 503.
-
-After Connect approval, the [execution client](../../packages/sdp-wisdomtree/src/deposit-eligibility.ts)
-makes two sequential Solana RPC requests. It validates the issuer-owned
-`ComplianceConfigPDA` and its fund identity, then batches the credential
-mint and the sender's associated token accounts (ATAs) for the credential
-and WTGXX. Each existing ATA must belong to Token-2022, match the expected
-owner and mint, and be initialized and unfrozen. The credential ATA must
-exist and hold exactly one token.
+Custody and owner-signed deposits run the same
+[check](../../packages/sdp-wisdomtree/src/deposit-eligibility.ts): two
+sequential Solana RPC requests, with no Connect call and no database read. It
+validates the issuer-owned `ComplianceConfigPDA` and its fund identity, then
+batches the credential mint and the wallet's associated token accounts (ATAs)
+for the credential and WTGXX. Each existing ATA must belong to Token-2022,
+match the expected owner and mint, and be initialized and unfrozen. The
+credential ATA must exist and hold exactly one token.
 [Published audit, L-14](https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/#page=30)
+
+The credential mint comes from the issuer's config, never from SDP. The hook's
+live account list derives its credential accounts from the same config bytes,
+which a [test](../../packages/sdp-wisdomtree/src/deposit-eligibility.test.ts)
+pins with the mainnet account.
 
 Only deposit preparation defers the WTGXX ATA check to the
 [builder](../../packages/sdp-wisdomtree/src/plan.ts). Its existing batch
 reads the WTGXX mint for a pause, the sender's WTGXX ATA for eligibility
 and rent, and the on-receipt USDC ATA. Each account is read once. The freeze
-checks add no round trips. Eligibility still takes two Solana requests and
-preparing a plan takes three including eligibility.
+checks add no round trips. Eligibility takes two Solana requests. Preparing a
+plan takes three including eligibility, plus Connect's on-receipt address
+lookup and, when no login is cached, one OAuth grant.
 
 `GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal
 `earn.read` route. It resolves the wallet inside the caller's project and
 wallet bindings, sends `Cache-Control: no-store` and meters reads at 30 per
 actor and 120 per organization per minute. A negative verdict returns 200 with
 `eligible: false`. Only a signed-in dashboard user with access to that custody
-wallet sees `restriction: "fund_frozen"` when Connect or the fund ATA confirms
-a freeze. The dashboard disables **Review** and offers **Check again** without
+wallet sees `restriction: "fund_frozen"` when its WTGXX account is frozen on
+Solana. The dashboard disables **Review** and offers **Check again** without
 prompting the user to repeat onboarding. API keys get a generic verdict.
 
 Deposit preparation and refresh return `409 CONFLICT` with
@@ -296,6 +330,15 @@ provider call is used. A credentialed sandbox run must still measure the actual
 Moderator tenant, current forms, create/upload/correction responses and child
 assignment lifecycle. The provider documents drafts/corrections as contract
 behavior, not a fully measured verification outcome.
+
+The deposit check has run against mainnet. On 2026-12-21 the API's eligibility
+path, with no Connect key, passed two wallets that hold the SBT (one with a
+WTGXX account, one without). It refused a wallet with an empty WTGXX account
+and no SBT, and an address WisdomTree never verified. Each check made two
+Solana requests, plus the RPC pool's shared cluster probe. In simulated WTGXX
+transfers to four wallets of the same kinds, WisdomTree's own hook gave the
+check's answer every time. No deposit was sent, so share delivery and
+settlement are still unproven.
 
 Use the [Postman walkthrough](https://docs.wisdomtreeconnect.com/connect/onboarding/postman)
 and [business walkthrough](https://docs.wisdomtreeconnect.com/guides/onboarding-business.md)

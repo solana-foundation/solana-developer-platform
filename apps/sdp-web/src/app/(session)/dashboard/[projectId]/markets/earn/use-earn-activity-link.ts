@@ -2,10 +2,21 @@
 
 import type { Operation } from "@sdp/types/operations";
 import { useEffect, useState } from "react";
+import { useActivityScope } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { useEarnLinkedOperation } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { isEarnMovement } from "./earn-movement-status";
+
+/** Unresolved withdrawal sources in mixed results cannot be assumed to be custody. */
+export function canReviewInTreasury(
+  operation: Operation,
+  scope: ReturnType<typeof useActivityScope>
+) {
+  const source =
+    operation.intent.kind === "earn.deposit" ? operation.intent.source : operation.result?.source;
+  return source ? "walletId" in source : scope === "organization";
+}
 
 /** The movement a "View in Earn" link (`?transaction=`) opened Activity on. */
 export interface EarnActivityLink {
@@ -43,16 +54,20 @@ export function useEarnActivityLink(
   showing: boolean,
   operations: readonly Operation[] | undefined
 ): EarnActivityLink {
+  const scope = useActivityScope();
   const param = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) setPreviousScope(scope);
   const [movementId, setMovementId] = useState(showing ? param : null);
-  const next = showing ? (param ?? movementId) : null;
+  const next = showing ? (param ?? (scope === previousScope ? movementId : null)) : null;
   if (next !== movementId) setMovementId(next);
   const fromFeed =
-    movementId === null
+    scope === "customers" || movementId === null
       ? undefined
       : operations?.find((operation) => isLinkedMovement(operation, movementId));
   const read = useEarnLinkedOperation(
-    operations !== undefined && fromFeed === undefined ? movementId : null
+    operations !== undefined && fromFeed === undefined ? movementId : null,
+    scope
   );
   const operation = fromFeed ?? read ?? undefined;
   const spent = operation !== undefined && !isEarnMovement(operation) ? movementId : null;

@@ -307,7 +307,7 @@ describe("Activity rows", () => {
     renderActivity();
 
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent?.trim())).toEqual(
-      ["Movement", "Amount", "Status", "Wallet", "Created"]
+      ["Movement", "Amount", "Status", "Strategy", "Wallet", "Created"]
     );
     expect(rowIds()).toEqual(["landed", "leaving"]);
     // A deposit leaves the wallet, as delivered once SDP proved it, not as asked.
@@ -530,13 +530,59 @@ describe("Activity rows", () => {
     ];
     renderActivity();
 
-    const wallet = (id: string) => row(id).querySelectorAll("td")[3]?.textContent;
+    const wallet = (id: string) => row(id).querySelectorAll("td")[4]?.textContent;
     expect(wallet("labelled")).toBe("Treasury");
     expect(wallet("unlabelled")).toBe("OpsWa1…111111");
     expect(wallet("owner")).toBe("Owner1…111111");
     expect(wallet("exit")).toBe("OpsWa1…111111");
     expect(row("exit").textContent).not.toContain("cwlt_");
   });
+
+  it.each(["customers", "all"] as const)(
+    "lists both embedded movements in %s after exit, with the strategy and owner",
+    (scope) => {
+      window.history.replaceState(null, "", `/?tab=activity&scope=${scope}`);
+      const source = { ownerAddress: OWNER };
+      const amount = { mint: USDC, value: "1" };
+      const result = settled("delivered", amount, { source, positionId: "closed" });
+      const activityWallet = { address: OWNER, externalId: "customer_12345" };
+      const movements = [
+        {
+          ...withdrawal("exit", "completed", {
+            intent: { kind: "earn.withdraw", positionId: "closed", amount: { kind: "all" } },
+            result,
+            createdAt: at(2),
+          }),
+          activityWallet,
+        },
+        {
+          ...deposit("entry", "completed", {
+            intent: { kind: "earn.deposit", strategyId: "treasury", source, amount },
+            result,
+            createdAt: at(1),
+          }),
+          activityWallet,
+        },
+      ];
+      const custody = deposit("custody", "completed", { createdAt: at(0) });
+      feed.operations = [custody];
+      reads.history.operations = scope === "all" ? [...movements, custody] : movements;
+      renderActivity({ positions: [] });
+      expect(reads.historyFilters.at(-1)).toMatchObject({ scope, status: "movement" });
+      expect(rowIds()).toEqual(scope === "all" ? ["exit", "entry", "custody"] : ["exit", "entry"]);
+      for (const id of ["entry", "exit"]) {
+        const [movement, , , strategy, wallet] = within(row(id)).getAllByRole("cell");
+        expect(strategy.textContent).toBe("Treasury USDC");
+        expect(wallet.textContent).toBe("customer_12345");
+        expect(wallet.title).toBe(OWNER);
+        expect(movement.textContent).toContain("Treasury USDC");
+        expect(movement.textContent).toContain("customer_12345");
+      }
+      expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(
+        `/dashboard/prj_test_sandbox/activity?scope=${scope}`
+      );
+    }
+  );
 
   it("keeps the strategy name after a full exit removes its position", () => {
     feed.operations = [withdrawal("closed", "completed", { result: settled(null, null) })];

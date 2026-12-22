@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
+import { useActivityScope } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   EarnHoldingsDialogs,
@@ -18,6 +19,7 @@ import {
   firstRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import {
+  canReviewInTreasury,
   type EarnActivityLink,
   useEarnActivityLink,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-activity-link";
@@ -45,6 +47,7 @@ export type EarnHoldingsView = Extract<EarnTabId, "strategies" | "movements">;
  * @returns The open dialog and what opens or closes it.
  */
 function useEarnHoldingsDialog(link: EarnActivityLink) {
+  const scope = useActivityScope();
   const dialogState = useEarnHoldingsDialogState();
   const { openReview } = dialogState;
   const [linkReviewed, setLinkReviewed] = useState<string | null>(null);
@@ -53,7 +56,11 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
     (link.movementId === null || link.operation !== undefined)
   ) {
     setLinkReviewed(link.movementId);
-    if (link.operation !== undefined && !isEarnOperationTerminal(link.operation)) {
+    if (
+      link.operation !== undefined &&
+      canReviewInTreasury(link.operation, scope) &&
+      !isEarnOperationTerminal(link.operation)
+    ) {
       openReview(link.operation);
     }
   }

@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
-import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "./earn";
+import {
+  EARN_MOVEMENT_STATUSES,
+  EARN_SWAP_MAX_SLIPPAGE_BPS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+} from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
+import { parseStoredTimestamp } from "./timestamps";
+import { activityWalletSchema } from "./unified-transactions";
 import { SOLANA_CLUSTERS } from "./well-known-tokens";
 
 /** A tab advertises the optional response fields its operation reader accepts. */
@@ -179,7 +185,7 @@ export const operationAmountSchema = z.strictObject({ mint: identifier, value: d
 export const operationSourceSchema = z.union([
   z.strictObject({
     ownerAddress: identifier.describe(
-      "The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
+      "The wallet that signs and owns the position. It pays fees unless you name another payer or request SDP sponsorship. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
     ),
   }),
   z.strictObject({
@@ -201,6 +207,12 @@ const operationFeePayer = identifier
   .optional()
   .describe(
     "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
+  );
+const operationSponsorFees = z
+  .boolean()
+  .optional()
+  .describe(
+    "For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails."
   );
 const operationSlippage = z
   .number()
@@ -232,6 +244,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     }),
     slippageBps: operationSlippage,
     feePayer: operationFeePayer,
+    sponsorFees: operationSponsorFees,
   }),
   z.strictObject({
     kind: z.literal("earn.withdraw"),
@@ -245,6 +258,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     ),
     slippageBps: operationWithdrawSlippage,
     feePayer: operationFeePayer,
+    sponsorFees: operationSponsorFees,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier
@@ -639,7 +653,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/)
     .optional()
     .describe(
-      "For `ownerAddress`, return the unchanged transaction signed by the owner and any separate fee payer, encoded as base64. Omit for `walletId`."
+      "For `ownerAddress`, return the unchanged transaction signed by the owner and any caller-provided fee payer, encoded as base64. For sponsorFees, leave the SDP signature empty. Omit for `walletId`."
     ),
 });
 
@@ -662,6 +676,33 @@ export const operationsPageSchema = z.strictObject({
   operations: z.array(operationSchema),
   nextCursor: z.string().nullable(),
 });
+
+/** Read-only ledger records predating the shared operations lifecycle. */
+export const legacyEarnMovementSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  positionId: z.string().nullable(),
+  direction: z.enum(["deposit", "withdrawal"]),
+  status: z.enum(EARN_MOVEMENT_STATUSES.vault_direct),
+  mint: z.string().nullable(),
+  settled: z.string().nullable(),
+});
+export type LegacyEarnMovement = z.infer<typeof legacyEarnMovementSchema>;
+
+export const dashboardOperationsPageSchema = operationsPageSchema.extend({
+  ownerWallets: z.record(z.string(), activityWalletSchema).optional(),
+  legacyMovements: z.array(legacyEarnMovementSchema).optional(),
+});
+
+export function compareEarnHistory(
+  a: { id: string; createdAt: string },
+  b: { id: string; createdAt: string }
+) {
+  const difference = parseStoredTimestamp(b.createdAt) - parseStoredTimestamp(a.createdAt);
+  if (difference) return difference;
+  if (a.id === b.id) return 0;
+  return a.id > b.id ? -1 : 1;
+}
 
 export type Operation = z.infer<typeof operationSchema>;
 export type OperationKind = Operation["kind"];

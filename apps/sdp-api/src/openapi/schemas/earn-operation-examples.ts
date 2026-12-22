@@ -1,4 +1,5 @@
 import {
+  dashboardOperationsPageSchema,
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   operationResponseSchema,
@@ -266,7 +267,12 @@ export function operationResponseExample(
     ? undefined
     : "API keys receive available quote details in terms. Dashboard sessions omit transactionSummary, providerFee and minimumRemainingShares for compatibility with older tabs.";
   if ("operations" in example)
-    return successResponseSchema(withOpenApi(operationsPageSchema, { example, description }));
+    return successResponseSchema(
+      withOpenApi(publicOnly ? operationsPageSchema : dashboardOperationsPageSchema, {
+        example,
+        description,
+      })
+    );
   return successResponseSchema(
     withOpenApi(operationResponseSchema, { example: { operation: example }, description })
   );

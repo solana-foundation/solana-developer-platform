@@ -179,3 +179,14 @@ narrow the list.
 Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See
 [activity filters](/docs/reference/api/earn/list-operations).
+
+### Reconcile customer and treasury activity
+
+For a treasury report, request positions with `sourceType=wallet` and
+use `scope=organization` on both [transactions](/docs/reference/api/payments/list-unified-transactions)
+and [transaction totals](/docs/reference/api/payments/summarize-unified-transactions).
+Use `scope=customers` for external owner movements across the project.
+Omitting the transaction scope includes all permitted rows, including
+older rows whose ownership is unknown. These filters apply before paging.
+The operations API still defaults to custody wallets. Pass `ownerAddress`
+for one customer's operations, including after a full exit. The dashboard also lists older Earn movements that predate operations.

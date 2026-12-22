@@ -1,11 +1,9 @@
 "use client";
 
-import type { TransactionFilters } from "@/app/(session)/dashboard/[projectId]/activity/transactions-query";
-
-export function useCursorPagination(
-  filters: TransactionFilters,
+export function useCursorPagination<T extends { cursor?: string; cursors: string[] }>(
+  filters: T,
   nextCursor: string | null,
-  navigate: (next: TransactionFilters) => void
+  navigate: (next: T) => void
 ) {
   const page = filters.cursors.length + 1;
   return {

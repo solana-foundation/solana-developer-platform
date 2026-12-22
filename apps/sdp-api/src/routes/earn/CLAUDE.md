@@ -19,8 +19,8 @@ and six WisdomTree onboarding operations:
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
-  project's custody wallet and strategy. It shares live money-in admission and
-  customer mapping; it never prepares or authorizes a transfer. `earn.read`,
+  project's custody wallet and strategy. It shares live money-in admission; it
+  never prepares or authorizes a transfer. `earn.read`,
   wallet bindings and actor/organization metered quotas apply. Provider
   eligibility stays out of the pinned public OpenAPI contract. Dashboard
   route checks return verified mints in `swapMints` and inconclusive checks in

@@ -89,6 +89,7 @@ async function prepare(id: string, s = scope) {
   });
   const claim = await operations().claimAction(s, record.operation.id, record.operation);
   const signed = {
+    stage: "fully_signed" as const,
     signedTransaction: `signed-${id}`,
     signature: `signature-${id}`,
     lastValidBlockHeight: "1000",

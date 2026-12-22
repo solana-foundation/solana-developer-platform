@@ -1,3 +1,4 @@
+import * as connectApi from "@sdp/earn/providers/wisdomtree/connect";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { WisdomTreeVaultDirectClient } from "@sdp/wisdomtree/client";
@@ -85,22 +86,27 @@ function auditRows() {
 }
 
 describe("operator linking of an externally approved WisdomTree wallet", () => {
-  it("checks issuer and exact fund, records both links once and replays the same pair", async () => {
-    const eligibility = vi
+  it("checks the Connect customer and the wallet's credential, records both links once and replays the same pair", async () => {
+    const approval = vi
+      .spyOn(connectApi, "checkWisdomTreeConnectApproval")
+      .mockResolvedValue({ eligible: true });
+    const credential = vi
       .spyOn(WisdomTreeVaultDirectClient.prototype, "checkDepositEligibility")
       .mockResolvedValue({ eligible: true });
     const detail = vi.spyOn(WisdomTreeVaultDirectClient.prototype, "getOnboardingCustomerDetail");
     await expect(run(() => linkWisdomTreeWallet(env, input))).resolves.toMatchObject({
       replayed: false,
     });
-    expect(eligibility).toHaveBeenCalledWith(
-      expect.objectContaining({ environment: "production" }),
-      {
-        providerReference: WISDOMTREE_FUNDS[0]?.mint,
-        owner: input.owner,
-        customer: { moderatorReference: input.moderatorGuid, customerReference: input.childGuid },
-      }
-    );
+    const production = expect.objectContaining({ environment: "production" });
+    expect(approval).toHaveBeenCalledWith(production, {
+      address: input.owner,
+      fund: WISDOMTREE_FUNDS[0],
+      customer: { moderatorReference: input.moderatorGuid, customerReference: input.childGuid },
+    });
+    expect(credential).toHaveBeenCalledWith(production, {
+      providerReference: WISDOMTREE_FUNDS[0]?.mint,
+      owner: input.owner,
+    });
     expect(detail).not.toHaveBeenCalled();
     expect(await repository.findByWallet(scope, input.owner)).toMatchObject({
       counterparty_id: scope.counterpartyId,
@@ -127,11 +133,18 @@ describe("operator linking of an externally approved WisdomTree wallet", () => {
     });
   });
 
-  it("refuses unavailable or negative trading eligibility before writing a claim", async () => {
+  it("refuses a missing approval, a missing credential or an outage before writing a claim", async () => {
     const approval = vi
+      .spyOn(connectApi, "checkWisdomTreeConnectApproval")
+      .mockResolvedValue({ eligible: false });
+    const credential = vi
       .spyOn(WisdomTreeVaultDirectClient.prototype, "checkDepositEligibility")
       .mockResolvedValue({ eligible: false });
     await expect(run(() => linkWisdomTreeWallet(env, input))).rejects.toThrow("not approved");
+    expect(credential).not.toHaveBeenCalled();
+    approval.mockResolvedValue({ eligible: true });
+    await expect(run(() => linkWisdomTreeWallet(env, input))).rejects.toThrow("not approved");
+    expect(credential).toHaveBeenCalledOnce();
     approval.mockRejectedValue(new Error("Upstream details"));
     await expect(run(() => linkWisdomTreeWallet(env, input))).rejects.toThrow(
       "WisdomTree trading eligibility could not be verified"

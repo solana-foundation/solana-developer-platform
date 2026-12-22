@@ -52,10 +52,11 @@ describe("earn provider credential key drift", () => {
    * Read per provider rather than by `<ID>_` prefix: Ondo gates readiness on
    * the platform `JUPITER_SWAP_API_KEY`, which a prefix match would misread as
    * "declares nothing" and wave through. Hastra is intentionally keyless at
-   * the provider level; only its optional DEX rail needs that key.
+   * the provider level; only its optional DEX rail needs that key. Veda
+   * declares an optional key for its published TVL.
    */
   it("declares credential keys for every earn provider except the known keyless ones", () => {
-    const KEYLESS_EARN_PROVIDERS = new Set(["kamino", "veda", "jupiter_lend", "hastra", "plume"]);
+    const KEYLESS_EARN_PROVIDERS = new Set(["kamino", "jupiter_lend", "hastra", "plume"]);
     const undeclared = EARN_PROVIDERS.filter(
       (provider) =>
         !KEYLESS_EARN_PROVIDERS.has(provider) &&
@@ -70,7 +71,7 @@ describe("earn provider credential key drift", () => {
    * so the set above cannot quietly carry a provider that grew a credential.
    */
   it("declares no credential keys for the known keyless providers", () => {
-    for (const provider of ["kamino", "veda", "jupiter_lend", "hastra", "plume"] as const) {
+    for (const provider of ["kamino", "jupiter_lend", "hastra", "plume"] as const) {
       expect({ provider, keys: EARN_CREDENTIAL_ENV_KEYS_BY_PROVIDER[provider] }).toEqual({
         provider,
         keys: [],

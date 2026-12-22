@@ -642,9 +642,8 @@ function requirePreparationSource(input: QueuedStrategyPreparation): void {
   if (input.custodyWalletId !== undefined && input.feePayer !== undefined) {
     throw conflict("A custody withdrawal uses its configured fee payer");
   }
-  if (input.custodyWalletId === undefined && input.fee?.kind === "sponsored") {
-    throw conflict("An owner has no SDP custody sponsorship");
-  }
+  if (input.fee !== undefined && input.feePayer !== undefined)
+    throw conflict("A withdrawal cannot override its resolved fee payer");
 }
 
 function prepared(
