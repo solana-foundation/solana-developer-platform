@@ -60,7 +60,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         description: "One page of strategies. A missing rate means the APY is unknown.",
         content: jsonContent(earnDiscoveryResponseSchema),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },
   });
   registry.registerPath({
@@ -80,7 +80,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "ownerAddress"),
     },
   });
   registry.registerPath({
@@ -104,12 +104,15 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           )
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "positionId"),
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
-    const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      "amount.value"
+    );
     errors[400].description +=
       " For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it.";
     if (direction === "deposit") {

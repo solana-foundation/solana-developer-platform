@@ -1,4 +1,8 @@
-import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import {
+  CONFIG_PROGRAM_ADDRESS,
+  MEMO_PROGRAM_ADDRESS,
+  STAKE_PROGRAM_ADDRESS,
+} from "@sdp/types/well-known-programs";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress, isOffCurveAddress } from "@solana/addresses";
 import {
@@ -22,6 +26,8 @@ import { invalidField } from "@/lib/field-errors";
 // pass the curve check. The built plan also checks its own invoked programs.
 const NON_WALLET_ADDRESSES = new Set<string>([
   SYSTEM_PROGRAM_ADDRESS,
+  CONFIG_PROGRAM_ADDRESS,
+  STAKE_PROGRAM_ADDRESS,
   ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
   TOKEN_PROGRAM_ADDRESS,
   TOKEN_2022_PROGRAM_ADDRESS,

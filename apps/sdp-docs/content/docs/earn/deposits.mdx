@@ -42,7 +42,7 @@ SDP builds one v1 transaction instead when the deposit fits v1.
 
 Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
 A program-derived address or a program the transaction invokes can't sign.
-Preparation returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address`. Correct the named address before retrying.
 If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 

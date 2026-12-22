@@ -153,7 +153,7 @@ custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
 An external owner and any separate `feePayer` must be signing wallets.
-If preparation returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address` on `positionId`, check who owns the position.
 For an invalid `feePayer`, use a signing wallet or omit the field to let
 the position owner pay.

@@ -113,7 +113,7 @@ export const earnPositionsQuerySchema = z
     ownerAddress: withOpenApi(
       earnWalletPositionsQuerySchema.shape.ownerAddress
         .describe(
-          "One owner's base58 Solana address. Reads also accept program-derived addresses. Can't be combined with walletId."
+          "One owner's positions, never a custody wallet's. Use a base58 Solana address, including a program-derived address. Can't be combined with walletId."
         )
         .optional(),
       { param: { example: EARN_OWNER_ADDRESS_EXAMPLE } }

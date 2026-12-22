@@ -23,7 +23,11 @@ import {
   operationsPageSchema,
   operationTermsSchema,
 } from "@sdp/types/operations";
-import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import {
+  CONFIG_PROGRAM_ADDRESS,
+  MEMO_PROGRAM_ADDRESS,
+  STAKE_PROGRAM_ADDRESS,
+} from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
   SOL_MINT,
@@ -2052,17 +2056,17 @@ describe("Earn customer balances", () => {
   });
 });
 
-describe("Earn request validation", () => {
-  async function expectField(response: Response, path: string, reason: string) {
-    expect(response.status, await response.clone().text()).toBe(400);
-    const { error } = await response.json();
-    expect(error).toMatchObject({
-      code: "BAD_REQUEST",
-      details: { errors: [{ path, reason, message: expect.any(String) }] },
-    });
-    expect(error.message).not.toMatch(/\n|send SOL/i);
-  }
+async function expectField(response: Response, path: string, reason: string) {
+  expect(response.status, await response.clone().text()).toBe(400);
+  const { error } = await response.json();
+  expect(error).toMatchObject({
+    code: "BAD_REQUEST",
+    details: { errors: [{ path, reason, message: expect.any(String) }] },
+  });
+  expect(error.message).not.toMatch(/\n|send SOL/i);
+}
 
+describe("Earn request validation", () => {
   async function expectNoPreparation() {
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
@@ -2138,6 +2142,8 @@ describe("Earn request validation", () => {
   it.each([
     ["0".repeat(44), "invalid_address"],
     ["1".repeat(32), "invalid_signing_address"],
+    [CONFIG_PROGRAM_ADDRESS, "invalid_signing_address"],
+    [STAKE_PROGRAM_ADDRESS, "invalid_signing_address"],
     [TOKEN, "invalid_signing_address"],
   ])(
     "rejects unusable deposit sources before building or recording anything (%#)",
@@ -2407,9 +2413,14 @@ describe("embedded Earn sponsorship", () => {
       (await transaction("different", undefined, payer)).signed,
       Buffer.from(getTransactionEncoder().encode(complete)).toString("base64"),
     ];
+    await expectField(
+      await submit("AQID", "undecodable-sponsored"),
+      "signedTransaction",
+      "invalid_format"
+    );
     for (const [index, bytes] of invalid.entries()) {
       const refused = await submit(bytes, `invalid-sponsored-${index}`);
-      expect(refused.status, await refused.clone().text()).toBe(400);
+      await expectField(refused, "signedTransaction", "invalid_value");
     }
     expect(signAsFeePayer).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();

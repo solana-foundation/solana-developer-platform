@@ -461,7 +461,7 @@ const contracts: ValueMovingContract[] = [
       file: "apps/sdp-api/src/routes/earn/index.ts",
       section: '"/deposit",',
       before:
-        'requireAction("earn.execute"),\n  validateBody(prepareEarnDepositSchema),\n  authorize(authorizeEarnDeposit)',
+        'requireAction("earn.execute"),\n  validateBody(prepareEarnDepositSchema, invalidFields),\n  authorize(authorizeEarnDeposit)',
       through:
         'recovery: "record",\n  }),\n  replayFromRecord(findEarnPreparationReplay),\n  meteredQuota(',
       after: "\n  prepareEarnDeposit\n",
@@ -496,7 +496,7 @@ const contracts: ValueMovingContract[] = [
       file: "apps/sdp-api/src/routes/earn/index.ts",
       section: '"/withdraw",',
       before:
-        'requireAction("earn.execute"),\n  validateBody(prepareEarnWithdrawalSchema),\n  authorize(authorizeEarnWithdrawal)',
+        'requireAction("earn.execute"),\n  validateBody(prepareEarnWithdrawalSchema, invalidFields),\n  authorize(authorizeEarnWithdrawal)',
       through: 'recovery: "record",\n  }),\n  replayFromRecord(findEarnPreparationReplay),',
       after: "\n  prepareEarnWithdrawal\n",
     },

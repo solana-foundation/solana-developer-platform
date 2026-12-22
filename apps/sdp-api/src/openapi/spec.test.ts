@@ -334,9 +334,24 @@ describe("OpenAPI spec", () => {
       for (const method of OPERATION_METHODS) {
         const operation = item[method];
         if (!operation?.tags?.includes("Earn")) continue;
-        const error = getJsonSchema(operation.responses["400"]).properties?.error;
+        const schema = getJsonSchema(operation.responses["400"]);
+        const error = schema.properties?.error;
         const field = error?.properties?.details?.properties?.errors?.items;
         expect(field?.required, path).toEqual(["path", "reason", "message"]);
+        expect(schema.example, path).toMatchObject({
+          error: {
+            code: "BAD_REQUEST",
+            details: {
+              errors: [
+                {
+                  path: expect.any(String),
+                  reason: expect.any(String),
+                  message: expect.any(String),
+                },
+              ],
+            },
+          },
+        });
         expect(field?.properties?.reason?.enum, path).toEqual(
           expect.arrayContaining(["invalid_address", "invalid_signing_address"])
         );

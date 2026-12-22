@@ -716,40 +716,6 @@ A failed request returns an error status and this body. The health checks are th
 - A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
-## Field errors
-
-When a `400 BAD_REQUEST` includes `error.details.errors` as a list of field
-errors, use each `path` to find the input and `reason` to decide how to fix it.
-Nested fields use dots. A path of `$` refers to the whole request.
-Show the `message` to the caller. Its wording can change.
-
-```json
-{
-  "error": {
-    "code": "BAD_REQUEST",
-    "message": "Invalid ownerAddress. Use a base58 Solana address",
-    "details": {
-      "errors": [
-        {
-          "path": "ownerAddress",
-          "reason": "invalid_address",
-          "message": "Use a base58 Solana address"
-        }
-      ]
-    }
-  },
-  "meta": { "requestId": "req_..." }
-}
-```
-
-| Reason | What to check |
-| --- | --- |
-| `invalid_address` | The base58 address must decode to 32 bytes. |
-| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
-| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
-| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
-| `unrecognized_key` | Remove the unknown field. |
-
 ## Statuses
 
 | Status | Means | Common codes |
@@ -1804,7 +1770,7 @@ SDP builds one v1 transaction instead when the deposit fits v1.
 
 Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
 A program-derived address or a program the transaction invokes can't sign.
-Preparation returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address`. Correct the named address before retrying.
 If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
 
@@ -1974,7 +1940,7 @@ Source: https://platform.solana.com/docs/earn/balances
 Pass `ownerAddress` to `GET /v1/earn/positions` for one wallet's holdings.
 Both positions and [activity](#activity) accept any base58 Solana address
 that decodes to 32 bytes, including a program-derived address. A malformed
-address returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+address returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_address`. A valid address with no matches returns `200` and an empty list.
 
 These examples use `api` and `headers` from the [quickstart](/docs/earn/quickstart).
@@ -2308,7 +2274,7 @@ custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
 An external owner and any separate `feePayer` must be signing wallets.
-If preparation returns `400 BAD_REQUEST` with the [field error](/docs/reference/conventions/errors#field-errors)
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address` on `positionId`, check who owns the position.
 For an invalid `feePayer`, use a signing wallet or omit the field to let
 the position owner pay.
@@ -2815,6 +2781,44 @@ with at least two answering. With only one, the operation stays pending.
 
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
+
+## Field errors
+
+When an Earn or operation request returns `400 BAD_REQUEST` with `error.details.errors`, use each `path` to find the input and `reason` to decide how to fix it.
+Nested fields use dots. A path of `$` refers to the whole request.
+Show the `message` to the caller. Its wording can change. See [Errors](/docs/reference/conventions/errors) for the shared response format.
+
+```json
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
+  },
+  "meta": { "requestId": "req_..." }
+}
+```
+
+| Reason | What to check |
+| --- | --- |
+| `invalid_address` | The base58 address must decode to 32 bytes. |
+| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
+| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
+| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
+| `unrecognized_key` | Remove the unknown field. |
+
+For `signedTransaction`, check that the base64 string decodes to a Solana
+transaction. Sign the exact message in `nextAction.transaction`. Include the
+owner's signature and any partner fee payer's signature. For sponsored fees,
+leave SDP's signature slot empty.
 
 ## Retries and idempotency
 
@@ -35745,7 +35749,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -35945,7 +35949,16 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid depositMint. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "depositMint",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -35978,7 +35991,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`ownerAddress`** · `string` · min length 32 · max length 44 · pattern `^[1-9A-HJ-NP-Za-km-z]+$` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
-  One owner's base58 Solana address. Reads also accept program-derived addresses. Can't be combined with walletId.
+  One owner's positions, never a custody wallet's. Use a base58 Solana address, including a program-derived address. Can't be combined with walletId.
 
 - **`sourceType`** · `string` · one of `wallet`, `address`
 
@@ -36290,7 +36303,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -36456,7 +36469,16 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzD
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -36617,7 +36639,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -36767,7 +36789,16 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions/position_example"
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid positionId. Use a position ID of at most 1024 characters",
+    "details": {
+      "errors": [
+        {
+          "path": "positionId",
+          "reason": "too_big",
+          "message": "Use a position ID of at most 1024 characters"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -37284,7 +37315,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.
 
   - **`error`** · `object` · required
 
@@ -37606,7 +37637,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid amount.value. Use a decimal amount such as 10.5",
+    "details": {
+      "errors": [
+        {
+          "path": "amount.value",
+          "reason": "invalid_format",
+          "message": "Use a decimal amount such as 10.5"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -38139,7 +38179,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (`no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it. Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (`no_route`, `too_large`, `delayed_route`, `unsupported`, `short_payout`).
 
   - **`error`** · `object` · required
 
@@ -38467,7 +38507,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid amount.value. Use a decimal amount such as 10.5",
+    "details": {
+      "errors": [
+        {
+          "path": "amount.value",
+          "reason": "invalid_format",
+          "message": "Use a decimal amount such as 10.5"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -38978,7 +39027,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -39272,7 +39321,16 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -39741,7 +39799,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -39964,7 +40022,16 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
+    "details": {
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -40449,7 +40516,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors). For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.
 
   - **`error`** · `object` · required
 
@@ -40685,7 +40752,16 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/su
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid signedTransaction. Use a base64-encoded signed transaction",
+    "details": {
+      "errors": [
+        {
+          "path": "signedTransaction",
+          "reason": "invalid_format",
+          "message": "Use a base64-encoded signed transaction"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -41170,7 +41246,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors). The selected route may have closed. Without `optionId`, refresh keeps the current route.
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors). The selected route may have closed. Without `optionId`, refresh keeps the current route.
 
   - **`error`** · `object` · required
 
@@ -41431,7 +41507,16 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
+    "details": {
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"
@@ -41904,7 +41989,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       ISO 8601 timestamp.
 
-- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/reference/conventions/errors#field-errors).
+- **`400`** For field errors, check each `path` and `reason` in [`error.details.errors`](/docs/earn/integration-details#field-errors).
 
   - **`error`** · `object` · required
 
@@ -42151,7 +42236,16 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
 {
   "error": {
     "code": "BAD_REQUEST",
-    "message": "Invalid request"
+    "message": "Invalid operationId. Use an operation ID of at most 256 characters",
+    "details": {
+      "errors": [
+        {
+          "path": "operationId",
+          "reason": "too_big",
+          "message": "Use an operation ID of at most 256 characters"
+        }
+      ]
+    }
   },
   "meta": {
     "requestId": "req_example"

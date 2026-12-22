@@ -53,7 +53,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           "Filters apply before pagination. An operation may have advanced since it matched the filter.",
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "ownerAddress"),
     },
   });
   registry.registerPath({
@@ -71,7 +71,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "operationId"),
     },
   });
   const bodies = {
@@ -89,7 +89,10 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
-    const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      action === "submit" ? "signedTransaction" : "operationId"
+    );
     if (action === "submit") {
       errors[400].description +=
         " For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
