@@ -48,6 +48,29 @@ describe("buildApiReference", () => {
       const reference = apiReferenceSchema.parse(buildApiReference(document));
       const operations = reference.families.flatMap((family) => family.operations);
 
+      it("resolves shared response headers even on a bodyless replay", () => {
+        const archive = operations.find(
+          (operation) => operation.operationId === "archiveCounterparty"
+        );
+        const empty = archive?.responses.find((response) => response.status === "204");
+        expect(empty?.headers).toContainEqual(
+          expect.objectContaining({
+            name: "Idempotent-Replayed",
+            required: false,
+            schema: expect.objectContaining({ type: "boolean", enum: [true] }),
+          })
+        );
+        const read = operations.find((operation) => operation.operationId === "listWallets");
+        const limited = read?.responses.find((response) => response.status === "429");
+        expect(limited?.headers).toContainEqual(
+          expect.objectContaining({
+            name: "Retry-After",
+            description: expect.stringContaining("seconds"),
+            schema: expect.objectContaining({ type: "integer" }),
+          })
+        );
+      });
+
       it("documents every operation in the channel's document once, under its first tag", () => {
         expect(
           operations.map((operation) => `${operation.method} ${operation.path}`).sort()

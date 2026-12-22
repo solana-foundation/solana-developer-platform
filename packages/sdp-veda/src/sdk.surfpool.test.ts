@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decodeBoringVault } from "@sdp/earn/providers/veda/vault-state";
+import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import { vedaVaultMetadata } from "@sdp/types/veda-programs";
@@ -115,11 +116,9 @@ async function waitForSignature(signature: string): Promise<void> {
   throw new Error(`Surfpool did not observe transaction ${signature}`);
 }
 
-async function finalizedTransactionLogs(signature: string): Promise<readonly string[]> {
+async function finalizedTransactionReceipt(signature: string) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    const transaction = await rpcCall<{
-      meta: { err: unknown; logMessages: readonly string[] | null };
-    } | null>("getTransaction", [
+    const transaction = await rpcCall<EarnVaultQueuedWithdrawalReceipt | null>("getTransaction", [
       signature,
       {
         commitment: "finalized",
@@ -129,11 +128,11 @@ async function finalizedTransactionLogs(signature: string): Promise<readonly str
     ]);
     if (transaction) {
       expect(transaction.meta.err).toBeNull();
-      return transaction.meta.logMessages ?? [];
+      return transaction;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`Surfpool did not return finalized transaction logs for ${signature}`);
+  throw new Error(`Surfpool did not return a finalized receipt for ${signature}`);
 }
 
 async function readSurfpoolClock(): Promise<{ slot: bigint; unixTimestamp: bigint }> {
@@ -506,7 +505,7 @@ describe.skipIf(!ENABLED).each(
       assetDecimals: requestQuote.assetDecimals,
     };
     const requestEvents = parseVedaWithdrawalLifecycleEvents(
-      await finalizedTransactionLogs(requestSignature),
+      await finalizedTransactionReceipt(requestSignature),
       eventScales
     );
     expect(requestEvents).toContainEqual(
@@ -605,7 +604,7 @@ describe.skipIf(!ENABLED).each(
     const cancelSignature = await sendPlan(cancelPlan, owner);
     expect(cancelSignature).toBeTruthy();
     const cancelEvents = parseVedaWithdrawalLifecycleEvents(
-      await finalizedTransactionLogs(cancelSignature),
+      await finalizedTransactionReceipt(cancelSignature),
       eventScales
     );
     expect(cancelEvents).toContainEqual(

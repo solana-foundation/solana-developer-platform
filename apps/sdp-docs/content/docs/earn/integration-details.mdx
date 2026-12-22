@@ -210,6 +210,19 @@ with at least two answering. With only one, the operation stays pending.
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
 
+## Request quotas
+
+Listing positions and reading a single position share a quota. Standalone
+deposit eligibility checks have their own. Preparing a deposit and
+refreshing it share a third quota. Preparing or refreshing a withdrawal
+doesn't use the deposit quota. All requests still count toward the general
+limit, including replays that skip preparation.
+
+Check the [per-key and organization limits](/docs/reference/conventions/rate-limits#api-quotas)
+when planning polling and refreshes. On a quota `429`, wait for
+[`Retry-After`](/docs/reference/conventions/rate-limits#handling-a-429)
+before retrying with the same key and body.
+
 ## Field errors
 
 When an Earn or operation request returns `400 BAD_REQUEST` with `error.details.errors`, use each `path` to find the input and `reason` to decide how to fix it.

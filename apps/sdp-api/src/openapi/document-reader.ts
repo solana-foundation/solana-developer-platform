@@ -52,7 +52,7 @@ function resolveComponent<T>(
   return entry;
 }
 
-type ComponentSection = "schemas" | "parameters" | "requestBodies" | "responses";
+type ComponentSection = "schemas" | "parameters" | "requestBodies" | "responses" | "headers";
 
 /**
  * Follows `$ref` chains until a concrete component object is reached.

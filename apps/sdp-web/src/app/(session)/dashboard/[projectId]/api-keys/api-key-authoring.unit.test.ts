@@ -1,4 +1,5 @@
 import { type Action, API_KEY_GRANTABLE_ACTIONS, grantsCoverAction } from "@sdp/types/actions";
+import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import {
   isModuleInReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
@@ -25,6 +26,8 @@ import {
   resolveWalletAccess,
   summarizeGrants,
   toggleGrant,
+  walletAccessOfKey,
+  withWalletScope,
 } from "./api-key-authoring";
 
 describe("API-key authoring: wallet access", () => {
@@ -50,14 +53,46 @@ describe("API-key authoring: wallet access", () => {
       { kind: "selected", walletIds: [] },
       { kind: "ready", walletScope: "selected", selectedWalletIds: [] },
     ],
-    ["all wallets", { kind: "all" }, { kind: "ready", walletScope: "all", selectedWalletIds: [] }],
+  ])("resolves wallet access %s", (_case, access, resolution) => {
+    expect(resolveWalletAccess(access)).toEqual(resolution);
+  });
+
+  it.each<
     [
-      "selected with a wallet picked",
+      string,
+      { walletScope: ApiKeyWalletScope; walletIds: string[] },
+      ApiKeyWalletAccess,
+      ApiKeyWalletAccessResolution,
+    ]
+  >([
+    [
+      "all wallets",
+      { walletScope: "all", walletIds: [] },
+      { kind: "all" },
+      { kind: "ready", walletScope: "all", selectedWalletIds: [] },
+    ],
+    [
+      "selected wallets",
+      { walletScope: "selected", walletIds: ["cwlt_a"] },
       { kind: "selected", walletIds: ["cwlt_a"] },
       { kind: "ready", walletScope: "selected", selectedWalletIds: ["cwlt_a"] },
     ],
-  ])("resolves wallet access %s", (_case, access, resolution) => {
+    [
+      "no wallets",
+      { walletScope: "selected", walletIds: [] },
+      { kind: "none" },
+      { kind: "ready", walletScope: "selected", selectedWalletIds: [] },
+    ],
+  ])("reads a stored key on %s back, and saves it unchanged", (_case, key, access, resolution) => {
+    expect(walletAccessOfKey(key)).toEqual(access);
     expect(resolveWalletAccess(access)).toEqual(resolution);
+  });
+
+  it("opens Selected wallets with none picked when leaving No wallets", () => {
+    expect(withWalletScope({ kind: "none" }, "selected")).toEqual({
+      kind: "selected",
+      walletIds: [],
+    });
   });
 });
 
