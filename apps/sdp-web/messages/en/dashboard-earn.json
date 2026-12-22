@@ -329,6 +329,7 @@
       "list": "List",
       "breakdown": "Breakdown",
       "strategyBreakdown": "Customer value by strategy",
+      "strategyBreakdownExcludesHint": "Counts USD stablecoins at face value. Holdings in other currencies are left out.",
       "other": "Other",
       "oneWallet": "{count} wallet",
       "walletCount": "{count} wallets",

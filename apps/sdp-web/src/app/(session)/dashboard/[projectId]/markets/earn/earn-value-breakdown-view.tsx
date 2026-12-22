@@ -23,6 +23,7 @@ export function EarnValueBreakdown({
   otherLabel,
   otherNote,
   absentLabel,
+  excludesHint,
   className,
 }: {
   items: readonly EarnBreakdownItem[];
@@ -32,11 +33,16 @@ export function EarnValueBreakdown({
   otherNote: (count: number) => string;
   /** What an item without a slice reads, unless it says otherwise. */
   absentLabel: string;
+  /** Said under the total when it counts USD stablecoins only. */
+  excludesHint?: string;
   className?: string;
 }) {
   const locale = useLocale();
   const [active, setActive] = useState<string>();
-  const { slices, total, withoutSlice } = useMemo(() => earnValueBreakdown(items), [items]);
+  const { leavesOut, slices, total, withoutSlice } = useMemo(
+    () => earnValueBreakdown(items),
+    [items]
+  );
   const percent = useMemo(
     () =>
       new Intl.NumberFormat(locale, {
@@ -154,6 +160,10 @@ export function EarnValueBreakdown({
           </li>
         ))}
       </ul>
+      {total !== undefined && leavesOut && excludesHint ? (
+        // Full width so the @2xl row wraps it under the ring and legend rather than beside them.
+        <figcaption className="w-full text-meta text-secondary">{excludesHint}</figcaption>
+      ) : null}
     </figure>
   );
 }

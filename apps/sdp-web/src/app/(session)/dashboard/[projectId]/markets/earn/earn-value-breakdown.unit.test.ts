@@ -55,4 +55,20 @@ describe("Earn value breakdown", () => {
     expect(total).toBeUndefined();
     expect(withoutSlice.map((row) => row.id)).toEqual(["none", "zero", "invalid"]);
   });
+
+  it("says when a counted item leaves currencies out, and stays quiet otherwise", () => {
+    const excludes = earnValueBreakdown([
+      { id: "mixed", name: "Mixed", dollars: { status: "read", value: "5", leavesOut: true } },
+      { id: "usd", name: "USD", dollars: { status: "read", value: "2" } },
+    ]);
+    expect(excludes.total).toBe("7");
+    expect(excludes.leavesOut).toBe(true);
+
+    const whole = earnValueBreakdown([
+      { id: "usd", name: "USD", dollars: { status: "read", value: "5" } },
+      { id: "euro", name: "Euro", dollars: { status: "none" }, absent: "4.00 EURC" },
+    ]);
+    // An item outside the total is not one it counted and dropped.
+    expect(whole.leavesOut).toBe(false);
+  });
 });

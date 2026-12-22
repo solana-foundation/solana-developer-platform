@@ -7,7 +7,12 @@ import { isPositiveDecimal, sortByOptionalDecimal } from "./earn-decimal";
  * no share: every item reads its `absent` line or the view's word for unread.
  */
 export type EarnBreakdownDollars =
-  | { status: "read"; value: string }
+  | {
+      status: "read";
+      value: string;
+      /** The value counts USD stablecoins only; the item holds other currencies this leaves out. */
+      leavesOut?: boolean;
+    }
   | { status: "unread" }
   | { status: "none" };
 
@@ -127,5 +132,9 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
     slices: shares,
     total: total === 0n ? undefined : formatDecimalAmount(total, scale),
     withoutSlice: withheld ? [...items] : items.filter((item) => !hasPositiveValue(item)),
+    // Whether a counted item holds currencies this dollar total leaves out; the view says so.
+    leavesOut: items.some(
+      (item) => item.dollars.status === "read" && item.dollars.leavesOut === true
+    ),
   };
 }

@@ -307,6 +307,7 @@ export function CustomersByStrategy({
           absentLabel={t("DashboardMarkets.customers.couldNotRead")}
           // The design sets the figure 24px under the head: the block's 16px gap and 8px more.
           className="mt-2"
+          excludesHint={t("DashboardMarkets.customers.strategyBreakdownExcludesHint")}
           items={breakdown}
           label={t("DashboardMarkets.customers.strategyBreakdown")}
           otherLabel={t("DashboardMarkets.customers.other")}
