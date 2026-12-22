@@ -1,6 +1,7 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
+import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import { type AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { VaultDeadlineExceededError } from "./vault-deadline";
@@ -34,6 +35,8 @@ import type { VaultFeeMode } from "./vault-sponsorship";
  */
 const VAULT_PROVIDER_ERROR_ANSWERS = {
   INVALID_AMOUNT: "refused",
+  DEPOSIT_LIMIT_EXCEEDED: "refused",
+  WITHDRAWAL_LIMIT_EXCEEDED: "refused",
   DEPOSIT_REFUSED: "refused",
   WITHDRAW_REFUSED: "refused",
   REDEMPTION_REFUSED: "refused",
@@ -76,11 +79,13 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
 }
 
 /**
- * Whether the provider refused this exact request (`refused` above), which the
- * withdrawal planner reads as one route being closed rather than unreadable.
+ * Preserve the provider refusal through route selection. An unreadable
+ * exit has no refusal and stays on the retryable infrastructure path.
  */
-export function isVaultProviderRefusal(cause: unknown): cause is Error {
-  return vaultProviderFailure(cause)?.answer === "refused";
+export function vaultProviderRefusal(cause: unknown) {
+  const failure = vaultProviderFailure(cause);
+  if (failure?.answer !== "refused") return null;
+  return { message: failure.message, reason: providerRefusalReason(failure.code) };
 }
 
 /**
@@ -98,6 +103,18 @@ function isVaultProviderUnavailable(error: unknown): boolean {
   );
 }
 
+/** Normalize only errors the provider has already identified as business refusals. */
+function providerRefusalReason(code: VaultProviderErrorCode) {
+  switch (code) {
+    case "DEPOSIT_LIMIT_EXCEEDED":
+      return EARN_PREPARATION_REFUSAL.depositLimit;
+    case "WITHDRAWAL_LIMIT_EXCEEDED":
+      return EARN_PREPARATION_REFUSAL.withdrawalLimit;
+    default:
+      return EARN_PREPARATION_REFUSAL.provider;
+  }
+}
+
 /**
  * Convert the provider-neutral vault error vocabulary into the public API
  * contract. Provider refusals are caller-fixable 400s. An unreadable vault
@@ -108,7 +125,7 @@ function isVaultProviderUnavailable(error: unknown): boolean {
 export function rethrowVaultProviderFailure(error: unknown): never {
   const failure = vaultProviderFailure(error);
   if (failure?.answer === "refused") {
-    throw badRequest(failure.message);
+    throw badRequest(failure.message, { reason: providerRefusalReason(failure.code) });
   }
   if (failure?.answer === "stale") {
     // The PDA was present when the caller selected it but may close before the

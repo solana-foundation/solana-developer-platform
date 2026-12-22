@@ -7,7 +7,11 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
-import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, earnSwapSourceTokens } from "@sdp/types/earn";
+import {
+  EARN_PREPARATION_REFUSAL,
+  EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
+  earnSwapSourceTokens,
+} from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalExitRouteId,
@@ -537,13 +541,13 @@ function requireHeldIntermediate(
   holding: WithdrawalHolding,
   amount: { mint: string; value: string }
 ) {
-  if (
-    holding.parIntermediate === undefined ||
-    holding.parIntermediate.mint !== amount.mint ||
-    compareDecimalAmounts(holding.parIntermediate.withdrawableAmount, amount.value) < 0
-  ) {
+  if (holding.parIntermediate === undefined || holding.parIntermediate.mint !== amount.mint) {
     throw badRequest("Held strategy intermediate is unavailable");
   }
+  if (compareDecimalAmounts(holding.parIntermediate.withdrawableAmount, amount.value) < 0)
+    throw badRequest("Withdraw no more than the available intermediate balance.", {
+      reason: EARN_PREPARATION_REFUSAL.withdrawalLimit,
+    });
 }
 
 async function sharesForTokenWithdrawal(
@@ -587,6 +591,10 @@ async function withdrawalAmounts(
       requireHeldIntermediate(holding, amount);
       amounts.intermediate = { mint: amount.mint, value: amount.value };
     } else if (amount.kind === "shares") {
+      if (compareDecimalAmounts(amount.value, holding.shares) > 0)
+        throw badRequest("Withdrawal exceeds the shares held. Withdraw less or choose all.", {
+          reason: EARN_PREPARATION_REFUSAL.withdrawalLimit,
+        });
       amounts.shares = amount.value;
     } else if (amount.kind === "token") {
       amounts.shares = await sharesForTokenWithdrawal(holding, position, amount);

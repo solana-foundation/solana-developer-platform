@@ -37,12 +37,17 @@ function incompleteTrace(): never {
  * inner-instruction indexes count them. v1 carries no lookup tables, so its keys are its static
  * accounts; v0 appends the keys loaded from the very tables used to compile it.
  */
-function resolveMessage(transaction: Transaction, lookupTables: AddressesByLookupTableAddress) {
+export function resolveSimulationMessage(
+  transaction: Transaction,
+  lookupTables: AddressesByLookupTableAddress
+) {
   const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   if (message.version === 1) {
     return {
       staticAccounts: message.staticAccounts,
       programIndexes: message.instructionHeaders.map((header) => header.programAccountIndex),
+      accountIndexes: (outer: number) =>
+        message.instructionPayloads[outer]?.instructionAccountIndices,
       keys: [...message.staticAccounts],
     };
   }
@@ -64,6 +69,7 @@ function resolveMessage(transaction: Transaction, lookupTables: AddressesByLooku
   return {
     staticAccounts: message.staticAccounts,
     programIndexes: message.instructions.map((instruction) => instruction.programAddressIndex),
+    accountIndexes: (outer: number) => message.instructions[outer]?.accountIndices,
     keys,
   };
 }
@@ -92,7 +98,7 @@ export function assertSponsoredSwapPrograms(input: {
 }): void {
   const parsed = trace.safeParse(input.innerInstructions);
   if (!parsed.success) incompleteTrace();
-  const { staticAccounts, programIndexes, keys } = resolveMessage(
+  const { staticAccounts, programIndexes, keys } = resolveSimulationMessage(
     input.transaction,
     input.lookupTables
   );

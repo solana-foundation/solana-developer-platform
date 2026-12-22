@@ -1,6 +1,6 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { EARN_PAYOUT_SWAP_CAUSES } from "@sdp/types/earn";
-import { errorResponseSchema, successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   earnCorePositionDetailSchema,
   earnDashboardPositionsResponseSchema,
@@ -30,6 +30,8 @@ import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  earnPreparationErrors,
+  preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
@@ -174,12 +176,13 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         400: {
           description:
             (direction === "deposit"
-              ? "Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`."
-              : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is " +
+              ? "For `insufficient_token_balance`, fund `details.mint` or deposit less. `details.cause` can be `missing_token_account`. For `deposit_limit_exceeded`, reduce the amount. Check [precision and limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`."
+              : "For `withdrawal_limit_exceeded`, [withdraw less or all](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, use the deposit token. `details.cause` can be " +
                 EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
                 ".") +
-            " A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.",
-          content: jsonContent(errorResponseSchema),
+            preparationRefusals +
+            " Use a signing wallet as payer. For `transaction_too_large`, retry without `feePayer`.",
+          content: earnPreparationErrors(direction),
         },
         ...errors,
       },

@@ -220,6 +220,10 @@ export interface EarnLiveMetricsProvider extends EarnVaultProvider {
  * failure must not look like a provider outage to code matching on that class.
  */
 export type VaultProviderErrorCode =
+  /** The vault's capacity or per-deposit maximum would be exceeded. */
+  | "DEPOSIT_LIMIT_EXCEEDED"
+  /** The owner holds fewer shares than requested, independent of route liquidity. */
+  | "WITHDRAWAL_LIMIT_EXCEEDED"
   /** A caller amount that is malformed, zero, over-precise, or out of range. */
   | "INVALID_AMOUNT"
   /** The vault refuses this deposit right now (paused, capped, asset off). */
@@ -339,6 +343,13 @@ export interface EarnSwapQuote {
 export interface EarnVaultAccountRef {
   address: string;
   role: number;
+}
+
+/** The Anchor name and zero-based account index of the owner's deposit token account. */
+export interface EarnVaultDepositSource {
+  programAddress: string;
+  name: string;
+  slot: number;
 }
 
 /** One built instruction, as plain data. `data` is base64. */
@@ -932,6 +943,9 @@ export interface EarnVaultPositionSnapshot {
  * never provider-id checks.
  */
 export interface EarnVaultDirectProvider extends EarnVaultProvider {
+  /** Static account declaration for diagnosing an uninitialized deposit source.
+   * Only the named account in the failed instruction can match. No RPC reads. */
+  depositSource?(cluster: SolanaCluster): EarnVaultDepositSource | undefined;
   buildVaultDeposit(
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositInput

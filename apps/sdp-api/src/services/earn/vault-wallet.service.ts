@@ -8,7 +8,11 @@ import { notImplemented } from "@sdp/earn/errors";
 import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
-import { EARN_PAYOUT_SWAP_UNAVAILABLE, type EarnPayoutSwapCause } from "@sdp/types/earn";
+import {
+  EARN_PAYOUT_SWAP_UNAVAILABLE,
+  EARN_PREPARATION_REFUSAL,
+  type EarnPayoutSwapCause,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import {
@@ -108,7 +112,13 @@ async function quotePreparedStrategyDeposit(
     rethrowVaultProviderFailure(cause);
   }
   const issue = quote.blockingIssues[0];
-  if (issue) throw badRequest(issue.message);
+  if (issue)
+    throw badRequest(issue.message, {
+      reason:
+        issue.code === "DEPOSIT_CAP_EXCEEDED"
+          ? EARN_PREPARATION_REFUSAL.depositLimit
+          : EARN_PREPARATION_REFUSAL.provider,
+    });
   return {
     quote,
     minSharesOut:
@@ -300,7 +310,7 @@ function throwSimulationRefusal(
   if (slippage) throw badRequest(message, { reason: "slippage_exceeded" });
   // The message is what a customer reads in the modal; the variant the chain
   // answered with rides in `details` so an operator can still grep for it.
-  throw badRequest(message, rawSimulationDetails(simulation.raw));
+  throw badRequest(message, rawSimulationDetails(simulation.raw, simulation.refusal));
 }
 
 function throwDepositSimulationRefusal(
@@ -592,6 +602,7 @@ export async function buildWalletDepositTransaction(
     let measuredV1: PreparedVaultPlanExecution | undefined;
     if (swapLeg) {
       const probe = await probeSwapComputeUnits({
+        fundingMint: input.swap?.sourceTokenMint,
         deadline,
         expectedAssetIdentity,
         plan,
@@ -623,6 +634,8 @@ export async function buildWalletDepositTransaction(
     const simulation = measuredV1
       ? { ok: true as const, prepared: measuredV1 }
       : await simulateVaultPlan({
+          fundingMint: input.swap?.sourceTokenMint ?? input.tokenMint,
+          depositSource: client.depositSource?.(cluster),
           deadline,
           expectedAssetIdentity,
           plan,
@@ -711,6 +724,7 @@ export async function buildWalletDepositTransaction(
  * changes before the final simulation, so it can reuse the same RPC reads.
  */
 async function probeSwapComputeUnits(input: {
+  fundingMint?: string;
   deadline: ReturnType<typeof createVaultDeadline>;
   expectedAssetIdentity: { depositTokenMint: string; shareMint: string };
   plan: EarnVaultTransactionPlan;
@@ -721,6 +735,7 @@ async function probeSwapComputeUnits(input: {
   tableReads: VaultLookupTableReads;
 }) {
   const probe = await simulateVaultPlan({
+    fundingMint: input.fundingMint,
     deadline: input.deadline,
     expectedAssetIdentity: input.expectedAssetIdentity,
     plan: withComputeUnitLimit(input.plan, MAX_COMPUTE_UNIT_LIMIT),

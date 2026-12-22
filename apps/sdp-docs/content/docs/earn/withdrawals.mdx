@@ -46,6 +46,26 @@ the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Withdrawal limits
 
+For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
+When `withdrawal_limit_exceeded` identifies a request above the owner's
+balance, withdraw less or use `amount.kind` of `all`.
+
+```json title="Withdrawal above the position value"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Withdrawal exceeds the live strategy token value. Withdraw less or choose all.",
+    "details": { "reason": "withdrawal_limit_exceeded" }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
+
+A vault can have too little liquidity even when the owner holds enough
+shares. For `withdrawal_route_unavailable`, check `details.routes` for
+other open exits. For `insufficient_sol`, [fund the payer](/docs/earn/deposits#funding-errors).
+For `provider_refused`, show `error.message`.
+
 A balance shows what the position is worth. Fees, available funds and
 withdrawal limits affect what you can take out now.
 

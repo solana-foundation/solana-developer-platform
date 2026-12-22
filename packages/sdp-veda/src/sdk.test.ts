@@ -990,6 +990,27 @@ describe("a sponsored first deposit pre-funds the allowed-user rent", () => {
 });
 
 describe("previewVedaDeposit is an ungated read", () => {
+  it("keeps a deposit cap reached between the quote and build distinct from a pause", async () => {
+    primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
+    const { VedaSdkError } = await import("@vedatech/svm-sdk");
+    for (const [issue, code] of [
+      ["DEPOSIT_CAP_EXCEEDED", "DEPOSIT_LIMIT_EXCEEDED"],
+      ["TELLER_PAUSED", "DEPOSIT_REFUSED"],
+    ] as const) {
+      mocks.vault.buildDeposit.mockRejectedValueOnce(
+        new VedaSdkError("INVALID_AMOUNT", "Deposit refused", { issue })
+      );
+      await expect(
+        buildVedaDepositPlan(runtime, config, {
+          vault: VAULT,
+          owner: OWNER,
+          amount: "1",
+          minSharesOut: "0.9",
+        })
+      ).rejects.toMatchObject({ code });
+    }
+  });
+
   it("explains a deposit that rounds to zero shares at quote and build time", async () => {
     primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
     const { VedaSdkError } = await import("@vedatech/svm-sdk");

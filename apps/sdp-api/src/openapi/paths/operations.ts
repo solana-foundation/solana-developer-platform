@@ -20,6 +20,7 @@ import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
@@ -105,7 +106,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";
       if (action === "refresh") {
         errors[400].description =
-          "The selected route may have closed. Without `optionId`, refresh keeps the current route.";
+          "The selected route may have closed. Without `optionId`, refresh keeps the current route." +
+          preparationRefusals;
         errors[409] = {
           ...earnDepositConflictResponse,
           description: `${conflict} ${earnDepositConflictResponse.description}`,

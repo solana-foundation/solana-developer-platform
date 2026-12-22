@@ -34,6 +34,7 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import {
   isSolanaError,
   SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
@@ -66,7 +67,27 @@ export const vaultFeeAttributionSchema = z.discriminatedUnion("kind", [
 ]);
 export type VaultFeeAttribution = z.infer<typeof vaultFeeAttributionSchema>;
 
+type SimulationRefusal =
+  | {
+      reason: typeof EARN_PREPARATION_REFUSAL.sol;
+      payer?: "owner" | "feePayer";
+      feePayer?: string;
+      shortfall?: string;
+    }
+  | {
+      reason: typeof EARN_PREPARATION_REFUSAL.tokens;
+      mint: string;
+      cause?: "missing_token_account";
+    }
+  | {
+      reason:
+        | typeof EARN_PREPARATION_REFUSAL.depositLimit
+        | typeof EARN_PREPARATION_REFUSAL.provider;
+    };
+
 export interface VaultSimulationVerdict {
+  /** Only set when the simulation identifies a specific, actionable refusal. */
+  refusal?: SimulationRefusal;
   /** The reason for the failure, without the operation prefix. */
   message: string;
   /** The message already explains the operation and can stand on its own. */
@@ -101,8 +122,30 @@ export interface VaultSimulationVerdict {
  * customer reads only the sentence. Absent when the plan never reached the
  * chain (`raw` undefined), so no caller has to special-case that.
  */
-export function rawSimulationDetails(raw: string | undefined): Record<string, unknown> | undefined {
-  return raw === undefined ? undefined : { simulation: raw };
+export function rawSimulationDetails(
+  raw: string | undefined,
+  refusal?: SimulationRefusal
+): Record<string, unknown> | undefined {
+  return raw === undefined ? refusal : { simulation: raw, ...refusal };
+}
+
+function solRefusal(
+  fee: VaultFeeAttribution | undefined,
+  shortfall?: string
+): SimulationRefusal | undefined {
+  const reason = EARN_PREPARATION_REFUSAL.sol;
+  const amount = shortfall === undefined ? undefined : { shortfall };
+  switch (fee?.kind) {
+    case "sponsored":
+      return undefined;
+    case "caller-provided":
+      return { reason, payer: "feePayer", feePayer: fee.feePayer, ...amount };
+    case "wallet-pays":
+    case "provider-executed":
+      return { reason, payer: "owner", ...amount };
+    case undefined:
+      return { reason, ...amount };
+  }
 }
 
 /** A verdict before `raw` is attached; what the internal describers return. */
@@ -294,6 +337,7 @@ function describeInstructionFailureFromLogs(
             `the provided fee payer (${fee.feePayer}) does not hold enough SOL ` +
             `${callerPhrase}: rent requires ${sol} more SOL. ` +
             `Fund the fee payer and retry.`,
+          refusal: shortfall.topLevelProgram === undefined ? undefined : solRefusal(fee, sol),
           fault: "caller",
         };
       }
@@ -315,6 +359,7 @@ function describeInstructionFailureFromLogs(
       message:
         `${noun} does not hold enough SOL ${callerPhrase}: ` +
         `rent requires ${sol} more SOL. ${remedy}`,
+      refusal: solRefusal(fee, sol),
       fault: "caller",
     };
   }
@@ -322,7 +367,7 @@ function describeInstructionFailureFromLogs(
     return {
       message:
         "a token account does not hold enough tokens for this transaction. " +
-        `Check the wallet's token balance and retry.`,
+        "Check the token balance for the failing transfer.",
       fault: "caller",
     };
   }
@@ -438,14 +483,14 @@ const rpcUint32 = z
   .union([z.number(), z.bigint(), z.string().regex(/^\d+$/)])
   .transform(Number)
   .pipe(z.uint32());
-const rpcIndex = rpcUint32.refine((value) => value <= 255);
+export const rpcIndex = rpcUint32.refine((value) => value <= 255);
 // RPC instruction errors have no shared discriminator. The payload is
 // either a variant name or a single externally tagged value.
 const instructionDetail = z
   .string()
   .or(z.strictObject({ Custom: rpcUint32 }))
   .or(z.strictObject({ BorshIoError: z.string() }));
-const instructionFailure = z.tuple([rpcIndex, instructionDetail]);
+export const instructionFailure = z.tuple([rpcIndex, instructionDetail]);
 const simulationError = z.string().or(
   z.object({
     InstructionError: z
@@ -466,6 +511,7 @@ function describeInstructionFailure(
   });
   const amountRefusal = (message: string): VaultSimulationVerdictBody => ({
     fault: "caller",
+    refusal: { reason: EARN_PREPARATION_REFUSAL.provider },
     standalone: true,
     message,
   });
@@ -482,6 +528,14 @@ function describeInstructionFailure(
   // instruction's code before using a name, and never repeat a stale limit.
   const own = anchorErrorFromLogs(logs, code);
   switch (own?.name) {
+    case "VaultDepositCapReached":
+    case "DepositExceedsCap":
+      return {
+        ...amountRefusal(
+          "This deposit exceeds the vault cap. Try a smaller amount or wait for capacity."
+        ),
+        refusal: { reason: EARN_PREPARATION_REFUSAL.depositLimit },
+      };
     case "DepositAmountBelowMinimum":
       return amountRefusal("This deposit is below the vault minimum.");
     // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
@@ -566,12 +620,14 @@ function describeVerdictBody(
     switch (err) {
       case "AccountNotFound":
         return {
+          refusal: solRefusal(fee),
           message: `${feePayerNoun} holds no SOL, so it cannot pay the network fee. ${feeRemedy}`,
           fault: feeFault,
           ...feeCause,
         };
       case "InsufficientFundsForFee":
         return {
+          refusal: solRefusal(fee),
           message: `${feePayerNoun} does not hold enough SOL to pay the network fee. ${feeRemedy}`,
           fault: feeFault,
           ...feeCause,
@@ -619,6 +675,14 @@ function describeVerdictBody(
 
   if (err.InsufficientFundsForRent !== undefined) {
     const accountIndex = err.InsufficientFundsForRent.account_index;
+    // Account zero is the fee payer. Any other index can belong to a program.
+    if (accountIndex === 0)
+      return {
+        message: `${feePayerNoun} needs more SOL for rent. ${feeRemedy}`,
+        fault: feeFault,
+        refusal: solRefusal(fee),
+        ...feeCause,
+      };
     return {
       message: `the account at index ${accountIndex} would be left below the rent-exempt minimum; the transaction needs more SOL for rent`,
       fault: "caller",

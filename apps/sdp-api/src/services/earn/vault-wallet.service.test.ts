@@ -700,12 +700,39 @@ describe("buildWalletDepositTransaction", () => {
     expect(buildVaultDeposit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["kamino", "DEPOSIT_CAP_EXCEEDED", "deposit_limit_exceeded"],
+    ["veda", "DEPOSIT_CAP_EXCEEDED", "deposit_limit_exceeded"],
+    ["veda", "TELLER_PAUSED", "provider_refused"],
+  ] as const)("maps a %s %s quote to %s before building", async (provider, code, reason) => {
+    const message = "This vault cannot take the deposit right now.";
+    resolveVaultDirectClient.mockReturnValue({
+      buildVaultDeposit,
+      readVaultPositions: vi.fn(),
+      sponsoredPrograms: vi.fn(() => []),
+      quoteVaultDeposit: async () => ({
+        sharesOut: "0",
+        shareDecimals: 6,
+        blockingIssues: [{ code, message }],
+      }),
+    });
+    await expect(
+      buildWalletDepositTransaction(env, depositInput({ provider, slippageBps: 50 }))
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message,
+      details: { reason },
+    });
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+  });
+
   it("refuses a failed simulation before persisting anything", async () => {
     simulateVaultPlan.mockResolvedValue({
       ok: false,
       fault: "caller",
       error:
         "the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+      refusal: { reason: "insufficient_sol", payer: "owner" },
       raw: '"AccountNotFound"',
       logs: [],
     });
@@ -713,7 +740,7 @@ describe("buildWalletDepositTransaction", () => {
       code: "BAD_REQUEST",
       message:
         "Vault deposit simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
-      details: { simulation: '"AccountNotFound"' },
+      details: { simulation: '"AccountNotFound"', reason: "insufficient_sol", payer: "owner" },
     });
     const row = await getDb(env)
       .prepare("SELECT COUNT(*)::int AS builds FROM earn_wallet_transactions")
@@ -873,6 +900,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
     expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
     expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+    expect(simulateVaultPlan.mock.calls.map(([call]) => call.fundingMint)).toEqual([
+      SOURCE_MINT,
+      SOURCE_MINT,
+    ]);
     expect(result.built.amount_requested).toBe("24.8");
     expect(await countRows("earn_wallet_transactions")).toBe(1);
   });

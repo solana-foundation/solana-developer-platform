@@ -200,12 +200,13 @@ describe("JupiterLendVaultDirectClient", () => {
       "18446744073709.551615",
     ])("refuses an out-of-range deposit of %s before quoting or building", async (amount) => {
       const request = { providerReference: market.assetMint, amount };
+      const code = amount === "0.000009" ? "INVALID_AMOUNT" : "DEPOSIT_LIMIT_EXCEEDED";
       const message =
         amount === "0.000009"
           ? "Deposit at least 0.00001 USDT."
           : "This exceeds Jupiter Lend's deposit limit.";
       await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
-        code: "INVALID_AMOUNT",
+        code,
         message,
       });
       await expect(
@@ -214,7 +215,7 @@ describe("JupiterLendVaultDirectClient", () => {
           owner: owner.toBase58(),
           minSharesOut: "0.000001",
         })
-      ).rejects.toMatchObject({ code: "INVALID_AMOUNT", message });
+      ).rejects.toMatchObject({ code, message });
       expect(sdk.getLendingTokenDetails).not.toHaveBeenCalled();
       expect(sdk.getDepositContext).not.toHaveBeenCalled();
     });
@@ -256,7 +257,7 @@ describe("JupiterLendVaultDirectClient", () => {
         supplyExchangePrice: reserve.supplyExchangePrice.addn(1),
       });
       await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
-        code: "INVALID_AMOUNT",
+        code: "DEPOSIT_LIMIT_EXCEEDED",
         message: "This deposit would exceed Jupiter Lend's USDT supply limit.",
       });
     });

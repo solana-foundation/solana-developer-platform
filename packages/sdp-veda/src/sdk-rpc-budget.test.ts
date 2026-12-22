@@ -879,7 +879,7 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
       unexpected: [],
     });
     expect(refused).toMatchObject({
-      code: "INVALID_AMOUNT",
+      code: "WITHDRAWAL_LIMIT_EXCEEDED",
       message: expect.stringContaining("Insufficient share balance"),
     });
   });

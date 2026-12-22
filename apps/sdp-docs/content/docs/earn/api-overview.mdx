@@ -28,8 +28,30 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 
 Success responses include `data` and `meta.requestId`. For errors, check
 `error.code` and `error.message`. When present, `error.details` explains
-[deposit refusals](/docs/earn/deposits#prepare) and
+[preparation errors](#preparation-errors) and
 [operation conflicts](/docs/earn/integration-details#refresh-and-cancel).
+
+## Preparation errors
+
+SDP simulates a deposit or withdrawal before returning a transaction to
+sign. If preparation or refresh fails, use `error.details.reason` when
+present. The same reasons apply across providers. If the reason is absent or
+unfamiliar, show `error.message`. Avoid matching message text or simulation logs.
+
+| Reason | What to do |
+| --- | --- |
+| `insufficient_sol` | Fund the payer for network fees or account rent. Check `details.payer` before asking the owner for SOL. |
+| `insufficient_token_balance` | Fund the owner's account for `details.mint` or reduce the deposit. |
+| `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
+| `withdrawal_limit_exceeded` | Request less or withdraw the whole position. |
+| `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
+| `deposit_ineligible` | Check [wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer. |
+| `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
+
+These reasons cover common refusals. See [deposits](/docs/earn/deposits#funding-errors)
+and [withdrawals](/docs/earn/withdrawals#withdrawal-limits) for examples and
+other limits. A provider outage can return `503` and an SDP fee sponsor
+failure can return `500`. Neither asks the owner to fund the wallet.
 
 ## How the calls fit together
 

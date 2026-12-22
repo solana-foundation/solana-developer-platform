@@ -340,6 +340,12 @@ export class VedaVaultDirectClient
     };
   }
 
+  depositSource(cluster: SolanaCluster) {
+    const deployment = vedaDeployment(cluster);
+    if (!deployment) return undefined;
+    return { programAddress: deployment.vaultProgramAddress, name: "user_ata", slot: 5 };
+  }
+
   async buildVaultDeposit(
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositInput

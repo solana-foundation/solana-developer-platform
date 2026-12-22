@@ -423,11 +423,11 @@ async function compileWalletPlan(input: {
       fee,
       allowedVersion: input.allowedTransactionVersion,
     });
-    if (!simulation.ok)
-      throw badRequest(
-        `Asynchronous withdrawal simulation failed: ${simulation.error}`,
-        rawSimulationDetails(simulation.raw)
-      );
+    if (!simulation.ok) {
+      const message = `Asynchronous withdrawal simulation failed: ${simulation.error}`;
+      if (simulation.fault === "sponsor") throw internalError(message);
+      throw badRequest(message, rawSimulationDetails(simulation.raw, simulation.refusal));
+    }
     return compileUnsignedVaultTransaction({
       deadline,
       expectedAssetIdentity,

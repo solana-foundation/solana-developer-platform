@@ -18,6 +18,8 @@ class TestProviderError extends Error {
  */
 const STATUS_BY_CODE = {
   INVALID_AMOUNT: 400,
+  DEPOSIT_LIMIT_EXCEEDED: 400,
+  WITHDRAWAL_LIMIT_EXCEEDED: 400,
   DEPOSIT_REFUSED: 400,
   WITHDRAW_REFUSED: 400,
   REDEMPTION_REFUSED: 400,
@@ -49,6 +51,16 @@ describe("rethrowVaultProviderFailure", () => {
     }
   });
 
+  it.each([
+    ["DEPOSIT_LIMIT_EXCEEDED", "deposit_limit_exceeded"],
+    ["WITHDRAWAL_LIMIT_EXCEEDED", "withdrawal_limit_exceeded"],
+    ["WITHDRAW_REFUSED", "provider_refused"],
+  ])("normalizes a %s build refusal", (code, reason) => {
+    expect(() =>
+      rethrowVaultProviderFailure(new TestProviderError(code, "Try another amount."))
+    ).toThrow(expect.objectContaining({ statusCode: 400, details: { reason } }));
+  });
+
   it("carries a provider refusal's own sentence to the caller", () => {
     expect(() =>
       rethrowVaultProviderFailure(
@@ -59,6 +71,7 @@ describe("rethrowVaultProviderFailure", () => {
         code: "BAD_REQUEST",
         statusCode: 400,
         message: "provider refused the request",
+        details: { reason: "provider_refused" },
       })
     );
   });

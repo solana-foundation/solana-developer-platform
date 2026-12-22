@@ -203,7 +203,10 @@ function depositAtoms(value: string, market: AdmittedMarket): BN {
   // Both admitted markets have interest-bearing supply. This also excludes
   // u64::MAX, which would otherwise deposit the wallet's entire balance.
   if (amount.gt(MAX_TOKEN_AMOUNT_CAP))
-    throw new SdpJupiterLendError("INVALID_AMOUNT", "This exceeds Jupiter Lend's deposit limit.");
+    throw new SdpJupiterLendError(
+      "DEPOSIT_LIMIT_EXCEEDED",
+      "This exceeds Jupiter Lend's deposit limit."
+    );
   return amount;
 }
 
@@ -431,7 +434,7 @@ export class JupiterLendVaultDirectClient
             .add(reserve.totalSupplyInterestFree.mul(EXCHANGE_PRICE_PRECISION));
           if (scaledSupply.gt(MAX_TOKEN_AMOUNT_CAP.mul(EXCHANGE_PRICE_PRECISION))) {
             throw new SdpJupiterLendError(
-              "INVALID_AMOUNT",
+              "DEPOSIT_LIMIT_EXCEEDED",
               `This deposit would exceed Jupiter Lend's ${market.symbol} supply limit.`
             );
           }
