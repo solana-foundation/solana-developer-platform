@@ -3996,6 +3996,71 @@ describe("Earn core operation HTTP flow", () => {
       }
     );
 
+    it("accepts just one of two open solver cancellations before signing", async () => {
+      const { operationId } = await seedHeldWithdrawal("solver_queue");
+      mocks.transactionHandle.mockResolvedValue({ kind: "signer" });
+      const signer = await createSignerFromKeyPair(keyPair);
+      const signTransactions = vi.fn(signer.signTransactions);
+      mocks.sign.mockImplementation(() =>
+        keychainTestSigner({ address: signer.address, signTransactions }, "privy", async () => {})
+      );
+      const first = await readOperation(await cancel(operationId, "review-a"));
+      const second = await readOperation(await cancel(operationId, "review-b"));
+      const submit = (review: Operation) =>
+        request(
+          `operations/${review.id}/submit`,
+          "POST",
+          { actionId: review.actionId, version: review.version },
+          `submit-${review.id}`
+        );
+      const responses = await Promise.all([submit(first), submit(second)]);
+      expect(responses.map(({ status }) => status).sort()).toEqual([202, 409]);
+      const refused = responses.find(({ status }) => status === 409);
+      expect(await refused?.json()).toMatchObject({
+        error: { details: { reason: "operation_not_cancellable" } },
+      });
+      const accepted = responses[0]?.status === 202 ? first : second;
+      expect((await submit(accepted)).status).toBe(202);
+      expect(await readHeld(operationId)).toMatchObject({ canCancel: false });
+      const attempts = await getDb(env).queryMany(
+        "SELECT operation_id FROM operation_attempts WHERE operation_id IN (?, ?) AND execution_requested_at IS NOT NULL",
+        [first.id, second.id]
+      );
+      expect(attempts).toEqual([{ operation_id: accepted.id }]);
+      expect(mocks.sign).not.toHaveBeenCalled();
+      await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+      expect(signTransactions).toHaveBeenCalledOnce();
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("dismisses a retired recovery choice without accepting a transaction", async () => {
+      const { operationId } = await seedHeldWithdrawal("solver_queue");
+      const choice = await readOperation(await cancel(operationId, "legacy-choice"));
+      const { selectedOptionId: _, ...terms } = choice.terms;
+      await getDb(env).execute(
+        `UPDATE operations SET next_action = '{"type":"select_option"}'::jsonb,
+          build_ref = '{"kind":"earn.withdrawal_options","id":"choices"}'::jsonb,
+          terms = ?::jsonb WHERE id = ?`,
+        [JSON.stringify({ ...terms, expiresAt: null }), choice.id]
+      );
+      expect(await readHeld(choice.id)).toMatchObject({
+        canCancel: true,
+        nextAction: { type: "refresh" },
+      });
+      const dismissed = await cancel(choice.id, "dismiss-choice");
+      expect(dismissed.status, await dismissed.clone().text()).toBe(200);
+      expect(await readOperation(dismissed)).toMatchObject({
+        status: "cancelled",
+        nextAction: null,
+      });
+      expect(await readHeld(operationId)).toMatchObject({ canCancel: true, status: "settling" });
+      expect(mocks.sign).not.toHaveBeenCalled();
+    });
+
     it("replays a cancel as it was answered, however far the withdrawal got since", async () => {
       const { operationId, requestId } = await seedHeldWithdrawal("operator_redemption");
       const manager = await seedEarnApiKey(env, tenant, {
@@ -5076,7 +5141,7 @@ describe("Earn core operation HTTP flow", () => {
       unsignedTransaction: unsigned,
       lastValidBlockHeight: "100",
       feeMode: "wallet",
-      build: { quoted_assets: "9.8", token_mint: TOKEN },
+      build: { quoted_assets: "9.9", token_mint: TOKEN },
     });
     const prepared = await request(
       "earn/withdraw",
@@ -5097,7 +5162,7 @@ describe("Earn core operation HTTP flow", () => {
        discount_bps, provider_state_observed, maturity_timestamp, deadline_timestamp,
        client_request_id, idempotency_fingerprint, creation_signature)
        VALUES (?, ?, ?, 'sandbox', 'kamino', ?, ?, ?, ?, ?, ?, ?, 'creating',
-               '10', '9.8', 6, 6, 25, FALSE, 1700000060, 1700000120,
+               '10', '9.9', 6, 6, 25, FALSE, 1700000060, 1700000120,
                'queue-read', 'queue-read-fingerprint', 'creation-signature')`,
       [
         requestId,
@@ -5140,6 +5205,10 @@ describe("Earn core operation HTTP flow", () => {
         resourceRef,
         result: { withdrawalRequest, settledAmount: null, settlementOutcome },
       });
+      expect(read.terms.estimate).toEqual({ mint: TOKEN, value: "9.9" });
+      expect(read.result?.requestAmount).toEqual(
+        status === "submitted" ? undefined : { mint: TOKEN, value: "9.8" }
+      );
       const page = z.object({ data: operationsPageSchema }).parse(await list.json());
       expect(page.data.operations).toEqual([read]);
     }
@@ -5161,6 +5230,7 @@ describe("Earn core operation HTTP flow", () => {
         toStatus: status,
         nonce: "7",
         creationTimestamp: "1735689600",
+        quotedAssets: "9.8",
         maturityTimestamp: "1735776000",
         deadlineTimestamp: "1736035200",
       });

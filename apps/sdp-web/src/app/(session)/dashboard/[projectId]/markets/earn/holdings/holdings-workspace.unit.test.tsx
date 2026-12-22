@@ -2264,8 +2264,8 @@ describe("EarnHoldingsWorkspace", () => {
     await publishFeed(testWithdrawalBeingCancelled(liveExit(), { status: "awaiting_signature" }));
     expect(liveStatus()).toBe("CancellingWaiting for a signature");
     expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
-    // The money is still the position's while it comes back.
-    expect(summaryFigure()).toBe("$225.25");
+    // This first read cannot establish whether the wallet includes the return.
+    expect(summaryFigure()).toBe("\u2014");
   });
 
   it("opens Cancel in place on a row no record page takes", async () => {

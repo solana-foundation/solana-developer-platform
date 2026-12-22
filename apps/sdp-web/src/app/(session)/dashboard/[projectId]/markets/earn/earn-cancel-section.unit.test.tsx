@@ -63,7 +63,12 @@ function prepared(withdrawal: Operation): Operation {
   };
 }
 
-function cancelSection(withdrawal: Operation, provider = "veda", listed = withdrawal) {
+function cancelSection(
+  withdrawal: Operation,
+  provider = "veda",
+  listed = withdrawal,
+  wallet = "Treasury"
+) {
   return (
     <EnglishTestI18n>
       <EarnCancelSection
@@ -71,7 +76,7 @@ function cancelSection(withdrawal: Operation, provider = "veda", listed = withdr
         operations={[listed]}
         position={position}
         strategy={{ name: "Prime USDC", provider, shareMint: TEST_SHARE_MINT }}
-        walletName={() => "Treasury"}
+        walletName={() => wallet}
         onClose={mocks.onClose}
         onPendingChange={mocks.onPendingChange}
       />
@@ -115,6 +120,17 @@ afterEach(() => {
 });
 
 describe("Earn cancel section", () => {
+  it("keeps the fee together and lets a long wallet label wrap below it", async () => {
+    const withdrawal = testUnpaidWithdrawal();
+    const label = "Treasury".repeat(12);
+    mocks.cancel.mockResolvedValue(prepared(withdrawal));
+    render(cancelSection(withdrawal, "veda", withdrawal, label));
+    const payer = await screen.findByText(`Paid by ${label}`);
+    expect(payer.classList.contains("wrap-anywhere")).toBe(true);
+    expect(payer.classList.contains("whitespace-normal")).toBe(true);
+    expect(screen.getByText("0.000005 SOL").classList.contains("whitespace-nowrap")).toBe(true);
+  });
+
   it("prepares as it opens, says what comes back, and sends it only on its own press", async () => {
     const user = userEvent.setup();
     const withdrawal = testUnpaidWithdrawal();

@@ -106,7 +106,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         " For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409].description =
-        "Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
+        "Use the same key or member that prepared the operation. For `stale_operation_action`, review the latest action. For `operation_not_cancellable`, check the original withdrawal. Keep polling if submission is in progress.";
     } else {
       const conflict =
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";

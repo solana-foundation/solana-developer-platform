@@ -120,6 +120,19 @@ describe("earnExitsUnderWay", () => {
     expect(earnExitsUnderWay(undefined)).toBeUndefined();
   });
 
+  it("values a landed request at its observed amount and keeps the original quote", () => {
+    const withdrawal = testUnpaidWithdrawal();
+    if (!withdrawal.result) throw new Error("Missing withdrawal result");
+    const estimate = { mint: "usdc", value: "9.9" };
+    const observed = {
+      ...withdrawal,
+      terms: { ...withdrawal.terms, estimate },
+      result: { ...withdrawal.result, requestAmount: { mint: "usdc", value: "9.8" } },
+    };
+    expect(pending([observed])).toEqual({ "position-1": { tokenValue: "9.8" } });
+    expect(pendingExitAmount(observed)).toEqual(estimate);
+  });
+
   it("values equivalent token and share requests at the same discounted quote", () => {
     const withdrawal = testUnpaidWithdrawal();
     const quote = { mint: "usdc", value: "99" };

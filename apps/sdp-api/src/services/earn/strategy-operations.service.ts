@@ -325,6 +325,10 @@ async function projectQueuedOperation(
           ? null
           : { mint: request.token_mint, value: request.assets_paid },
       settlementOutcome: projected === status ? progress.outcome : null,
+      ...(request.mechanism === "solver_queue" &&
+        request.creation_timestamp !== null && {
+          requestAmount: { mint: request.token_mint, value: request.quoted_assets },
+        }),
       withdrawalRequest: projectWithdrawalRequest(
         request,
         projected === "settling" && requestStatus === "closed_or_unknown"

@@ -31,6 +31,7 @@ import {
   operationTermsSchema,
   operationTransactionSummarySchema,
   operationTransitionRequiresResourceReference,
+  readableOperationNextActionSchema,
   SDP_PROGRESS_OPERATION_STATUSES,
   splitOperationQuote,
   TERMINAL_OPERATION_STATUSES,
@@ -46,10 +47,8 @@ import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { watchEarnCustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
-import {
-  acceptCurrentRedemptionReleaseWithin,
-  releaseCurrentRedemptionReleaseWithin,
-} from "@/db/repositories/earn-redemption-release.repository";
+import { releaseCurrentRedemptionReleaseWithin } from "@/db/repositories/earn-redemption-release.repository";
+import { acceptQueuedWithdrawalWithin } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
@@ -269,15 +268,10 @@ const storedSignActionExpirySchema = z.looseObject({
   expiresAt: storedOperationExpirySchema,
 });
 
-// Earlier revisions left a withdrawal waiting on a route choice. It holds no transaction and never
-// expires, and one row that won't parse fails its project's whole list.
-const retiredRouteChoiceSchema = z.looseObject({ type: z.literal("select_option") });
-
 const storedOperationNextActionSchema = z.preprocess((value) => {
-  if (retiredRouteChoiceSchema.safeParse(value).success) return { type: "refresh" };
   const action = storedSignActionExpirySchema.safeParse(value);
   return action.success ? action.data : value;
-}, operationNextActionSchema);
+}, readableOperationNextActionSchema);
 
 const rowSchema = z.object({
   id: z.string(),
@@ -513,8 +507,11 @@ function parseRecord(value: unknown): OperationRecord {
         row.resource_ref === null &&
         !row.has_submitted &&
         (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
-        "walletId" in row.source &&
-        row.next_action?.type === "submit"),
+        (("walletId" in row.source && row.next_action?.type === "submit") ||
+          (row.kind === "earn.withdraw" &&
+            row.build_ref?.kind === "earn.withdrawal_options" &&
+            row.next_action?.type === "refresh" &&
+            row.terms.selectedOptionId === undefined))),
     error: row.error,
     result: null,
     cancelRequestedAt: row.cancel_requested_at,
@@ -1382,7 +1379,7 @@ export function createOperationsRepository(db: DatabaseClient) {
          WHERE id = ? AND ${scopeSql}`,
         [auditIntentId, attempt.id, ...scopeValues(scope)]
       );
-      await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
+      await acceptQueuedWithdrawalWithin(tx, scope, attempt);
       await wakeRecovery(tx, scope, claim.operation.id);
       return true;
     },
@@ -1409,7 +1406,7 @@ export function createOperationsRepository(db: DatabaseClient) {
            WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
-        await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
+        await acceptQueuedWithdrawalWithin(tx, scope, attempt);
         await wakeRecovery(tx, scope, claim.operation.id);
         return parseAttempt(updated);
       });

@@ -2521,10 +2521,15 @@ Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
 to show its progress.
 
-An `operator_redemption` also includes this field while its outcome is
+Once SDP observes the solver request, use `result.requestAmount` to value it.
+It can differ from the original quote in `terms.estimate`. Only
+`result.settledAmount` shows what the provider paid.
+
+An `operator_redemption` also includes `result.withdrawalRequest` while its outcome is
 unknown. The status is `closed_or_unknown` and both dates are `null`.
 Keep polling. Leave the position total blank until SDP confirms the outcome.
-Adding the estimate to the wallet balance could count the same funds twice.
+During cancellation, the wallet may already hold the returned funds. Without
+a balance from before cancellation, wait for the outcome before showing a total.
 
 | Request status | What it means |
 | --- | --- |
@@ -2567,6 +2572,9 @@ it.
    submit it like any other.
 3. Keep polling the withdrawal until it reads `cancelled`. The new operation
    completes with `settlementOutcome: "recovered"`.
+
+If two reviews try to cancel the same withdrawal, only one can proceed. On
+`409`, check the original withdrawal before trying again.
 
 If the provider pays first, the cancellation fails and the withdrawal completes
 as usual. After any other failure, cancel again while `canCancel` is `true`. An
@@ -37533,6 +37541,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request.
@@ -38447,6 +38463,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request.
@@ -39347,6 +39371,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request.
@@ -40171,6 +40203,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request.
@@ -40938,6 +40978,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`withdrawalRequest`** · `object`
 
           Present for solver_queue requests and for operator_redemption while the outcome is unknown. Both dates are null for redemptions. resourceRef.id identifies the request.
@@ -41050,7 +41098,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`409`** Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.
+- **`409`** Use the same key or member that prepared the operation. For `stale_operation_action`, review the latest action. For `operation_not_cancellable`, check the original withdrawal. Keep polling if submission is in progress.
 
   Same fields as `401`.
 
@@ -41713,6 +41761,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`settledPayout`** · `object | null`
 
           For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -42514,6 +42570,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         - **`settledPayout`** · `object | null`
 
           For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`requestAmount`** · `object`
+
+          The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 

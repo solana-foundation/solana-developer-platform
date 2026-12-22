@@ -17,6 +17,7 @@ export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
   payoutTerms: "payout-terms",
   payoutMovement: "payout-movement",
+  requestAmount: "request-amount",
 } as const satisfies Record<string, Lowercase<string>>;
 
 /** An optional response field family a tab can advertise it reads. */
@@ -550,6 +551,14 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     ),
 ]);
 
+/** Older API revisions and stored responses can still ask the caller to choose a route. */
+export const readableOperationNextActionSchema = z.union([
+  operationNextActionSchema,
+  z
+    .strictObject({ type: z.literal("select_option") })
+    .transform(() => ({ type: "refresh" as const })),
+]);
+
 /** Recorded progress for a queued withdrawal or an unresolved redemption. */
 const operationWithdrawalRequestSchema = z.strictObject({
   status: z
@@ -617,6 +626,11 @@ export const operationSchema = z.strictObject({
         .optional()
         .describe(
           "For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it."
+        ),
+      requestAmount: operationAmountSchema
+        .optional()
+        .describe(
+          "The amount on the solver request once observed. Use it instead of terms.estimate to value a pending request. Only settledAmount confirms a payout."
         ),
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
@@ -764,10 +778,8 @@ type OperationFields = { intent: object; terms: object; result: object | null };
 
 function withoutKeys<T extends OperationFields>(operation: T, keys: OperationKeySet): T {
   const omit = <V extends object>(value: V, omitted: readonly string[]): V =>
-    // SAFETY: each key in OPERATION_PAYOUT_KEYS and OPERATION_PAYOUT_MOVEMENT_KEYS is optional
-    // wherever it is declared (the operation schemas' intent, terms and result) and undeclared
-    // on a stored body's loose read, so a value without them still satisfies V; every other own
-    // key is kept.
+    // SAFETY: these fields are optional in the operation schema and absent
+    // from the loose replay schema. Dropping them preserves V.
     Object.fromEntries(Object.entries(value).filter(([key]) => !omitted.includes(key))) as V;
   return {
     ...operation,
@@ -793,7 +805,10 @@ export function withAdvertisedKeys<T extends OperationFields>(
   const payout = features.includes(OPERATION_FEATURES.payoutTerms)
     ? operation
     : withoutKeys(operation, OPERATION_PAYOUT_KEYS);
-  return features.includes(OPERATION_FEATURES.payoutMovement)
+  const movement = features.includes(OPERATION_FEATURES.payoutMovement)
     ? payout
     : withoutKeys(payout, OPERATION_PAYOUT_MOVEMENT_KEYS);
+  return features.includes(OPERATION_FEATURES.requestAmount)
+    ? movement
+    : withoutKeys(movement, { intent: [], terms: [], result: ["requestAmount"] });
 }

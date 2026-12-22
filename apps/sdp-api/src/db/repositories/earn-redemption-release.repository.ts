@@ -255,18 +255,18 @@ type ReleaseBuild = EarnWalletWithdrawalRequestTransactionRow & {
 };
 const values = (scope: Scope) => [scope.organizationId, scope.projectId, scope.environment];
 
-async function lockBuild(
+/** Lock the scoped build before checking which withdrawal a cancellation can release. */
+export async function lockQueuedWithdrawalBuild(
   tx: DatabaseExecutor,
   scope: Scope,
   attempt: AttemptReference
 ): Promise<EarnWalletWithdrawalRequestTransactionRow | null> {
   if (attempt.buildRef?.kind !== "earn.queued_transaction") return null;
-  const build = await tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
+  return tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
     `SELECT * FROM earn_wallet_withdrawal_request_transactions
      WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? FOR UPDATE`,
     [attempt.buildRef.id, ...values(scope)]
   );
-  return build !== null && isCurrentRedemptionReleaseBuild(build) ? build : null;
 }
 
 async function requireAttempt(
@@ -309,10 +309,10 @@ async function requireAttempt(
 export async function acceptCurrentRedemptionReleaseWithin(
   tx: DatabaseExecutor,
   scope: Scope,
-  attempt: AttemptReference
+  attempt: AttemptReference,
+  build: EarnWalletWithdrawalRequestTransactionRow
 ): Promise<void> {
-  const build = await lockBuild(tx, scope, attempt);
-  if (build === null) return;
+  if (!isCurrentRedemptionReleaseBuild(build)) return;
   await requireAttempt(tx, { ...scope, transactionId: build.id, attemptId: attempt.id });
   await tx.queryOne("SELECT pg_advisory_xact_lock(2, hashtext(?))", [
     `${scope.environment}:${build.request_address}`,
@@ -373,8 +373,9 @@ export async function releaseCurrentRedemptionReleaseWithin(
   scope: Scope,
   attempt: AttemptReference
 ): Promise<void> {
-  const build = await lockBuild(tx, scope, attempt);
-  if (build === null || build.consumed_attempt_id !== attempt.id) return;
+  const build = await lockQueuedWithdrawalBuild(tx, scope, attempt);
+  if (!build || !isCurrentRedemptionReleaseBuild(build) || build.consumed_attempt_id !== attempt.id)
+    return;
   const refused = await tx.queryOne(
     `SELECT 1 FROM custody_async_transactions WHERE external_id = ? AND organization_id = ?
        AND project_id = ? AND environment = ? AND status = 'completed' AND verification_status = 'refused'`,

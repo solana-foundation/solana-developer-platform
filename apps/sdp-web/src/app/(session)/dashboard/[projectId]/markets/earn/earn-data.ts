@@ -596,6 +596,19 @@ function isVerifiedClosedPosition(position: EarnVaultPosition): boolean {
   );
 }
 
+/** A return can already be in the wallet on the first read, including a late feed. */
+function hasUnpricedReturn(
+  positions: readonly EarnCustodyPosition[],
+  exits: EarnExitsUnderWay | undefined
+) {
+  return positions.some(
+    (position) =>
+      exits?.returning.has(position.id) &&
+      position.pendingExit != null &&
+      position.pendingExit.tokenValue === undefined
+  );
+}
+
 function retainedMinimumSlot(read: EarnVaultPositionsRead, observed: ReadonlyMap<string, number>) {
   let minimumSlot = read.minimumSlot;
   for (const { id } of read.positions) {
@@ -612,9 +625,11 @@ function retainedMinimumSlot(read: EarnVaultPositionsRead, observed: ReadonlyMap
 function mergedSummary(
   incoming: EarnVaultPositionsRead,
   previous: EarnVaultPositionsRead | undefined,
-  withheld: boolean
+  withheld: boolean,
+  readExits: EarnExitsUnderWay | undefined
 ): Pick<EarnVaultPositionsRead, "summary" | "lastCertifiedSummary"> {
-  if (!withheld) return { summary: incoming.summary, lastCertifiedSummary: undefined };
+  if (!withheld && !hasUnpricedReturn(incoming.positions, readExits))
+    return { summary: incoming.summary, lastCertifiedSummary: undefined };
   return {
     summary: undefined,
     lastCertifiedSummary: previous?.summary ?? previous?.lastCertifiedSummary,
@@ -672,13 +687,14 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
         }
       }
       const minimumSlot = retainedMinimumSlot(incoming, observedSlots.current);
+      const baseline = targeted ? undefined : shown;
       for (const read of incoming.positions) {
-        const position = withPendingExit(read, readExits);
+        const held = baseline?.get(read.id);
+        const position = withPendingExit(read, readExits, held);
         const previousSlot = observedSlots.current.get(position.id);
         if (superseded(position.id)) continue;
-        const held = shown.get(position.id);
-        // A targeted read follows a movement the feed already reported.
-        if (held && !targeted && isReadAheadOfFeed(position, held, readExits)) {
+        // A targeted read proves a movement but cannot vouch for a separate return.
+        if (held && isReadAheadOfFeed(position, held, readExits)) {
           positions.set(position.id, held);
           withheld = true;
           continue;
@@ -695,11 +711,10 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
         if (slot !== undefined)
           observedSlots.current.set(position.id, Math.max(previousSlot ?? 0, slot));
       }
+      const snapshot = { ...incoming, minimumSlot, positions: [...positions.values()] };
       const merged = {
-        ...incoming,
-        ...mergedSummary(incoming, latest.current, withheld),
-        minimumSlot,
-        positions: [...positions.values()],
+        ...snapshot,
+        ...mergedSummary(snapshot, latest.current, withheld, readExits),
       };
       latest.current = merged;
       return merged;
@@ -749,14 +764,12 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
   // A read that began before the feed answered takes that first answer, never a later one.
   const [firstExits, setFirstExits] = useState(exits);
   if (firstExits === undefined && exits !== undefined) setFirstExits(exits);
-  const newest = useMemo(
-    () =>
-      data && {
-        ...data,
-        positions: data.positions.map((position) => withPendingExit(position, firstExits)),
-      },
-    [data, firstExits]
-  );
+  const newest = useMemo(() => {
+    if (!data) return undefined;
+    const positions = data.positions.map((position) => withPendingExit(position, firstExits));
+    const uncertain = hasUnpricedReturn(positions, firstExits);
+    return { ...data, positions, summary: uncertain ? undefined : data.summary };
+  }, [data, firstExits]);
   const [history, setHistory] = useState<readonly EarnVaultPositionsRead[]>([]);
   useEffect(() => {
     if (newest) {

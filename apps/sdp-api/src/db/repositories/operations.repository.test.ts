@@ -1860,11 +1860,16 @@ describe("durable operations repository", () => {
     expect(listed.map((row) => row.operation.id).sort()).toEqual(
       [id, other?.record.operation.id].sort()
     );
-    // It holds no transaction, so it reads as one to prepare again.
+    // This choice exposed no transaction, even for an external owner.
     expect((await repository().get(scope, id))?.operation).toMatchObject({
       status: "prepared",
       nextAction: { type: "refresh" },
+      canCancel: true,
+    });
+    expect(await repository().cancelPreparation(scope, id)).toMatchObject({
+      status: "cancelled",
       canCancel: false,
+      nextAction: null,
     });
   });
 

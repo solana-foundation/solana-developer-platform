@@ -1962,15 +1962,18 @@ describe("operation settlement projection", () => {
       ...request,
       status: "pending",
       creation_timestamp: "1763337600",
+      quoted_assets: "9.8",
       updated_at: observedAt,
     };
     const pending = await scoped(() => projectEarnOperation(env, scope, creating));
     expect(creating.status).toBe("submitted");
     expect(creating.updatedAt).toBe(claim.operation.updatedAt);
+    expect(creating.result?.requestAmount).toBeUndefined();
     expect(pending.status).toBe("settling");
     expect(pending.updatedAt).toBe(observedAt);
     expect(pending.result).toEqual({
       ...creating.result,
+      requestAmount: { mint: "underlying", value: "9.8" },
       withdrawalRequest: {
         status: "pending",
         paymentCanStartAt: "2025-11-18T00:00:00.000Z",

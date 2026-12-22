@@ -280,10 +280,15 @@ Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
 to show its progress.
 
-An `operator_redemption` also includes this field while its outcome is
+Once SDP observes the solver request, use `result.requestAmount` to value it.
+It can differ from the original quote in `terms.estimate`. Only
+`result.settledAmount` shows what the provider paid.
+
+An `operator_redemption` also includes `result.withdrawalRequest` while its outcome is
 unknown. The status is `closed_or_unknown` and both dates are `null`.
 Keep polling. Leave the position total blank until SDP confirms the outcome.
-Adding the estimate to the wallet balance could count the same funds twice.
+During cancellation, the wallet may already hold the returned funds. Without
+a balance from before cancellation, wait for the outcome before showing a total.
 
 | Request status | What it means |
 | --- | --- |
@@ -326,6 +331,9 @@ it.
    submit it like any other.
 3. Keep polling the withdrawal until it reads `cancelled`. The new operation
    completes with `settlementOutcome: "recovered"`.
+
+If two reviews try to cancel the same withdrawal, only one can proceed. On
+`409`, check the original withdrawal before trying again.
 
 If the provider pays first, the cancellation fails and the withdrawal completes
 as usual. After any other failure, cancel again while `canCancel` is `true`. An

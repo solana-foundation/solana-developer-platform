@@ -17,6 +17,7 @@ import {
 } from "@sdp/types/earn";
 import {
   type EarnTransactionFailureCode,
+  type OperationReference,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { timestampInputSchema } from "@sdp/types/timestamps";
@@ -34,14 +35,17 @@ import {
   queuedFulfillmentMovementId,
 } from "@/db/repositories/earn-movements.repository";
 import {
+  acceptCurrentRedemptionReleaseWithin,
   CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL,
   type CurrentRedemptionReleaseRepository,
   createCurrentRedemptionReleaseRepository,
   FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL,
   isQueuedBuildFencedByCurrentRedemptionReleaseWithin,
   isRequestFencedByCurrentRedemptionReleaseWithin,
+  lockQueuedWithdrawalBuild,
 } from "@/db/repositories/earn-redemption-release.repository";
 import { AppError, conflict } from "@/lib/errors";
+import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
@@ -80,7 +84,8 @@ const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
  * cancellation has none of those until the worker signs it, so the first one submitted is read from
  * the operations in flight, a partial index, and only while the request could be cancelled.
  */
-const CANCEL_REQUESTED_AT_SQL = `COALESCE(
+function cancelRequestedAtSql(excludeAttempt = false) {
+  return `COALESCE(
     (SELECT action.created_at FROM earn_vault_withdrawal_request_actions action
       WHERE action.withdrawal_request_id = earn_vault_withdrawal_requests.id
         AND action.organization_id = earn_vault_withdrawal_requests.organization_id
@@ -110,8 +115,47 @@ const CANCEL_REQUESTED_AT_SQL = `COALESCE(
         AND operation.next_check_at IS NOT NULL
         AND operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
         AND build.withdrawal_request_id = earn_vault_withdrawal_requests.id
-        AND build.action = 'cancel')
+        AND build.action = 'cancel'
+        ${excludeAttempt ? "AND attempt.id <> ?" : ""})
   ) AS cancel_requested_at`;
+}
+
+/** Competing reviews have different operation ids. Serialize them on the request itself. */
+export async function acceptQueuedWithdrawalWithin(
+  tx: DatabaseExecutor,
+  scope: { organizationId: string; projectId: string; environment: SdpEnvironment },
+  attempt: { id: string; buildRef: OperationReference | null; executionRequestedAt: string | null }
+): Promise<void> {
+  const build = await lockQueuedWithdrawalBuild(tx, scope, attempt);
+  if (build?.action !== "cancel") return;
+  if (build.mechanism === "operator_redemption") {
+    return acceptCurrentRedemptionReleaseWithin(tx, scope, attempt, build);
+  }
+  if (attempt.executionRequestedAt !== null) return;
+  const identity = [
+    build.withdrawal_request_id,
+    scope.organizationId,
+    scope.projectId,
+    scope.environment,
+  ];
+  const where =
+    "id = ? AND organization_id = ? AND project_id = ? AND environment = ? AND mechanism = 'solver_queue'";
+  const request = await tx.queryOne<{ status: EarnVaultWithdrawalRequestStatus }>(
+    `SELECT status FROM earn_vault_withdrawal_requests WHERE ${where} FOR UPDATE`,
+    identity
+  );
+  // Read after acquiring the lock so a concurrent acceptance is visible. Our
+  // own execution timestamp is already set in this transaction.
+  const current = await tx.queryOne<{ cancel_requested_at: string | null }>(
+    `SELECT ${cancelRequestedAtSql(true)} FROM earn_vault_withdrawal_requests WHERE ${where}`,
+    [attempt.id, ...identity]
+  );
+  if (
+    request?.status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue ||
+    current?.cancel_requested_at !== null
+  )
+    throw withdrawalNotCancellable();
+}
 
 export interface EarnVaultWithdrawalRequestRow {
   id: string;
@@ -1128,7 +1172,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getById(params) {
       const row = await db
         .prepare(
-          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${CANCEL_REQUESTED_AT_SQL}
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${cancelRequestedAtSql()}
              FROM earn_vault_withdrawal_requests
             WHERE id = ? AND organization_id = ? AND environment = ?`
         )
@@ -1155,7 +1199,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       if (params.withdrawalRequestIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${CANCEL_REQUESTED_AT_SQL}
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${cancelRequestedAtSql()}
              FROM earn_vault_withdrawal_requests
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND id = ANY(?::text[])`

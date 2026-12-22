@@ -266,8 +266,34 @@ describe("Earn core client", () => {
       "payout-terms, payout-movement",
       "payout-terms, payout-movement",
       "payout-terms, payout-movement",
-      "custody-deadline, payout-terms, payout-movement",
-      "custody-deadline, payout-terms, payout-movement",
+      "custody-deadline, payout-terms, payout-movement, request-amount",
+      "custody-deadline, payout-terms, payout-movement, request-amount",
+    ]);
+  });
+
+  it("reads a retired route choice on replay, by id and in a mixed active page", async () => {
+    const intent = { positionId: "holding", amount: { kind: "all" } } as const;
+    const choice = {
+      ...operation(),
+      id: "choice",
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", ...intent },
+      buildRef: { kind: "earn.withdrawal_options", id: "options" },
+      nextAction: { type: "select_option" },
+    };
+    const client = createEarnClient(async (path) =>
+      Response.json({
+        data: path.startsWith("/v1/operations?")
+          ? { operations: [choice, operation()], nextCursor: null }
+          : { operation: choice },
+      })
+    );
+    const expected = { ...choice, nextAction: { type: "refresh" } };
+    expect(await client.withdraw(intent, "replay")).toEqual(expected);
+    expect(await client.operation(choice.id)).toEqual(expected);
+    expect((await client.operations({ status: "active" })).operations).toEqual([
+      expected,
+      operation(),
     ]);
   });
 

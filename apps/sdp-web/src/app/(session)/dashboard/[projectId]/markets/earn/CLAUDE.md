@@ -141,7 +141,8 @@ checks a provider:
 - **Positions and the feed agree before either shows.** First paint waits for
   both (`listingUnread`). A read keeps the feed answer it began under, and one
   that catches a withdrawal the feed has yet to report keeps the position's last
-  copy (`isReadAheadOfFeed`), so money never drops out or counts twice. A feed
+  copy (`isReadAheadOfFeed`). Without a trusted earlier read, withhold the
+  total during cancellation so returned funds cannot count twice. A feed
   that never answered fails the positions read (`useHoldingsBalances`): totals
   are withheld, exits stay open, and `retryFailedReads` reads the feed again.
 - **One withdrawal is one row.** The operation that cancels it is never a
@@ -543,6 +544,8 @@ The proxy also strips them so older tabs stay readable when the API starts
 returning them again. List and detail reads request `custody-deadline` in
 `sdp-operation-features`, and every operation request asks for `payout-terms` and
 `payout-movement` (a queued withdrawal's `result.movementId`, which Activity opens).
+Reads also request `request-amount` to value a queued withdrawal at the amount
+observed on the request, falling back to the quote until then.
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through

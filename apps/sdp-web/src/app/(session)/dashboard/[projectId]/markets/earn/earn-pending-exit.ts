@@ -122,8 +122,8 @@ export function cancellableWithdrawal(
 }
 
 /**
- * What to show as requested in the strategy's token. Only the quote values the holding, since
- * the provider can deduct a discount.
+ * Show what was requested. The provider can apply a discount or reprice
+ * the request when it lands.
  *
  * @param withdrawal - An operation from the shared feed.
  * @returns The amount, null while its provider sets it as it pays.
@@ -136,8 +136,8 @@ export function pendingExitAmount(withdrawal: Operation): Operation["terms"]["es
 
 /** What it counts for: unknown once it closed with no outcome yet, since it may be paid already. */
 function pendingValue(withdrawal: Operation): string | undefined {
-  const closed = withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown";
-  return closed ? undefined : withdrawal.terms.estimate?.value;
+  if (withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown") return undefined;
+  return withdrawal.result?.requestAmount?.value ?? withdrawal.terms.estimate?.value;
 }
 
 /**
@@ -178,13 +178,27 @@ export function earnExitsUnderWay(
  *
  * @param position - The position as read.
  * @param exits - The withdrawals under way when its read began, undefined while unread.
+ * @param previous - Last read with a known pending balance, if available.
  * @returns The position, with `pendingExit` null when it has none.
  */
 export function withPendingExit<
   Position extends { id: string; pendingExit?: EarnPendingExit | null },
->(position: Position, exits: EarnExitsUnderWay | undefined): Position {
+>(
+  position: Position,
+  exits: EarnExitsUnderWay | undefined,
+  previous?: HeldUnits & { pendingExit?: EarnPendingExit | null }
+): Position {
   if (exits === undefined || position.pendingExit !== undefined) return position;
-  return { ...position, pendingExit: exits.pending.get(position.id) ?? null };
+  const pendingExit = exits.pending.get(position.id) ?? null;
+  // The wallet can show returned shares or wYLDS before the cancellation settles.
+  // An unpriced read cannot become a trusted baseline on the next poll.
+  if (
+    pendingExit &&
+    exits.returning.has(position.id) &&
+    (previous?.pendingExit?.tokenValue === undefined || heldUnits(previous) === undefined)
+  )
+    return { ...position, pendingExit: {} };
+  return { ...position, pendingExit };
 }
 
 type HeldUnits = Pick<EarnVaultPosition, "id" | "shares" | "parIntermediate">;

@@ -957,7 +957,9 @@ function EarnNetworkFee({
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
         <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
-        <span className="block text-meta text-secondary">{walletPayer}</span>
+        <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">
+          {walletPayer}
+        </span>
       </DetailRow>
     );
   }
@@ -965,9 +967,11 @@ function EarnNetworkFee({
   const payer = networkFeePayerLabel(networkFee?.kind);
   if (networkFee !== undefined && payer !== undefined) {
     return (
-      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
-        <span className="block tabular-nums">{formatFeeTokenQuantity(networkFee, locale)}</span>
-        <span className="block text-meta text-secondary">
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
+        <span className="block whitespace-nowrap tabular-nums">
+          {formatFeeTokenQuantity(networkFee, locale)}
+        </span>
+        <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">
           {networkFee.kind === OPERATION_NETWORK_FEE_KIND.wallet ? walletPayer : t(payer)}
         </span>
       </DetailRow>

@@ -40,7 +40,8 @@ until every supported proxy strips these fields for older tabs. A stored
 dashboard body replays through `operationReplayBody` (`idempotent`'s
 `replayBody`), which drops the payout swap's fields for a retry that no longer
 advertises `payout-terms`, and a queued payout's `result.movementId` for one that
-doesn't advertise `payout-movement`; the key and its outcome are unchanged. A new
+doesn't advertise `payout-movement`. The observed `result.requestAmount` needs
+`request-amount`. The key and its outcome are unchanged. A new
 optional operation field gets its own feature: the previous web already sends the
 existing ones.
 
@@ -544,7 +545,11 @@ Cancelling a queued request proves only the escrow it names, from the live
 request the provider's cancel build reads and hands back: two RPC requests per
 review or refresh with a warm pool, where reading it separately took four. Never
 scan other requests, persist that evidence or accept it from a caller; every
-later preparation or refresh reads fresh provider state.
+later preparation or refresh reads fresh provider state. At submission, lock
+the withdrawal request and recheck cancellation before accepting a second
+review. Migration 0338 checks for open requests without an operation before
+removing recovery by position. If it fails, keep the previous API serving
+until the request settles or its original operation can be verified and restored.
 Route reads degrade independently, but when no route survives, an unreadable
 provider or an unusable swap quote (`SWAP_UNAVAILABLE`) answers `503`, never
 the no-route `400`. Reads of a recorded
