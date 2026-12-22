@@ -4,7 +4,11 @@ import type { Address } from "@solana/kit";
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { formatBaseUnits } from "./amounts";
-import { tokenAccountBaseUnits, type WisdomTreeChainReader } from "./chain";
+import {
+  tokenAccountBaseUnits,
+  type WisdomTreeChainAccount,
+  type WisdomTreeChainReader,
+} from "./chain";
 
 /**
  * One owner's live holding in one fund, in base units of truth: the exact
@@ -22,20 +26,31 @@ export interface WisdomTreePositionRead {
   shares: string;
 }
 
+export async function wisdomTreeShareAccount(
+  fund: WisdomTreeFund,
+  owner: Address
+): Promise<Address> {
+  const [ata] = await findAssociatedTokenPda({
+    owner,
+    tokenProgram: address(SPL_TOKEN_PROGRAMS["token-2022"]),
+    mint: address(fund.mint),
+  });
+  return ata;
+}
+
+export function wisdomTreePositionFromAccount(
+  fund: WisdomTreeFund,
+  owner: Address,
+  account: WisdomTreeChainAccount | null
+): WisdomTreePositionRead {
+  const baseUnits = account === null ? 0n : tokenAccountBaseUnits(account.data);
+  return { fund, owner, shares: formatBaseUnits(baseUnits, fund.decimals) };
+}
+
 export async function readWisdomTreePosition(
   reader: WisdomTreeChainReader,
   input: { fund: WisdomTreeFund; owner: Address }
 ): Promise<WisdomTreePositionRead> {
-  const [ata] = await findAssociatedTokenPda({
-    owner: input.owner,
-    tokenProgram: address(SPL_TOKEN_PROGRAMS["token-2022"]),
-    mint: address(input.fund.mint),
-  });
-  const account = await reader.getAccount(ata);
-  const baseUnits = account === null ? 0n : tokenAccountBaseUnits(account.data);
-  return {
-    fund: input.fund,
-    owner: input.owner,
-    shares: formatBaseUnits(baseUnits, input.fund.decimals),
-  };
+  const ata = await wisdomTreeShareAccount(input.fund, input.owner);
+  return wisdomTreePositionFromAccount(input.fund, input.owner, await reader.getAccount(ata));
 }

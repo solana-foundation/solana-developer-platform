@@ -1,4 +1,5 @@
 import { badRequest } from "@sdp/earn/errors";
+import { readOwnerHoldings, toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import {
   getWisdomTreeOnReceiptWallet,
@@ -15,6 +16,9 @@ import type {
   EarnVaultDepositInput,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultProviderOrderWithdrawProvider,
@@ -40,7 +44,12 @@ import { readWisdomTreeOnChainEligibility } from "./deposit-eligibility";
 import { SdpWisdomTreeError } from "./errors";
 import { permittedPlanPrograms } from "./guards";
 import { buildWisdomTreeDepositPlan, buildWisdomTreeRedemptionPlan } from "./plan";
-import { readWisdomTreePosition } from "./positions";
+import {
+  readWisdomTreePosition,
+  type WisdomTreePositionRead,
+  wisdomTreePositionFromAccount,
+  wisdomTreeShareAccount,
+} from "./positions";
 import { readWisdomTreeSettlement } from "./settlement";
 import type { WisdomTreeInstructionPlan, WisdomTreeRuntime } from "./types";
 
@@ -72,6 +81,35 @@ export function toEarnVaultTransactionPlan(
   };
 }
 
+function positionTokenMint(cluster: SolanaCluster): string {
+  // Same refusal as the build paths: an uncatalogued USDC mint must never
+  // become a snapshot claiming tokenMint "".
+  const depositMint = wellKnownMint("USDC", cluster);
+  if (!depositMint) {
+    throw new SdpWisdomTreeError("CLUSTER_UNSUPPORTED", `USDC is not catalogued for ${cluster}.`);
+  }
+  return depositMint;
+}
+
+function toEarnVaultPositionSnapshot(
+  position: WisdomTreePositionRead,
+  cluster: SolanaCluster,
+  depositMint: string
+): EarnVaultPositionSnapshot {
+  return {
+    providerReference: position.fund.mint,
+    owner: String(position.owner),
+    cluster,
+    shares: position.shares,
+    // Fund tokens are not staked or locked on-chain; the redeemable
+    // quantity is the balance. (Primary-market settlement timing is a
+    // TERM of the strategy, not a property of the tokens.)
+    withdrawableShares: position.shares,
+    tokenMint: depositMint,
+    shareMint: position.fund.mint,
+  };
+}
+
 /**
  * WisdomTree as an EXECUTING provider: the catalogue client plus the on-chain
  * deposit-eligibility check and the vault-direct capability, money in, money OUT
@@ -86,6 +124,7 @@ export class WisdomTreeVaultDirectClient
   implements
     EarnDepositEligibilityProvider,
     EarnVaultProviderOrderWithdrawProvider,
+    EarnVaultOwnerBatchProvider,
     EarnProviderSettlementProvider
 {
   // The dashboard links to Connect's homepage. Confirm the direct KYB URL
@@ -346,15 +385,7 @@ export class WisdomTreeVaultDirectClient
         : input.providerReferences.map((reference) => this.fundFor(reference, runtime.cluster));
       if (funds.length === 0) return [];
 
-      // Same refusal as the build paths: an uncatalogued USDC mint must never
-      // become a snapshot claiming tokenMint "".
-      const depositMint = wellKnownMint("USDC", runtime.cluster);
-      if (!depositMint) {
-        throw new SdpWisdomTreeError(
-          "CLUSTER_UNSUPPORTED",
-          `USDC is not catalogued for ${runtime.cluster}.`
-        );
-      }
+      const depositMint = positionTokenMint(runtime.cluster);
       const reader = this.createReader(runtime.rpcUrl);
       const owner = address(input.owner);
 
@@ -367,21 +398,54 @@ export class WisdomTreeVaultDirectClient
 
       return positions.flatMap((position) => {
         if (readAllHoldings && position.shares === "0") return [];
-        return [
-          {
-            providerReference: position.fund.mint,
-            owner: String(position.owner),
-            cluster: runtime.cluster,
-            shares: position.shares,
-            // Fund tokens are not staked or locked on-chain; the redeemable
-            // quantity is the balance. (Primary-market settlement timing is a
-            // TERM of the strategy, not a property of the tokens.)
-            withdrawableShares: position.shares,
-            tokenMint: depositMint,
-            shareMint: position.fund.mint,
-          },
-        ];
+        return [toEarnVaultPositionSnapshot(position, runtime.cluster, depositMint)];
       });
+    });
+  }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    return this.withRuntime(ctx, "Reading WisdomTree positions", async (runtime, assertActive) => {
+      const depositMint = positionTokenMint(runtime.cluster);
+      const reader = this.createReader(runtime.rpcUrl);
+      const results = await readOwnerHoldings({
+        holdings: input.holdings,
+        assertActive,
+        derive: async (holding) => {
+          const fund = this.fundFor(holding.providerReference, runtime.cluster);
+          const owner = address(holding.owner);
+          const shareAccount = await wisdomTreeShareAccount(fund, owner);
+          return { fund, owner, shareAccount, accounts: [shareAccount] };
+        },
+        fetch: async (accounts) => {
+          const values = await reader.getAccounts(accounts);
+          return new Map(accounts.map((account, index) => [account, values[index]]));
+        },
+        read: (holding, batch) => {
+          const account = batch.get(holding.shareAccount);
+          if (account === undefined) {
+            throw new SdpWisdomTreeError(
+              "VAULT_UNREADABLE",
+              `The RPC answer omitted account ${holding.shareAccount}.`
+            );
+          }
+          return wisdomTreePositionFromAccount(holding.fund, holding.owner, account);
+        },
+      });
+      return toOwnerPositionsRead(
+        input.holdings,
+        results,
+        (position) => toEarnVaultPositionSnapshot(position, runtime.cluster, depositMint),
+        (cause) =>
+          new SdpWisdomTreeError(
+            "VAULT_UNREADABLE",
+            `WisdomTree could not read any of ${input.holdings.length} requested positions.`,
+            { cause }
+          )
+      );
     });
   }
 
