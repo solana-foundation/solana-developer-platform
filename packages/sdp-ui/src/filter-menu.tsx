@@ -1,7 +1,16 @@
 "use client";
 
 import { ListFilterIcon, SearchIcon } from "lucide-react";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { cn } from "./cn";
 import {
   DropdownMenu,
@@ -15,19 +24,20 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
+import { useUiTranslations } from "./i18n";
 
 export interface FilterMenuSection {
   id: string;
   label: string;
   /** The current value's label, shown muted beside the section name; omit when unset. */
   value?: string;
-  /** The submenu body, usually a {@link FilterMenuOptions}. */
+  /** The submenu body, usually a {@link FilterMenuOptions} or {@link FilterMenuSearchOptions}. */
   content: ReactNode;
 }
 
-// Keys the menu itself must still see while the search field has focus: Escape closes it and
-// the arrows move into the list. Everything else stays in the field, so typing a letter types
-// it instead of triggering the menu's typeahead.
+// Keys the menu itself must still see while a search field has focus: Escape closes it, and the
+// arrows and Tab are its own. Everything else stays in the field, so typing a letter types it
+// instead of triggering the menu's typeahead.
 const MENU_KEYS = new Set(["Escape", "ArrowDown", "ArrowUp", "Tab"]);
 
 const COMPACT_VIEWPORT = "(width < 40rem)";
@@ -40,6 +50,52 @@ function subscribeToCompactViewport(onChange: () => void) {
 
 function getCompactViewport() {
   return window.matchMedia(COMPACT_VIEWPORT).matches;
+}
+
+/** Whether the menu lists every section in its one panel, as it does at phone width. */
+function useCompactMenu() {
+  return useSyncExternalStore(subscribeToCompactViewport, getCompactViewport, () => false);
+}
+
+function firstMenuItem(container: Element | null | undefined) {
+  return container?.querySelector<HTMLElement>('[role^="menuitem"]');
+}
+
+/** A menu's search field: the menu's own search over its sections, or one section's. */
+function MenuSearchField({
+  value,
+  onChange,
+  onKeyDown,
+  placeholder,
+  className,
+  ref,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  placeholder: string;
+  className?: string;
+  ref?: Ref<HTMLInputElement>;
+}) {
+  return (
+    <div className={cn("flex items-center gap-2 border-b border-border-default px-3", className)}>
+      <SearchIcon className="size-4 shrink-0 text-tertiary" aria-hidden="true" />
+      <input
+        ref={ref}
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          onKeyDown(event);
+          // With nothing to move through, the left arrow still closes the field's submenu.
+          const leaves = event.key === "ArrowLeft" && value === "";
+          if (!MENU_KEYS.has(event.key) && !leaves) event.stopPropagation();
+        }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className="h-11 min-w-0 flex-1 bg-transparent text-body text-primary outline-none placeholder:text-tertiary"
+      />
+    </div>
+  );
 }
 
 /**
@@ -59,7 +115,7 @@ export function FilterMenu({
   className?: string;
 }) {
   const [query, setQuery] = useState("");
-  const compact = useSyncExternalStore(subscribeToCompactViewport, getCompactViewport, () => false);
+  const compact = useCompactMenu();
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? sections.filter((section) => section.label.toLowerCase().includes(needle))
@@ -87,19 +143,16 @@ export function FilterMenu({
         collisionPadding={8}
         className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
       >
-        <div className="flex items-center gap-2 border-b border-border-default px-3">
-          <SearchIcon className="size-4 shrink-0 text-tertiary" aria-hidden="true" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (!MENU_KEYS.has(event.key)) event.stopPropagation();
-            }}
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
-            className="h-11 min-w-0 flex-1 bg-transparent text-body text-primary outline-none placeholder:text-tertiary"
-          />
-        </div>
+        <MenuSearchField
+          value={query}
+          onChange={setQuery}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return;
+            event.preventDefault();
+            firstMenuItem(event.currentTarget.closest('[role="menu"]'))?.focus();
+          }}
+          placeholder={searchPlaceholder}
+        />
         <div className="p-1.5">
           {visible.map((section) =>
             compact ? (
@@ -172,6 +225,149 @@ export function FilterMenuOptions({
         </DropdownMenuRadioItem>
       ))}
     </DropdownMenuRadioGroup>
+  );
+}
+
+export interface FilterMenuSearchOption extends FilterMenuOption {
+  /** Shown beside the label in the tertiary ink, such as a wallet's short address. */
+  detail?: string;
+  /** Searched and never shown, such as the whole address behind a short one. */
+  keywords?: string;
+}
+
+/**
+ * The options the text typed leaves, and the caller's own for a value typed whole when no option
+ * left already carries it.
+ */
+function matchOptions(
+  options: readonly FilterMenuSearchOption[],
+  text: string,
+  queryOption: ((text: string) => FilterMenuSearchOption | null) | undefined
+): readonly FilterMenuSearchOption[] {
+  const needle = text.toLowerCase();
+  const matches = options.filter(({ label, detail, keywords }) =>
+    [label, detail, keywords].some((field) => field?.toLowerCase().includes(needle))
+  );
+  const typed = queryOption?.(text) ?? null;
+  return typed === null || matches.some(({ value }) => value === typed.value)
+    ? matches
+    : [...matches, typed];
+}
+
+/** The pointer never moves focus here: a menu item would take it from the field mid-word. */
+function keepFocus(event: PointerEvent) {
+  event.preventDefault();
+}
+
+/**
+ * A {@link FilterMenuOptions} with a search field of its own, for a list too long to scan or
+ * whose values are pasted: a wallet by its name or its whole address. The field takes focus as
+ * its submenu opens, the arrows move between it and the list, and Enter picks the only match,
+ * which is highlighted.
+ */
+export function FilterMenuSearchOptions({
+  value,
+  anyLabel,
+  options,
+  onChange,
+  searchPlaceholder,
+  queryOption,
+  emptyLabel,
+}: {
+  value: string | undefined;
+  anyLabel: string;
+  options: readonly FilterMenuSearchOption[];
+  onChange: (value: string | undefined) => void;
+  searchPlaceholder: string;
+  /** Makes an option of trimmed text the list has none for, such as a pasted address. */
+  queryOption?: (text: string) => FilterMenuSearchOption | null;
+  /** What to say when nothing matches the trimmed text, where there is more to say than that. */
+  emptyLabel?: (text: string) => string | undefined;
+}) {
+  const t = useUiTranslations();
+  const [query, setQuery] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const compact = useCompactMenu();
+  const text = query.trim();
+  const rows: readonly FilterMenuSearchOption[] =
+    text === ""
+      ? [{ value: "", label: anyLabel }, ...options]
+      : matchOptions(options, text, queryOption);
+  const onlyMatch = text !== "" && rows.length === 1;
+
+  // A frame later, once the menu's focus trap has let the submenu in. In the phone's one panel
+  // it would raise the keyboard over a list nobody asked to search.
+  useEffect(() => {
+    if (compact) return;
+    const frame = requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [compact]);
+
+  return (
+    <div
+      className="sm:w-72"
+      // The pointer's way in crosses the section's own row, which takes focus as it is hovered.
+      onPointerEnter={(event) => {
+        if (compact || event.pointerType !== "mouse") return;
+        if (!event.currentTarget.contains(document.activeElement)) field.current?.focus();
+      }}
+    >
+      <MenuSearchField
+        ref={field}
+        value={query}
+        onChange={setQuery}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            firstMenuItem(list.current)?.focus();
+          }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            if (onlyMatch) firstMenuItem(list.current)?.click();
+          }
+        }}
+        placeholder={searchPlaceholder}
+        className="max-sm:mb-1 max-sm:rounded-control max-sm:border sm:-mx-1.5 sm:-mt-1.5 sm:mb-1.5"
+      />
+      <DropdownMenuRadioGroup
+        ref={list}
+        value={value ?? ""}
+        onValueChange={(next) => onChange(next === "" ? undefined : next)}
+        className="sm:max-h-60 sm:overflow-y-auto"
+      >
+        {rows.map((option, index) => (
+          <DropdownMenuRadioItem
+            key={option.value}
+            value={option.value}
+            onKeyDown={(event) => {
+              if (index > 0 || event.key !== "ArrowUp") return;
+              event.preventDefault();
+              field.current?.focus();
+            }}
+            onPointerLeave={keepFocus}
+            onPointerMove={keepFocus}
+            className={cn(
+              "text-body font-normal hover:bg-[var(--select-item-highlight-bg)]",
+              onlyMatch && "bg-[var(--select-item-highlight-bg)]"
+            )}
+          >
+            <span className="min-w-0 truncate">{option.label}</span>
+            {option.detail === undefined ? null : (
+              <>
+                {" "}
+                <span className="shrink-0 text-tertiary">{option.detail}</span>
+              </>
+            )}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      {rows.length === 0 ? (
+        <p className="px-2.5 py-2 text-body text-tertiary">
+          {emptyLabel?.(text) ?? t("Shared.SharedComponents.noSearchMatches")}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

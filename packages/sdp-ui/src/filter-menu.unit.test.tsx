@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FilterMenu, FilterMenuOptions } from "./filter-menu";
+import { FilterMenu, FilterMenuOptions, FilterMenuSearchOptions } from "./filter-menu";
+import { EnglishUiI18nProvider } from "./testing/english-ui-i18n";
 
 function setViewport(width: number) {
   const mediaQueryList = {
@@ -104,5 +105,167 @@ describe("Contacts filter menu at phone widths", () => {
     await user.click(screen.getByRole("menuitem", { name: "Type" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Business" }));
     expect(await screen.findByRole("button", { name: /^Filter\s*1$/ })).toBeTruthy();
+  });
+});
+
+const TREASURY = "Treasury111111111111111111111111111111111111";
+const RESERVE = "Reserve1111111111111111111111111111111111111";
+const STRANGER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+
+function WalletFilter({ emptyLabel }: { emptyLabel?: (text: string) => string | undefined }) {
+  const [wallet, setWallet] = useState<string>();
+  return (
+    <EnglishUiI18nProvider>
+      <FilterMenu
+        label="Filter"
+        searchPlaceholder="Filter by…"
+        sections={[
+          { id: "status", label: "Status", content: null },
+          {
+            id: "wallet",
+            label: "Wallet",
+            value: wallet,
+            content: (
+              <FilterMenuSearchOptions
+                anyLabel="Any"
+                emptyLabel={emptyLabel}
+                onChange={setWallet}
+                options={[
+                  { value: "wallet-1", label: "Treasury", detail: "Trea…1111", keywords: TREASURY },
+                  { value: "wallet-2", label: "Reserve", detail: "Rese…1111", keywords: RESERVE },
+                ]}
+                queryOption={(text) =>
+                  text.length === STRANGER.length && text !== TREASURY && text !== RESERVE
+                    ? { value: text, label: "Pasted" }
+                    : null
+                }
+                searchPlaceholder="Name or address"
+                value={wallet}
+              />
+            ),
+          },
+        ]}
+      />
+      <output>{wallet ?? "any wallet"}</output>
+    </EnglishUiI18nProvider>
+  );
+}
+
+const optionNames = () =>
+  screen.queryAllByRole("menuitemradio").map((option) => option.textContent?.trim());
+
+describe("Filter section with its own search", () => {
+  /**
+   * Opens Wallet at tablet width, where it is a submenu, and waits for its field to take focus.
+   * By keyboard: jsdom has no layout, so a pointer leaving the section's row never counts as
+   * heading for its submenu, and Radix closes it.
+   */
+  async function openWallets(props: Parameters<typeof WalletFilter>[0] = {}) {
+    setViewport(768);
+    const user = userEvent.setup();
+    render(<WalletFilter {...props} />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    screen.getByRole("menuitem", { name: "Wallet" }).focus();
+    await user.keyboard("{ArrowRight}");
+    const field = await screen.findByRole("textbox", { name: "Name or address" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    return { field, user };
+  }
+
+  it("finds a choice by its name, its detail or text it never shows", async () => {
+    const { field, user } = await openWallets();
+    expect(optionNames()).toEqual(["Any", "Treasury Trea…1111", "Reserve Rese…1111"]);
+
+    await user.keyboard("res");
+    expect(optionNames()).toEqual(["Reserve Rese…1111"]);
+    await user.clear(field);
+    await user.keyboard("trea…");
+    expect(optionNames()).toEqual(["Treasury Trea…1111"]);
+    await user.clear(field);
+    await user.paste(` ${RESERVE} `);
+    expect(optionNames()).toEqual(["Reserve Rese…1111"]);
+  });
+
+  it("picks the only match on Enter, and closes the menu", async () => {
+    const { field, user } = await openWallets();
+    // Two choices are left, so Enter picks neither.
+    await user.keyboard("1111{Enter}");
+    expect(screen.getByText("any wallet")).toBeTruthy();
+
+    await user.clear(field);
+    await user.keyboard("treasury{Enter}");
+    expect(screen.getByText("wallet-1")).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("offers a value typed whole that no choice carries", async () => {
+    const { user } = await openWallets();
+    await user.paste(STRANGER);
+    expect(optionNames()).toEqual(["Pasted"]);
+    await user.keyboard("{Enter}");
+    expect(screen.getByText(STRANGER)).toBeTruthy();
+  });
+
+  it("says when nothing matches, in the caller's words where it has some", async () => {
+    const { field, user } = await openWallets({
+      emptyLabel: (text) => (text === "elsewhere" ? "Look elsewhere" : undefined),
+    });
+    await user.keyboard("nobody");
+    expect(optionNames()).toEqual([]);
+    expect(screen.getByText("No matches for your search.")).toBeTruthy();
+    await user.clear(field);
+    await user.keyboard("elsewhere");
+    expect(screen.getByText("Look elsewhere")).toBeTruthy();
+  });
+
+  it("keeps the field's focus while the pointer crosses the choices", async () => {
+    const { field, user } = await openWallets();
+    await user.keyboard("t");
+    const treasury = screen.getByRole("menuitemradio", { name: /Treasury/ });
+    await user.hover(treasury);
+    // user-event names no element the pointer left for, so React would see it enter the panel anew.
+    fireEvent.pointerLeave(treasury, { pointerType: "mouse", relatedTarget: field });
+    expect(document.activeElement).toBe(field);
+    // The section's own row does take focus, and the pointer's way in hands it back.
+    screen.getByRole("menuitem", { name: "Wallet" }).focus();
+    await user.hover(field);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("moves between the field and the choices with the arrows", async () => {
+    const { field, user } = await openWallets();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent?.trim()).toBe("Any");
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(field);
+
+    // With text to move through, the left arrow is the caret's; without, it closes the submenu.
+    await user.keyboard("res{ArrowLeft}");
+    expect(document.activeElement).toBe(field);
+    await user.clear(field);
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.queryByRole("textbox", { name: "Name or address" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Wallet" }));
+  });
+
+  it("reaches the sections from the menu's own search with the down arrow", async () => {
+    setViewport(768);
+    const user = userEvent.setup();
+    render(<WalletFilter />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.type(screen.getByRole("textbox", { name: "Filter by…" }), "wal{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Wallet" }));
+  });
+
+  it("waits to be asked at phone width, where opening it would raise the keyboard", async () => {
+    setViewport(390);
+    const user = userEvent.setup();
+    render(<WalletFilter />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const field = screen.getByRole("textbox", { name: "Name or address" });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).not.toBe(field);
+    await user.type(field, "reserve{Enter}");
+    expect(screen.getByText("wallet-2")).toBeTruthy();
   });
 });
