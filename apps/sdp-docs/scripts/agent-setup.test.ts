@@ -73,6 +73,21 @@ describe("Docs skill", () => {
     assert.equal(served, installed);
   });
 
+  it("gives the installed skill a matching docs and OpenAPI pair for each network", () => {
+    assert.ok(
+      installed.includes(
+        "| Sandbox (devnet) | `https://platform-devnet.solana.com/docs.md` | `https://sdp-api-devnet.solana.com/openapi.json` |"
+      )
+    );
+    assert.ok(
+      installed.includes(
+        "| Production (mainnet-beta) | `https://platform.solana.com/docs.md` | `https://sdp-api.solana.com/openapi.json` |"
+      )
+    );
+    assert.ok(installed.includes("`servers[0].url`"));
+    assert.ok(installed.includes("switch both the API URL and the key"));
+  });
+
   it("has the frontmatter `npx skills add --skill` matches", () => {
     const frontmatter = installed.match(/^---\n([\s\S]*?)\n---\n/)?.[1];
     assert.ok(frontmatter, "SKILL.md opens with a frontmatter block");
