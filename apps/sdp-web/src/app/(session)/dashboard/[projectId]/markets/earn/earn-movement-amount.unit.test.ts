@@ -1,4 +1,9 @@
-import type { Operation } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  MOVEMENT_OPERATION_STATUSES,
+  type Operation,
+  UNSUCCESSFUL_OPERATION_STATUSES,
+} from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import { translateEnglish } from "@/test/i18n";
@@ -12,7 +17,9 @@ const PYUSD = requiredWellKnownMint("PYUSD", "mainnet-beta");
 const USDY = requiredWellKnownMint("USDY", "mainnet-beta");
 const SHARES = "Share1111111111111111111111111111111111111";
 
-const IN_FLIGHT = ["queued", "awaiting_signature", "submitted", "settling"] as const;
+const IN_FLIGHT = MOVEMENT_OPERATION_STATUSES.filter(
+  (status) => !isTerminalOperationStatus(status)
+);
 
 type Result = NonNullable<Operation["result"]>;
 type Ask = Extract<Operation["intent"], { kind: "earn.withdraw" }>["amount"];
@@ -170,10 +177,11 @@ describe("earnMovementAmount", () => {
       figure: "−1.50 USDY",
       note: unpriced,
     });
+    // Its route's quote, never the "All holdings" it asked for.
     const quoted = { ...noTerms, estimate: { mint: USDY, value: "1.5" } };
     expect(amountOf(withdrawal({ status: "settling", terms: quoted }))).toEqual({
-      figure: "All holdings",
-      note: unpriced,
+      figure: "1.50 USDY",
+      note: `Estimate\n${unpriced}`,
     });
     // The ticker alone proves nothing: anyone can mint a token and call it USDC.
     expect(amountOf(deposit({ result: settled({ mint: SHARES, value: "20" }) })).note).toBe(
@@ -181,7 +189,7 @@ describe("earnMovementAmount", () => {
     );
   });
 
-  it.each(["failed", "cancelled"] as const)(
+  it.each(UNSUCCESSFUL_OPERATION_STATUSES)(
     "shows what a %s movement asked for, unsigned, since nothing moved",
     (status) => {
       expect(amountOf(deposit({ status })).figure).toBe("$250.00");

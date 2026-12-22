@@ -17,7 +17,7 @@ import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 export interface EarnMovementAmount {
   /** Dollars for a USD stablecoin, else the amount in its own units. */
   figure: string;
-  /** The line under the figure: how sure it is, the token it is in, or why it has no dollars. */
+  /** Under the figure, a line each: how sure it is, the token it is in, why it has no dollars. */
   note?: string;
   /** The note only spells out USDC, which the row's token mark shows but never says aloud. */
   noteHidden?: boolean;
@@ -46,6 +46,30 @@ function statedTokenAmount(operation: EarnMovement): { mint: string; value: stri
   return "mint" in intent.amount ? intent.amount : undefined;
 }
 
+/** A withdrawal still on its way out: what its route quoted, or what was asked where none did. */
+function pendingPayoutAmount(
+  operation: EarnMovement,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): EarnMovementAmount {
+  const quote = operation.terms.payout?.quotedOutput ?? operation.terms.estimate;
+  if (!quote) {
+    const amount = formatMovementTickerAmount(operation, locale, t);
+    return {
+      figure: t("DashboardEarn.activity.setWhenPaid"),
+      note: t("DashboardEarn.activity.requested", { amount }),
+    };
+  }
+  const estimate = t("DashboardEarn.activity.estimate");
+  if (isWellKnownUsdStableMint(quote.mint)) {
+    return { figure: formatUsd(quote.value, locale), note: estimate };
+  }
+  return {
+    figure: formatReviewTokenQuantity(quote, locale),
+    note: `${estimate}\n${t("DashboardEarn.activity.noUsdPrice")}`,
+  };
+}
+
 /**
  * A movement's amount as Activity states it: in dollars where SDP can stand behind them. A USD
  * stablecoin counts at face value, by its mint, as every Earn total counts it. Any other token
@@ -63,25 +87,15 @@ export function earnMovementAmount(
   locale: string,
   t: (key: MessageKey, values?: TranslationValues) => string
 ): EarnMovementAmount {
+  if (isPayoutPending(operation)) return pendingPayoutAmount(operation, locale, t);
   const ticker = formatMovementTickerAmount(operation, locale, t);
-  const payoutPending = isPayoutPending(operation);
-  const amount = payoutPending
-    ? (operation.terms.payout?.quotedOutput ?? operation.terms.estimate)
-    : statedTokenAmount(operation);
-  if (!amount) {
-    if (!payoutPending) return { figure: ticker };
-    return {
-      figure: t("DashboardEarn.activity.setWhenPaid"),
-      note: t("DashboardEarn.activity.requested", { amount: ticker }),
-    };
-  }
+  const amount = statedTokenAmount(operation);
+  if (!amount) return { figure: ticker };
   if (!isWellKnownUsdStableMint(amount.mint)) {
     return { figure: ticker, note: t("DashboardEarn.activity.noUsdPrice") };
   }
-  const figure = `${movementAmountSign(operation)}${formatUsd(amount.value, locale)}`;
-  if (payoutPending) return { figure, note: t("DashboardEarn.activity.estimate") };
   return {
-    figure,
+    figure: `${movementAmountSign(operation)}${formatUsd(amount.value, locale)}`,
     note: formatReviewTokenQuantity(amount, locale),
     noteHidden: tokenSymbol(amount.mint) === "USDC",
   };

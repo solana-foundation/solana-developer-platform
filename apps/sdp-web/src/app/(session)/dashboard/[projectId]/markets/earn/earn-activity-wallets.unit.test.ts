@@ -8,6 +8,7 @@ import {
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
+  resolveActivityWallet,
 } from "./earn-activity-wallets";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 
@@ -100,6 +101,25 @@ describe("a wallet's value in the Filter", () => {
     for (const wallet of [{ walletId: "cwlt_treasury" }, { ownerAddress: ACME }]) {
       expect(earnActivityWallet(earnActivityWalletValue(wallet), wallets)).toEqual(wallet);
     }
+  });
+});
+
+describe("resolveActivityWallet", () => {
+  it("turns a custody address picked before the wallets were read into its wallet", () => {
+    const early = { ownerAddress: TREASURY };
+    expect(resolveActivityWallet(early, "all", undefined)).toBe(early);
+    expect(resolveActivityWallet(early, "all", [])).toBe(early);
+    expect(resolveActivityWallet(early, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
+  });
+
+  it("leaves any other pick alone, and Customers' too, where the API takes no custody wallet", () => {
+    const customer = { ownerAddress: ACME };
+    const custody = { walletId: "cwlt_ops" };
+    const inCustomers = { ownerAddress: TREASURY };
+    expect(resolveActivityWallet(customer, "all", wallets)).toBe(customer);
+    expect(resolveActivityWallet(custody, "all", wallets)).toBe(custody);
+    expect(resolveActivityWallet(inCustomers, "customers", wallets)).toBe(inCustomers);
+    expect(resolveActivityWallet(undefined, "all", wallets)).toBeUndefined();
   });
 });
 

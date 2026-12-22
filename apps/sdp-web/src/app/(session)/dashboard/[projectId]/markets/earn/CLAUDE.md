@@ -129,8 +129,9 @@ and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
 custody wallets and, in Customers and All, the customers rows have named so far:
 no read lists every customer, so any other is found by pasting its address. A
-custody wallet's pasted address picks that wallet, never an owner, and in
-Organization any other address says to switch to All.
+custody wallet's pasted address picks that wallet, never an owner, even one
+pasted before the wallets are read (`resolveActivityWallet`), and in Organization
+any other address says to switch to All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it

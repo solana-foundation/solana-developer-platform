@@ -54,6 +54,7 @@ import {
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
+  resolveActivityWallet,
 } from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
 import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
@@ -463,7 +464,9 @@ function EarnActivityRowView({
         {row.amount.note ? (
           <span
             className={
-              row.amount.noteHidden ? "sr-only" : "flex justify-end whitespace-normal text-tertiary"
+              row.amount.noteHidden
+                ? "sr-only"
+                : "flex justify-end whitespace-pre-line text-tertiary"
             }
           >
             {row.amount.note}
@@ -927,12 +930,13 @@ function ScopedMovements({
   const scope = useActivityScope();
   const treasury = scope === "organization";
   const feed = useEarnOperations();
-  const [query, setQuery] = useState<EarnMovementQuery>({});
+  const [picks, setPicks] = useState<EarnMovementQuery>({});
+  const query = { ...picks, wallet: resolveActivityWallet(picks.wallet, scope, wallets) };
   // A newer link lands on an unfiltered list.
   const [queriedFor, setQueriedFor] = useState(link.movementId);
   if (link.movementId !== queriedFor) {
     setQueriedFor(link.movementId);
-    if (link.movementId !== null) setQuery({});
+    if (link.movementId !== null) setPicks({});
   }
   const { reads, history, listed, owners, filterFailed, filterLoading } = useEarnActivityRows(
     feed,
@@ -979,11 +983,11 @@ function ScopedMovements({
   if (treasury && feed.operations === undefined && !feed.error) return <EarnMovementsSkeleton />;
 
   const changeQuery = (change: Partial<EarnMovementQuery>) => {
-    setQuery((current) => ({ ...current, ...change }));
+    setPicks((current) => ({ ...current, ...change }));
     reset();
   };
   const clearQuery = () => {
-    setQuery({});
+    setPicks({});
     reset();
   };
   const older = earnActivityOlder(reads, query, history, feed);

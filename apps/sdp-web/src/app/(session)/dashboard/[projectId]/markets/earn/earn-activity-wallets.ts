@@ -47,6 +47,26 @@ export function earnActivityWallet(
 }
 
 /**
+ * The wallet to ask the API for, given the one picked. In All, an address pasted before the custody
+ * wallets are read passes for a customer's, which would list none of its movements, so it becomes
+ * the custody wallet it belongs to once they are.
+ *
+ * @param picked - The wallet the Filter holds, if any.
+ * @param scope - Only All lists both kinds of wallet.
+ * @param wallets - The custody wallets read so far.
+ * @returns The wallet to filter by.
+ */
+export function resolveActivityWallet(
+  picked: OperationSource | undefined,
+  scope: ActivityScope,
+  wallets: readonly EarnFundingWallet[] | undefined
+): OperationSource | undefined {
+  if (scope !== "all" || picked === undefined || !("ownerAddress" in picked)) return picked;
+  const custody = wallets?.find(({ publicKey }) => publicKey === picked.ownerAddress);
+  return custody === undefined ? picked : { walletId: custody.id };
+}
+
+/**
  * The wallets Activity's Filter offers in a scope, by name: the project's custody wallets, then
  * the customer wallets its rows have named. No read lists every customer wallet, so any other is
  * found by pasting its address (`pastedActivityWallet`), and stays listed while it is the pick.

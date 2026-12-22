@@ -226,7 +226,7 @@ function LinkedActivity(props: ActivityProps) {
 
 function renderActivity(props: Partial<ActivityProps> = {}) {
   const onReview = vi.fn();
-  const element = () => (
+  const element = (next: Partial<ActivityProps> = {}) => (
     <EnglishTestI18n>
       <LinkedActivity
         onReview={onReview}
@@ -235,11 +235,16 @@ function renderActivity(props: Partial<ActivityProps> = {}) {
         strategies={[treasury, reserve]}
         wallets={[treasuryWallet, opsWallet]}
         {...props}
+        {...next}
       />
     </EnglishTestI18n>
   );
   const view = render(element());
-  return { onReview, rerender: () => view.rerender(element()), unmount: view.unmount };
+  return {
+    onReview,
+    rerender: (next?: Partial<ActivityProps>) => view.rerender(element(next)),
+    unmount: view.unmount,
+  };
 }
 
 /** Opens Filter and picks one choice; at phone width every section lists in one panel. */
@@ -957,6 +962,29 @@ describe("Activity filter", () => {
       walletId: "cwlt_treasury",
       word: undefined,
     });
+  });
+
+  it("turns an address pasted before the wallets load into its custody wallet once they do", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [depositFrom({ ownerAddress: OWNER }, "customers", 1)];
+    const view = renderActivity({ wallets: [] });
+    const user = userEvent.setup();
+
+    await pasteWallet(user, treasuryWallet.publicKey);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ ownerAddress: treasuryWallet.publicKey });
+
+    view.rerender({ wallets: [treasuryWallet, opsWallet] });
+    expect(reads.historyFilters.at(-1)).toEqual({
+      kind: undefined,
+      scope: "all",
+      status: "movement",
+      strategyId: undefined,
+      walletId: "cwlt_treasury",
+      word: undefined,
+    });
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices().picked).toEqual(["Treasury Treasu…111111"]);
   });
 
   it("holds the table's place while a filter reads, and says when it could not", async () => {
