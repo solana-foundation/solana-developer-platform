@@ -3,6 +3,7 @@
 import { isAddress } from "@solana/kit";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { z } from "zod";
 import { walletHref } from "@/app/(session)/dashboard/[projectId]/activity/transaction-module-hrefs";
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { EntityLink } from "@/components/entity-link";
@@ -13,14 +14,16 @@ import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 
-export type IdentityTarget =
-  | { kind: "wallet"; id: string }
-  | { kind: "contact"; id: string }
-  | { kind: "strategy"; id: string }
-  | { kind: "token"; id: string }
-  | { kind: "customer"; address: string }
-  | { kind: "address"; address: string }
-  | { kind: "signature"; signature: string };
+const identityTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("wallet"), id: z.string() }),
+  z.object({ kind: z.literal("contact"), id: z.string() }),
+  z.object({ kind: z.literal("strategy"), id: z.string() }),
+  z.object({ kind: z.literal("token"), id: z.string() }),
+  z.object({ kind: z.literal("customer"), address: z.string() }),
+  z.object({ kind: z.literal("address"), address: z.string() }),
+  z.object({ kind: z.literal("signature"), signature: z.string() }),
+]);
+export type IdentityTarget = z.infer<typeof identityTargetSchema>;
 
 type ExplorerTarget = Extract<IdentityTarget, { kind: "address" | "signature" }>;
 
