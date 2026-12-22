@@ -102,8 +102,8 @@ export function sumCustomerSettlements(
 /**
  * What the landed transactions of external wallets paid the network, by who paid and how SDP knows.
  * A landed transaction with no fee row falls back to its quote, dated by when SDP saw the outcome.
- * `TRANSACTION_FAILED`, written only from a receipt, marks a failure that landed. Older failures and
- * failed releases have no such code on their row, so they count only through a recorded fee.
+ * Only a receipt can establish `TRANSACTION_FAILED`. For a redemption release,
+ * the operation records that error because the build only records success.
  */
 export function sumCustomerNetworkFees(
   db: DatabaseExecutor,
@@ -114,7 +114,17 @@ export function sumCustomerNetworkFees(
   const { from = null, to = null } = periodInstants(period);
   const settled = settledWithin(period);
   return db.queryMany<CustomerNetworkFeeTotals>(
-    `WITH fees AS (
+    `WITH current_actions AS NOT MATERIALIZED (
+       -- Both the quote and a release failure belong to the current action only.
+       SELECT attempt.id AS attempt_id, operation.terms, operation.status, operation.error,
+              operation.resource_ref, operation.updated_at
+         FROM operation_attempts attempt
+         JOIN operations operation ON operation.id = attempt.operation_id
+          AND operation.organization_id = attempt.organization_id
+          AND operation.project_id = attempt.project_id AND operation.environment = attempt.environment
+          AND operation.action_id = attempt.action_id AND operation.action_version = attempt.action_version
+        WHERE attempt.organization_id = ? AND attempt.project_id = ? AND attempt.environment = ?
+     ), fees AS (
        SELECT CASE WHEN landed_at IS NULL AND ? THEN 'undated' ELSE 'actual' END AS basis,
               'network_' || fee_mode AS kind, lamports * 0.000000001 AS sol
          FROM operation_attempt_network_fees
@@ -148,13 +158,17 @@ export function sumCustomerNetworkFees(
              FROM earn_wallet_withdrawal_request_transactions
             WHERE organization_id = ? AND project_id = ? AND environment = ?
               AND custody_wallet_id IS NULL AND release_finalized_at IS NOT NULL
+           UNION ALL
+           SELECT release.consumed_attempt_id, failed.updated_at
+             FROM earn_wallet_withdrawal_request_transactions release
+             JOIN current_actions failed ON failed.attempt_id = release.consumed_attempt_id
+              AND failed.resource_ref ->> 'kind' = 'earn.redemption_release'
+              AND failed.resource_ref ->> 'id' = release.id
+            WHERE release.organization_id = ? AND release.project_id = ? AND release.environment = ?
+              AND release.custody_wallet_id IS NULL AND release.release_finalized_at IS NULL
+              AND failed.status = 'failed' AND failed.error ->> 'code' = 'TRANSACTION_FAILED'
          ) landed
-         LEFT JOIN operation_attempts attempt ON attempt.id = landed.attempt_id
-          AND attempt.organization_id = ? AND attempt.project_id = ? AND attempt.environment = ?
-         -- Terms price the current action only.
-         LEFT JOIN operations operation ON operation.id = attempt.operation_id
-          AND operation.action_id = attempt.action_id
-          AND operation.action_version = attempt.action_version
+         LEFT JOIN current_actions operation ON operation.attempt_id = landed.attempt_id
          LEFT JOIN LATERAL jsonb_path_query_first(
            operation.terms, '$.fees[*] ? (@.kind starts with "network_")') AS quote ON true
         WHERE ${settled.sql}
@@ -164,6 +178,7 @@ export function sumCustomerNetworkFees(
      SELECT basis, kind, trim_scale(SUM(sol))::text AS sol, COUNT(*)::int AS transaction_count
        FROM fees GROUP BY basis, kind`,
     [
+      ...tenant,
       from !== null || to !== null,
       ...tenant,
       from,

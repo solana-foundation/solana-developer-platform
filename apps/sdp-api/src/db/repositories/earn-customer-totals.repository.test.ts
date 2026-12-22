@@ -20,6 +20,7 @@ import {
   sumCustomerNetworkFees,
   sumCustomerSettlements,
 } from "./earn-customer-totals.repository";
+import { insertNetworkFee } from "./earn-network-fees.repository";
 
 const OWNER = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const OTHER_OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -36,6 +37,7 @@ const WEEKEND = { from: "2026-03-07", to: "2026-03-08" };
 /** A queued withdrawal its customer cancelled: it paid nothing out. */
 const CANCELLED = { status: "cancelled", fulfilled_at: null, cancelled_at: SETTLED };
 
+type FeeQuote = { mode: keyof typeof OPERATION_NETWORK_FEE_KIND; sol: string };
 type Row = Record<string, string | number | boolean | null>;
 type Holding = Awaited<ReturnType<typeof seedHolding>>;
 
@@ -328,7 +330,7 @@ async function seedFee(id: string, lamports: string, columns: Row = {}, tenant =
 /** An attempt whose operation's review priced the network fee, or did not. */
 async function seedAttempt(
   id: string,
-  quote: { mode: keyof typeof OPERATION_NETWORK_FEE_KIND; sol: string } | null,
+  quote: FeeQuote | null,
   tenant = scope,
   buildRef = { kind: "earn.strategy_transaction", id: "build" }
 ) {
@@ -343,6 +345,50 @@ async function seedAttempt(
     JSON.stringify({ fees }),
     `op_${id}`,
   ]);
+}
+
+async function seedRelease(
+  id: string,
+  holding: Holding,
+  quote: FeeQuote | null,
+  outcome: "finalized" | EarnTransactionFailureCode
+) {
+  const db = getDb(env);
+  const buildId = `build-${id}`;
+  await seedAttempt(id, quote, scope, { kind: "earn.queued_transaction", id: buildId });
+  await db.execute("UPDATE operation_attempts SET execution_requested_at = ? WHERE id = ?", [
+    DAY_BEFORE,
+    id,
+  ]);
+  await insert("earn_wallet_withdrawal_request_transactions", {
+    id: buildId,
+    ...holding,
+    action: "cancel",
+    operation_only: true,
+    mechanism: "operator_redemption",
+    token_mint: "token",
+    share_mint: "share",
+    request_address: `address-${id}`,
+    share_decimals: 6,
+    asset_decimals: 6,
+    intermediate_mint: "intermediate",
+    unsigned_transaction: "AQ==",
+    last_valid_block_height: "100",
+    consumed_attempt_id: id,
+    consumed_at: DAY_BEFORE,
+    release_finalized_at: outcome === "finalized" ? LAST_INSTANT : null,
+  });
+  if (outcome === "finalized") return;
+  await db.execute(
+    `UPDATE operations SET status = 'failed', resource_ref = ?::jsonb, error = ?::jsonb,
+       updated_at = ? WHERE id = ?`,
+    [
+      JSON.stringify({ kind: "earn.redemption_release", id: buildId }),
+      JSON.stringify({ code: outcome }),
+      FIRST_INSTANT,
+      `op_${id}`,
+    ]
+  );
 }
 
 async function networkFees(period: CustomerPeriod = {}, tenant = scope) {
@@ -443,33 +489,59 @@ describe("customer network fees", () => {
       await seedAction(`cancelled-${action}`, "cancelled", { action });
     }
     // Releasing a redemption writes neither a movement nor an action.
-    await seedAttempt("release", quote, scope, { kind: "earn.queued_transaction", id: "release" });
-    const db = getDb(env);
-    await db.execute(
-      "UPDATE operation_attempts SET execution_requested_at = sdp_iso_now() WHERE id = 'release'"
-    );
-    await insert("earn_wallet_withdrawal_request_transactions", {
-      id: "release",
-      ...veda,
-      action: "cancel",
-      operation_only: true,
-      mechanism: "operator_redemption",
-      token_mint: "token",
-      share_mint: "share",
-      request_address: "address-release",
-      share_decimals: 6,
-      asset_decimals: 6,
-      intermediate_mint: "intermediate",
-      unsigned_transaction: "AQ==",
-      last_valid_block_height: "100",
-      consumed_attempt_id: "release",
-      consumed_at: LAST_INSTANT,
-      release_finalized_at: LAST_INSTANT,
-    });
+    await seedRelease("release", veda, quote, "finalized");
     expect(await networkFees(WEEKEND)).toEqual({ "quoted network_wallet": ["0.000025", 5] });
     expect(await networkFees({ from: WEEKEND.to })).toEqual({
       "quoted network_wallet": ["0.00002", 4],
     });
+  });
+
+  it("dates failed releases by observation until a recorded fee supplies the block time", async () => {
+    const veda = await seedHolding("veda", "usdc");
+    const quote = { mode: "wallet", sol: "0.000005" } as const;
+    await seedRelease("quoted", veda, quote, "TRANSACTION_FAILED");
+    await seedRelease("unknown", veda, null, "TRANSACTION_FAILED");
+    await seedRelease("expired", veda, quote, "TRANSACTION_EXPIRED");
+
+    const expected = { "quoted network_wallet": ["0.000005", 1], unknown: [null, 1] };
+    expect(await networkFees(WEEKEND)).toEqual(expected);
+    expect(await networkFees()).toEqual(expected);
+    expect(await networkFees({ to: "2026-03-06" })).toEqual({});
+    expect(await networkFees({ from: WEEKEND.to })).toEqual({});
+
+    // The transaction landed one second before SDP observed the failure at midnight UTC.
+    await insertNetworkFee(getDb(env), {
+      attemptId: "quoted",
+      organizationId: scope.organizationId,
+      feePayer: OWNER,
+      lamports: "6000",
+      blockTime: String(Math.floor(Date.parse(DAY_BEFORE) / 1000)),
+    });
+    expect(await networkFees(WEEKEND)).toEqual({ unknown: [null, 1] });
+    expect(await networkFees({ to: "2026-03-06" })).toEqual({
+      "actual network_wallet": ["0.000006", 1],
+    });
+    expect(await networkFees()).toEqual({
+      "actual network_wallet": ["0.000006", 1],
+      unknown: [null, 1],
+    });
+  });
+
+  it("ignores a failure for another action or release", async () => {
+    const veda = await seedHolding("veda", "usdc");
+    await seedRelease("replaced", veda, null, "TRANSACTION_FAILED");
+    await seedRelease("other", veda, null, "TRANSACTION_FAILED");
+    await seedRelease("movement", veda, null, "TRANSACTION_FAILED");
+    await getDb(env).execute("UPDATE operations SET action_version = 2 WHERE id = 'op_replaced'");
+    await getDb(env).execute(
+      `UPDATE operations SET resource_ref = '{"kind":"earn.redemption_release","id":"build-replaced"}'
+        WHERE id = 'op_other'`
+    );
+    await getDb(env).execute(
+      `UPDATE operations SET resource_ref = '{"kind":"earn.movement","id":"build-movement"}'
+        WHERE id = 'op_movement'`
+    );
+    expect(await networkFees()).toEqual({});
   });
 
   it("counts a failure with no recorded fee only when a receipt showed it", async () => {

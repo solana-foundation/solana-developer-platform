@@ -318,7 +318,7 @@
       "nonDollarHint": "A dollar total requires positions denominated in dollar stablecoins.",
       "heldExcludesHint": "Includes funds deposited outside SDP. Excludes holdings in other currencies.",
       "periodTotals": "Deposits, withdrawals and fees",
-      "periodTotalsHint": "Covers every customer wallet, whatever the filter above shows. The dates apply only to this section and are in UTC. Deposits and withdrawals count on the day they settle. Network fees count on the day Solana charges them.",
+      "periodTotalsHint": "Includes all customer wallets. These UTC dates apply only here. Deposits and withdrawals use the settlement day. Recorded fees use the day Solana charged them. Quoted and unknown fees use the day SDP saw the outcome.",
       "period": "Period",
       "last30Days": "Last 30 days",
       "last90Days": "Last 90 days",

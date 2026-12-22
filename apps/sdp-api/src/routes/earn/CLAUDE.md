@@ -535,8 +535,9 @@ network fees behind it, over whole UTC days. It reads the database only (0 RPC
 calls, pinned by its test) and apart from the positions summary, so new dates
 never re-read a balance. It values a movement with the ledger's own SQL over the
 positions Customers lists, so an open period equals the lifetime figures. A
-movement counts on its settlement day, a fee on its block's day. `coverage`
-counts what the sums leave out or can't confirm; never fold a gap into a zero.
+movement counts on its settlement day. Recorded fees use the block time.
+Quoted and unknown fees use the day SDP observed the outcome. `coverage`
+counts what the sums leave out or can't confirm. Never fold a gap into a zero.
 SDP keeps no balance history, so do not add earnings for a period.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share

@@ -209,7 +209,7 @@ export const customerTotalsSchema = z.object({
       sponsored: customerNetworkFeeSchema.describe("Paid by SDP."),
     })
     .describe(
-      "Solana network fees by who paid, dated by block time. A failed transaction counts only when SDP knows it landed. Account rent isn't included."
+      "Solana network fees by payer, excluding account rent. Recorded fees use the block time. Quoted and unknown fees use the UTC day SDP observed the outcome. Failed transactions count only when SDP knows they landed."
     ),
   coverage: z
     .object({

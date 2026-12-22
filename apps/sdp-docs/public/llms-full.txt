@@ -3001,11 +3001,15 @@ wallets together, whichever view you select. Pick a preset, or set **From**
 and **To**. Both days are included, in UTC. The dates don't change the
 figures above the block or the wallets below it.
 
+Deposits and withdrawals count on the day they settle. Recorded network fees
+count on the day Solana charged them. Quoted and unknown fees count on the
+day SDP observed the outcome, which can be the next UTC day.
+
 Network fees are in SOL, with a row for what your customers, your fee payer
 and SDP each paid. If SDP has no record of a fee, the row shows the amount
-quoted before signing, labeled as quoted. A note under the totals says how
-many fees are only quoted and how many fees or amounts are unknown. Activity
-outside SDP isn't included.
+quoted before signing when available, labeled as quoted. A note under the
+totals counts quoted fees, unknown fees and unknown amounts. Activity outside
+SDP isn't included.
 
 Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.

@@ -168,8 +168,9 @@ Things that will bite:
   counts from the planner, and a plain join compared every position with every
   movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
   hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
-  It counts a failure only by `failure_code = 'TRANSACTION_FAILED'`, so write
-  that code only from an on-chain receipt.
+  Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
+  Movements and queued actions store it in `failure_code`. A redemption release
+  uses the matching operation's error and `updated_at` for its current action.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino
