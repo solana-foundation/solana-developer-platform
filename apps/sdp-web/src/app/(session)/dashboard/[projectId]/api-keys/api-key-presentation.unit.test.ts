@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { apiKeyExpiry, formatLastUsed } from "./api-key-presentation";
+import { testApiKey, testApiKeyWallet } from "@/test/api-keys";
+import { translateEnglish } from "@/test/i18n";
+import { apiKeyExpiry, apiKeyWalletScopeSummary, formatLastUsed } from "./api-key-presentation";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 
@@ -44,5 +46,15 @@ describe("formatLastUsed", () => {
     ["stamped ahead of this clock as just now", "2026-12-09T12:02:00.000Z", "this minute"],
   ])("reads a use %s", (_case, lastUsedAt, label) => {
     expect(formatLastUsed(lastUsedAt, NOW, "en", "UTC")).toEqual({ kind: "at", label });
+  });
+});
+
+describe("apiKeyWalletScopeSummary", () => {
+  it("labels a selected key with no wallets No wallets, naming none", () => {
+    const treasury = testApiKeyWallet("wallet_treasury", "Treasury", 1);
+    const key = testApiKey({ walletScope: "selected", walletIds: [] });
+    expect(
+      apiKeyWalletScopeSummary(key, new Map([[treasury.id, treasury]]), translateEnglish)
+    ).toEqual({ label: "No wallets", names: null });
   });
 });
