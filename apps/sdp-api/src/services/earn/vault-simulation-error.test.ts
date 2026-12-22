@@ -70,7 +70,8 @@ describe("describeVaultSimulationError", () => {
   });
 
   it("uses neutral fee-payer wording when the fee mode is unknown", () => {
-    const { message, fault } = describeVaultSimulationError("AccountNotFound");
+    const { message, fault, refusal } = describeVaultSimulationError("AccountNotFound");
+    expect(refusal).toEqual({ reason: "insufficient_sol" });
     expect(message).toContain("the fee payer holds no SOL");
     expect(fault).toBe("caller");
   });

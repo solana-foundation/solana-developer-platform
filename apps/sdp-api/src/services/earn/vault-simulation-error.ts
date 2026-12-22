@@ -35,6 +35,7 @@
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
 import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
+import { assertNever } from "@sdp/types/payments";
 import {
   isSolanaError,
   SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
@@ -144,6 +145,8 @@ function solRefusal(
       return { reason, payer: "owner", ...amount };
     case undefined:
       return { reason, ...amount };
+    default:
+      return assertNever(fee);
   }
 }
 
@@ -586,13 +589,15 @@ function feePayerWording(fee?: VaultFeeAttribution): {
         feeFault: "caller",
         feeCause: {},
       };
-    default:
+    case undefined:
       return {
         feePayerNoun: "the fee payer",
         feeRemedy: "It needs SOL before this can be retried.",
         feeFault: "caller",
         feeCause: {},
       };
+    default:
+      return assertNever(fee);
   }
 }
 
