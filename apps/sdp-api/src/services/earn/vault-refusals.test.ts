@@ -1,5 +1,6 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcTimeoutError, RpcUnavailableError, SdpRpcError } from "@sdp/rpc/errors";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
 
@@ -62,7 +63,7 @@ describe("rethrowVaultProviderFailure", () => {
   });
 
   it("requires a direct deposit and the proven source mint before attributing a shortfall", () => {
-    const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
     const error = Object.assign(
       new TestProviderError("DEPOSIT_REFUSED", "Missing deposit source"),
       {

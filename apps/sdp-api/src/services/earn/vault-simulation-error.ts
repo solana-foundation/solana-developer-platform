@@ -67,23 +67,22 @@ export const vaultFeeAttributionSchema = z.discriminatedUnion("kind", [
 ]);
 export type VaultFeeAttribution = z.infer<typeof vaultFeeAttributionSchema>;
 
-type SimulationRefusal =
-  | {
-      reason: typeof EARN_PREPARATION_REFUSAL.sol;
-      payer?: "owner" | "feePayer";
-      feePayer?: string;
-      shortfall?: string;
-    }
-  | {
-      reason: typeof EARN_PREPARATION_REFUSAL.tokens;
-      mint: string;
-      cause?: "missing_token_account";
-    }
-  | {
-      reason:
-        | typeof EARN_PREPARATION_REFUSAL.depositLimit
-        | typeof EARN_PREPARATION_REFUSAL.provider;
-    };
+const simulationRefusalSchema = z.discriminatedUnion("reason", [
+  z.object({
+    reason: z.literal(EARN_PREPARATION_REFUSAL.sol),
+    payer: z.enum(["owner", "feePayer"]).optional(),
+    feePayer: z.string().optional(),
+    shortfall: z.string().optional(),
+  }),
+  z.object({
+    reason: z.literal(EARN_PREPARATION_REFUSAL.tokens),
+    mint: z.string(),
+    cause: z.literal("missing_token_account").optional(),
+  }),
+  z.object({ reason: z.literal(EARN_PREPARATION_REFUSAL.depositLimit) }),
+  z.object({ reason: z.literal(EARN_PREPARATION_REFUSAL.provider) }),
+]);
+type SimulationRefusal = z.infer<typeof simulationRefusalSchema>;
 
 export interface VaultSimulationVerdict {
   /** Only set when the simulation identifies a specific, actionable refusal. */
