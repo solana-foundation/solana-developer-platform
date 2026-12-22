@@ -610,14 +610,15 @@ export class OndoVaultDirectClient
               holding.owner,
               holding.providerReference
             );
-            return valued(() =>
-              ondoPositionSnapshot(swapPort, runtime, config, {
+            return valued(() => {
+              assertActive();
+              return ondoPositionSnapshot(swapPort, runtime, config, {
                 owner: holding.owner,
                 reference: holding.providerReference,
                 atoms: account?.atoms ?? 0n,
                 withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
-              })
-            );
+              });
+            });
           },
         });
         return toOwnerPositionsRead(
@@ -802,11 +803,12 @@ function associatedShareAccount(
     );
   }
   if (account === null) return undefined;
-  const info = record(record(record(account.data)?.parsed)?.info);
-  if (account.owner === TOKEN_PROGRAM_ID && info !== undefined && info.owner !== owner) {
-    return undefined;
-  }
-  return ondoTokenAccount(accountAddress, account, owner, mint);
+  if (typeof account.owner !== "string") throw invalidTokenAccount(mint);
+  if (account.owner !== TOKEN_PROGRAM_ID) return undefined;
+  const tokenOwner = record(record(record(account.data)?.parsed)?.info)?.owner;
+  if (typeof tokenOwner !== "string" || !isAddress(tokenOwner)) throw invalidTokenAccount(mint);
+  const token = ondoTokenAccount(accountAddress, account, tokenOwner, mint);
+  return tokenOwner === owner ? token : undefined;
 }
 
 async function ondoPositionSnapshot(
