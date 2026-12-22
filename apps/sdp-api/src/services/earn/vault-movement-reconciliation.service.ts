@@ -49,6 +49,7 @@ import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
+import { recordNetworkFee } from "@/services/earn/network-fees";
 import {
   type UnsentTransactionVerdict,
   unsentVerdictsAtFinalized,
@@ -630,6 +631,12 @@ async function reconcileFinalizedMovement(
   }
   const receipt = chain.receipt;
   if (!receipt?.executionResultKnown) return "unchanged";
+  // The network charged for a landed failure too.
+  await recordNetworkFee(
+    env,
+    { id: movement.request_id, organizationId: movement.organization_id },
+    receipt
+  );
   if (receipt.err !== null) {
     const verdict = describeVaultSimulationError(receipt.err);
     getLogger().warn(
@@ -743,15 +750,6 @@ async function reconcileExpiredMovement(
     const transaction = receipt.parsed;
     if (!transaction.executionResultKnown) {
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
-    }
-    if (transaction.err !== null) {
-      await failMovement(
-        ledger,
-        movement,
-        "TRANSACTION_FAILED",
-        describeVaultSimulationError(transaction.err).message
-      );
-      return "failed";
     }
     return reconcileMovement(
       env,
@@ -919,7 +917,7 @@ async function settleMovement(
   });
   const kaminoDeposit = movement.direction === "deposit" && movement.provider === "kamino";
   const credit =
-    position && !kaminoDeposit ? await observeMovementCredit(chain, movement, position) : null;
+    position && !kaminoDeposit ? await observeMovementCredit(env, chain, movement, position) : null;
   const depositReceipt =
     position && kaminoDeposit
       ? await observeKaminoDepositReceipt(
@@ -1040,7 +1038,7 @@ export async function repairUnvaluedDeposits(
         else if (await ledger.recordKaminoDepositReceipt({ ...identity, ...receipt }))
           stats.repaired += 1;
       } else {
-        const credit = await observeMovementCredit({ rpc }, movement, position);
+        const credit = await observeMovementCredit(env, { rpc }, movement, position);
         if (!credit) stats.unobserved += 1;
         else if (
           await ledger.recordDepositShares({
@@ -1093,6 +1091,7 @@ function deliveredDelta(evidence: ReturnType<typeof tokenBalanceEvidence>) {
  * token. Count only a proven positive change at the mint's own decimals.
  */
 async function observeMovementCredit(
+  env: Env,
   {
     rpc,
     receipt,
@@ -1116,6 +1115,13 @@ async function observeMovementCredit(
         getTransaction(rpc, signature, "finalized")
       ));
     if (!transaction?.executionResultKnown || transaction.err !== null) return null;
+    // Settlement recorded its own receipt. A repair can still date that fee.
+    if (receipt === undefined)
+      await recordNetworkFee(
+        env,
+        { id: movement.request_id, organizationId: movement.organization_id },
+        transaction
+      );
     const evidence = tokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
     if ("reason" in evidence) {
       getLogger().warn(
@@ -1317,7 +1323,9 @@ export async function repairUnvaluedWithdrawalPayouts(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const payout = position ? await observeMovementCredit({ rpc }, movement, position) : null;
+      const payout = position
+        ? await observeMovementCredit(env, { rpc }, movement, position)
+        : null;
       if (payout === null) {
         stats.unobserved += 1;
         continue;

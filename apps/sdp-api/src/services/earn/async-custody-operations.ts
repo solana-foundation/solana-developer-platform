@@ -1,7 +1,12 @@
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import { type Operation, operationSchema } from "@sdp/types/operations";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
-import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
+import {
+  getBase64Encoder,
+  getCompiledTransactionMessageDecoder,
+  getSignatureFromTransaction,
+  getTransactionDecoder,
+} from "@solana/kit";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { CustodyAsyncTransactionRow } from "@/db/repositories/custody-async-transactions.repository";
@@ -23,6 +28,7 @@ import {
   reserveAsyncEarnDeposit,
   reserveAsyncEscrowRecovery,
 } from "./async-custody";
+import { recordNetworkFee } from "./network-fees";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
 /** The explicit execution lane owns recovery independently of stored receipt bytes. */
@@ -156,17 +162,22 @@ async function completedOutcome(
       row,
       receiptEvidence(input.built, input.currentRelease)
     );
+    const executed = getTransactionDecoder().decode(getBase64Encoder().encode(receipt.transaction));
     if (input.currentRelease) {
-      const decoded = getTransactionDecoder().decode(
-        getBase64Encoder().encode(receipt.transaction)
-      );
       await service.recordSignedAttempt(scope, claim, {
         signedTransaction: receipt.transaction,
-        signature: getSignatureFromTransaction(decoded),
+        signature: getSignatureFromTransaction(executed),
         lastValidBlockHeight: input.built.last_valid_block_height,
       });
     }
     const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
+    const { staticAccounts } = getCompiledTransactionMessageDecoder().decode(executed.messageBytes);
+    const { feeLamports, blockTime } = receipt.finalizedContext;
+    await recordNetworkFee(
+      env,
+      { id: claim.attempt.id, organizationId: scope.organizationId },
+      { fee: feeLamports, accountKeys: staticAccounts, blockTime }
+    );
     if (refusal !== null)
       getLogger().fatal({
         event: "sdp_api_custody_async_committed_after_refusal",

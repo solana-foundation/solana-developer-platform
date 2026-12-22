@@ -30,6 +30,7 @@ import {
 } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
+import { seedEarnAttempt } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -46,6 +47,7 @@ const ORG = "org_recent_vault";
 const USER = "user_recent_vault";
 const PROJECT = "project_recent_vault";
 const WALLET = "wallet_recent_vault";
+const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const rpc = installClusterRpcResponder();
 let sequence = 0;
 
@@ -70,7 +72,7 @@ async function seedMovement(provider = "veda") {
     tokenMint: USDC_MINT,
     label: "Observed vault",
     requestedAmount: "1",
-    sourceAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    sourceAddress: WALLET_ADDRESS,
     signature: syntheticSignature(sequence),
     signedTransaction: Buffer.from([1, 2, 3]).toString("base64"),
     lastValidBlockHeight: "100",
@@ -98,7 +100,7 @@ async function seedWithdrawal() {
     custodyWalletId: WALLET,
     shareMint: SOL_MINT,
     requestedShares: "1",
-    walletAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    walletAddress: WALLET_ADDRESS,
     signature: syntheticSignature(sequence),
     signedTransaction: Buffer.from([1, 2, 3]).toString("base64"),
     lastValidBlockHeight: "100",
@@ -148,7 +150,7 @@ beforeEach(async () => {
     projectId: PROJECT,
     provider: "privy",
     id: WALLET,
-    publicKey: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    publicKey: WALLET_ADDRESS,
   });
 });
 
@@ -176,7 +178,7 @@ async function seedQueuedAction() {
     provider: "veda",
     positionId: deposited.position.id,
     custodyWalletId: WALLET,
-    ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    ownerAddress: WALLET_ADDRESS,
     vaultAddress: required(deposited.position.vault_address),
     tokenMint: USDC_MINT,
     shareMint: SOL_MINT,
@@ -236,7 +238,7 @@ function queuedEvents(
   };
 }
 
-function answerQueuedTransaction(onRead?: () => void) {
+function answerQueuedTransaction(onRead?: () => void, feePayer = WALLET_ADDRESS) {
   enableCorroboratingTestRpc();
   rpc.respond("getTransaction", ({ params }) => {
     onRead?.();
@@ -245,7 +247,11 @@ function answerQueuedTransaction(onRead?: () => void) {
         slot: 50,
         blockTime: 1_700_000_000,
         transaction: {
-          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
+          message: {
+            accountKeys: [feePayer],
+            instructions: [],
+            recentBlockhash: syntheticAddress(0),
+          },
           signatures: [String(params[0])],
         },
         meta: {
@@ -619,6 +625,54 @@ describe("shared Earn transaction observation", () => {
         ).scheduleDueObservations("sandbox", 64)
       ).rows
     ).toHaveLength(0);
+  });
+
+  it.each([
+    { paidBy: "its wallet", feePayer: WALLET_ADDRESS, recorded: [{ lamports: 5_000 }] },
+    { paidBy: "another account, as a review can accept", feePayer: SOL_MINT, recorded: [] },
+  ])("settles a queued request that $paidBy paid for", async ({ feePayer, recorded }) => {
+    const queued = await seedQueuedAction();
+    const scope = {
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox" as const,
+    };
+    const { request, action } = queued;
+    await createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
+      ...scope,
+      id: "queued-build",
+      provider: request.provider,
+      withdrawalRequestId: request.id,
+      action: "cancel",
+      custodyWalletId: WALLET,
+      ownerAddress: WALLET_ADDRESS,
+      vaultAddress: request.vault_address,
+      tokenMint: request.token_mint,
+      shareMint: request.share_mint,
+      requestAddress: request.request_address,
+      unsignedTransaction: "AQ==",
+      lastValidBlockHeight: "100",
+    });
+    await seedEarnAttempt(getDb(env), {
+      ...scope,
+      id: required(action.client_request_id),
+      buildRef: { kind: "earn.queued_transaction", id: "queued-build" },
+    });
+    finalized();
+    answerQueuedTransaction(undefined, feePayer);
+    decodeEvents.mockResolvedValue(queuedEvents(request));
+
+    await observe();
+
+    expect(
+      await getDb(env).queryOne(
+        "SELECT status FROM earn_vault_withdrawal_request_actions WHERE id = ?",
+        [action.id]
+      )
+    ).toEqual({ status: "finalized" });
+    expect(
+      await getDb(env).queryMany("SELECT lamports FROM operation_attempt_network_fees")
+    ).toEqual(recorded);
   });
 
   it("bounds a slow provider projection and ignores its late result", async () => {

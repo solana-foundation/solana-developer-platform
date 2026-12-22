@@ -125,7 +125,8 @@ approved fee payer. Compute-budget instructions may change. Value-bearing
 instructions, accounts and roles must match in order. Extra required
 signatures are refused before create because lifetime replacement invalidates them.
 
-Finalized bytes, execution height, slot and block time are cached for accounting only.
+Finalized bytes, execution height, slot, block time and the network fee are cached for
+accounting only.
 Queued redemptions reuse this verified creation evidence; they still read current closure
 history before reclaiming a request address. This removes one redundant finalized
 `getTransaction` per async creation/recovery and avoids dependence on pruned creation history.
