@@ -252,6 +252,26 @@ SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Losing access stops new
 steps. Keep tracking any transaction that might already have gone through.
 
+### Transaction expiry
+
+SDP can accept a signed transaction after its blockhash expires because
+the wallet may have sent it while it was valid. A `202` from `/submit`
+means SDP accepted it for tracking. Keep polling the same operation while
+`nextAction.type` is `wait`. A timeout, a missing receipt or a blockhash
+error on a later broadcast doesn't prove the transaction never ran.
+
+When `status` is `failed` and `nextAction` is `null`, check `error.code`
+in the operation detail or list.
+
+| Code | What to do |
+| --- | --- |
+| `TRANSACTION_EXPIRED` | The transaction expired without landing. Prepare a new operation with a new `Idempotency-Key`, review the terms and sign the new transaction. |
+| `TRANSACTION_FAILED` | Check the error message and transaction history. A transaction that landed and failed on chain keeps this code even if confirmation arrived late. Resolve the cause before retrying. |
+
+If you never submitted or sent the transaction, you can prepare again once
+the network passes its `lastValidBlockHeight`. If you broadcast a different
+transaction yourself, check that signature separately before retrying.
+
 ### Signing failures
 
 | Error | What to do |
@@ -261,11 +281,6 @@ steps. Keep tracking any transaction that might already have gone through.
 
 A fee payer lookup failure, sponsor authentication error or uncertain
 response leaves the reservation and recovery process in place.
-
-A timeout, an expired blockhash, an unknown provider response or missing RPC
-history doesn't prove a submitted transaction never ran. Keep tracking until
-SDP knows. A transaction you never submitted or sent can't land once the
-network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
 For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired

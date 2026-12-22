@@ -97,6 +97,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   cancel_signature: null,
   closing_signature: null,
   assets_paid: null,
+  failure_code: null,
   failure_reason: null,
   last_index_error: null,
   fulfilled_at: null,
