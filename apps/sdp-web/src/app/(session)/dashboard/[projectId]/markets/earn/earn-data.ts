@@ -7,6 +7,8 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
+  type EarnCustomerView,
+  type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
@@ -16,6 +18,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
+import type { EarnCustomersQuery } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
@@ -875,17 +878,22 @@ export function useEarnVaultPositions(operations?: readonly Operation[], feedUna
   return { positions: newest?.positions, reads, error, isLoading, refresh };
 }
 
-export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePositionSummary> {
+export type EarnCustomersSummary = EarnCorePositionSummary & {
+  customerTotals: Record<EarnCustomerView, EarnCustomerViewTotals>;
+};
+
+export async function fetchEarnWalletPositionSummary(): Promise<EarnCustomersSummary> {
   const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
-    includeOwnerAddresses: true,
-    includePositions: true,
     includeCustomerRoutes: true,
     limit: 1,
   });
-  if (!response.summary) throw new Error("Missing wallet position summary");
-  return response.summary;
+  const { summary } = response;
+  if (!summary) throw new Error("Missing wallet position summary");
+  const { customerTotals } = summary;
+  if (!customerTotals) throw new Error("Missing customer totals");
+  return { ...summary, customerTotals };
 }
 
 export function earnWalletSummaryRefreshInterval(
@@ -956,4 +964,24 @@ export function useEarnCustomerTotals({
   return data === undefined
     ? { status: "loading", totals: undefined }
     : { status: "ready", totals: data };
+}
+
+export function useEarnCustomers(
+  query: EarnCustomersQuery,
+  { refreshInterval }: { refreshInterval: number | undefined }
+) {
+  const project = useProjectId();
+  const key = earnQueryKeys.customers(project, query);
+  const read = JSON.stringify(key);
+  const { data, error, mutate } = useSWR(
+    key,
+    async () => ({ read, customers: await earnDashboardClient.customers(query) }),
+    { refreshInterval, keepPreviousData: true }
+  );
+  return {
+    customers: data?.customers,
+    isCurrent: data?.read === read,
+    error,
+    retry: () => void mutate(),
+  };
 }
