@@ -613,7 +613,7 @@ export class HastraVaultDirectClient
           },
           fetch: async (accounts) => {
             const read = await getMultipleAccounts(runtime, accounts, "POSITION_UNREADABLE");
-            return new Map(accounts.map((account, index) => [account, read[index] ?? null]));
+            return new Map(accounts.map((account, index) => [account, read[index]]));
           },
           read: ({ owner, state, prime, wylds }, batch) =>
             ownerPosition(
