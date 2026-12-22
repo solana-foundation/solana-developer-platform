@@ -254,11 +254,15 @@ describe("Filter section with its own search", () => {
     expect(document.querySelector('[aria-live="polite"]')).toBe(region);
   });
 
+  /** Moves the pointer down onto a choice by this many pixels: user-event's moves cover none. */
+  const movePointer = (choice: HTMLElement, distance = 4) =>
+    fireEvent.pointerMove(choice, { pointerType: "mouse", movementX: 0, movementY: distance });
+
   it("keeps the field's focus while the pointer crosses the choices", async () => {
     const { field, user } = await openWallets();
     await user.keyboard("t");
     const treasury = screen.getByRole("menuitemradio", { name: /Treasury/ });
-    await user.hover(treasury);
+    movePointer(treasury);
     // user-event names no element the pointer left for, so React would see it enter the panel anew.
     fireEvent.pointerLeave(treasury, { pointerType: "mouse", relatedTarget: field });
     expect(document.activeElement).toBe(field);
@@ -266,6 +270,24 @@ describe("Filter section with its own search", () => {
     screen.getByRole("menuitem", { name: "Wallet" }).focus();
     await user.hover(field);
     expect(document.activeElement).toBe(field);
+  });
+
+  it("picks the choice last hovered on Enter, once the arrows have reached the list", async () => {
+    const { field, user } = await openWallets();
+    await user.keyboard("{ArrowDown}");
+    const reserve = screen.getByRole("menuitemradio", { name: /Reserve/ });
+    movePointer(reserve);
+    fireEvent.pointerLeave(reserve, { pointerType: "mouse", relatedTarget: field });
+    expect(document.activeElement).toBe(reserve);
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("wallet-2")).toBeTruthy();
+  });
+
+  it("keeps the arrows' place when they scroll the list under a resting pointer", async () => {
+    const { user } = await openWallets();
+    await user.keyboard("{ArrowDown}");
+    movePointer(screen.getByRole("menuitemradio", { name: /Reserve/ }), 0);
+    expect(document.activeElement?.textContent?.trim()).toBe("Any");
   });
 
   it("moves between the field and the choices with the arrows", async () => {
