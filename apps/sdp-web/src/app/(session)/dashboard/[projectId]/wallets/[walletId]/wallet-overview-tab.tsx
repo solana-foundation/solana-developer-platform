@@ -32,6 +32,7 @@ import {
   truncateMiddle,
   walletSignersKey,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import {
   RecordBlock,
   RecordFact,
@@ -231,7 +232,9 @@ function BalanceBlock({
           </RecordFact>
           <RecordFact label={t("DashboardCustody.address")}>
             <span className="truncate tabular-nums" title={wallet.publicKey}>
-              {truncateMiddle(wallet.publicKey, 5, 6)}
+              <DashboardIdentity target={{ kind: "address", address: wallet.publicKey }}>
+                {truncateMiddle(wallet.publicKey, 5, 6)}
+              </DashboardIdentity>
             </span>
             <WalletMetadataCopyButton
               value={wallet.publicKey}

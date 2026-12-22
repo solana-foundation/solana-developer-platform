@@ -25,6 +25,7 @@ import {
   PAYMENT_STATUS_TONE,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
@@ -284,7 +285,11 @@ function AddressesTable({ accounts }: { accounts: CounterpartyAccount[] }) {
               <TableCell className="text-body text-secondary">
                 <span className="inline-flex max-w-full items-center gap-1.5">
                   <span className="truncate tabular-nums" title={account.details.address}>
-                    {shortenAddress(account.details.address)}
+                    <DashboardIdentity
+                      target={{ kind: "address", address: account.details.address }}
+                    >
+                      {shortenAddress(account.details.address)}
+                    </DashboardIdentity>
                   </span>
                   <WalletMetadataCopyButton
                     value={account.details.address}
@@ -430,7 +435,10 @@ function PaymentsTable({
               <TableRow
                 key={transfer.id}
                 className="cursor-pointer"
-                onClick={() => onSelect(transfer)}
+                onClick={(event) => {
+                  if (event.target instanceof Element && event.target.closest("a,button")) return;
+                  onSelect(transfer);
+                }}
               >
                 <TableCell className="text-body whitespace-nowrap">
                   <StatusText tone={PAYMENT_STATUS_TONE[transfer.status]}>
@@ -454,7 +462,22 @@ function PaymentsTable({
                   <PaymentAmount transfer={transfer} />
                 </TableCell>
                 <TableCell className="truncate text-body text-secondary tabular-nums">
-                  {wallet ? <span title={wallet}>{shortenAddress(wallet)}</span> : "—"}
+                  {wallet ? (
+                    <span title={wallet}>
+                      <DashboardIdentity
+                        target={
+                          transfer.custodyWalletId
+                            ? { kind: "wallet", id: transfer.custodyWalletId }
+                            : { kind: "address", address: wallet }
+                        }
+                        copyAddress={wallet}
+                      >
+                        {shortenAddress(wallet)}
+                      </DashboardIdentity>
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </TableCell>
                 <TableCell className="text-body whitespace-nowrap text-secondary">
                   {formatDateTime(locale, timeZone, transfer.createdAt)}
