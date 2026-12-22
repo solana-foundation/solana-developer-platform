@@ -150,6 +150,27 @@ describe("Terms of Use acceptance", () => {
     expect(await terms()).toMatchObject({ acceptanceRequired: true });
   });
 
+  it("asks nothing of an exempt organization, emails it nothing, and keeps the exemption when its settings change", async () => {
+    await getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+      JSON.stringify({ termsAcceptanceExempt: true }),
+      ORGANIZATION_ID,
+    ]);
+    expect(await terms(viewerToken)).toMatchObject({ acceptanceRequired: false });
+    expect(await notice("terms-check")).toMatchObject({ organizations: 0, admins: 0 });
+
+    const updated = await app.request(
+      `/v1/organizations/${ORGANIZATION_ID}`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: { defaultEnvironment: "sandbox" } }),
+      },
+      env
+    );
+    expect(updated.status).toBe(200);
+    expect(await terms()).toMatchObject({ acceptanceRequired: false });
+  });
+
   it("asks nothing of an organization still waiting for mainnet on a mainnet-only deployment", async () => {
     // Copied here because seeding the members adds the Clerk issuer to `env`.
     const mainnetOnly = { ...env, SDP_ALLOW_SANDBOX_PROJECTS: "false" };

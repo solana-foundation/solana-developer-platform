@@ -533,6 +533,16 @@ describe("provider-availability.service", () => {
     for (const value of ["true", 1, false, undefined, {}]) expect(exempt(value)).toBe(false);
   });
 
+  it("parseClerkOrganizationTierMetadata grants the terms exemption only for a literal true", () => {
+    const exempt = (value: unknown) =>
+      parseClerkOrganizationTierMetadata({
+        id: "org_parse_test",
+        private_metadata: { sdp: { termsAcceptanceExempt: value } },
+      }).termsAcceptanceExempt;
+    expect(exempt(true)).toBe(true);
+    for (const value of ["true", 1, false, undefined, {}]) expect(exempt(value)).toBe(false);
+  });
+
   it("parseProviderOverridesFromClerkMetadata drops a stale rpc family and keeps the families it knows", () => {
     expect(
       parseProviderOverridesFromClerkMetadata({

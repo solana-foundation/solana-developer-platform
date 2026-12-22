@@ -40,6 +40,12 @@ export const organizationEntitlementsSchema = z.object({
    */
   earnApiJurisdictionExempt: z.literal(true).optional(),
   /**
+   * An organization SDP runs for its own testing (`private_metadata.sdp.termsAcceptanceExempt`,
+   * `true` only): it never owes a Terms of Use acceptance, so the dashboard does not hold it and
+   * no updated-terms email reaches it. Removing it in Clerk retires it.
+   */
+  termsAcceptanceExempt: z.literal(true).optional(),
+  /**
    * The `beta` modules this organization may use on a `stable` deployment, its private
    * preview allowlist (`private_metadata.sdp.previewModules` in Clerk). The release channel
    * decides whether a listed module is in preview at all (`isModuleInPrivatePreview`), so an

@@ -498,6 +498,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
   enableProductionProject: boolean;
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
   earnApiJurisdictionExempt: boolean;
+  termsAcceptanceExempt: boolean;
   previewModules?: SdpPreviewableModule[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
@@ -512,6 +513,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     ),
     // Only a literal `true` grants it, as with `enableProductionProject`.
     earnApiJurisdictionExempt: sdp?.earnApiJurisdictionExempt === true,
+    termsAcceptanceExempt: sdp?.termsAcceptanceExempt === true,
     previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules, organization.id),
   };
 }
@@ -1699,6 +1701,8 @@ export async function syncProviderAccessFromClerk(
   previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
   /** The Earn API jurisdiction exemption after this sync, when it changed; the caller audits it. */
   earnApiJurisdictionExemptChangedTo: boolean | null;
+  /** The Terms of Use exemption after this sync, when it changed; the caller audits it. */
+  termsAcceptanceExemptChangedTo: boolean | null;
 }> {
   const clerkMetadata = parseClerkOrganizationTierMetadata(params.clerkOrganization);
   const enableProductionProject =
@@ -1731,6 +1735,7 @@ export async function syncProviderAccessFromClerk(
       enableProductionProject: _staleEnableProduction,
       earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
       earnApiJurisdictionExempt: _staleEarnApiJurisdictionExempt,
+      termsAcceptanceExempt: _staleTermsAcceptanceExempt,
       previewModules: _stalePreviewModules,
       clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
@@ -1746,6 +1751,7 @@ export async function syncProviderAccessFromClerk(
       nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
     }
     if (clerkMetadata.earnApiJurisdictionExempt) nextSettings.earnApiJurisdictionExempt = true;
+    if (clerkMetadata.termsAcceptanceExempt) nextSettings.termsAcceptanceExempt = true;
     if (clerkMetadata.previewModules) {
       nextSettings.previewModules = clerkMetadata.previewModules;
     }
@@ -1776,6 +1782,7 @@ export async function syncProviderAccessFromClerk(
       productionEntitlementChanged: false,
       previewModulesChange: null,
       earnApiJurisdictionExemptChangedTo: null,
+      termsAcceptanceExemptChangedTo: null,
     };
   }
   const { existingSettings, persistedSettings } = outcome;
@@ -1803,6 +1810,19 @@ export async function syncProviderAccessFromClerk(
     });
   }
 
+  const termsExemptBefore = existingSettings?.termsAcceptanceExempt === true;
+  const termsAcceptanceExemptChangedTo =
+    termsExemptBefore === clerkMetadata.termsAcceptanceExempt
+      ? null
+      : clerkMetadata.termsAcceptanceExempt;
+  if (termsAcceptanceExemptChangedTo !== null) {
+    logEvent("info", {
+      event: "sdp_api_terms_acceptance_exemption_changed",
+      organization_id: params.organizationId,
+      terms_acceptance_exempt: clerkMetadata.termsAcceptanceExempt,
+    });
+  }
+
   const previewModulesBefore = existingSettings?.previewModules ?? [];
   const previewModulesAfter = clerkMetadata.previewModules ?? [];
   const previewModulesChange =
@@ -1823,5 +1843,6 @@ export async function syncProviderAccessFromClerk(
     productionEntitlementChanged,
     previewModulesChange,
     earnApiJurisdictionExemptChangedTo,
+    termsAcceptanceExemptChangedTo,
   };
 }

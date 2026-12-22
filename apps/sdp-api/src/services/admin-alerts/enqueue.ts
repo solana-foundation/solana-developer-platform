@@ -826,7 +826,8 @@ const termsNoticeOrganizationSchema = z.object({
 
 /**
  * The active organizations the dashboard asks to accept the current terms. On a mainnet-only
- * deployment one still waiting for mainnet is left out: it accepts them with its request.
+ * deployment one still waiting for mainnet is left out: it accepts them with its request. So is an
+ * organization exempt from accepting (`termsAcceptanceExempt`).
  */
 async function organizationsOwingTerms(env: Env, db: DatabaseExecutor) {
   const rows = await db.queryMany<Record<string, unknown>>(
@@ -847,12 +848,11 @@ async function organizationsOwingTerms(env: Env, db: DatabaseExecutor) {
   );
   return rows
     .map((row) => termsNoticeOrganizationSchema.parse(row))
-    .filter(
-      ({ settings }) =>
-        sandboxProjectsAllowed(env) ||
-        parseOrganizationEntitlements(settings, productionProjectsAllowed(env))
-          .enableProductionProject === true
-    );
+    .filter(({ settings }) => {
+      const entitlements = parseOrganizationEntitlements(settings, productionProjectsAllowed(env));
+      if (entitlements.termsAcceptanceExempt) return false;
+      return sandboxProjectsAllowed(env) || entitlements.enableProductionProject === true;
+    });
 }
 
 /** Aggregate counts, safe for the back-office job's public log. */
