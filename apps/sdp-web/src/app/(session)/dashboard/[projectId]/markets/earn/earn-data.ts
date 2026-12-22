@@ -817,9 +817,7 @@ export function useEarnWalletPositionSummary({
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     earnQueryKeys.customerPositions(),
     readCustomerPositions,
-    {
-      refreshInterval: earnWalletSummaryRefreshInterval(detailsVisible),
-    }
+    customersPoll(earnWalletSummaryRefreshInterval(detailsVisible))
   );
   return {
     summary: data?.summary,
