@@ -141,11 +141,12 @@ withdrawal names no strategy or wallet until SDP records its movement, so a row
 the API listed under one belongs to it (`matchesEarnMovementQuery`).
 
 The URL holds the Filter and the page (`earnActivityParams` writes them,
-`readEarnActivityParams` reads them back), so Back from the strategy, wallet or
-customer a row links to (`DashboardIdentity`) lands on the same rows. A strategy
-or wallet the Filter does not offer leaves the URL. Until the shelf or the
-wallets that say so are read, Activity lists and requests nothing, so a restored
-filter never shows as if it were off.
+`readEarnActivityParams` parses them back with one zod schema), so Back from the
+strategy, wallet or customer a row links to (`DashboardIdentity`) lands on the
+same rows. A field that does not parse reads as absent, and a strategy or wallet
+the Filter does not offer leaves the URL. Until the shelf or the wallets that say
+so are read, Activity lists and requests nothing, so a restored filter never
+shows as if it were off.
 
 Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope

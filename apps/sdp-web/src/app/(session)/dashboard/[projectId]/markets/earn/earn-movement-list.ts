@@ -3,8 +3,10 @@ import {
   type Operation,
   type OperationSource,
   type OperationStatusFilter,
+  operationSourceSchema,
 } from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
+import { z } from "zod";
 import type { EarnOperationsQuery } from "@/lib/earn-client";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { earnActivityWallet, earnActivityWalletValue } from "./earn-activity-wallets";
@@ -45,6 +47,20 @@ export function earnActivityParams(query: EarnMovementQuery, page = 1) {
 export function activityPageParam(page: number) {
   return page > 1 ? String(page) : null;
 }
+
+/** The fields `earnActivityParams` writes. One that does not parse reads as if it were absent. */
+const activityUrlSchema = z.object({
+  activityKind: z.enum(OPERATION_KINDS).optional().catch(undefined),
+  activityStatus: z.enum(EARN_MOVEMENT_WORDS).optional().catch(undefined),
+  activityStrategy: z.string().min(1).optional().catch(undefined),
+  activityWallet: z
+    .string()
+    .transform(earnActivityWallet)
+    .pipe(operationSourceSchema)
+    .optional()
+    .catch(undefined),
+  activityPage: z.coerce.number().int().min(1).catch(1),
+});
 
 /** What a strategy or wallet in the URL is checked against, each list undefined until read. */
 interface EarnActivityOffer {
@@ -94,25 +110,27 @@ export function readEarnActivityParams(
   if (params.has(EARN_MOVEMENT_PARAM)) {
     return { query: {}, page: 1, landing: true, retired: {}, waitingFor: null };
   }
-  const strategyId = params.get("activityStrategy") ?? undefined;
-  const walletValue = params.get("activityWallet");
-  const wallet = walletValue === null ? undefined : earnActivityWallet(walletValue);
+  const {
+    activityKind: kind,
+    activityStatus: word,
+    activityStrategy: strategyId,
+    activityWallet: wallet,
+    activityPage: page,
+  } = activityUrlSchema.parse(Object.fromEntries(params));
   const hasStrategy = strategyId === undefined || offer.shelf?.some(({ id }) => id === strategyId);
   const hasWallet = wallet === undefined || isWalletOffered(wallet, offer);
   const retired: EarnActivityUrl["retired"] = {};
   if (hasStrategy === false) retired.activityStrategy = null;
   if (hasWallet === false) retired.activityWallet = null;
-  const page = Number(params.get("activityPage"));
-  const isPage = Number.isSafeInteger(page) && page > 1 && Object.keys(retired).length === 0;
   const unreadWallets = hasWallet === undefined ? "wallets" : null;
   return {
     query: {
-      kind: OPERATION_KINDS.find((kind) => kind === params.get("activityKind")),
-      word: EARN_MOVEMENT_WORDS.find((word) => word === params.get("activityStatus")),
+      kind,
+      word,
       strategyId: hasStrategy ? strategyId : undefined,
       wallet: hasWallet ? wallet : undefined,
     },
-    page: isPage ? page : 1,
+    page: Object.keys(retired).length === 0 ? page : 1,
     landing: false,
     retired,
     waitingFor: hasStrategy === undefined ? "shelf" : unreadWallets,

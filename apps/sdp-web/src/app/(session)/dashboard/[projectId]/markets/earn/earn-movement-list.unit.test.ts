@@ -107,10 +107,19 @@ describe("readEarnActivityParams", () => {
     expect(read(linked)).toEqual({ ...whole, query: {}, page: 1, landing: true });
   });
 
-  it("ignores a direction, a status or a page it does not know", () => {
+  it("reads a field that does not parse as if it were absent", () => {
     const unknown = { activityKind: "earn.swap", activityStatus: "lost" };
-    for (const activityPage of ["0", "-2", "1.5", "two", "1e400"]) {
+    for (const activityPage of ["", "0", "-2", "1.5", "two", "1e400", "9007199254740993"]) {
       expect(read({ ...unknown, activityPage })).toEqual({ ...whole, query: {}, page: 1 });
+    }
+    // No wallet's id is empty or longer than the API takes, so neither waits for the wallets.
+    for (const activityWallet of ["", "w".repeat(257)]) {
+      const unreadable = { activityStrategy: "", activityWallet };
+      expect(read(unreadable, { shelf: undefined, wallets: undefined })).toEqual({
+        ...whole,
+        query: {},
+        page: 1,
+      });
     }
   });
 });
