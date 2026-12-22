@@ -1852,6 +1852,165 @@ describe("Earn position earnings", () => {
     };
   }
 
+  it.each(["owner", "custody"])(
+    "remembers an outside inflow for a later proportional %s redemption",
+    async (source) => {
+      const walletId = source === "owner" ? null : await seedWallet();
+      const reference = "mixed-holding";
+      const positionId = await seedSettledHistory({
+        reference,
+        deposit: "100",
+        sharesOut: "100",
+        walletId,
+      });
+      const snapshot = readVaultPositions.getMockImplementation();
+      if (!snapshot) throw new Error("Missing position fixture");
+      let shares = "200";
+      let tokenValue = "220";
+      readVaultPositions.mockImplementation(async (...args: Parameters<typeof snapshot>) =>
+        (await snapshot(...args)).map((row: EarnVaultPositionSnapshot) => ({
+          ...row,
+          shares,
+          withdrawableShares: shares,
+          tokenValue,
+        }))
+      );
+      const first = await readPositions("?includeSummary=true");
+      expect(first.byId(positionId)).toMatchObject({
+        costBasis: "100",
+        earned: "10",
+        tokenValue: "220",
+        attribution: { sdpShares: "100", externalShares: "100", sdpTokenValue: "110" },
+      });
+      expect(readVaultPositions).toHaveBeenCalledTimes(1);
+      tokenValue = "240";
+      expect((await readPositions("")).byId(positionId)?.earned).toBe("20");
+      const exit = await signExit({ reference, walletId, positionId, shares: "100" });
+      await finalize(exit, "120");
+      await backdateLedger(positionId);
+      shares = "100";
+      tokenValue = "130";
+      const read = await readPositions("?includeSummary=true");
+      expect(read.byId(positionId)).toMatchObject({
+        costBasis: "40",
+        earned: "25",
+        attribution: {
+          sdpShares: "50",
+          externalShares: "50",
+          sdpTokenValue: "65",
+          externalTokenValue: "65",
+          lifetimeEarned: "25",
+        },
+      });
+      expect(read.summary?.totalsByToken[0]).toMatchObject({
+        tokenValue: "130",
+        sdpTokenValue: "65",
+        earned: "25",
+      });
+      expect(read.summary?.totalsByStrategy[0]?.totalsByToken[0]).toMatchObject({
+        tokenValue: "130",
+        sdpTokenValue: "65",
+        earned: "25",
+      });
+      expect(await (await get(`positions/${positionId}`)).json()).toMatchObject({
+        data: { earned: "25" },
+      });
+      // One outside deposit and one confirmation after the withdrawal
+      // without a receipt pre-balance. Price changes and detail add no rows.
+      expect(
+        await getDb(env).queryMany(
+          "SELECT shares FROM earn_position_observations WHERE position_id = ? ORDER BY observed_at",
+          [positionId]
+        )
+      ).toEqual([{ shares: "200" }, { shares: "100" }]);
+    }
+  );
+
+  it("keeps unrelated free Hastra intermediate tokens in the wallet value and out of earnings", async () => {
+    const { positionId, movementId } = await signDeposit({
+      reference: "hastra-prime",
+      provider: "hastra",
+      amount: "100",
+      walletId: await seedWallet(),
+    });
+    await finalize(movementId, undefined, "80");
+    await backdateLedger(positionId);
+    const snapshot = readVaultPositions.getMockImplementation();
+    if (!snapshot) throw new Error("Missing position fixture");
+    readVaultPositions.mockImplementation(async (...args: Parameters<typeof snapshot>) =>
+      (await snapshot(...args)).map((row: EarnVaultPositionSnapshot) => ({
+        ...row,
+        shares: "80",
+        withdrawableShares: "80",
+        tokenValue: "100",
+        parIntermediate: { mint: OWNER, amount: "25", withdrawableAmount: "25", tokenValue: "25" },
+      }))
+    );
+    const page = await readPositions("?includeSummary=true");
+    const figures = {
+      costBasis: "100",
+      earned: "0",
+      attribution: {
+        sdpTokenValue: "100",
+        externalTokenValue: "25",
+        sdpIntermediateAmount: "0",
+        externalIntermediateAmount: "25",
+      },
+    };
+    expect(page.byId(positionId)).toMatchObject(figures);
+    expect(page.summary?.totalsByToken[0]).toMatchObject({
+      tokenValue: "125",
+      sdpTokenValue: "100",
+      earned: "0",
+    });
+    expect(await (await get(`positions/${positionId}`)).json()).toMatchObject({ data: figures });
+  });
+
+  it("uses a finalized pre-balance when the user never refreshed between an inflow and a withdrawal", async () => {
+    const reference = "outside-before-sdp-exit";
+    const positionId = await seedSettledHistory({
+      reference,
+      deposit: "4",
+      sharesOut: "2",
+      walletId: null,
+    });
+    const movementId = await signExit({ reference, walletId: null, positionId, shares: "2" });
+    await ledger().advanceVaultMovement({
+      movementId,
+      organizationId: tenant.org.id,
+      toStatus: "finalized",
+      confirmedAt: SETTLED_AT,
+      settledAt: SETTLED_AT,
+      tokenAmountSettled: "6",
+      sharesBefore: "4",
+    });
+    await backdateLedger(positionId);
+    expect((await readPositions("")).byId(positionId)).toMatchObject({
+      costBasis: "1",
+      earned: "4",
+      attribution: { sdpShares: "1", externalShares: "1" },
+    });
+  });
+
+  it("leaves realized earnings in lifetime history after reopening the same position", async () => {
+    const reference = "reopened";
+    const positionId = await seedSettledHistory({
+      reference,
+      deposit: "4",
+      walletId: null,
+      exits: [{ shares: "2", payout: "5" }],
+    });
+    const reopened = await seedSettledHistory({ reference, deposit: "9", walletId: null });
+    expect(reopened).toBe(positionId);
+    const read = await readPositions("?includeSummary=true");
+    expect(read.byId(positionId)).toMatchObject({
+      costBasis: "9",
+      earned: "1",
+      attribution: { lifetimeEarned: "2" },
+    });
+    expect(read.summary?.totalsByToken[0]).toMatchObject({ costBasis: "9", earned: "1" });
+  });
+
   it("returns earned as live value minus net settled principal for custody and owner-address holdings", async () => {
     const walletId = await seedWallet();
     const custody = await seedSettledHistory({

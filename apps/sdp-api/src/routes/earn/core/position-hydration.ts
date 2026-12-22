@@ -12,7 +12,6 @@ import type { AppContext } from "@/routes/earn/context";
 import {
   closeEmptyHydratedPositions,
   type HydratedVaultPositionValue,
-  hydratedHoldingTokenValue,
   hydrateVaultPositions,
   markVaultPositionRowsRead,
   type VaultPositionHydrationOptions,
@@ -142,9 +141,10 @@ export function projectEarnCorePosition(
     principal: EarnPositionPrincipal | null;
   }
 ): EarnCorePosition {
+  const principal = holdingPrincipal([input.principal], live);
   const { costBasis, earned } = earnedFigures(
-    holdingPrincipal([input.principal], live?.shares),
-    hydratedHoldingTokenValue(live)
+    principal,
+    principal?.attribution?.sdpTokenValue ?? live?.tokenValue
   );
   return {
     id: row.id,
@@ -162,6 +162,7 @@ export function projectEarnCorePosition(
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
+    attribution: input.principal?.replay?.attribution ?? principal?.attribution,
     closedAt: holding.closedAt,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,

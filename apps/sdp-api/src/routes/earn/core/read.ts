@@ -280,7 +280,7 @@ function positionSummary(
       entry.holding.id,
       unknownCostBasisPositionCount > 0
         ? null
-        : holdingPrincipal(entry.claims, live.get(entry.holding.id)?.shares),
+        : holdingPrincipal(entry.claims, live.get(entry.holding.id)),
     ])
   );
   const summary = summarizeEarnPositions(
@@ -528,7 +528,8 @@ async function loadEarnPositions(
       repo,
       scope,
       query.includeSummary ? hydratedRows : visible,
-      liveReadStartedAt
+      liveReadStartedAt,
+      live
     ),
     // Only legacy rows missing a strategy ID need retained catalogue metadata.
     discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),

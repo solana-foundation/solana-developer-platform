@@ -1200,7 +1200,17 @@ describe("queued withdrawal reconciliation", () => {
         send: vi.fn().mockResolvedValue({
           transaction: { signatures: [action().signature] },
           blockTime: 1_800_000_100,
-          meta: { err: null, logMessages: ["authenticated Hastra lifecycle log"] },
+          meta: {
+            err: null,
+            logMessages: ["authenticated Hastra lifecycle log"],
+            preTokenBalances: [
+              {
+                owner: OWNER,
+                mint: SHARE_MINT,
+                uiTokenAmount: { amount: "25000000", decimals: 6 },
+              },
+            ],
+          },
         }),
       }),
       getSignaturesForAddress: vi.fn(),
@@ -1228,6 +1238,7 @@ describe("queued withdrawal reconciliation", () => {
     const projection = vi.mocked(ledger.advanceRequest).mock.calls.at(-1)?.[0];
     expect(projection).toMatchObject({
       toStatus: "pending",
+      unitsBefore: "25",
       creationTimestamp: "1800000100",
     });
     expect(projection).not.toHaveProperty("quotedAssets");

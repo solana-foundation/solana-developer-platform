@@ -17,6 +17,7 @@ import {
   type SolanaRpc,
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { address, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -108,7 +109,17 @@ interface QueueReconciliationStats {
 
 interface RawTransactionResponse {
   blockTime?: bigint | number | null;
-  meta: { err: unknown | null; logMessages?: readonly string[] | null } | null;
+  meta: {
+    err: unknown | null;
+    logMessages?: readonly string[] | null;
+    preTokenBalances?:
+      | readonly {
+          owner?: string;
+          mint: string;
+          uiTokenAmount: { amount: bigint | string; decimals: number | bigint };
+        }[]
+      | null;
+  } | null;
 }
 
 interface RawSignatureInfo {
@@ -998,6 +1009,36 @@ async function parLifecycleEvents(
   );
 }
 
+/**
+ * Read only the requested inventory from the already authenticated creation
+ * receipt. The operator can delegate wYLDS without changing its balance.
+ * The validated request event, not a token delta, establishes units locked.
+ */
+function requestUnitsBefore(
+  request: EarnVaultWithdrawalRequestRow,
+  receipt?: RawTransactionResponse
+) {
+  if (request.provider !== "hastra" && request.provider !== "veda") return;
+  const recovery = compareDecimalAmounts(request.shares, "0") === 0;
+  const mint = recovery ? request.intermediate_mint : request.share_mint;
+  const units = recovery ? request.intermediate_amount : request.shares;
+  if (!mint || !units) return;
+  const matches = receipt?.meta?.preTokenBalances?.filter(
+    (row) => row.owner === request.owner_address && row.mint === mint
+  );
+  if (matches?.length !== 1) return;
+  const balance = matches[0]?.uiTokenAmount;
+  if (!balance || !/^\d{1,20}$/.test(String(balance.amount))) return;
+  const decimals = Number(balance.decimals);
+  if (
+    !Number.isInteger(decimals) ||
+    decimals !== (recovery ? request.asset_decimals : request.share_decimals)
+  )
+    return;
+  const value = formatDecimalAmount(balance.amount, decimals);
+  return compareDecimalAmounts(value, units) >= 0 ? value : undefined;
+}
+
 async function projectFinalizedAction(
   env: Env,
   ledger: QueueLedger,
@@ -1041,6 +1082,7 @@ async function projectFinalizedAction(
       toStatus: statusAt(event.maturityTimestamp, event.deadlineTimestamp),
       nonce: event.nonce,
       creationTimestamp: event.creationTimestamp,
+      unitsBefore: requestUnitsBefore(request, observed),
       quotedAssets: event.assets,
       maturityTimestamp: event.maturityTimestamp,
       deadlineTimestamp: event.deadlineTimestamp,
@@ -1104,6 +1146,7 @@ async function projectFinalizedParAction(
       organizationId: request.organization_id,
       toStatus: "pending",
       creationTimestamp: event.occurredAt,
+      unitsBefore: requestUnitsBefore(request, observed),
       lastIndexError: null,
     });
     return;

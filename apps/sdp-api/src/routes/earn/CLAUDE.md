@@ -464,19 +464,24 @@ as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never
 hides it.
 
-`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
-value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. SDP records
-movements before sending. A wallet broadcast can precede its observation.
-Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement, a pending wallet receipt or an open queued request. Compare net
-settled share units with the live balance after the settlement window. Group
-claims on the same holding before comparing summary balances. A change within
-`LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
-withholds `earned` only: the balance may predate it. Only financial transitions
-move `updated_at`, so polling never flaps it. A position uses only its own
-ledger. The summary combines every claim it collapses into one physical
-holding, and its totals are null while `costBasisCoverage` is `unknown`.
+Read `aggregatePositionLedgers` once after all live reads. Replay deposits,
+payouts and request reservations in time order. `costBasis` and `earned` cover
+the current SDP deposit period. Only `attribution.lifetimeEarned` carries prior
+realized gains across a full exit. Sum attributed values per physical holding
+before grouping by deposit token. Full wallet totals and withdrawal limits
+still include external units. Free intermediates have a separate inventory.
+
+Record sparse balance changes only for settled, single-claim positions.
+After an exit with no pre-balance, save the first matching balance too. An
+unexplained surplus at that point could have preceded or followed the exit,
+so withhold it until the timing is known.
+A verified receipt can supply the pre-balance for single-account providers.
+A prepared owner build blocks balance inference until its scan resolves. A
+matched receipt, unknown basis, missing payout, settling movement or open
+queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`
+of a read withholds valuation. Never treat an unpriced outflow as a loss or a
+positive balance change as profit. Balance observations cannot detect offsetting
+moves between reads. This is proportional attribution, not transaction history.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts

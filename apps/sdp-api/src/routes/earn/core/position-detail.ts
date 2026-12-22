@@ -166,7 +166,8 @@ export async function readEarnPosition(
       repository,
       { organizationId: row.organization_id, environment: row.environment },
       [row],
-      liveReadStartedAt
+      liveReadStartedAt,
+      live
     ),
     readPersistedClosure(repository, row, holding, closedPositionIds.has(row.id)),
   ]);

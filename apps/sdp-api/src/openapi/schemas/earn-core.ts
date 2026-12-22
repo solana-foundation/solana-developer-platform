@@ -109,18 +109,34 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   createdAt: positionCreatedAt,
   closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
+  attribution: z
+    .object({
+      periodStartedAt: utcTimestampSchema.nullable(),
+      sdpShares: z.string(),
+      externalShares: z.string(),
+      sdpIntermediateAmount: z.string(),
+      externalIntermediateAmount: z.string(),
+      sdpTokenValue: z.string(),
+      externalTokenValue: z.string(),
+      lifetimeEarned: signedDecimalAmount.nullable(),
+    })
+    .optional()
+    .openapi({
+      description:
+        "Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.",
+    }),
   costBasisKnown: z.boolean().openapi({
     description:
       "False when the purchase history is unknown. Both `costBasis` and `earned` are then null.",
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
+      "Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "The wallet's live strategy value, including any intermediate tokens, minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.",
+      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.",
     example: "0.37",
   }),
 });
@@ -137,6 +153,10 @@ export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
 const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
+  sdpTokenValue: z.string().optional().openapi({
+    description:
+      "Live value attributed to SDP deposits. Omitted when any included holding is unresolved. tokenValue still includes outside units.",
+  }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
       "Sum of the included positions' net principal. Null if coverage is unknown or any included `costBasis` is null.",

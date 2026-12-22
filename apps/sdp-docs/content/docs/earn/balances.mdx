@@ -113,33 +113,63 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
-principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
-subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
-Each position reports its earnings in its deposit token:
+### Earnings from SDP deposits
 
-- `costBasis` is the net principal: finalized deposits minus observed
-  withdrawal payouts. It goes negative once payouts exceed deposits.
-- `earned` is the live value minus `costBasis`. The live value is `tokenValue`
-  plus any `parIntermediate.tokenValue`. After a full exit the position leaves
-  the list, and a detail read with `afterMovementIds` shows the yield it
-  realized. The refresh right after the exit still returns `null`, since that
-  movement just settled.
+The wallet balance includes shares acquired anywhere. Use `earned` for the
+estimated gain or loss on [deposits](/docs/earn/deposits#broadcast-from-your-wallet)
+made through SDP. A verified wallet broadcast counts the same as a submission
+through `/submit`. All values use the deposit token.
 
-Both are `null`, never `0`, while SDP can't state them exactly:
+- `costBasis` is the amount deposited through SDP in this period minus the SDP
+  share of settled payouts. It can be negative.
+- `earned` is `attribution.sdpTokenValue` minus `costBasis`.
+- `attribution.periodStartedAt` marks the first deposit in this period. A full
+  exit followed by another deposit starts a new period under the same position
+  ID. `createdAt` stays the same. `attribution.lifetimeEarned` includes earlier
+  periods when their history is available.
+
+SDP treats extra shares observed in the wallet as external. When shares leave
+the wallet, SDP splits them in proportion to the shares each source held just
+before the withdrawal. A queued withdrawal keeps the split from the time of
+the request. A cancellation that returns an intermediate token keeps the same
+split. Other intermediate tokens in the wallet add nothing to SDP earnings.
+
+For example, suppose a deposit of 100 USDC through SDP buys 100 shares and the
+wallet receives another 100 shares elsewhere. A withdrawal of 100 shares pays
+120 USDC. Half the payout, or 60 USDC, belongs to the SDP deposit. If the
+remaining shares are worth 130 USDC, the SDP share is 65 USDC. The position
+shows 40 USDC of net principal and 25 USDC of earnings.
+
+`attribution.sdpShares` and `attribution.externalShares` split the live
+shares. `sdpIntermediateAmount` and `externalIntermediateAmount` split any free
+intermediate balance. `sdpTokenValue` and `externalTokenValue` include each
+source's share of both balances. The split estimates ownership of the whole
+holding. Get a withdrawal quote for the amount you plan to sell.
+
+### When earnings are unavailable
+
+SDP uses settled movements, available transaction receipts and changes seen
+during balance reads. Offset transfers between reads can go undetected.
+Without a balance before a withdrawal, the timing of an outside deposit may
+also be unknown. Treat earnings as estimates.
+
+Both `costBasis` and `earned` are `null` in these cases.
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
-- A deposit or payout amount isn't observed yet.
-- SDP is checking a matching prepared transaction in the wallet's history.
-- After settlement, the recorded shares are missing or differ from the wallet's
-  balance. This can happen after an untracked withdrawal or a share transfer.
+- A deposit or payout amount is missing.
+- SDP is checking a matching transaction in the wallet's history.
+- Shares left without a known payout, or SDP can't reconcile the balances.
 - A movement is still settling, or a queued withdrawal is open.
 
-`earned` is also `null` while the live value is unavailable, and for 30
-seconds after a movement settles, until a fresh balance reflects it. Each token
-total carries both fields. They stay `null` while `summary.costBasisCoverage` is
-`unknown`, which means some position in the selection has no purchase history.
-A closed position leaves the totals, along with what it earned.
+`earned` is also `null` while the live value is unavailable and for 30 seconds
+after settlement. SDP omits `attribution` until it can value the position.
+A detail read with `afterMovementIds` can show the realized earnings after a
+full exit. A closed position leaves the summary along with its earnings.
+
+Token totals include `sdpTokenValue` when every included position can be
+valued. `tokenValue` still counts the full wallet balance. The totals for
+`costBasis` and `earned` stay `null` while `summary.costBasisCoverage` is
+`unknown`.
 
 A summary counts the wallet's balance in each strategy once. If two positions
 share a holding, SDP compares their combined shares with that balance. For

@@ -5,13 +5,17 @@ import {
   sumSignedDecimalAmounts,
 } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
+import { type EarnPositionAttribution, LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
 import type {
   EarnMovementsRepository,
   EarnPositionRow,
+  PositionAccountingEvent,
   PositionLedgerTotals,
+  PositionObservation,
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
+import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
+import { type ReplayedPosition, replayPosition } from "./position-attribution";
 
 /**
  * A holding's settled principal as two unsigned ledger sums in its deposit
@@ -20,6 +24,7 @@ import { internalError } from "@/lib/errors";
  * unsigned inputs and either figure can be negative.
  */
 export interface EarnSettledPrincipal {
+  attribution?: EarnPositionAttribution;
   deposits: string;
   payouts: string;
   /** The ledger changed too close to the live read for its value to be trusted. */
@@ -29,6 +34,10 @@ export interface EarnSettledPrincipal {
 /** Shares can only be combined within the same physical holding. */
 export interface EarnPositionPrincipal extends EarnSettledPrincipal {
   settledShares: string | null;
+  events?: readonly PositionAccountingEvent[];
+  sharedHolding?: boolean;
+  preparedOwnerTransaction?: boolean;
+  replay?: ReplayedPosition | null;
 }
 
 /** What a position or total reports for its principal and yield. */
@@ -56,6 +65,11 @@ export function settledPrincipal(
     return null;
   return {
     settledShares: totals.settledShares,
+    ...(totals.events && {
+      events: totals.events,
+      sharedHolding: totals.sharedHolding,
+      preparedOwnerTransaction: totals.preparedOwnerTransaction,
+    }),
     deposits: totals.finalizedDeposits,
     payouts: totals.finalizedWithdrawals,
     changedNearLiveRead: totals.recentChangeCount > 0,
@@ -70,8 +84,31 @@ export function settledPrincipal(
  */
 export function holdingPrincipal(
   claims: readonly (EarnPositionPrincipal | null)[],
-  liveShares: string | undefined
+  live: HydratedVaultPositionValue | string | undefined
 ): EarnSettledPrincipal | null {
+  const liveShares = typeof live === "string" ? live : live?.shares;
+  if (claims.some((claim) => !claim)) return null;
+  if (claims.length === 1 && claims[0]?.sharedHolding) return null;
+  if (claims.length > 0 && claims.every((claim) => claim?.events !== undefined)) {
+    const changedNearLiveRead = claims.some((c) => c?.changedNearLiveRead);
+    const replay =
+      claims.length === 1 && claims[0]?.replay !== undefined
+        ? claims[0].replay
+        : replayPosition(
+            claims.flatMap((c) => c?.events ?? []),
+            changedNearLiveRead || typeof live === "string" ? undefined : live
+          );
+    if (!replay?.period.known) return null;
+    if (replay.observation && claims.some((c) => c?.preparedOwnerTransaction)) return null;
+    return {
+      deposits: replay.period.deposits,
+      payouts: replay.period.payouts,
+      changedNearLiveRead,
+      attribution: replay.attribution,
+    };
+  }
+  // Aggregate-only histories have no evidence for intermediate ownership.
+  if (typeof live === "object" && live.parIntermediate) return null;
   const principal = claims.length === 1 ? claims[0] : combineSettledPrincipals(claims);
   if (!principal || liveShares === undefined || principal.changedNearLiveRead) return principal;
   const shares = [];
@@ -130,10 +167,14 @@ export function earnedFigures(
  * unknown acquisition history skip the query and map to null.
  */
 export async function readSettledPrincipals(
-  repository: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
+  repository: Pick<
+    EarnMovementsRepository,
+    "aggregatePositionLedgers" | "recordPositionObservations"
+  >,
   scope: { organizationId: string; environment: SdpEnvironment },
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known">[],
-  liveReadStartedAt: number
+  liveReadStartedAt: number,
+  live: ReadonlyMap<string, HydratedVaultPositionValue>
 ): Promise<ReadonlyMap<string, EarnPositionPrincipal | null>> {
   const tracked = rows.filter((row) => row.cost_basis_known !== false);
   const totals = await repository.aggregatePositionLedgers({
@@ -141,12 +182,32 @@ export async function readSettledPrincipals(
     positionIds: [...new Set(tracked.map((row) => row.id))],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
   });
-  return new Map(
-    rows.map((row) => [
-      row.id,
-      row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id)),
-    ])
-  );
+  const result = new Map<string, EarnPositionPrincipal | null>();
+  const observations: PositionObservation[] = [];
+  const observedAt = new Date(liveReadStartedAt).toISOString();
+  for (const row of rows) {
+    const principal = row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id));
+    result.set(row.id, principal);
+    // Never infer an outside transfer from a pending, stale or partial read,
+    // or from another claim on the same physical holding.
+    if (!principal?.events) continue;
+    const stale = principal.events.some((e) => e.kind === "balance" && e.at > observedAt);
+    principal.changedNearLiveRead ||= stale;
+    if (principal.sharedHolding) continue;
+    principal.replay = replayPosition(
+      principal.events,
+      principal.changedNearLiveRead ? undefined : live.get(row.id)
+    );
+    if (principal.replay?.observation && principal.preparedOwnerTransaction) {
+      principal.replay = null;
+    }
+    if (principal.replay?.observation) {
+      observations.push({ positionId: row.id, ...principal.replay.observation });
+    }
+  }
+  if (observations.length)
+    await repository.recordPositionObservations({ ...scope, observedAt, observations });
+  return result;
 }
 
 /** One holding's entry from a principals map; a holding without one is a caller bug. */

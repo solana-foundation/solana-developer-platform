@@ -92,6 +92,18 @@ export interface EarnDiscoveryResponse {
 /** A holding's funding identity, independent of the product using Earn. */
 export type EarnPositionSource = { walletId: string } | { ownerAddress: string };
 
+/** Proportional accounting for the tracked strategy and owner. */
+export interface EarnPositionAttribution {
+  periodStartedAt: string | null;
+  sdpShares: string;
+  externalShares: string;
+  sdpIntermediateAmount: string;
+  externalIntermediateAmount: string;
+  sdpTokenValue: string;
+  externalTokenValue: string;
+  lifetimeEarned: string | null;
+}
+
 /** One live holding, using the existing stable position ID. */
 export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWalletId" | "createdAt"> {
   source: EarnPositionSource;
@@ -103,23 +115,25 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   /** Unknown acquisition history withholds earned amounts, including after import. */
   costBasisKnown: boolean;
   /**
-   * Net principal in the deposit token (`tokenMint`): finalized deposits minus
-   * observed withdrawal payouts, negative once payouts exceed deposits. Null,
-   * never zero, while the ledger can't state it exactly.
+   * Net principal for this holding period. Subtract only the SDP share of payouts.
    */
   costBasis: string | null;
   /**
-   * The holding's live value (`tokenValue` plus any `parIntermediate.tokenValue`)
-   * minus `costBasis`. Null whenever either one is unknown, or while a movement
+   * The SDP share of live value minus costBasis for this period.
+   * Null whenever either one is unknown, or while a movement
    * that just settled may be missing from the live value.
    */
   earned: string | null;
+  /** Absent while ownership or valuation cannot be reconciled. */
+  attribution?: EarnPositionAttribution;
   /** Slot floor for refreshing the funding balance alongside this holding. */
   balanceReadContext?: EarnVaultPositionsPage["balanceReadContext"];
 }
 
 /** One deposit token's totals, with the ledger figures behind earned yield. */
 export interface EarnCoreTokenTotal extends EarnWalletTokenTotal {
+  /** The attributed part of the complete wallet value, when reconciled. */
+  sdpTokenValue?: string;
   /** Total net principal. Null while coverage is unknown or a counted holding's is null. */
   costBasis: string | null;
   /** Total earned. Null under the same rule, or while the live total is unavailable. */

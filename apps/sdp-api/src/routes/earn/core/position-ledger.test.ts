@@ -98,7 +98,7 @@ describe("Earn position ledger", () => {
     const startedAt = Date.parse("2026-12-04T12:00:00.000Z");
     // Imported and discovered holdings both carry cost_basis_known: false.
     const principals = await readSettledPrincipals(
-      { aggregatePositionLedgers },
+      { aggregatePositionLedgers, recordPositionObservations: vi.fn() },
       { organizationId: "org", environment: "sandbox" },
       [
         { id: "tracked", cost_basis_known: true },
@@ -106,7 +106,8 @@ describe("Earn position ledger", () => {
         { id: "imported", cost_basis_known: false },
         { id: "discovered", cost_basis_known: false },
       ],
-      startedAt
+      startedAt,
+      new Map()
     );
     expect(aggregatePositionLedgers).toHaveBeenCalledTimes(1);
     expect(aggregatePositionLedgers).toHaveBeenCalledWith({

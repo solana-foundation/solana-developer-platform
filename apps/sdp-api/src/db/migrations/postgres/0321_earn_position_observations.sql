@@ -1,0 +1,39 @@
+-- Sparse balance observations for proportional accounting. A value change
+-- alone never writes a row. A later receipt can supersede a balance inference.
+CREATE TABLE earn_position_observations (
+    organization_id TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    position_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    shares TEXT NOT NULL CHECK (shares ~ '^[0-9]+([.][0-9]+)?$'),
+    intermediate_mint TEXT,
+    intermediate_amount TEXT NOT NULL CHECK (intermediate_amount ~ '^[0-9]+([.][0-9]+)?$'),
+    PRIMARY KEY (position_id, observed_at),
+    FOREIGN KEY (position_id, organization_id, environment, provider)
+        REFERENCES earn_positions (id, organization_id, environment, provider)
+        ON DELETE CASCADE
+);
+
+ALTER TABLE earn_position_observations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE earn_position_observations FORCE ROW LEVEL SECURITY;
+CREATE POLICY sdp_tenant_isolation ON earn_position_observations
+    USING (sdp_tenant_isolation_allows(organization_id))
+    WITH CHECK (sdp_tenant_isolation_allows(organization_id));
+
+-- Preserve the balance immediately before escrow or delegation. A separate
+-- record keeps the request table's prepared SELECT * row type unchanged.
+CREATE TABLE earn_request_balances (
+    request_id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    units_before TEXT NOT NULL CHECK (units_before ~ '^[0-9]+([.][0-9]+)?$'),
+    FOREIGN KEY (request_id, organization_id, environment)
+        REFERENCES earn_vault_withdrawal_requests (id, organization_id, environment)
+        ON DELETE CASCADE
+);
+ALTER TABLE earn_request_balances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE earn_request_balances FORCE ROW LEVEL SECURITY;
+CREATE POLICY sdp_tenant_isolation ON earn_request_balances
+    USING (sdp_tenant_isolation_allows(organization_id))
+    WITH CHECK (sdp_tenant_isolation_allows(organization_id));

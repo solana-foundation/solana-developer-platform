@@ -2979,6 +2979,7 @@ describe("Earn queued withdrawal repository", () => {
         organizationId: ORG,
         toStatus: "pending",
         creationTimestamp: "1800000000",
+        unitsBefore: "100",
       });
       await repository.advanceRequest({
         withdrawalRequestId: request.id,
@@ -3008,6 +3009,15 @@ describe("Earn queued withdrawal repository", () => {
       deadlineTimestamp: null,
     });
     expect(await settledShares()).toBe("60");
+    expect((await positionLedgers([POSITION])).get(POSITION)?.events).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        shares: "40",
+        before: "100",
+        intermediateMint: INTERMEDIATE_MINT,
+        intermediateAmount: "40",
+      })
+    );
   });
 
   it("returns the winner to concurrent identical cancellation submissions", async () => {

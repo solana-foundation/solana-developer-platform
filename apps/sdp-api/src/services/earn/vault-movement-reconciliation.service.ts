@@ -57,6 +57,7 @@ import { broadcastVaultTransaction } from "@/services/earn/vault-execution.servi
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
 import { custodyRecoverySignatures } from "./async-custody-observation";
+import { shareBalanceBefore } from "./share-balance-before";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -925,6 +926,7 @@ async function settleMovement(
       ? { tokenAmountSettled: credit?.amount, payoutSwapSettled: credit?.payoutSwapSettled }
       : credit && { sharesOut: credit.amount }),
     ...(depositReceipt ? { depositReceipt } : {}),
+    sharesBefore: credit?.sharesBefore,
   });
   // Bounded observation leaves empty-position closure to the next hydrated
   // position read, which verifies live shares without another fast-lane RPC.
@@ -1023,7 +1025,13 @@ export async function repairUnvaluedDeposits(
       } else {
         const credit = await observeMovementCredit({ rpc }, movement, position);
         if (!credit) stats.unobserved += 1;
-        else if (await ledger.recordDepositShares({ ...identity, sharesOut: credit.amount }))
+        else if (
+          await ledger.recordDepositShares({
+            ...identity,
+            sharesOut: credit.amount,
+            sharesBefore: credit.sharesBefore,
+          })
+        )
           stats.repaired += 1;
       }
     } catch (error) {
@@ -1051,6 +1059,7 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
  * plus what a withdrawal's payout swap delivered.
  */
 interface MovementCredit {
+  sharesBefore?: string;
   amount: string;
   payoutSwapSettled?: string | null;
 }
@@ -1099,7 +1108,18 @@ async function observeMovementCredit(
     const { delta } = evidence;
     if (deposit) {
       if (!delta || delta.baseUnits <= 0n) return null;
-      return { amount: formatDecimalAmount(delta.baseUnits, delta.decimals) };
+      const amount = formatDecimalAmount(delta.baseUnits, delta.decimals);
+      return {
+        amount,
+        sharesBefore: shareBalanceBefore(
+          transaction,
+          movement.provider,
+          receiver,
+          position.share_mint,
+          movement.direction,
+          amount
+        ),
+      };
     }
     const payoutSwap =
       movement.payout_swap_mint == null || movement.payout_swap_input == null
@@ -1115,7 +1135,18 @@ async function observeMovementCredit(
           };
     const credit = withdrawalCredit(delta, payoutSwap);
     return (
-      credit && { amount: credit.tokenAmountSettled, payoutSwapSettled: credit.payoutSwapSettled }
+      credit && {
+        amount: credit.tokenAmountSettled,
+        payoutSwapSettled: credit.payoutSwapSettled,
+        sharesBefore: shareBalanceBefore(
+          transaction,
+          movement.provider,
+          receiver,
+          position.share_mint,
+          movement.direction,
+          movement.amount_requested
+        ),
+      }
     );
   } catch (error) {
     getLogger().warn(
@@ -1258,6 +1289,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         movementId: movement.id,
         organizationId: movement.organization_id,
         tokenAmountSettled: payout.amount,
+        sharesBefore: payout.sharesBefore,
         payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });
       if (recorded) stats.repaired += 1;

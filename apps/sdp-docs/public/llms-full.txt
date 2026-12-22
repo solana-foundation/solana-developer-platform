@@ -1463,7 +1463,17 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "tokenValue": "100.37",
   "costBasisKnown": true,
   "costBasis": "100",
-  "earned": "0.37"
+  "earned": "0.37",
+  "attribution": {
+    "periodStartedAt": "2026-11-20T15:00:41.000Z",
+    "sdpShares": "98.41",
+    "externalShares": "0",
+    "sdpIntermediateAmount": "0",
+    "externalIntermediateAmount": "0",
+    "sdpTokenValue": "100.37",
+    "externalTokenValue": "0",
+    "lifetimeEarned": "0.37"
+  }
 }
 ```
 
@@ -1473,8 +1483,12 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `shares` | Strategy shares held. `withdrawableShares` estimates how many you can withdraw now, subject to [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
-| `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
-| `earned` | Live value, including any intermediate tokens, minus `costBasis`. `null` while either is unknown or a movement just settled. |
+| `costBasis` | SDP deposits since the last full exit minus their share of payouts, in `tokenMint`. `null` while SDP can't state it exactly. |
+| `earned` | Estimated earnings for this period equal `attribution.sdpTokenValue` minus `costBasis`. `null` while either is unknown or a movement just settled. |
+
+SDP splits units and value between SDP deposits and outside activity in
+`attribution`. Each withdrawal takes the same proportion from both. Use
+`attribution.lifetimeEarned` to include earlier periods when available.
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
@@ -2040,33 +2054,63 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
-principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
-subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
-Each position reports its earnings in its deposit token:
+### Earnings from SDP deposits
 
-- `costBasis` is the net principal: finalized deposits minus observed
-  withdrawal payouts. It goes negative once payouts exceed deposits.
-- `earned` is the live value minus `costBasis`. The live value is `tokenValue`
-  plus any `parIntermediate.tokenValue`. After a full exit the position leaves
-  the list, and a detail read with `afterMovementIds` shows the yield it
-  realized. The refresh right after the exit still returns `null`, since that
-  movement just settled.
+The wallet balance includes shares acquired anywhere. Use `earned` for the
+estimated gain or loss on [deposits](/docs/earn/deposits#broadcast-from-your-wallet)
+made through SDP. A verified wallet broadcast counts the same as a submission
+through `/submit`. All values use the deposit token.
 
-Both are `null`, never `0`, while SDP can't state them exactly:
+- `costBasis` is the amount deposited through SDP in this period minus the SDP
+  share of settled payouts. It can be negative.
+- `earned` is `attribution.sdpTokenValue` minus `costBasis`.
+- `attribution.periodStartedAt` marks the first deposit in this period. A full
+  exit followed by another deposit starts a new period under the same position
+  ID. `createdAt` stays the same. `attribution.lifetimeEarned` includes earlier
+  periods when their history is available.
+
+SDP treats extra shares observed in the wallet as external. When shares leave
+the wallet, SDP splits them in proportion to the shares each source held just
+before the withdrawal. A queued withdrawal keeps the split from the time of
+the request. A cancellation that returns an intermediate token keeps the same
+split. Other intermediate tokens in the wallet add nothing to SDP earnings.
+
+For example, suppose a deposit of 100 USDC through SDP buys 100 shares and the
+wallet receives another 100 shares elsewhere. A withdrawal of 100 shares pays
+120 USDC. Half the payout, or 60 USDC, belongs to the SDP deposit. If the
+remaining shares are worth 130 USDC, the SDP share is 65 USDC. The position
+shows 40 USDC of net principal and 25 USDC of earnings.
+
+`attribution.sdpShares` and `attribution.externalShares` split the live
+shares. `sdpIntermediateAmount` and `externalIntermediateAmount` split any free
+intermediate balance. `sdpTokenValue` and `externalTokenValue` include each
+source's share of both balances. The split estimates ownership of the whole
+holding. Get a withdrawal quote for the amount you plan to sell.
+
+### When earnings are unavailable
+
+SDP uses settled movements, available transaction receipts and changes seen
+during balance reads. Offset transfers between reads can go undetected.
+Without a balance before a withdrawal, the timing of an outside deposit may
+also be unknown. Treat earnings as estimates.
+
+Both `costBasis` and `earned` are `null` in these cases.
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
-- A deposit or payout amount isn't observed yet.
-- SDP is checking a matching prepared transaction in the wallet's history.
-- After settlement, the recorded shares are missing or differ from the wallet's
-  balance. This can happen after an untracked withdrawal or a share transfer.
+- A deposit or payout amount is missing.
+- SDP is checking a matching transaction in the wallet's history.
+- Shares left without a known payout, or SDP can't reconcile the balances.
 - A movement is still settling, or a queued withdrawal is open.
 
-`earned` is also `null` while the live value is unavailable, and for 30
-seconds after a movement settles, until a fresh balance reflects it. Each token
-total carries both fields. They stay `null` while `summary.costBasisCoverage` is
-`unknown`, which means some position in the selection has no purchase history.
-A closed position leaves the totals, along with what it earned.
+`earned` is also `null` while the live value is unavailable and for 30 seconds
+after settlement. SDP omits `attribution` until it can value the position.
+A detail read with `afterMovementIds` can show the realized earnings after a
+full exit. A closed position leaves the summary along with its earnings.
+
+Token totals include `sdpTokenValue` when every included position can be
+valued. `tokenValue` still counts the full wallet balance. The totals for
+`costBasis` and `earned` stay `null` while `summary.costBasisCoverage` is
+`unknown`.
 
 A summary counts the wallet's balance in each strategy once. If two positions
 share a holding, SDP compares their combined shares with that balance. For
@@ -2506,6 +2550,12 @@ operation before starting over to avoid moving funds twice.
 For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
 keep the SDP memo intact and save the signature. Tracking can take longer or
 miss a deposit. Check the signature before retrying.
+
+For customer earnings, use the position's `earned` estimate. The wallet can
+also hold shares acquired elsewhere. SDP splits withdrawals proportionally
+and starts a new earnings period after a full exit. See
+[Balances and earnings](/docs/earn/balances#earnings-from-sdp-deposits)
+for the limits of balance observations.
 
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
@@ -36026,17 +36076,37 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`discovered`** · `boolean`
 
+      - **`attribution`** · `object`
+
+        Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.
+
+        - **`periodStartedAt`** · `string | null` · required · format `date-time`
+
+        - **`sdpShares`** · `string` · required
+
+        - **`externalShares`** · `string` · required
+
+        - **`sdpIntermediateAmount`** · `string` · required
+
+        - **`externalIntermediateAmount`** · `string` · required
+
+        - **`sdpTokenValue`** · `string` · required
+
+        - **`externalTokenValue`** · `string` · required
+
+        - **`lifetimeEarned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$`
+
       - **`costBasisKnown`** · `boolean` · required
 
         False when the purchase history is unknown. Both `costBasis` and `earned` are then null.
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
+        Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-        The wallet's live strategy value, including any intermediate tokens, minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
+        Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
 
     - **`hasMore`** · `boolean` · required
 
@@ -36158,6 +36228,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
 
+          - **`sdpTokenValue`** · `string`
+
+            Live value attributed to SDP deposits. Omitted when any included holding is unresolved. tokenValue still includes outside units.
+
           - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
             Sum of the included positions' net principal. Null if coverage is unknown or any included `costBasis` is null.
@@ -36179,6 +36253,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
           Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
+
+        - **`sdpTokenValue`** · `string`
+
+          Live value attributed to SDP deposits. Omitted when any included holding is unresolved. tokenValue still includes outside units.
 
         - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
@@ -36328,7 +36406,17 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzD
         "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "costBasisKnown": true,
         "costBasis": "100",
-        "earned": "0.37"
+        "earned": "0.37",
+        "attribution": {
+          "periodStartedAt": "2026-11-20T15:00:41.000Z",
+          "sdpShares": "98.41",
+          "externalShares": "0",
+          "sdpIntermediateAmount": "0",
+          "externalIntermediateAmount": "0",
+          "sdpTokenValue": "100.37",
+          "externalTokenValue": "0",
+          "lifetimeEarned": "0.37"
+        }
       }
     ],
     "hasMore": false,
@@ -36472,17 +36560,37 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`discovered`** · `boolean`
 
+    - **`attribution`** · `object`
+
+      Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.
+
+      - **`periodStartedAt`** · `string | null` · required · format `date-time`
+
+      - **`sdpShares`** · `string` · required
+
+      - **`externalShares`** · `string` · required
+
+      - **`sdpIntermediateAmount`** · `string` · required
+
+      - **`externalIntermediateAmount`** · `string` · required
+
+      - **`sdpTokenValue`** · `string` · required
+
+      - **`externalTokenValue`** · `string` · required
+
+      - **`lifetimeEarned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$`
+
     - **`costBasisKnown`** · `boolean` · required
 
       False when the purchase history is unknown. Both `costBasis` and `earned` are then null.
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
+      Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-      The wallet's live strategy value, including any intermediate tokens, minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
+      Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
 
     - **`balanceReadContext`** · `object`
 
@@ -36607,6 +36715,16 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions/position_example"
     "costBasisKnown": true,
     "costBasis": "100",
     "earned": "0.37",
+    "attribution": {
+      "periodStartedAt": "2026-11-20T15:00:41.000Z",
+      "sdpShares": "98.41",
+      "externalShares": "0",
+      "sdpIntermediateAmount": "0",
+      "externalIntermediateAmount": "0",
+      "sdpTokenValue": "100.37",
+      "externalTokenValue": "0",
+      "lifetimeEarned": "0.37"
+    },
     "balanceReadContext": {
       "afterMovementIds": [
         "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"

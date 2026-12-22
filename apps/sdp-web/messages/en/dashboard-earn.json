@@ -127,7 +127,7 @@
       "heldMore": "{count} more strategies",
       "available": "available",
       "netEarnings": "est. earnings",
-      "earnedCaption": "Est. earnings are {amount}. We add settled withdrawals to the value of open positions and subtract settled deposits. Fees, rounding and changes in share value can lower the result.",
+      "earnedCaption": "Est. earnings are {amount}. We count the share of open positions and withdrawals from SDP deposits since the last full exit. Fees, rounding and outside activity between balance checks can affect the estimate.",
       "earnedUnavailable": "Shows once every open position's earnings are known",
       "actionsLabel": "Put money to work",
       "depositTile": "Deposit into a strategy",

@@ -411,6 +411,8 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     evidence: "cancel_signature" | "absent_creation";
   }): Promise<"first" | "repeat" | "gone">;
   advanceRequest(input: {
+    /** Finalized balance before the request consumed shares or a free intermediate. */
+    unitsBefore?: string;
     withdrawalRequestId: string;
     organizationId: string;
     toStatus: EarnVaultWithdrawalRequestStatus;
@@ -1808,6 +1810,13 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           .first<Record<string, unknown>>();
         if (!row) return null;
         const request = mapRequest(row);
+        if (input.unitsBefore !== undefined) {
+          await tx.execute(
+            `INSERT INTO earn_request_balances (request_id, organization_id, environment, units_before)
+             VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+            [request.id, request.organization_id, request.environment, input.unitsBefore]
+          );
+        }
         if (input.toStatus === "fulfilled") {
           // The payout belongs in the ONE authoritative ledger
           // (earn_movements), not only in this table's projection: every

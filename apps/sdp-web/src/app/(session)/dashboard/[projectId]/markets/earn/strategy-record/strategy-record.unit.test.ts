@@ -383,6 +383,17 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
+  it("dates earnings from the current deposit period after a full exit", () => {
+    const periodStartedAt = "2026-12-01T10:00:00.000Z";
+    const result = strategyRecordHoldings(
+      strategy(),
+      reads({
+        positions: [position({ attribution: { periodStartedAt } })],
+      })
+    );
+    expect(result).toMatchObject({ position: { wallets: [{ since: periodStartedAt }] } });
+  });
+
   it("lists each wallet largest first, dropping a clause it cannot state", () => {
     const holdings = strategyRecordHoldings(
       strategy(),
