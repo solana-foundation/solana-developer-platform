@@ -48,6 +48,29 @@ describe("buildApiReference", () => {
       const reference = apiReferenceSchema.parse(buildApiReference(document));
       const operations = reference.families.flatMap((family) => family.operations);
 
+      it("resolves shared response headers even on a bodyless replay", () => {
+        const archive = operations.find(
+          (operation) => operation.operationId === "archiveCounterparty"
+        );
+        const empty = archive?.responses.find((response) => response.status === "204");
+        expect(empty?.headers).toContainEqual(
+          expect.objectContaining({
+            name: "Idempotent-Replayed",
+            required: false,
+            schema: expect.objectContaining({ type: "boolean", enum: [true] }),
+          })
+        );
+        const read = operations.find((operation) => operation.operationId === "listWallets");
+        const limited = read?.responses.find((response) => response.status === "429");
+        expect(limited?.headers).toContainEqual(
+          expect.objectContaining({
+            name: "Retry-After",
+            description: expect.stringContaining("seconds"),
+            schema: expect.objectContaining({ type: "integer" }),
+          })
+        );
+      });
+
       it("documents every operation in the channel's document once, under its first tag", () => {
         expect(
           operations.map((operation) => `${operation.method} ${operation.path}`).sort()
@@ -134,6 +157,28 @@ describe("buildApiReference", () => {
       });
     });
   }
+
+  it("keeps field errors and named preparation refusals in the published reference", () => {
+    const reference = apiReferenceSchema.parse(
+      buildApiReference(createPublicOpenApiDocument({ releaseChannel: "experimental" }))
+    );
+    const earn = reference.families.find((family) => family.name === "Earn");
+    for (const [path, reason] of [
+      ["/v1/earn/deposit", "insufficient_token_balance"],
+      ["/v1/earn/withdraw", "withdrawal_limit_exceeded"],
+    ] as const) {
+      const operation = earn?.operations.find((candidate) => candidate.path === path);
+      const response = operation?.responses.find((candidate) => candidate.status === "400");
+      expect(response?.body).toMatchObject({
+        kind: "json",
+        example: { error: { details: { errors: [{ path: "amount.value" }] } } },
+        examples: {
+          balance: { value: { error: { details: { reason } } } },
+          fees: { value: { error: { details: { reason: "insufficient_sol" } } } },
+        },
+      });
+    }
+  });
 
   it("renders the Earn action's responses through its module release channel", () => {
     const document = createPublicOpenApiDocument({ releaseChannel: "experimental" });

@@ -93,7 +93,7 @@ export async function buildShareAccountConsolidation(input: {
   if (input.requestedBaseUnits > totalBaseUnits) {
     // Reads in whole share units: the API surfaces this sentence to the caller.
     throw new SdpKaminoError(
-      "INVALID_AMOUNT",
+      "WITHDRAWAL_LIMIT_EXCEEDED",
       `Kamino wallet holds ${formatDecimalAmount(totalBaseUnits, input.shareDecimals)} shares, ` +
         `below the requested ${formatDecimalAmount(input.requestedBaseUnits, input.shareDecimals)}.`
     );

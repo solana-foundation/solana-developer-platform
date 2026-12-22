@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
-import { EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS } from "@sdp/types/earn";
+import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
+import {
+  DEPOSIT_CAP_EXCEEDED,
+  EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS,
+} from "@sdp/types/earn";
 import { isVedaDepositMint } from "@sdp/types/veda-programs";
 import {
   type Address,
@@ -20,11 +24,11 @@ import {
   findQueueStatePda,
   findQueueWithdrawAssetPda,
   findUserWithdrawStatePda,
-  parseLifecycleEvents,
+  parseTransactionLifecycleEvents,
   VedaSdkError,
 } from "@vedatech/svm-sdk";
 import { z } from "zod";
-import { accountExists, minimumBalanceForRentExemption } from "./accounts";
+import { accountExists, initializedAccounts, minimumBalanceForRentExemption } from "./accounts";
 import {
   allowedUserAccountForDeposit,
   prefundOwnerRentInstruction,
@@ -39,7 +43,12 @@ import {
   queuedWithdrawalOwnerFundedAccountSizes,
   queuedWithdrawalRequestAddress,
 } from "./queue-rent";
-import { chargeAtaCreationRentTo, createdAtaAddressForMint } from "./rent";
+import {
+  chargeAtaCreationRentTo,
+  createdAtaAddresses,
+  createdAtaAddressForMint,
+  withoutExistingAtaCreates,
+} from "./rent";
 import { createVedaReadRpc, createVedaRpc } from "./rpc";
 import type {
   VedaDepositInput,
@@ -563,6 +572,28 @@ async function assetTakesDeposits(
 }
 
 /**
+ * A sponsored plan's instructions: creates of accounts that already exist are
+ * dropped and the rest charge `sponsor` (both reasons in ./rent.ts). Sent only
+ * for a sponsored plan. `held` names an account the operation's batched read
+ * already holds: asked on its own it costs no request, and the others share one.
+ */
+async function sponsorMissingAtaCreates(
+  shared: SharedClient,
+  instructions: readonly Instruction[],
+  sponsor: Address,
+  held?: Address
+): Promise<readonly Instruction[]> {
+  const created = createdAtaAddresses(instructions);
+  const reads = await Promise.all(
+    [created.filter((ata) => ata === held), created.filter((ata) => ata !== held)].map((atas) =>
+      initializedAccounts(shared.rpc, shared.commitment, atas)
+    )
+  );
+  const existing = new Set(reads.flatMap((found) => [...found]));
+  return chargeAtaCreationRentTo(withoutExistingAtaCreates(instructions, existing), sponsor);
+}
+
+/**
  * Build a deposit.
  *
  * `buildDeposit` — the INSTRUCTION-PLAN mode — never `prepareDeposit`. SDP owns
@@ -648,24 +679,14 @@ export async function buildVedaDepositPlan(
   // comparison vacuous.
   const shareMint = state.shareMint;
 
-  // The SDK's order and count preserved exactly — a Veda plan can carry
-  // `protectedInstructionGroups` requiring adjacency, and the rent rewrite
-  // swaps ONE ACCOUNT on the ATA creates without adding, dropping or
-  // reordering anything. The swap is the only way to honour `rentPayer` here:
-  // the SDK names the owner as every create's funding payer and offers no
-  // alternative (see ./rent.ts).
   const sponsor =
     input.rentPayer === undefined || input.rentPayer === input.owner ? undefined : input.rentPayer;
-  const instructions =
-    sponsor === undefined
-      ? [...plan.instructions]
-      : [...chargeAtaCreationRentTo([...plan.instructions], sponsor)];
-
   // Whether rent is actually charged is chain state, not plan shape: the
   // create is idempotent, so only this read can say. The caller records the
   // answer to refund the right party when the account closes (contract and
   // pre-execution residual on `EarnVaultTransactionPlan.createsShareAccount`).
-  const shareAta = createdAtaAddressForMint(instructions, shareMint);
+  // Read from the SDK's plan: a sponsored one no longer names an existing account.
+  const shareAta = createdAtaAddressForMint(plan.instructions, shareMint);
   const createsShareAccount =
     shareAta === undefined
       ? undefined
@@ -680,24 +701,35 @@ export async function buildVedaDepositPlan(
   // the program's create consumes in the same transaction (mechanism and
   // residuals in ./allowed-user.ts). Wallet-pays plans change nothing: the
   // owner funds its own record, as the program intends.
-  const allowedUser = allowedUserAccountForDeposit(instructions, config.vaultProgramAddress);
-  let finalInstructions: readonly Instruction[] = instructions;
-  if (
-    sponsor !== undefined &&
-    allowedUser !== undefined &&
-    !(await accountExists(operation.shared.rpc, operation.shared.commitment, allowedUser))
-  ) {
-    const rent = await minimumBalanceForRentExemption(
-      runtime.rpcUrl,
-      VEDA_ALLOWED_USER_ACCOUNT_SIZE
-    );
-    finalInstructions = [prefundOwnerRentInstruction(sponsor, input.owner, rent), ...instructions];
+  //
+  // The SDK's order is preserved: a Veda plan can carry
+  // `protectedInstructionGroups` requiring adjacency. A sponsored plan drops
+  // only the ATA creates of accounts that exist and swaps ONE ACCOUNT on the
+  // rest. The swap is the only way to honour `rentPayer` here: the SDK names
+  // the owner as every create's funding payer and offers no alternative (see
+  // ./rent.ts).
+  let instructions: readonly Instruction[] = plan.instructions;
+  if (sponsor !== undefined) {
+    const allowedUser = allowedUserAccountForDeposit(instructions, config.vaultProgramAddress);
+    const owesAllowedUserRent =
+      allowedUser !== undefined &&
+      !(await accountExists(operation.shared.rpc, operation.shared.commitment, allowedUser));
+    const [sponsored, rent] = await Promise.all([
+      sponsorMissingAtaCreates(operation.shared, instructions, sponsor, shareAta),
+      owesAllowedUserRent
+        ? minimumBalanceForRentExemption(runtime.rpcUrl, VEDA_ALLOWED_USER_ACCOUNT_SIZE)
+        : undefined,
+    ]);
+    instructions =
+      rent === undefined
+        ? sponsored
+        : [prefundOwnerRentInstruction(sponsor, input.owner, rent), ...sponsored];
   }
 
   return assertPlanTargetsCluster(
     {
       cluster: config.cluster,
-      instructions: finalInstructions,
+      instructions,
       lookupTables: [],
       assetIdentity: {
         depositTokenMint: operation.assetMint,
@@ -858,7 +890,7 @@ export async function buildVedaWithdrawPlan(
   const instructions =
     input.rentPayer === undefined || input.rentPayer === input.owner
       ? [...plan.instructions]
-      : [...chargeAtaCreationRentTo([...plan.instructions], input.rentPayer)];
+      : await sponsorMissingAtaCreates(operation.shared, plan.instructions, input.rentPayer);
 
   return assertPlanTargetsCluster(
     {
@@ -1367,26 +1399,24 @@ export async function buildVedaQueuedWithdrawalRequestPlan(
 
   const sponsor =
     input.rentPayer === undefined || input.rentPayer === input.owner ? undefined : input.rentPayer;
-  let instructions =
-    sponsor === undefined
-      ? ([...sdkPlan.instructions] as readonly Instruction[])
-      : chargeAtaCreationRentTo(sdkPlan.instructions as readonly Instruction[], sponsor);
+  let instructions: readonly Instruction[] = sdkPlan.instructions;
   if (sponsor !== undefined) {
     const accountSizes = queuedWithdrawalOwnerFundedAccountSizes(
       instructions,
       queueProgram,
       input.owner
     );
-    const rents = await Promise.all(
-      accountSizes.map((bytes) => minimumBalanceForRentExemption(runtime.rpcUrl, bytes))
-    );
+    const [sponsored, rents] = await Promise.all([
+      sponsorMissingAtaCreates(operation.shared, instructions, sponsor),
+      Promise.all(
+        accountSizes.map((bytes) => minimumBalanceForRentExemption(runtime.rpcUrl, bytes))
+      ),
+    ]);
     const ownerFundedRent = rents.reduce((total, rent) => total + rent, 0n);
-    if (ownerFundedRent > 0n) {
-      instructions = [
-        prefundOwnerRentInstruction(sponsor, input.owner, ownerFundedRent),
-        ...instructions,
-      ];
-    }
+    instructions =
+      ownerFundedRent > 0n
+        ? [prefundOwnerRentInstruction(sponsor, input.owner, ownerFundedRent), ...sponsored]
+        : sponsored;
   }
 
   const built: VedaQueuedWithdrawalRequestPlan = {
@@ -1590,113 +1620,72 @@ export async function readVedaQueuedWithdrawalRequest(
   return { requestAddress: input.request, status: request.status, request };
 }
 
-/** Decode queue lifecycle logs without allowing the SDK's Kit-7 types to escape. */
+/** Veda emits requests in logs and solver fills through Anchor event CPIs. */
 export function parseVedaWithdrawalLifecycleEvents(
-  logs: readonly string[] | null | undefined,
+  receipt: EarnVaultQueuedWithdrawalReceipt,
   scales: VedaWithdrawalLifecycleScales
 ): readonly VedaWithdrawalLifecycleEvent[] {
   const shareDecimals = mintDecimals(scales.shareDecimals, "share decimals");
   const assetDecimals = mintDecimals(scales.assetDecimals, "asset decimals");
-  const trustedLogs = lifecycleLogsEmittedByProgram(logs, String(scales.queueProgramAddress));
-  return parseLifecycleEvents(trustedLogs).flatMap(
-    (event: Kit7): VedaWithdrawalLifecycleEvent[] => {
-      switch (event.kind) {
-        case "withdrawalRequested":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              shares: formatAtomic(BigInt(event.shares), shareDecimals),
-              assets: formatAtomic(BigInt(event.assets), assetDecimals),
-              creationTimestamp: BigInt(event.creationTime).toString(),
-              maturityTimestamp: BigInt(event.maturityTime).toString(),
-              deadlineTimestamp: BigInt(event.deadline).toString(),
-            },
-          ];
-        case "withdrawalCancelled":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              sharesReturned: formatAtomic(BigInt(event.sharesReturned), shareDecimals),
-              cancelledAt: BigInt(event.cancelledAt).toString(),
-            },
-          ];
-        case "withdrawalFulfilled":
-          return [
-            {
-              kind: event.kind,
-              queueState: address(String(event.queueState)),
-              requestAddress: address(String(event.request)),
-              vaultId: BigInt(event.vaultId).toString(),
-              owner: address(String(event.user)),
-              assetMint: address(String(event.assetMint)),
-              nonce: BigInt(event.nonce).toString(),
-              sharesBurned: formatAtomic(BigInt(event.sharesBurned), shareDecimals),
-              assetsPaid: formatAtomic(BigInt(event.assetsPaid), assetDecimals),
-              vaultAssetsOut: formatAtomic(BigInt(event.vaultAssetsOut), assetDecimals),
-              excessReturned: formatAtomic(BigInt(event.excessReturned), assetDecimals),
-              fulfilledAt: BigInt(event.fulfilledAt).toString(),
-            },
-          ];
-        default:
-          return [];
-      }
+  return parseTransactionLifecycleEvents(
+    // SAFETY: Kit 7.1 returns the same JSON keys and instruction data the
+    // SDK reads with Kit 7.0. Earn drops the address brands at its boundary.
+    receipt as Parameters<typeof parseTransactionLifecycleEvents>[0],
+    [scales.queueProgramAddress]
+  ).flatMap((event): VedaWithdrawalLifecycleEvent[] => {
+    switch (event.kind) {
+      case "withdrawalRequested":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            shares: formatAtomic(BigInt(event.shares), shareDecimals),
+            assets: formatAtomic(BigInt(event.assets), assetDecimals),
+            creationTimestamp: BigInt(event.creationTime).toString(),
+            maturityTimestamp: BigInt(event.maturityTime).toString(),
+            deadlineTimestamp: BigInt(event.deadline).toString(),
+          },
+        ];
+      case "withdrawalCancelled":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            sharesReturned: formatAtomic(BigInt(event.sharesReturned), shareDecimals),
+            cancelledAt: BigInt(event.cancelledAt).toString(),
+          },
+        ];
+      case "withdrawalFulfilled":
+        return [
+          {
+            kind: event.kind,
+            queueState: address(String(event.queueState)),
+            requestAddress: address(String(event.request)),
+            vaultId: BigInt(event.vaultId).toString(),
+            owner: address(String(event.user)),
+            assetMint: address(String(event.assetMint)),
+            nonce: BigInt(event.nonce).toString(),
+            sharesBurned: formatAtomic(BigInt(event.sharesBurned), shareDecimals),
+            assetsPaid: formatAtomic(BigInt(event.assetsPaid), assetDecimals),
+            vaultAssetsOut: formatAtomic(BigInt(event.vaultAssetsOut), assetDecimals),
+            excessReturned: formatAtomic(BigInt(event.excessReturned), assetDecimals),
+            fulfilledAt: BigInt(event.fulfilledAt).toString(),
+          },
+        ];
+      default:
+        return [];
     }
-  );
-}
-
-/**
- * Anchor's event parser accepts any `Program data:` line and cannot know which
- * program emitted it. Preserve only lines emitted while the configured queue
- * program is the active invocation frame; otherwise a later transaction that
- * merely mentions a closed request PDA could forge a terminal-looking event.
- */
-function lifecycleLogsEmittedByProgram(
-  logs: readonly string[] | null | undefined,
-  expectedProgram: string
-): readonly string[] {
-  if (!logs) return [];
-  const invocationStack: string[] = [];
-  const trusted: string[] = [];
-  for (const log of logs) {
-    const invocation = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[(\d+)\]$/.exec(log);
-    if (invocation) {
-      const depth = Number(invocation[2]);
-      if (!Number.isSafeInteger(depth) || depth < 1 || depth > invocationStack.length + 1) {
-        invocationStack.length = 0;
-        continue;
-      }
-      invocationStack.length = depth - 1;
-      invocationStack.push(invocation[1] ?? "");
-      continue;
-    }
-
-    const completion = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) (?:success|failed:.*)$/.exec(log);
-    if (completion) {
-      if (invocationStack.at(-1) !== completion[1]) {
-        invocationStack.length = 0;
-      } else {
-        invocationStack.pop();
-      }
-      continue;
-    }
-
-    if (log.startsWith("Program data: ") && invocationStack.at(-1) === expectedProgram) {
-      trusted.push(log);
-    }
-  }
-  return trusted;
+  });
 }
 
 function queuedRequestView(
@@ -1908,6 +1897,12 @@ export function mapVedaSdkError(
         { cause }
       );
     case "INVALID_AMOUNT":
+      if (cause.context.issue === DEPOSIT_CAP_EXCEEDED)
+        return new SdpVedaError("DEPOSIT_LIMIT_EXCEEDED", message, { cause });
+      // The pinned SDK gives this live position check no issue code. Match only
+      // its exact withdrawal error. A changed sentence stays an invalid amount.
+      if (refusalCode === "WITHDRAW_REFUSED" && cause.message === "Insufficient share balance")
+        return new SdpVedaError("WITHDRAWAL_LIMIT_EXCEEDED", message, { cause });
       // `issue` present means the vault refused the request (paused, capped,
       // asset disabled, insufficient balance); absent means the number itself
       // was unusable.

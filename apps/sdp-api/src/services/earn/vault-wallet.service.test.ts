@@ -678,6 +678,30 @@ describe("buildWalletDepositTransaction", () => {
     );
   });
 
+  it.each([
+    [
+      "missing_token_account",
+      "This wallet has no USDC token account. Send USDC to the wallet and try again.",
+    ],
+    [
+      "insufficient_balance",
+      "This wallet doesn't have enough USDC. Deposit a smaller amount or add more USDC.",
+    ],
+  ])("preserves the direct provider funding refusal %s", async (kind, message) => {
+    buildVaultDeposit.mockRejectedValueOnce(
+      Object.assign(new Error("source unusable"), {
+        code: "DEPOSIT_REFUSED",
+        depositShortfall: { kind, mint: TOKEN_MINT },
+      })
+    );
+    const details = { reason: "insufficient_token_balance", mint: TOKEN_MINT };
+    const expected = kind === "missing_token_account" ? { ...details, cause: kind } : details;
+    const result = buildWalletDepositTransaction(env, depositInput());
+    await expect(result).rejects.toMatchObject({ code: "BAD_REQUEST", message });
+    await expect(result).rejects.toHaveProperty("details", expected);
+    expect(simulateVaultPlan).not.toHaveBeenCalled();
+  });
+
   it("maps shared provider refusals to a caller-facing bad request", async () => {
     buildVaultDeposit.mockRejectedValue(
       new SdpVedaError("INVALID_AMOUNT", "Veda deposits require minSharesOut")
@@ -708,12 +732,39 @@ describe("buildWalletDepositTransaction", () => {
     expect(buildVaultDeposit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["kamino", "DEPOSIT_CAP_EXCEEDED", "deposit_limit_exceeded"],
+    ["veda", "DEPOSIT_CAP_EXCEEDED", "deposit_limit_exceeded"],
+    ["veda", "TELLER_PAUSED", "provider_refused"],
+  ] as const)("maps a %s %s quote to %s before building", async (provider, code, reason) => {
+    const message = "This vault cannot take the deposit right now.";
+    resolveVaultDirectClient.mockReturnValue({
+      buildVaultDeposit,
+      readVaultPositions: vi.fn(),
+      sponsoredPrograms: vi.fn(() => []),
+      quoteVaultDeposit: async () => ({
+        sharesOut: "0",
+        shareDecimals: 6,
+        blockingIssues: [{ code, message }],
+      }),
+    });
+    await expect(
+      buildWalletDepositTransaction(env, depositInput({ provider, slippageBps: 50 }))
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message,
+      details: { reason },
+    });
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+  });
+
   it("refuses a failed simulation before persisting anything", async () => {
     simulateVaultPlan.mockResolvedValue({
       ok: false,
       fault: "caller",
       error:
         "the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+      refusal: { reason: "insufficient_sol", payer: "owner" },
       raw: '"AccountNotFound"',
       logs: [],
     });
@@ -721,7 +772,7 @@ describe("buildWalletDepositTransaction", () => {
       code: "BAD_REQUEST",
       message:
         "Vault deposit simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
-      details: { simulation: '"AccountNotFound"' },
+      details: { simulation: '"AccountNotFound"', reason: "insufficient_sol", payer: "owner" },
     });
     const row = await getDb(env)
       .prepare("SELECT COUNT(*)::int AS builds FROM earn_wallet_transactions")
@@ -851,6 +902,31 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     }
   );
 
+  it.each(["frozen", "different mint", "swap"])(
+    "keeps a %s refusal separate from direct funding",
+    async (caseName) => {
+      fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+      const depositShortfall =
+        caseName === "frozen"
+          ? undefined
+          : {
+              kind: "insufficient_balance",
+              mint: caseName === "swap" ? TOKEN_MINT : VAULT,
+            };
+      buildVaultDeposit.mockRejectedValueOnce(
+        Object.assign(new Error("source unusable"), {
+          code: "DEPOSIT_REFUSED",
+          depositShortfall,
+        })
+      );
+      const input = caseName === "swap" ? swapDepositInput() : depositInput();
+      await expect(buildWalletDepositTransaction(env, input)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "provider_refused" },
+      });
+    }
+  );
+
   it("refuses a swap floor over the vault cap before building or simulating the deposit", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
 
@@ -881,6 +957,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
     expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
     expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+    expect(simulateVaultPlan.mock.calls.map(([call]) => call.fundingMint)).toEqual([
+      SOURCE_MINT,
+      SOURCE_MINT,
+    ]);
     expect(result.built.amount_requested).toBe("24.8");
     expect(await countRows("earn_wallet_transactions")).toBe(1);
   });

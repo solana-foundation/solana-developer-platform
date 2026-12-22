@@ -15,8 +15,15 @@ import type {
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
+  EARN_PREPARATION_REFUSAL,
+  type EarnPreparationRefusal,
+  INSUFFICIENT_WITHDRAWAL_LIQUIDITY,
+} from "@sdp/types/earn";
+import {
   EARN_WITHDRAWAL_ROUTE_BY_ID,
+  EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalRoute,
+  type EarnWithdrawalRouteUnavailable,
   earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
@@ -52,9 +59,9 @@ import {
   type WalletQueuedWithdrawalBuiltTransaction,
 } from "./vault-queued-withdraw.service";
 import {
-  isVaultProviderRefusal,
   rethrowVaultProviderFailure,
   vaultProviderErrorCode,
+  vaultProviderRefusal,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
@@ -84,7 +91,11 @@ export interface PreparedStrategyWithdrawalChoice {
  */
 export type PlannedWithdrawalExitOutcome =
   | { readonly status: "open"; readonly choice: PreparedStrategyWithdrawalChoice }
-  | { readonly status: "closed"; readonly reason: string | null }
+  | {
+      readonly status: "closed";
+      readonly reason: string | null;
+      readonly refusal?: EarnPreparationRefusal | typeof EARN_WITHDRAWAL_ROUTE_UNAVAILABLE;
+    }
   | { readonly status: "unreadable"; readonly cause: unknown };
 
 /** One exit the strategy offers for this withdrawal, and what planning found. */
@@ -161,18 +172,29 @@ const open = (choice: PreparedStrategyWithdrawalChoice): PlannedWithdrawalExitOu
 const closed = (reason: string | null): PlannedWithdrawalExitOutcome => ({
   status: "closed",
   reason,
+  refusal: EARN_PREPARATION_REFUSAL.provider,
+});
+
+const unavailable = (reason: string): PlannedWithdrawalExitOutcome => ({
+  status: "closed",
+  reason,
+  refusal: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
 });
 
 /** A provider refusal closes the exit; any other failure leaves it unreadable. */
 function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
-  if (cause instanceof StrategyOutputTooSmallError || isVaultProviderRefusal(cause))
-    return closed(cause.message);
+  if (cause instanceof StrategyOutputTooSmallError)
+    return { status: "closed", reason: cause.message };
+  const refusal = vaultProviderRefusal(cause);
+  if (refusal) return { status: "closed", reason: refusal.message, refusal: refusal.reason };
   return { status: "unreadable", cause };
 }
 
 /** A route its provider reports closed, with the provider's own first reason. */
 function blocked(issues: readonly EarnVaultDepositQuoteIssue[]): PlannedWithdrawalExitOutcome {
-  return closed(issues[0]?.message ?? null);
+  const issue = issues[0];
+  if (issue?.code === INSUFFICIENT_WITHDRAWAL_LIQUIDITY) return unavailable(issue.message);
+  return closed(issue?.message ?? null);
 }
 
 async function prepareRecoveryChoices(
@@ -364,7 +386,7 @@ export async function planStrategyWithdrawal(
       if (queueClient !== null && !providerOrder) {
         if (queueRead.status === "rejected") return failedExit(queueRead.reason);
         if (queueRead.value?.instant !== true)
-          return closed("Instant withdrawals are unavailable.");
+          return unavailable("Instant withdrawals are unavailable.");
       }
       const quote = supportsVaultWithdrawQuote(client)
         ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
@@ -411,7 +433,7 @@ export async function planStrategyWithdrawal(
       if (queueRead.status === "rejected") return failedExit(queueRead.reason);
       const queueAsset = queueRead.value?.queueAsset;
       if (!queueRead.value?.queued || !queueAsset?.allowWithdrawals)
-        return closed("The withdrawal queue is closed.");
+        return unavailable("The withdrawal queue is closed.");
       if (compareDecimalAmounts(shares, queueAsset.minimumShares) < 0)
         return closed(
           `Queued withdrawals require at least ${shareQuantity(queueAsset.minimumShares)}.`
@@ -514,6 +536,39 @@ function prepareChoice(
   return { kind: "prepare", choice, options: [choice.option, ...others.map((o) => o.option)] };
 }
 
+/** A liquidity refusal is actionable even before simulation. Only list live, open exits. */
+function closedRouteDetails(plan: StrategyWithdrawalPlan, exit: PlannedWithdrawalExit) {
+  if (exit.outcome.status !== "closed" || !exit.outcome.refusal) return undefined;
+  if (exit.route.purpose === "exit" && exit.outcome.refusal === EARN_WITHDRAWAL_ROUTE_UNAVAILABLE) {
+    return {
+      reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
+      route: exit.route.id,
+      routes: plan.exits.flatMap(({ route, outcome }) =>
+        route.purpose === "exit" && outcome.status === "open" ? [route.id] : []
+      ),
+    } satisfies EarnWithdrawalRouteUnavailable;
+  }
+  return { reason: exit.outcome.refusal };
+}
+
+/** A silent exit must not label another exit's explanation. A combined message
+ * can carry a single remedy only when every contributing exit agrees. */
+function combinedRouteDetails(plan: StrategyWithdrawalPlan) {
+  const explained = plan.exits.filter(
+    ({ outcome }) => outcome.status === "closed" && outcome.reason !== null
+  );
+  const exits = explained.length === 0 ? plan.exits : explained;
+  const first = exits[0];
+  if (!first) return undefined;
+  const details = closedRouteDetails(plan, first);
+  if (!details) return undefined;
+  return exits.every(
+    ({ outcome }) => outcome.status === "closed" && outcome.refusal === details.reason
+  )
+    ? details
+    : undefined;
+}
+
 /** Prepare the route a caller named, or say why it can't be taken now. */
 function prepareNamedRoute(
   plan: StrategyWithdrawalPlan,
@@ -534,7 +589,10 @@ function prepareNamedRoute(
     case "open":
       return prepareChoice(plan, exit.outcome.choice);
     case "closed":
-      throw badRequest(exit.outcome.reason ?? `${route.label} isn't available right now`);
+      throw badRequest(
+        exit.outcome.reason ?? `${route.label} isn't available right now`,
+        closedRouteDetails(plan, exit)
+      );
     case "unreadable":
       return rethrowVaultProviderFailure(exit.outcome.cause);
     default: {
@@ -605,9 +663,11 @@ export function selectStrategyWithdrawal(
   }
   if (plan.deferred !== null) throw plan.deferred;
   // Keep each distinct reason. A lone refusal already tells the caller what to fix.
-  if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE);
+  const details = combinedRouteDetails(plan);
+  if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE, details);
   throw badRequest(
-    [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" ")
+    [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" "),
+    details
   );
 }
 

@@ -1366,6 +1366,41 @@ describe("Earn customer balances", () => {
     });
   });
 
+  it("sees a sibling owner build and receipt on a custody-only ledger read", async () => {
+    const db = getDb(env);
+    const walletId = await seedOperationCustodyWallet("sibling-receipt");
+    const positionId = generateEarnPositionId();
+    await db.execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+        kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    await db.execute(
+      `INSERT INTO earn_position_observations (organization_id, environment, position_id, provider,
+        observed_at, newest_slot, shares, intermediate_amount)
+       VALUES (?, 'sandbox', ?, 'kamino', now(), 1, '2', '0')`,
+      [tenant.org.id, positionId]
+    );
+    await seedOwnerPosition();
+    const ledger = createPostgresEarnMovementsRepository(db);
+    const read = async () =>
+      (
+        await ledger.aggregatePositionLedgers({
+          organizationId: tenant.org.id,
+          environment: "sandbox",
+          positionIds: [positionId],
+          changedSince: new Date().toISOString(),
+        })
+      ).get(positionId);
+    expect(await read()).toMatchObject({ preparedOwnerTransaction: false, sharedHolding: false });
+    await externalDeposit(false);
+    expect(await read()).toMatchObject({ preparedOwnerTransaction: true, sharedHolding: false });
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
+    expect(await read()).toMatchObject({ preparedOwnerTransaction: true, sharedHolding: true });
+  });
+
   it("withholds repeat deposit earnings through a delayed receipt and restores them on settlement", async () => {
     const db = getDb(env);
     const ageLedger = () =>
@@ -4711,6 +4746,27 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("refuses a withdrawal above the live position before quoting a route", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      {
+        positionId,
+        amount: { kind: "token", mint: TOKEN, value: "30.000001" },
+      },
+      "oversized-token-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "withdrawal_limit_exceeded" } },
+    });
+    expect(mocks.choiceReads).not.toHaveBeenCalled();
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
 
   it.each([TOKEN, VAULT])("sizes a token exit from live shares for mint %s", async (mint) => {
     const positionId = await seedTokenPosition(mint);

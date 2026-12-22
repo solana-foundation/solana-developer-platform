@@ -967,6 +967,16 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(reopened.activated_at).not.toBeNull();
     });
 
+    const emptyRead = {
+      oldestSlot: 100,
+      zero: {
+        readStartedAt: "2026-08-19T12:31:00.000Z",
+        observedAt: "2026-08-19T12:31:01.000Z",
+        newestSlot: 100,
+        intermediateMint: null,
+      },
+    };
+
     it("refuses to close a holding while one of its movements is still unsettled", async () => {
       // A read can observe zero shares while a deposit is in flight (recorded,
       // not yet landed). Closing then would hide the position the landing
@@ -975,6 +985,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [pending] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: pending.updated_at,
@@ -993,9 +1004,125 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [settled] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: settled.updated_at,
+        })
+      ).toBe(true);
+    });
+
+    it.each([false, true])(
+      "allows only the closing read's own multi-slot zero (newer balance: %s)",
+      async (refilled) => {
+        const created = await ledger.createSignedVaultDepositIntent(intent());
+        const settledAt = "2026-08-19T12:30:00.000Z";
+        await ledger.advanceVaultMovement({
+          movementId: created.movement.id,
+          organizationId: ORG,
+          toStatus: "finalized",
+          confirmedAt: settledAt,
+          settledAt,
+        });
+        const [row] = await positions();
+        const positionId = created.position.id;
+        const save = (
+          readStartedAt: string,
+          observedAt: string,
+          oldestSlot: number,
+          shares: string
+        ) =>
+          ledger.recordPositionObservations({
+            organizationId: ORG,
+            environment: "sandbox",
+            readStartedAt,
+            observedAt,
+            observations: [
+              {
+                positionId,
+                oldestSlot,
+                newestSlot: oldestSlot + 1,
+                shares,
+                intermediateMint: null,
+                intermediateAmount: "0",
+              },
+            ],
+          });
+        const recordedAt = "2026-08-19T12:31:01.000Z";
+        expect(await save("2026-08-19T12:31:00.000Z", recordedAt, 100, "0")).toContain(positionId);
+        const close = {
+          positionId,
+          organizationId: ORG,
+          observedUpdatedAt: row.updated_at,
+          ...emptyRead,
+        };
+        expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+        if (refilled) {
+          expect(
+            await save("2026-08-19T12:32:00.000Z", "2026-08-19T12:32:01.000Z", 102, "5")
+          ).toContain(positionId);
+        }
+        expect(
+          await ledger.closeVaultPositionIfEmpty({
+            ...close,
+            zero: { ...close.zero, observedAt: recordedAt, newestSlot: 101 },
+          })
+        ).toBe(!refilled);
+      }
+    );
+
+    it("rejects an overlapping settlement read and rolls back a close if its zero cannot be stored", async () => {
+      const created = await ledger.createSignedVaultDepositIntent(intent());
+      const settledAt = "2026-08-19T12:30:00.000Z";
+      await ledger.advanceVaultMovement({
+        movementId: created.movement.id,
+        organizationId: ORG,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      });
+      const [row] = await positions();
+      const positionId = row.id;
+      const observedAt = "2026-08-19T12:31:01.000Z";
+      const readStartedAt = "2026-08-19T12:31:00.000Z";
+      const saved = await ledger.recordPositionObservations({
+        organizationId: ORG,
+        environment: "sandbox",
+        readStartedAt,
+        observedAt,
+        observations: [
+          {
+            positionId,
+            oldestSlot: 100,
+            newestSlot: 100,
+            shares: "5",
+            intermediateMint: null,
+            intermediateAmount: "0",
+          },
+        ],
+      });
+      expect(saved).toContain(positionId);
+      const close = {
+        positionId,
+        organizationId: ORG,
+        observedUpdatedAt: row.updated_at,
+        oldestSlot: 101,
+        zero: { readStartedAt, observedAt, newestSlot: 102, intermediateMint: null },
+      };
+      // An overlapping observation still fences the close even at a lower slot.
+      expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+      // Archiving removes the fence but keeps the primary key. Force the insert
+      // to fail after the UPDATE and check that the row remains eligible for retry.
+      await getDb(env).execute(
+        "UPDATE earn_position_observations SET status = 'archived' WHERE position_id = ?",
+        [positionId]
+      );
+      await expect(ledger.closeVaultPositionIfEmpty(close)).rejects.toThrow();
+      expect((await positions())[0].closed_at).toBeNull();
+      expect(
+        await ledger.closeVaultPositionIfEmpty({
+          ...close,
+          zero: { ...close.zero, observedAt: "2026-08-19T12:31:02.000Z" },
         })
       ).toBe(true);
     });
@@ -1023,6 +1150,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       });
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1047,6 +1175,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       // is idempotent (second call reports nothing to do) and org-scoped.
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG_OTHER,
           observedUpdatedAt: observed.updated_at,
@@ -1054,6 +1183,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(false);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1061,6 +1191,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(true);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,

@@ -14,6 +14,8 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 export type SdpVedaErrorCode = VaultProviderErrorCodeOf<
   /** A caller amount that is malformed, zero, over-precise, or out of range. */
   | "INVALID_AMOUNT"
+  | "DEPOSIT_LIMIT_EXCEEDED"
+  | "WITHDRAWAL_LIMIT_EXCEEDED"
   /** Vault, asset or position state could not be read on this cluster. */
   | "VAULT_UNREADABLE"
   /** An emitted instruction named a program that is not this cluster's. */

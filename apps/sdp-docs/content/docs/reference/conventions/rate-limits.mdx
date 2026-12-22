@@ -31,7 +31,8 @@ the rate limit headers.
 
 ## Reading the headers
 
-The three headers describe one quota. On success, SDP reports the quota
+When available, the API sends these three integer headers together on
+successes and errors. They describe one quota. On success, SDP reports the quota
 with the fewest requests left. If two have the same number left, SDP
 reports the smaller limit. On an API quota `429`, the headers describe
 the quota that refused the request.
@@ -45,7 +46,8 @@ the quota that refused the request.
 For example, if your key has 12 requests left and the organization has 2,
 the headers show the organization's limit, 2 remaining and its reset time.
 SDP counts a declining share of the previous window, so the full allowance
-may take longer to return. On a `429`, use `Retry-After` to decide when to retry.
+may take longer to return. On a `429`, use the delay in whole seconds from
+`Retry-After` to decide when to retry.
 
 ## Shared IP limits
 

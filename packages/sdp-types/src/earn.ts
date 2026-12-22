@@ -99,6 +99,21 @@ export function suggestedEarnPayoutMint(
   return earnSwapSourceTokens(cluster).some((token) => token.mint === first) ? first : null;
 }
 
+/** Provider quote issues with a specific preparation remedy. */
+export const DEPOSIT_CAP_EXCEEDED = "DEPOSIT_CAP_EXCEEDED";
+export const INSUFFICIENT_WITHDRAWAL_LIQUIDITY = "INSUFFICIENT_WITHDRAWAL_LIQUIDITY";
+
+/** Shared preparation refusals. Eligibility and route availability retain their own details. */
+export const EARN_PREPARATION_REFUSAL = {
+  sol: "insufficient_sol",
+  tokens: "insufficient_token_balance",
+  depositLimit: "deposit_limit_exceeded",
+  withdrawalLimit: "withdrawal_limit_exceeded",
+  provider: "provider_refused",
+} as const satisfies Record<string, Lowercase<string>>;
+export type EarnPreparationRefusal =
+  (typeof EARN_PREPARATION_REFUSAL)[keyof typeof EARN_PREPARATION_REFUSAL];
+
 /**
  * `details.reason` of the 400 a withdrawal answers when it can't pay out in the requested
  * stablecoin. `details.cause` says why, one of {@link EARN_PAYOUT_SWAP_CAUSES}. The same
@@ -449,6 +464,10 @@ export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
   "completed",
   "held",
 ] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** Any unrecorded build may explain a live balance change, including a held receipt. */
+export const EARN_OWNER_UNRECORDED_STATUSES = EARN_OWNER_SCAN_STATUSES.filter(
+  (status) => status !== "completed"
+);
 /** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
 export const EARN_OWNER_WITHHOLDING_STATUSES = [
   ...EARN_OWNER_RECEIPT_STATUSES,

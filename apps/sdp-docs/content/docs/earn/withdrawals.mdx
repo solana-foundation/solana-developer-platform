@@ -46,6 +46,29 @@ the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Withdrawal limits
 
+For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
+For `withdrawal_limit_exceeded` on an intermediate withdrawal, keep the same
+mint and reduce the amount. For shares or a token amount, request less or
+withdraw all shares with `amount.kind` of `all`. When you hold both shares
+and an intermediate token, `all` selects the shares first.
+
+```json title="Withdrawal above the position value"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+    "details": { "reason": "withdrawal_limit_exceeded" }
+  },
+  "meta": { "requestId": "req_example" }
+}
+```
+
+A vault can close instant withdrawals or its queue even when the owner
+holds enough shares. For `withdrawal_route_unavailable`, check `details.routes`
+for other open exits. An empty list means SDP couldn't confirm another open
+route for this amount. For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
+For `provider_refused`, show `error.message`.
+
 A balance shows what the position is worth. Fees, available funds and
 withdrawal limits affect what you can take out now.
 
@@ -153,6 +176,7 @@ custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
 An external owner and any separate `feePayer` must be signing wallets.
+A program the transaction invokes cannot pay its fees.
 If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
 `invalid_signing_address` on `positionId`, check who owns the position.
 For an invalid `feePayer`, use a signing wallet or omit the field to let

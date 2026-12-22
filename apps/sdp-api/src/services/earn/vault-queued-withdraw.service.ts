@@ -386,7 +386,7 @@ function queuedActionFeePayer(
 /**
  * Simulate and compile one asynchronous withdrawal action with its idempotency
  * memo. The full binding goes first. A plan it pushes past the packet limit (a
- * sponsored first Veda queue request: 1248 bytes) is refused before any RPC
+ * sponsored first Veda queue request: 1290 bytes) is refused before any RPC
  * read and retried with the compact binding over the same provider plan, so
  * neither the request nor its provider reads change. One that still cannot fit
  * is the caller's typed 400 before anything is signed.
@@ -423,11 +423,11 @@ async function compileWalletPlan(input: {
       fee,
       allowedVersion: input.allowedTransactionVersion,
     });
-    if (!simulation.ok)
-      throw badRequest(
-        `Asynchronous withdrawal simulation failed: ${simulation.error}`,
-        rawSimulationDetails(simulation.raw)
-      );
+    if (!simulation.ok) {
+      const message = `Asynchronous withdrawal simulation failed: ${simulation.error}`;
+      if (simulation.fault === "sponsor") throw internalError(message);
+      throw badRequest(message, rawSimulationDetails(simulation.raw, simulation.refusal));
+    }
     return compileUnsignedVaultTransaction({
       deadline,
       expectedAssetIdentity,

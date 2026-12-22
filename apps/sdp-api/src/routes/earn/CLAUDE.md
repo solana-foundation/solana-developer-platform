@@ -275,7 +275,7 @@ independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at 
 
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
-1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+1290 bytes full and 1205 compact. Queued actions (request, recovery, release)
 re-bind the same provider plan, so nothing is re-read, and a plan without lookup
 tables is sized before any RPC, so the retry costs no round trip. One still too
 large refuses before signing with `400` `details.reason: transaction_too_large`
@@ -469,19 +469,44 @@ as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never
 hides it.
 
-`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
-value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. SDP records
-movements before sending. A wallet broadcast can precede its observation.
-Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
-movement, a pending wallet receipt or an open queued request. Compare net
-settled share units with the live balance after the settlement window. Group
-claims on the same holding before comparing summary balances. A change within
-`LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
-withholds `earned` only: the balance may predate it. Only financial transitions
-move `updated_at`, so polling never flaps it. A position uses only its own
-ledger. The summary combines every claim it collapses into one physical
-holding, and its totals are null while `costBasisCoverage` is `unknown`.
+Read `aggregatePositionLedgers` once after all live reads. Replay deposits,
+payouts and request reservations in time order. `costBasis` and `earned` cover
+the current SDP deposit period. Only `attribution.lifetimeEarned` carries prior
+realized gains across a full exit. Sum attributed values per physical holding
+before grouping by deposit token. Full wallet totals and withdrawal limits
+still include external units. Free intermediates have a separate inventory.
+
+Record sparse balance changes only for settled holdings.
+Sum `count` on `sdp_api_earn_external_positions_detected` for first verified
+external discoveries. Deduplicate by organization, environment and physical
+holding across list and detail reads. Never log wallet identifiers.
+
+When custody and address claims share a balance, record the combined change
+on one visible claim so the next summary can replay it. For a filtered list
+or detail read, include settled, open siblings in that comparison only.
+Never project their principal onto the visible claim. A sibling exit
+alone cannot make that balance exclusive. Check the combined history for
+unpriced outflows and matching ownership before replaying one claim. A
+receipt pre-balance can prove an outflow even without a prior read.
+Lock all claims on the holding in position ID order before saving a change
+or closing at zero. Check each claim for overlapping or newer observations
+in a fresh snapshot after locking. Both hydration and settlement close a
+tracked row only with a versioned zero. The close saves
+that zero in the same transaction if hydration skipped it. If a write
+fails or loses a race, keep the row visible for the next list or detail read.
+After an exit with no pre-balance, save the first matching balance too. An
+unexplained surplus at that point could have preceded or followed the exit,
+so withhold it until the timing is known.
+A verified receipt can supply the pre-balance for single-account providers.
+Order queue payouts and cancellations by the closing transaction's slot.
+When only escrow links two deposits, withhold the period estimate if the
+receipts cannot establish which landed first, the deposit or the payout.
+A prepared owner build blocks balance inference until its scan resolves. A
+matched receipt, unknown basis, missing payout, settling movement or open
+queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`
+of a read withholds valuation. Never treat an unpriced outflow as a loss or a
+positive balance change as profit. Balance observations cannot detect offsetting
+moves between reads. This is proportional attribution, not transaction history.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts

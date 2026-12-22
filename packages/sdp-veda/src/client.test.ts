@@ -6,7 +6,7 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type { EarnVaultOperationRunner } from "@sdp/earn/types";
-import type { VedaDeployment } from "@sdp/types/veda-programs";
+import { type VedaDeployment, vedaDeployment } from "@sdp/types/veda-programs";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -236,6 +236,16 @@ describe("buildVaultDeposit", () => {
       { rentPayer?: string },
     ];
     expect(String(built.rentPayer)).toBe(SPONSOR);
+  });
+
+  it("identifies the SPL deposit source on each cluster", () => {
+    for (const cluster of ["devnet", "mainnet-beta"] as const) {
+      expect(client.depositSource(cluster)).toEqual({
+        programAddress: vedaDeployment(cluster)?.vaultProgramAddress,
+        name: "user_ata",
+        slot: 5,
+      });
+    }
   });
 
   it("serializes the plan into the dependency-free Earn contract", async () => {
@@ -609,6 +619,10 @@ describe("queued withdrawal capability", () => {
       "Program data: provider-owned-payload",
       `Program ${QUEUE_PROGRAM} success`,
     ];
+    const receipt = {
+      transaction: { message: { accountKeys: [QUEUE_PROGRAM] } },
+      meta: { err: null, logMessages: logs },
+    };
     mocks.parseVedaWithdrawalLifecycleEvents.mockReturnValue([
       {
         kind: "withdrawalFulfilled",
@@ -630,23 +644,27 @@ describe("queued withdrawal capability", () => {
       client.decodeQueuedWithdrawalLifecycleEvents(sandbox, {
         providerReference: VAULT_A,
         requestAddress: VAULT_B,
-        logs,
+        receipt,
+        logsReadable: true,
         shareDecimals: 6,
         assetDecimals: 6,
       })
-    ).resolves.toEqual([
-      {
-        kind: "withdrawalFulfilled",
-        requestAddress: VAULT_B,
-        owner: OWNER,
-        assetMint: DEPOSIT_MINT,
-        nonce: "3",
-        sharesBurned: "2.5",
-        assetsPaid: "2.4875",
-        fulfilledAt: "1800000100",
-      },
-    ]);
-    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(logs, {
+    ).resolves.toEqual({
+      conclusive: false,
+      events: [
+        {
+          kind: "withdrawalFulfilled",
+          requestAddress: VAULT_B,
+          owner: OWNER,
+          assetMint: DEPOSIT_MINT,
+          nonce: "3",
+          sharesBurned: "2.5",
+          assetsPaid: "2.4875",
+          fulfilledAt: "1800000100",
+        },
+      ],
+    });
+    expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(receipt, {
       queueProgramAddress: address(QUEUE_PROGRAM),
       shareDecimals: 6,
       assetDecimals: 6,

@@ -10,7 +10,7 @@ SURFPOOL_PID_FILE="${STATE_DIR}/surfpool.pid"
 SURFPOOL_INFO_FILE="${STATE_DIR}/surfpool.json"
 
 KORA_FEE_PAYER_LAMPORTS="${KORA_FEE_PAYER_LAMPORTS:-10000000000}"
-KORA_IMAGE="${KORA_IMAGE:-ghcr.io/solana-foundation/kora:f0377c0}"
+KORA_IMAGE="${KORA_IMAGE:-ghcr.io/solana-foundation/kora@sha256:4f120544db3833ca56960d2ad27c74204e3ec0468f3bf2ee080d54dc512ac811}"
 KORA_PLATFORM="${KORA_PLATFORM:-linux/amd64}"
 KORA_REDIS_PORT="${KORA_REDIS_PORT:-0}"
 # shellcheck source=scripts/kora-surfpool/kora-url.sh
@@ -364,6 +364,7 @@ if [ -z "${SIGNER_PRIVATE_KEY:-}" ]; then
   SIGNER_PRIVATE_KEY="$(pnpm --silent --filter @sdp/api keygen:local --quiet)"
 fi
 
+custom_docker_rpc="${KORA_DOCKER_RPC_URL:-}"
 KORA_DOCKER_RPC_URL="${KORA_DOCKER_RPC_URL:-http://host.docker.internal:$(url_port "${SURFPOOL_RPC_URL}")}"
 
 umask 077
@@ -408,7 +409,7 @@ NODE
     # On Linux, host.docker.internal resolves to the docker bridge gateway,
     # from which the host's loopback-only Surfpool RPC is unreachable. Forward
     # the RPC port on the gateway address so the Kora container can reach it.
-    if [ "$(uname -s)" = "Linux" ] && [ -z "${KORA_SURFPOOL_KORA_RPC_URL:-}" ]; then
+    if [ "$(uname -s)" = "Linux" ] && [ -z "${custom_docker_rpc}" ]; then
       surfpool_port="$(url_port "${SURFPOOL_RPC_URL}")"
       gateway_ip="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
       if [ -n "${gateway_ip}" ]; then

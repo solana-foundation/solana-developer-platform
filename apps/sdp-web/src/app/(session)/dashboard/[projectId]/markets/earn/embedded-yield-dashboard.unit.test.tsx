@@ -803,14 +803,22 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
   expect(reading("Customer wallets")).toBe("1");
   expect(reading("Est. earnings")).toBe("≈$0.00");
-  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
+  expect(
+    screen.getByRole("button", {
+      name: /Estimated lifetime earnings from SDP deposits are −\$0\.000002, including closed positions\./,
+    })
+  ).toBeDefined();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
   expect(walletTable().getByText("customer_12345")).toBeDefined();
   fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(reading("est. APY")).toBe("—");
   expect(screen.getByText("$4.999998")).toBeDefined();
   expect(reading("Est. earnings")).toBe("≈$0.00");
-  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
+  expect(
+    screen.getByRole("button", {
+      name: /Estimated lifetime earnings from SDP deposits are −\$0\.000002, including closed positions\./,
+    })
+  ).toBeDefined();
   expect(screen.getByText(/customer_12345/)).toBeDefined();
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /next page/i }).hasAttribute("disabled")).toBe(false)
@@ -843,8 +851,12 @@ it.each([
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
   expect(reading("Est. earnings")).toBe(shown);
   expect(
-    screen.getByRole("button", { name: /Est\. earnings are/ }).getAttribute("aria-label")
-  ).toContain(`Est. earnings are ${exact}.`);
+    screen
+      .getByRole("button", { name: /Estimated lifetime earnings from SDP deposits are/ })
+      .getAttribute("aria-label")
+  ).toContain(
+    `Estimated lifetime earnings from SDP deposits are ${exact}, including closed positions.`
+  );
 });
 
 it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
