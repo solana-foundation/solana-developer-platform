@@ -7,7 +7,7 @@ Send your API key in the `Authorization` header. The example reads it from `SDP_
 
 <ApiExample operation="list-wallets" />
 
-The `Bearer` prefix is optional; the header also accepts the bare key.
+The `Bearer` prefix is optional and case-insensitive. Requests with the same API key share one rate limit regardless of how you capitalize the prefix. The key itself is case-sensitive, so send it exactly as issued.
 
 Each key carries three independent controls: grants, a wallet scope, and an IP allowlist. Together they give the key exactly the access its integration needs.
 
@@ -60,6 +60,7 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 
 A key without the action a signature needs is refused with `INSUFFICIENT_PERMISSIONS` and `error.details.action`, exactly as at the route.
 
-Each key is rate limited by its tier. [Rate limits](/docs/reference/conventions/rate-limits) lists the limits.
+Each key has a general request limit. Some operations also have per-key and
+organization quotas. See [Rate limits](/docs/reference/conventions/rate-limits).
 
 See [Manage API Keys](/docs/developing-with-sdp/manage-api-keys) for creating, rotating, and revoking keys.

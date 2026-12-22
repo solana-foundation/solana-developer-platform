@@ -365,6 +365,8 @@ declare module "hono" {
     requestId: string;
     traceId: string;
     requestSource: string;
+    // The quota currently described by this request's X-RateLimit-* headers.
+    reportedRateLimit?: { limit: number; remaining: number };
     // Runtime-neutral KV bundle, populated by kvStoreMiddleware.
     kv: KVStoreSet;
   }

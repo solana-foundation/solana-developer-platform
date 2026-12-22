@@ -7,6 +7,7 @@ import { FIELD_ERROR_REASONS } from "@/lib/field-errors";
 import { errorResponseSchema, errorSchema, withOpenApi } from "@/openapi/schemas/base";
 import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
+import type { EarnQuota } from "@/routes/earn/quotas";
 import { errorResponses, jsonContent } from "./helpers";
 
 const fieldErrorDescription =
@@ -74,7 +75,11 @@ export const earnDepositConflictResponse = {
 };
 
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
-export function earnErrorResponses(codes: number[], path: keyof typeof fieldExamples) {
+export function earnErrorResponses(
+  codes: number[],
+  path: keyof typeof fieldExamples,
+  quota?: EarnQuota
+) {
   const responses = errorResponses(errorResponseSchema, codes);
   if (codes.includes(400)) {
     const { reason, message } = fieldExamples[path];
@@ -93,6 +98,9 @@ export function earnErrorResponses(codes: number[], path: keyof typeof fieldExam
         })
       ),
     };
+  }
+  if (quota && codes.includes(429)) {
+    responses[429].description = `${quota.operation} have a combined limit of ${quota.actorMax} requests per minute per key or member and ${quota.orgMax} per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow \`Retry-After\`.`;
   }
   if (codes.includes(501)) {
     responses[501] = {

@@ -1,13 +1,12 @@
-import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
-import { AppError } from "@/lib/errors";
-import type { KVStoreSet } from "@/runtime/kv";
+import type { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { env } from "@/test/helpers/env";
+import { type MiddlewareTestKv, middlewareTestApp } from "@/test/helpers/middleware-app";
 import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
-import { kvStoreMiddleware } from "./kv-store";
 import { meteredQuota } from "./metered-quota";
+import { API_KEY_MAX_REQUESTS, enforceRateLimit } from "./rate-limit";
 
 const ORG_ID = "org_metered_quota_test";
 const QUOTA = { name: "test-op", actorMax: 3, orgMax: 5 };
@@ -39,40 +38,21 @@ function clerkContext(userId: string) {
   };
 }
 
-function createQuotaApp(options: { actor: Actor; kv?: "store" | "broken" | "missing" }) {
-  const app = new Hono<{ Bindings: Env }>();
-
-  if ((options.kv ?? "store") === "store") {
-    app.use("*", kvStoreMiddleware());
-  } else if (options.kv === "broken") {
-    app.use("*", async (c, next) => {
-      c.set("kv", {
-        rateLimits: {
-          admitSlidingWindow: () => Promise.reject(new Error("kv down")),
-        },
-      } as unknown as KVStoreSet);
-      await next();
-    });
-  }
+function createQuotaApp({ actor, kv = "store" }: { actor: Actor; kv?: MiddlewareTestKv }) {
+  const app = middlewareTestApp(kv);
 
   app.use("*", async (c, next) => {
-    if (options.actor.kind === "key") {
-      c.set("apiKey", apiKeyContext(options.actor.id));
+    if (actor.kind === "key") {
+      c.set("apiKey", apiKeyContext(actor.id));
+      await enforceRateLimit(c, actor.id, API_KEY_MAX_REQUESTS);
     } else {
-      c.set("clerk", clerkContext(options.actor.id));
+      c.set("clerk", clerkContext(actor.id));
     }
     await next();
   });
 
   app.use("*", meteredQuota(QUOTA));
   app.get("/op", (c) => c.json({ ok: true }));
-  app.onError((error, c) => {
-    if (error instanceof AppError) {
-      return c.json(error.toResponse(), error.statusCode as 429 | 503);
-    }
-    throw error;
-  });
-
   return app;
 }
 
@@ -80,8 +60,21 @@ async function requestOp(app: Hono<{ Bindings: Env }>): Promise<Response> {
   return await app.request("/op", {}, env);
 }
 
+function expectQuota(res: Response, limit: number, remaining: number) {
+  expect(res.headers.get("X-RateLimit-Limit")).toBe(String(limit));
+  expect(res.headers.get("X-RateLimit-Remaining")).toBe(String(remaining));
+  expect(res.headers.get("X-RateLimit-Reset")).toBe("1767225660");
+  expect(res.headers.get("Retry-After")).toBe(res.status === 429 ? "30" : null);
+}
+
 describe("meteredQuota", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
+  });
+
   afterEach(async () => {
+    vi.useRealTimers();
     await clearKVStores(env);
   });
 
@@ -91,8 +84,36 @@ describe("meteredQuota", () => {
     const res = await requestOp(app);
 
     expect(res.status).toBe(200);
+    expectQuota(res, QUOTA.actorMax, 2);
     expect(await readRateLimitCount(env, `${ORG_SCOPE}:key:key_a`)).toBe(1);
     expect(await readRateLimitCount(env, ORG_SCOPE)).toBe(1);
+  });
+
+  it("keeps the general key quota when other operations have nearly exhausted it", async () => {
+    await seedRateLimit(env, "key_a", API_KEY_MAX_REQUESTS - 2);
+    const app = createQuotaApp({ actor: { kind: "key", id: "key_a" } });
+
+    const res = await requestOp(app);
+    expect(res.status).toBe(200);
+    expectQuota(res, API_KEY_MAX_REQUESTS, 1);
+  });
+
+  it("reports the smaller limit on a tie, then the shared pool as other keys spend it", async () => {
+    const a = createQuotaApp({ actor: { kind: "key", id: "key_a" } });
+    const b = createQuotaApp({ actor: { kind: "key", id: "key_b" } });
+    await seedRateLimit(env, ORG_SCOPE, 2);
+
+    const first = await requestOp(a);
+    expect(first.status).toBe(200);
+    expectQuota(first, QUOTA.actorMax, 2);
+
+    const second = await requestOp(b);
+    expect(second.status).toBe(200);
+    expectQuota(second, QUOTA.orgMax, 1);
+
+    const last = await requestOp(a);
+    expect(last.status).toBe(200);
+    expectQuota(last, QUOTA.orgMax, 0);
   });
 
   it("isolates actor quotas: one exhausted actor does not block another", async () => {
@@ -102,7 +123,7 @@ describe("meteredQuota", () => {
     const allowed = await requestOp(createQuotaApp({ actor: { kind: "key", id: "key_b" } }));
 
     expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("Retry-After")).not.toBeNull();
+    expectQuota(blocked, QUOTA.actorMax, 0);
     expect(allowed.status).toBe(200);
   });
 
@@ -115,14 +136,17 @@ describe("meteredQuota", () => {
     expect(await readRateLimitCount(env, ORG_SCOPE)).toBe(0);
   });
 
-  it("enforces the org ceiling across actors", async () => {
+  it("reports the rejecting org even when the actor just used its last slot", async () => {
     await seedRateLimit(env, ORG_SCOPE, QUOTA.orgMax);
+    await seedRateLimit(env, `${ORG_SCOPE}:key:key_fresh`, QUOTA.actorMax - 1);
 
     const res = await requestOp(createQuotaApp({ actor: { kind: "key", id: "key_fresh" } }));
 
     expect(res.status).toBe(429);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe("RATE_LIMITED");
+    expectQuota(res, QUOTA.orgMax, 0);
+    expect(await res.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+    expect(await readRateLimitCount(env, ORG_SCOPE)).toBe(QUOTA.orgMax);
+    expect(await readRateLimitCount(env, `${ORG_SCOPE}:key:key_fresh`)).toBe(QUOTA.actorMax);
   });
 
   it("keys dashboard actors by user id", async () => {
@@ -132,22 +156,23 @@ describe("meteredQuota", () => {
     const allowed = await requestOp(createQuotaApp({ actor: { kind: "user", id: "usr_2" } }));
 
     expect(blocked.status).toBe(429);
+    expectQuota(blocked, QUOTA.actorMax, 0);
     expect(allowed.status).toBe(200);
+    expectQuota(allowed, QUOTA.actorMax, 2);
   });
 
   it("fails closed with a 503 when the counter store errors", async () => {
     const res = await requestOp(
-      createQuotaApp({ actor: { kind: "key", id: "key_a" }, kv: "broken" })
+      createQuotaApp({ actor: { kind: "key", id: "key_a" }, kv: "unavailable" })
     );
 
     expect(res.status).toBe(503);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(await res.json()).toMatchObject({ error: { code: "SERVICE_UNAVAILABLE" } });
   });
 
   it("fails closed with a 503 when no counter store is bound", async () => {
     const res = await requestOp(
-      createQuotaApp({ actor: { kind: "key", id: "key_a" }, kv: "missing" })
+      createQuotaApp({ actor: { kind: "key", id: "key_a" }, kv: "none" })
     );
 
     expect(res.status).toBe(503);
