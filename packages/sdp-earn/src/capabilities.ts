@@ -7,6 +7,7 @@ import type {
   EarnProviderSettlementProvider,
   EarnVaultDepositQuoteProvider,
   EarnVaultDirectProvider,
+  EarnVaultOwnerBatchProvider,
   EarnVaultParRedemptionProvider,
   EarnVaultProvider,
   EarnVaultProviderOrderWithdrawProvider,
@@ -53,6 +54,17 @@ const VAULT_DIRECT_METHODS = [
 export function supportsVaultDirect(client: EarnVaultProvider): client is EarnVaultDirectProvider {
   const candidate = client as Partial<Record<(typeof VAULT_DIRECT_METHODS)[number], unknown>>;
   return VAULT_DIRECT_METHODS.every((method) => typeof candidate[method] === "function");
+}
+
+export function supportsVaultOwnerBatchRead(
+  client: EarnVaultProvider
+): client is EarnVaultOwnerBatchProvider {
+  if (!supportsVaultDirect(client)) return false;
+  // SAFETY: the capability is narrowed only after testing its method's presence.
+  return (
+    typeof (client as Partial<EarnVaultOwnerBatchProvider>).readVaultPositionsForOwners ===
+    "function"
+  );
 }
 
 const VAULT_WITHDRAW_METHODS = ["buildVaultWithdrawal"] as const satisfies readonly Exclude<
