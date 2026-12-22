@@ -79,6 +79,8 @@ function amount(value: string, decimals: number, numeric: boolean) {
 
 type ConfiguredHolding = { owner: string } & ReturnType<typeof configuration>;
 
+type PlumePrice = z.output<typeof plumePriceSchema>;
+
 function configuration(ctx: EarnRuntimeContext, reference: string) {
   const scope = currentClusterScope();
   if (ctx.environment !== scope.environment)
@@ -310,52 +312,50 @@ export class PlumeVaultDirectClient
     input: EarnVaultOwnerPositionsInput
   ): Promise<EarnVaultOwnerPositionsRead> {
     if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    const holdings: ConfiguredHolding[] = [];
     const configured = input.holdings.map(
-      ({ owner, providerReference }): PromiseSettledResult<ConfiguredHolding> => {
+      ({ owner, providerReference }): PromiseSettledResult<number> => {
         try {
-          return {
-            status: "fulfilled",
-            value: { owner, ...configuration(ctx, providerReference) },
-          };
+          const holding = { owner, ...configuration(ctx, providerReference) };
+          return { status: "fulfilled", value: holdings.push(holding) - 1 };
         } catch (reason) {
           return { status: "rejected", reason };
         }
       }
     );
-    const holdings = configured.flatMap((holding) =>
-      holding.status === "fulfilled" ? [holding.value] : []
-    );
-    const readIndex = new Map(holdings.map((holding, index) => [holding, index]));
-    const vaults = [...new Map(holdings.map(({ vault }) => [vault.shareMint, vault])).values()];
+    const priceRequests = new Map<string, Promise<PlumePrice>>();
+    const priceOf = (vault: PlumeVaultDeployment) => {
+      const requested = priceRequests.get(vault.shareMint);
+      if (requested !== undefined) return requested;
+      const request = plumeExecutionRequest(
+        `/vaults/${encodeURIComponent(vault.slug)}/price`,
+        plumePriceSchema
+      );
+      priceRequests.set(vault.shareMint, request);
+      return request;
+    };
     const first = holdings[0];
     const [reads, prices] = await Promise.all([
       first === undefined
         ? []
         : readPlumeVaultsForOwners(createClusterRpc(), holdings, first.depositMint),
-      Promise.allSettled(
-        vaults.map((vault) =>
-          plumeExecutionRequest(`/vaults/${encodeURIComponent(vault.slug)}/price`, plumePriceSchema)
-        )
-      ),
+      Promise.allSettled(holdings.map(({ vault }) => priceOf(vault))),
     ]);
-    const priceByMint = new Map(vaults.map((vault, index) => [vault.shareMint, prices[index]]));
-    const results = configured.map((holding): PromiseSettledResult<EarnVaultPositionSnapshot> => {
-      if (holding.status === "rejected") return holding;
-      const { owner, vault, depositMint } = holding.value;
-      const index = readIndex.get(holding.value);
-      const read = index === undefined ? undefined : reads[index];
-      const price = priceByMint.get(vault.shareMint);
-      if (read === undefined || price === undefined)
-        return {
-          status: "rejected",
-          reason: new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read"),
-        };
+    const results = configured.map((entry): PromiseSettledResult<EarnVaultPositionSnapshot> => {
+      if (entry.status === "rejected") return entry;
+      const { owner, vault, depositMint } = holdings[entry.value];
+      const read = reads[entry.value];
+      const price = prices[entry.value];
       if (read.status === "rejected") return read;
       if (price.status === "rejected") return price;
-      return {
-        status: "fulfilled",
-        value: plumePositionSnapshot(vault, depositMint, owner, read.value.shares, price.value),
-      };
+      try {
+        return {
+          status: "fulfilled",
+          value: plumePositionSnapshot(vault, depositMint, owner, read.value.shares, price.value),
+        };
+      } catch (reason) {
+        return { status: "rejected", reason };
+      }
     });
     return toOwnerPositionsRead(
       input.holdings,
@@ -456,7 +456,7 @@ function plumePositionSnapshot(
   depositMint: string,
   owner: string,
   shareAtoms: bigint,
-  price: z.output<typeof plumePriceSchema>
+  price: PlumePrice
 ): EarnVaultPositionSnapshot {
   const shares = formatDecimalAmount(shareAtoms, vault.shareDecimals);
   return {
