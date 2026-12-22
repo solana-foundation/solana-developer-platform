@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import {
   type EarnMovementQuery,
+  earnActivityParams,
   earnMovementReads,
   isEarnMovementQueryActive,
   matchesEarnMovementHistory,
   matchesEarnMovementQuery,
+  readEarnActivityParams,
 } from "./earn-movement-list";
 import { type EarnMovement, isEarnMovement } from "./earn-movement-status";
 
@@ -31,6 +33,83 @@ const unrecordedExit = (changes: Partial<Operation> = {}) =>
     intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
     ...changes,
   });
+
+describe("readEarnActivityParams", () => {
+  type Offer = Parameters<typeof readEarnActivityParams>[1];
+  const read = (params: Record<string, string | null>, offer: Partial<Offer> = {}) => {
+    const url = new URLSearchParams();
+    for (const [name, value] of Object.entries(params)) if (value !== null) url.set(name, value);
+    return readEarnActivityParams(url, {
+      scope: "organization",
+      shelf: [{ id: "strategy" }],
+      wallets: [{ id: TREASURY.walletId }],
+      ...offer,
+    });
+  };
+  const whole = { landing: false, retired: {}, waitingFor: null };
+
+  it("reads back the Filter and the page the URL was given", () => {
+    const narrowed = query({
+      kind: "earn.deposit",
+      word: "deposited",
+      strategyId: "strategy",
+      wallet: TREASURY,
+    });
+    expect(read(earnActivityParams(narrowed, 3))).toEqual({ ...whole, query: narrowed, page: 3 });
+    expect(read(earnActivityParams(query()))).toEqual({ ...whole, query: query(), page: 1 });
+    for (const scope of ["customers", "all"] as const) {
+      const params = earnActivityParams(query({ wallet: CUSTOMER }), 2);
+      const expected = { ...whole, query: query({ wallet: CUSTOMER }), page: 2 };
+      expect(read(params, { scope })).toEqual(expected);
+    }
+  });
+
+  it("drops a strategy or wallet the Filter does not offer, and opens on the first page", () => {
+    const gone = { wallet: { walletId: "cwlt_gone" }, strategyId: "gone" };
+    expect(read(earnActivityParams({ kind: "earn.deposit", ...gone }, 3))).toEqual({
+      ...whole,
+      query: { kind: "earn.deposit" },
+      page: 1,
+      retired: { activityStrategy: null, activityWallet: null },
+    });
+    // The API refuses either wallet in a scope that lists none of its kind.
+    const retired = { activityWallet: null };
+    expect(read(earnActivityParams({ wallet: CUSTOMER })).retired).toEqual(retired);
+    const inCustomers = read(earnActivityParams({ wallet: TREASURY }), { scope: "customers" });
+    expect(inCustomers.retired).toEqual(retired);
+  });
+
+  it("waits for the list that says whether the Filter offers what the URL names", () => {
+    const both = earnActivityParams({ strategyId: "strategy", wallet: TREASURY });
+    expect(read(both, { shelf: undefined, wallets: undefined }).waitingFor).toBe("shelf");
+    expect(read(both, { wallets: undefined })).toEqual({
+      ...whole,
+      query: { strategyId: "strategy" },
+      page: 1,
+      waitingFor: "wallets",
+    });
+    // No list holds every customer, and an address is only ever a customer's.
+    const customer = earnActivityParams({ wallet: CUSTOMER });
+    expect(read(customer, { scope: "all", wallets: undefined })).toMatchObject({
+      query: { wallet: CUSTOMER },
+      waitingFor: null,
+    });
+    const unnamed = { shelf: undefined, wallets: undefined };
+    expect(read(earnActivityParams({ word: "expired" }), unnamed).waitingFor).toBeNull();
+  });
+
+  it("reads no filter beside the movement a link names", () => {
+    const linked = { ...earnActivityParams({ kind: "earn.deposit" }, 3), transaction: "movement" };
+    expect(read(linked)).toEqual({ ...whole, query: {}, page: 1, landing: true });
+  });
+
+  it("ignores a direction, a status or a page it does not know", () => {
+    const unknown = { activityKind: "earn.swap", activityStatus: "lost" };
+    for (const activityPage of ["0", "-2", "1.5", "two", "1e400"]) {
+      expect(read({ ...unknown, activityPage })).toEqual({ ...whole, query: {}, page: 1 });
+    }
+  });
+});
 
 describe("earnMovementReads", () => {
   it("reads nothing beyond the feed without a filter", () => {

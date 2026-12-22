@@ -1,31 +1,40 @@
-import { type OperationSource, operationSourceSchema } from "@sdp/types/operations";
-import type { ActivityScope } from "@sdp/types/unified-transactions";
+import type { OperationSource } from "@sdp/types/operations";
+import type { ActivityScope, ActivityWallet } from "@sdp/types/unified-transactions";
 import type { FilterMenuSearchOption } from "@sdp/ui/filter-menu";
-import { z } from "zod";
 import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
+import type { IdentityTarget } from "@/components/dashboard-identity";
 import { shortenMarketAddress } from "./earn-format";
 import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
 
-/** What Activity's rows call each customer wallet, by its address. */
-export type EarnActivityOwners = ReadonlyMap<string, string>;
+/** The customer wallets rows have named, by address, each with its external ID once read. */
+export type EarnActivityOwners = ReadonlyMap<string, string | undefined>;
 
 /**
  * Adds the customer wallets these rows name to the ones known, so a filter that lists fewer rows
- * never offers fewer wallets.
+ * never offers fewer wallets, each with the external ID its newest row carries. A customer can be
+ * given that ID after a row first listed it by address. The ID is permanent, so a row without one
+ * was read without it and never takes it away.
  *
  * @param known - The wallets rows have named so far.
- * @param rows - Activity's rows: `owner` is a customer wallet's address, `wallet` what it is called.
- * @returns The wallets known now, `known` itself when the rows name no new one.
+ * @param rows - Activity's rows, newest first: `walletTarget` says whose wallet each moved.
+ * @returns The wallets known now, `known` itself when the rows change none.
  */
 export function rememberActivityOwners(
   known: EarnActivityOwners,
-  rows: readonly { owner?: string; wallet: string }[]
+  rows: readonly {
+    operation: { activityWallet?: ActivityWallet };
+    walletTarget?: IdentityTarget;
+  }[]
 ): EarnActivityOwners {
-  const added = new Map<string, string>();
-  for (const { owner, wallet } of rows) {
-    if (owner !== undefined && !known.has(owner)) added.set(owner, wallet);
+  const next = new Map(known);
+  for (const { operation, walletTarget } of rows.toReversed()) {
+    if (walletTarget?.kind !== "customer") continue;
+    const { address } = walletTarget;
+    next.set(address, operation.activityWallet?.externalId ?? next.get(address));
   }
-  return added.size === 0 ? known : new Map([...known, ...added]);
+  const isChanged =
+    next.size > known.size || [...next].some(([address, id]) => known.get(address) !== id);
+  return isChanged ? next : known;
 }
 
 /** One wallet as the Filter lists it: its name, its short address beside it, all of it searched. */
@@ -40,56 +49,11 @@ export function earnActivityWalletValue(wallet: OperationSource): string {
 }
 
 /**
- * The wallet Activity's Filter holds: one its list names, or an address pasted that no row has
- * named, which may yet prove to be a custody wallet's (`resolveActivityWallet`).
+ * The wallet a Filter value names. An address is always a customer's: one address can be a custody
+ * wallet's too, and that wallet goes by its id.
  */
-const earnActivityWalletPickSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("listed"), wallet: operationSourceSchema }),
-  z.object({ kind: z.literal("pasted"), address: z.string() }),
-]);
-export type EarnActivityWalletPick = z.infer<typeof earnActivityWalletPickSchema>;
-
-/**
- * The wallet a Filter value names. One address can be a custody wallet's and a customer's at once,
- * so a customer the list names is kept apart from an address only pasted.
- *
- * @param value - A custody wallet's SDP id, or an address (`earnActivityWalletValue`).
- * @param wallets - The custody wallets read so far.
- * @param owners - The customer wallets rows have named.
- * @returns The pick.
- */
-export function earnActivityWalletPick(
-  value: string,
-  wallets: readonly EarnFundingWallet[] | undefined,
-  owners: EarnActivityOwners
-): EarnActivityWalletPick {
-  if (wallets?.some(({ id }) => id === value)) {
-    return { kind: "listed", wallet: { walletId: value } };
-  }
-  return owners.has(value)
-    ? { kind: "listed", wallet: { ownerAddress: value } }
-    : { kind: "pasted", address: value };
-}
-
-/**
- * The wallet to ask the API for, given the one picked. A pasted address is a customer's unless, in
- * All, a custody wallet has it. That holds for one pasted before those wallets are read, which
- * would otherwise list none of its movements. A wallet picked from the list stays as picked.
- *
- * @param pick - The wallet the Filter holds, if any.
- * @param scope - Only All lists both kinds of wallet.
- * @param wallets - The custody wallets read so far.
- * @returns The wallet to filter by.
- */
-export function resolveActivityWallet(
-  pick: EarnActivityWalletPick | undefined,
-  scope: ActivityScope,
-  wallets: readonly EarnFundingWallet[] | undefined
-): OperationSource | undefined {
-  if (pick?.kind !== "pasted") return pick?.wallet;
-  const custody =
-    scope === "all" ? wallets?.find(({ publicKey }) => publicKey === pick.address) : undefined;
-  return custody === undefined ? { ownerAddress: pick.address } : { walletId: custody.id };
+export function earnActivityWallet(value: string): OperationSource {
+  return BASE58_ADDRESS_PATTERN.test(value) ? { ownerAddress: value } : { walletId: value };
 }
 
 /**
@@ -100,7 +64,7 @@ export function resolveActivityWallet(
  * @param input.scope - Whose movements Activity lists; the API filters each by its own wallets.
  * @param input.wallets - The custody wallets.
  * @param input.owners - The customer wallets rows have named.
- * @param input.picked - The wallet filtered by, if any.
+ * @param input.picked - The value of the wallet filtered by, if any (`earnActivityWalletValue`).
  * @param input.locale - Orders the names.
  * @returns The options.
  */
@@ -114,7 +78,7 @@ export function earnActivityWalletOptions({
   scope: ActivityScope;
   wallets: readonly EarnFundingWallet[] | undefined;
   owners: EarnActivityOwners;
-  picked: OperationSource | undefined;
+  picked: string | undefined;
   locale: string;
 }): FilterMenuSearchOption[] {
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
@@ -129,22 +93,25 @@ export function earnActivityWalletOptions({
         });
   if (scope === "organization") return custody.sort(byName);
   const customers = new Map(owners);
-  if (picked !== undefined && "ownerAddress" in picked && !customers.has(picked.ownerAddress)) {
-    customers.set(picked.ownerAddress, shortenMarketAddress(picked.ownerAddress));
+  if (picked !== undefined && "ownerAddress" in earnActivityWallet(picked)) {
+    customers.set(picked, owners.get(picked));
   }
   return [
     ...custody.sort(byName),
-    ...[...customers].map(([address, name]) => walletOption(address, name, address)).sort(byName),
+    ...[...customers]
+      .map(([address, id]) => walletOption(address, id ?? shortenMarketAddress(address), address))
+      .sort(byName),
   ];
 }
 
 /**
- * The option a pasted address makes: a customer wallet no row has named yet. A custody wallet's
- * own address makes none, since the list finds that wallet by it.
+ * The option a pasted address makes: a customer wallet no row has named yet. In All a custody
+ * wallet's own address makes none, since the list finds that wallet by it, so an address waits
+ * there until those wallets are read.
  *
  * @param text - What was typed or pasted, trimmed.
  * @param scope - Organization lists no customer wallet, so there an address makes none.
- * @param wallets - The custody wallets.
+ * @param wallets - The custody wallets, undefined until read.
  * @returns The option, or null.
  */
 export function pastedActivityWallet(
@@ -153,6 +120,7 @@ export function pastedActivityWallet(
   wallets: readonly EarnFundingWallet[] | undefined
 ): FilterMenuSearchOption | null {
   if (scope === "organization" || !BASE58_ADDRESS_PATTERN.test(text)) return null;
-  if (scope === "all" && wallets?.some(({ publicKey }) => publicKey === text)) return null;
+  const isCustodyOrUnread = !wallets || wallets.some(({ publicKey }) => publicKey === text);
+  if (scope === "all" && isCustodyOrUnread) return null;
   return walletOption(text, shortenMarketAddress(text), text);
 }

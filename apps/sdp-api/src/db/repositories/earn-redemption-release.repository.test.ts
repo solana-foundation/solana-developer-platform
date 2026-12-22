@@ -656,6 +656,7 @@ describe("current redemption release storage", () => {
       queues().failActionAndRecoverRequest({
         actionId: "action_historical_A",
         organizationId: scope.organizationId,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Stale absence observation",
       })
     ).resolves.toBeNull();

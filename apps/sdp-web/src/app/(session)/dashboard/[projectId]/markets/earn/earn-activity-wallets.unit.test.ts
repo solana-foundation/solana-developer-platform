@@ -1,14 +1,12 @@
-import type { OperationSource } from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
 import { describe, expect, it } from "vitest";
 import {
   type EarnActivityOwners,
+  earnActivityWallet,
   earnActivityWalletOptions,
-  earnActivityWalletPick,
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
-  resolveActivityWallet,
 } from "./earn-activity-wallets";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 
@@ -32,15 +30,15 @@ const wallets = [
   fundingWallet("cwlt_treasury", "Treasury", TREASURY),
   fundingWallet("cwlt_ops", "  ", OPERATIONS),
 ];
-/** One customer by its reference, one by its address, as Activity's rows call them. */
+/** One customer with an external ID and one without, as Activity's rows named them. */
 const owners: EarnActivityOwners = new Map([
-  [UNNAMED, "HN7cAB…e4YWrH"],
+  [UNNAMED, undefined],
   [ACME, "acme"],
 ]);
 
-const options = (scope: ActivityScope, picked?: OperationSource) =>
+const options = (scope: ActivityScope, picked?: string) =>
   earnActivityWalletOptions({ scope, wallets, owners, picked, locale: "en" });
-const values = (scope: ActivityScope, picked?: OperationSource) =>
+const values = (scope: ActivityScope, picked?: string) =>
   options(scope, picked).map(({ value }) => value);
 
 describe("earnActivityWalletOptions", () => {
@@ -55,24 +53,27 @@ describe("earnActivityWalletOptions", () => {
     expect(values("organization")).toEqual(["cwlt_ops", "cwlt_treasury"]);
     expect(values("customers")).toEqual([ACME, UNNAMED]);
     expect(values("all")).toEqual(["cwlt_ops", "cwlt_treasury", ACME, UNNAMED]);
-    expect(options("customers")[0]).toEqual({
-      value: ACME,
-      label: "acme",
-      detail: "9WzDXw…YtAWWM",
-      keywords: ACME,
-    });
   });
 
-  it("keeps a pasted address listed while it is the pick, under the name rows give it", () => {
+  it("lists a customer's wallet by its external ID, else its short address", () => {
+    expect(options("customers")).toEqual([
+      { value: ACME, label: "acme", detail: "9WzDXw…YtAWWM", keywords: ACME },
+      { value: UNNAMED, label: "HN7cAB…e4YWrH", detail: undefined, keywords: UNNAMED },
+    ]);
+  });
+
+  it("keeps a pasted address listed while it is the pick, under the ID rows give it", () => {
     const pasted = "2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S";
-    expect(options("customers", { ownerAddress: pasted })).toContainEqual({
+    expect(options("customers", pasted)).toContainEqual({
       value: pasted,
       label: "2ojv9B…WGHG8S",
       detail: undefined,
       keywords: pasted,
     });
-    expect(options("customers", { ownerAddress: ACME })).toEqual(options("customers"));
+    expect(options("customers", ACME)).toEqual(options("customers"));
     expect(values("customers")).not.toContain(pasted);
+    // A custody wallet is listed whether or not it is the pick.
+    expect(options("all", "cwlt_ops")).toEqual(options("all"));
   });
 
   it("lists nothing it has not read", () => {
@@ -93,68 +94,87 @@ describe("pastedActivityWallet", () => {
   it("leaves a custody wallet's address to that wallet, where the scope lists it", () => {
     expect(pastedActivityWallet(TREASURY, "all", wallets)).toBeNull();
     expect(pastedActivityWallet(UNNAMED, "organization", wallets)).toBeNull();
-  });
-});
-
-describe("earnActivityWalletPick", () => {
-  it("goes back from a listed value to the wallet it names", () => {
-    for (const wallet of [{ walletId: "cwlt_treasury" }, { ownerAddress: ACME }]) {
-      expect(earnActivityWalletPick(earnActivityWalletValue(wallet), wallets, owners)).toEqual({
-        kind: "listed",
-        wallet,
-      });
-    }
-  });
-
-  it("keeps an address no row has named apart, until one does", () => {
-    const pasted = { kind: "pasted", address: TREASURY };
-    expect(earnActivityWalletPick(TREASURY, undefined, owners)).toEqual(pasted);
-    // The pick stays listed, and choosing it again there names no customer.
-    expect(values("all", { ownerAddress: TREASURY })).toContain(TREASURY);
-    expect(earnActivityWalletPick(TREASURY, wallets, owners)).toEqual(pasted);
-    expect(earnActivityWalletPick(TREASURY, wallets, new Map([[TREASURY, "acme"]]))).toEqual({
-      kind: "listed",
-      wallet: { ownerAddress: TREASURY },
-    });
-  });
-});
-
-describe("resolveActivityWallet", () => {
-  it("turns a pasted custody address into its wallet, once the wallets are read", () => {
-    const pasted = { kind: "pasted", address: TREASURY } as const;
-    const customer = { ownerAddress: TREASURY };
-    expect(resolveActivityWallet(pasted, "all", undefined)).toEqual(customer);
-    expect(resolveActivityWallet(pasted, "all", [])).toEqual(customer);
-    expect(resolveActivityWallet(pasted, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
     // Customers takes no custody wallet, so there the address is only ever a customer's.
-    expect(resolveActivityWallet(pasted, "customers", wallets)).toEqual(customer);
-    expect(resolveActivityWallet({ kind: "pasted", address: ACME }, "all", wallets)).toEqual({
-      ownerAddress: ACME,
-    });
+    expect(pastedActivityWallet(TREASURY, "customers", wallets)?.value).toBe(TREASURY);
   });
 
-  it("leaves a wallet picked from the list alone, a customer at a custody address included", () => {
-    for (const wallet of [{ ownerAddress: TREASURY }, { walletId: "cwlt_ops" }]) {
-      expect(resolveActivityWallet({ kind: "listed", wallet }, "all", wallets)).toBe(wallet);
-    }
-    expect(resolveActivityWallet(undefined, "all", wallets)).toBeUndefined();
+  it("makes none in All until the custody wallets are read, since the address may be theirs", () => {
+    expect(pastedActivityWallet(TREASURY, "all", undefined)).toBeNull();
+    expect(pastedActivityWallet(UNNAMED, "all", undefined)).toBeNull();
+    expect(pastedActivityWallet(UNNAMED, "all", [])?.value).toBe(UNNAMED);
+    expect(pastedActivityWallet(UNNAMED, "customers", undefined)?.value).toBe(UNNAMED);
+  });
+});
+
+describe("earnActivityWallet", () => {
+  it("goes back from every value the Filter lists to the wallet it names", () => {
+    const named = values("all").map(earnActivityWallet);
+    expect(named).toEqual([
+      { walletId: "cwlt_ops" },
+      { walletId: "cwlt_treasury" },
+      { ownerAddress: ACME },
+      { ownerAddress: UNNAMED },
+    ]);
+    expect(named.map(earnActivityWalletValue)).toEqual(values("all"));
+  });
+
+  it("reads an address as a customer's, a custody wallet's own included", () => {
+    const shared = earnActivityWalletOptions({
+      scope: "all",
+      wallets,
+      owners: new Map([[TREASURY, "acme"]]),
+      picked: undefined,
+      locale: "en",
+    });
+    const wallet = (label: string) =>
+      shared
+        .filter((option) => option.label === label)
+        .map(({ value }) => earnActivityWallet(value));
+    expect(wallet("acme")).toEqual([{ ownerAddress: TREASURY }]);
+    expect(wallet("Treasury")).toEqual([{ walletId: "cwlt_treasury" }]);
   });
 });
 
 describe("rememberActivityOwners", () => {
+  const row = (address: string, externalId?: string) => ({
+    operation: { activityWallet: { address, externalId } },
+    walletTarget: { kind: "customer", address } as const,
+  });
+
   it("adds the customers rows name and forgets none the next rows leave out", () => {
     const first = rememberActivityOwners(new Map(), [
-      { owner: ACME, wallet: "acme" },
-      { owner: ACME, wallet: "acme" },
-      { wallet: "Treasury" },
+      row(ACME, "acme"),
+      row(ACME, "acme"),
+      { operation: {}, walletTarget: { kind: "wallet", id: "cwlt_treasury" } },
+      { operation: {} },
     ]);
     expect([...first]).toEqual([[ACME, "acme"]]);
-    const second = rememberActivityOwners(first, [{ owner: UNNAMED, wallet: "HN7cAB…e4YWrH" }]);
-    expect([...second.keys()]).toEqual([ACME, UNNAMED]);
+    const second = rememberActivityOwners(first, [row(UNNAMED)]);
+    expect([...second]).toEqual([
+      [ACME, "acme"],
+      [UNNAMED, undefined],
+    ]);
+  });
+
+  it("gives a customer the external ID its newest row carries, and never takes it away", () => {
+    const byAddress = row(UNNAMED);
+    const byId = row(UNNAMED, "beta-fund");
+    const before = rememberActivityOwners(new Map(), [byAddress]);
+    const named = rememberActivityOwners(before, [byId, byAddress]);
+    expect([...named]).toEqual([[UNNAMED, "beta-fund"]]);
+    // Not every read carries the ID, so a row without it says nothing new.
+    expect(rememberActivityOwners(named, [byAddress])).toBe(named);
+    const { walletTarget } = byAddress;
+    expect(rememberActivityOwners(named, [{ operation: {}, walletTarget }])).toBe(named);
+
+    const rows = [row(UNNAMED, "beta-fund-2"), byId];
+    const renamed = rememberActivityOwners(named, rows);
+    expect([...renamed]).toEqual([[UNNAMED, "beta-fund-2"]]);
+    expect(rememberActivityOwners(renamed, rows)).toBe(renamed);
   });
 
   it("hands back the same wallets when the rows name no new one, so a render settles", () => {
-    expect(rememberActivityOwners(owners, [{ owner: ACME, wallet: "acme" }])).toBe(owners);
+    expect(rememberActivityOwners(owners, [row(ACME, "acme"), row(UNNAMED)])).toBe(owners);
     expect(rememberActivityOwners(owners, [])).toBe(owners);
   });
 });

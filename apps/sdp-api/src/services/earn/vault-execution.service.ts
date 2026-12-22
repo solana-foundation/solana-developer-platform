@@ -557,6 +557,8 @@ export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecution
 }
 
 export interface UnsignedVaultTransaction {
+  /** Reuse the simulated addresses to review the final wire message without another RPC. */
+  lookupTables: AddressesByLookupTableAddress;
   /**
    * Wire bytes awaiting owner and any fee-payer signatures. Required provider
    * signatures are already verified and preserved on their exact message.
@@ -588,7 +590,11 @@ export function compileUnsignedVaultTransaction(
     const bytes = Uint8Array.from(
       Buffer.from(input.plan.providerTransaction.transactionBase64, "base64")
     );
-    return { bytes, lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight };
+    return {
+      bytes,
+      lookupTables: input.prepared.lookupTables,
+      lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight,
+    };
   }
   if (input.prepared.plan !== input.plan) {
     throw new Error("Vault execution preparation belongs to a different plan");
@@ -626,7 +632,7 @@ export function compileUnsignedVaultTransaction(
   }
   assertVaultTransactionFits(transaction, feePayer === undefined ? false : "caller-provided");
   const bytes = new Uint8Array(getTransactionEncoder().encode(transaction));
-  return { bytes, lastValidBlockHeight: String(lastValidBlockHeight) };
+  return { bytes, lookupTables, lastValidBlockHeight: String(lastValidBlockHeight) };
 }
 
 /**
@@ -799,7 +805,11 @@ export async function simulateVaultPlan(
       ok: true,
       prepared: {
         plan: input.plan,
-        lookupTables: {},
+        lookupTables: Object.fromEntries(
+          Object.entries(input.plan.providerTransaction.resolvedLookupTables).map(
+            ([key, entries]) => [address(key), entries.map((entry) => address(entry))]
+          )
+        ),
         // Unused: the provider's bytes are handed out as the provider built them.
         version: 0,
         blockhash: parseBlockhash(compiled.lifetimeToken),

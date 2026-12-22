@@ -1,7 +1,16 @@
-import type { Operation, OperationSource, OperationStatusFilter } from "@sdp/types/operations";
+import {
+  OPERATION_KINDS,
+  type Operation,
+  type OperationSource,
+  type OperationStatusFilter,
+} from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { EarnOperationsQuery } from "@/lib/earn-client";
+import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
+import { earnActivityWallet, earnActivityWalletValue } from "./earn-activity-wallets";
+import { movementSource } from "./earn-funding-wallets";
 import {
+  EARN_MOVEMENT_WORDS,
   type EarnMovement,
   type EarnMovementWord,
   earnMovementStatus,
@@ -19,6 +28,95 @@ export interface EarnMovementQuery {
   strategyId?: string;
   /** A custody wallet by its SDP id, or a customer's by its address. */
   wallet?: OperationSource;
+}
+
+/** The URL fields the Filter and the page live in, which a switch to unfiltered Activity resets. */
+export function earnActivityParams(query: EarnMovementQuery, page = 1) {
+  return {
+    [EARN_MOVEMENT_PARAM]: null,
+    activityKind: query.kind ?? null,
+    activityStatus: query.word ?? null,
+    activityStrategy: query.strategyId ?? null,
+    activityWallet: query.wallet ? earnActivityWalletValue(query.wallet) : null,
+    activityPage: activityPageParam(page),
+  };
+}
+
+export function activityPageParam(page: number) {
+  return page > 1 ? String(page) : null;
+}
+
+/** What a strategy or wallet in the URL is checked against, each list undefined until read. */
+interface EarnActivityOffer {
+  scope: ActivityScope;
+  /** The project's own shelf. */
+  shelf: readonly { id: string }[] | undefined;
+  /** The custody wallets. */
+  wallets: readonly { id: string }[] | undefined;
+}
+
+/** The Filter and the page as the URL holds them (`readEarnActivityParams`). */
+export interface EarnActivityUrl {
+  query: EarnMovementQuery;
+  page: number;
+  /** A "View in Earn" link names a movement, which an unfiltered list turns to. */
+  landing: boolean;
+  /** The fields naming a strategy or wallet the Filter does not offer, to drop from the URL. */
+  retired: Partial<Record<"activityStrategy" | "activityWallet", null>>;
+  /** The unread list that says whether the Filter offers what the URL names. */
+  waitingFor: "shelf" | "wallets" | null;
+}
+
+/**
+ * Whether the Filter offers a wallet in a scope, undefined until the custody wallets are read. The
+ * API refuses a wallet its scope does not list.
+ */
+function isWalletOffered(
+  wallet: OperationSource,
+  { scope, wallets }: EarnActivityOffer
+): boolean | undefined {
+  if ("ownerAddress" in wallet) return scope !== "organization";
+  return scope === "customers" ? false : wallets?.some(({ id }) => id === wallet.walletId);
+}
+
+/**
+ * Reads the Filter and the page back out of the URL (`earnActivityParams`). A strategy or wallet
+ * the Filter no longer offers is left out of the query, which then opens on its first page.
+ *
+ * @param params - The URL's parameters.
+ * @param offer - The scope, and the lists the Filter offers its strategies and wallets from.
+ * @returns The Filter and the page, what to drop from the URL and what is still to be read.
+ */
+export function readEarnActivityParams(
+  params: URLSearchParams,
+  offer: EarnActivityOffer
+): EarnActivityUrl {
+  if (params.has(EARN_MOVEMENT_PARAM)) {
+    return { query: {}, page: 1, landing: true, retired: {}, waitingFor: null };
+  }
+  const strategyId = params.get("activityStrategy") ?? undefined;
+  const walletValue = params.get("activityWallet");
+  const wallet = walletValue === null ? undefined : earnActivityWallet(walletValue);
+  const hasStrategy = strategyId === undefined || offer.shelf?.some(({ id }) => id === strategyId);
+  const hasWallet = wallet === undefined || isWalletOffered(wallet, offer);
+  const retired: EarnActivityUrl["retired"] = {};
+  if (hasStrategy === false) retired.activityStrategy = null;
+  if (hasWallet === false) retired.activityWallet = null;
+  const page = Number(params.get("activityPage"));
+  const isPage = Number.isSafeInteger(page) && page > 1 && Object.keys(retired).length === 0;
+  const unreadWallets = hasWallet === undefined ? "wallets" : null;
+  return {
+    query: {
+      kind: OPERATION_KINDS.find((kind) => kind === params.get("activityKind")),
+      word: EARN_MOVEMENT_WORDS.find((word) => word === params.get("activityStatus")),
+      strategyId: hasStrategy ? strategyId : undefined,
+      wallet: hasWallet ? wallet : undefined,
+    },
+    page: isPage ? page : 1,
+    landing: false,
+    retired,
+    waitingFor: hasStrategy === undefined ? "shelf" : unreadWallets,
+  };
 }
 
 /** A wallet as the operations list takes one: `EarnMovementQuery.wallet`, its keys optional. */
@@ -136,18 +234,13 @@ export function matchesEarnMovementHistory(
 }
 
 /**
- * The strategy and wallet a row names itself, where it does: a deposit's, or what SDP recorded for
- * a withdrawal. One not yet recorded names neither, so the list asks the API instead.
+ * The strategy a row names itself, where it does: a deposit's, or the one SDP recorded for a
+ * withdrawal. A withdrawal not yet recorded names none, so the list asks the API instead.
  */
-function namedHolding(
-  operation: Pick<Operation, "intent" | "result">
-): { strategyId?: string; source: OperationSource } | null {
-  return operation.intent.kind === "earn.deposit" ? operation.intent : operation.result;
-}
-
-function isSameWallet(left: OperationSource, right: OperationSource): boolean {
-  if ("walletId" in left) return "walletId" in right && left.walletId === right.walletId;
-  return "ownerAddress" in right && left.ownerAddress === right.ownerAddress;
+function namedStrategyId(operation: Pick<Operation, "intent" | "result">): string | undefined {
+  return operation.intent.kind === "earn.deposit"
+    ? operation.intent.strategyId
+    : operation.result?.strategyId;
 }
 
 /**
@@ -168,10 +261,12 @@ export function matchesEarnMovementQuery(
 ): boolean {
   if (!matchesEarnMovementHistory(operation, query)) return false;
   if (listedIds.has(operation.id)) return true;
-  const named = namedHolding(operation);
+  // Without its position, a withdrawal not yet recorded names no wallet either.
+  const source = movementSource(operation, undefined);
+  const wallet = source && earnActivityWalletValue(source);
   return (
-    (query.strategyId === undefined || named?.strategyId === query.strategyId) &&
-    (query.wallet === undefined || (named !== null && isSameWallet(named.source, query.wallet)))
+    (query.strategyId === undefined || namedStrategyId(operation) === query.strategyId) &&
+    (query.wallet === undefined || wallet === earnActivityWalletValue(query.wallet))
   );
 }
 

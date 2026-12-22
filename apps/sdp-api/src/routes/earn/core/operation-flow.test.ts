@@ -42,10 +42,12 @@ import {
   getAddressFromPublicKey,
   getBase58Decoder,
   getSignatureFromTransaction,
+  getSolanaErrorFromJsonRpcError,
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
   pipe,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
@@ -111,6 +113,7 @@ import type {
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
@@ -233,6 +236,8 @@ function routeRow(id: EarnWithdrawalRouteId) {
   return route;
 }
 
+const QUEUED_SCALE = { shareDecimals: 9, assetDecimals: 6 };
+
 /** An open exit as the real planner reports it, named and settled by the route table. */
 function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): PlannedWithdrawalExit {
   const route = routeRow(id);
@@ -252,7 +257,7 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
   };
   const choice: PreparedStrategyWithdrawalChoice =
     kind === "queued"
-      ? { id, kind, terms, option, minimumRemainingShares: "1" }
+      ? { id, kind, queued: { terms, scale: QUEUED_SCALE }, option, minimumRemainingShares: "1" }
       : { id, kind, option, providerFee: "0.001" };
   return { route, outcome: { status: "open", choice } };
 }
@@ -875,6 +880,113 @@ describe("Earn customer balances", () => {
     clusterRpc.answer("getTransaction", receipt);
     return { operation, entry, receipt, landed };
   }
+
+  describe.each(["kamino", "veda"] as const)("late signed %s deposits", (provider) => {
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+    const sweep = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileEarnVaultMovements(env)
+        )
+      );
+
+    async function read(id: string) {
+      const detail = await readOperation(await request(`operations/${id}`));
+      const list = await request(`operations?ownerAddress=${owner}&operationIds=${id}`);
+      const page = z.object({ data: operationsPageSchema }).parse(await list.json());
+      expect(page.data.operations).toEqual([detail]);
+      return detail;
+    }
+
+    async function submitLate() {
+      if (provider === "veda") {
+        await seedDepositStrategy("sandbox", provider);
+        vi.mocked(admission.assertVaultDepositAdmissible).mockResolvedValue(provider);
+      }
+      const { operation, entry, receipt, landed } = await externalDeposit(false);
+      await getDb(env).execute(
+        `UPDATE operations SET terms = jsonb_set(terms, '{expiresAt}', '"2020-01-01T00:00:00.000Z"') WHERE id = ?`,
+        [operation.id]
+      );
+      // The wallet may already have sent these exact bytes. The original height limit is 100.
+      vi.mocked(intentExecution.readConfirmedBlockHeight).mockResolvedValue(101n);
+      mocks.broadcast.mockRejectedValueOnce(
+        getSolanaErrorFromJsonRpcError({
+          code: SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+          message: "Transaction simulation failed",
+          data: { err: "BlockhashNotFound", logs: [] },
+        })
+      );
+      const accepted = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation, landed.signed),
+        "late-submit"
+      );
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      await advance();
+      clusterRpc.answer("getSignatureStatuses", { context: { slot: 150 }, value: [null] });
+      vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
+      await sweep();
+      expect(await read(operation.id)).toMatchObject({
+        status: "submitted",
+        nextAction: { type: "wait" },
+        error: null,
+        result: { signature: entry.signature },
+      });
+      return { id: operation.id, receipt };
+    }
+
+    it("reports proven expiry on detail and list before and after the operation worker", async () => {
+      const { id } = await submitLate();
+      vi.mocked(solanaRpc.getTransactionWithReceipt).mockResolvedValueOnce(null);
+      await sweep();
+      const expired = await read(id);
+      expect(expired).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_EXPIRED" },
+        result: { settledAmount: null, settlementOutcome: null },
+      });
+      await getDb(env).execute("UPDATE operations SET next_check_at = now() WHERE id = ?", [id]);
+      await advance();
+      expect(
+        await getDb(env).queryOne("SELECT status, error FROM operations WHERE id = ?", [id])
+      ).toEqual({ status: "failed", error: expired.error });
+      expect(await read(id)).toMatchObject({ status: "failed", error: expired.error });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("settles a wallet broadcast when its receipt appears after the first miss", async () => {
+      const { id } = await submitLate();
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "completed",
+        error: null,
+        result: { settlementOutcome: "delivered" },
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("preserves a finalized execution error after the first miss", async () => {
+      const { id, receipt } = await submitLate();
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: { ...receipt.meta, err: { InstructionError: [0, { Custom: 6001 }] } },
+      });
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_FAILED" },
+      });
+    });
+  });
 
   it("shares one signature lookup across two preparations in the same observer batch", async () => {
     await externalDeposit(false);
@@ -3883,6 +3995,25 @@ describe("Earn core operation HTTP flow", () => {
       nextAction: { type: "submit" },
       terms: { fees: null, providerFee: { mint: TOKEN, value: "0.000004" } },
     });
+    expect(operation.terms.transactionSummary).toEqual({
+      walletId: "cwlt_provider_execution",
+      network: "devnet",
+      feePayer: owner,
+      feeKind: "network_wallet",
+      providerChanges: "unknown",
+      lastValidBlockHeight: null,
+      instructions: [
+        {
+          programAddress: MEMO_PROGRAM_ADDRESS,
+          name: "Memo",
+          dataLength: 25,
+          dataSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+          accounts: [],
+        },
+      ],
+    });
+    expect(operation.nextAction).toEqual({ type: "submit" });
+    expect(JSON.stringify(operation)).not.toContain(unsigned);
     expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
   });
@@ -3905,6 +4036,7 @@ describe("Earn core operation HTTP flow", () => {
   it("prepares and submits with only an API key and owner signature, without registering a wallet", async () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
+    expect(operation.terms.transactionSummary).toBeUndefined();
     expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
     expect(operation.terms.fees).toEqual([
       { kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" },
@@ -4444,7 +4576,11 @@ describe("Earn core operation HTTP flow", () => {
   describe("dashboard operation quotes", () => {
     // The previous web proxy forwards the response unchanged to a strict reader.
     const previousOperation = operationSchema.extend({
-      terms: operationTermsSchema.omit({ providerFee: true, minimumRemainingShares: true }),
+      terms: operationTermsSchema.omit({
+        providerFee: true,
+        minimumRemainingShares: true,
+        transactionSummary: true,
+      }),
     });
     const previousResponse = operationResponseSchema.extend({ operation: previousOperation });
     const previousPage = operationsPageSchema.extend({ operations: previousOperation.array() });
@@ -4475,7 +4611,11 @@ describe("Earn core operation HTTP flow", () => {
       const api = await readOperation(await request(`operations/${prepared.id}`));
       expect(api).toEqual({
         ...prepared,
-        terms: { ...prepared.terms, providerFee: { mint: TOKEN, value: "0.000004" } },
+        terms: {
+          ...prepared.terms,
+          providerFee: { mint: TOKEN, value: "0.000004" },
+          transactionSummary: expect.objectContaining({ feePayer: owner }),
+        },
       });
       const replay = await dashboard("earn/deposit", write);
       expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
@@ -4491,7 +4631,14 @@ describe("Earn core operation HTTP flow", () => {
       };
       const prepared = await readOperation(await dashboard("earn/withdraw", write));
       expect(prepared.terms.estimate).toEqual({ mint: TOKEN, value: "9.9" });
-      const quoted = { ...prepared, terms: { ...prepared.terms, ...quote } };
+      const quoted = {
+        ...prepared,
+        terms: {
+          ...prepared.terms,
+          ...quote,
+          transactionSummary: expect.objectContaining({ feePayer: owner }),
+        },
+      };
       expect(await readOperation(await request(`operations/${prepared.id}`))).toEqual(quoted);
       const apiPage = await request(`operations?operationIds=${prepared.id}`);
       expect(
@@ -4551,6 +4698,62 @@ describe("Earn core operation HTTP flow", () => {
         expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
       }
     );
+  });
+
+  it.each(["actionId", "version"])(
+    "hides a review left behind by an older refresh writer (stale %s)",
+    async (key) => {
+      const prepared = await readOperation(
+        await request("earn/deposit", "POST", await fireblocksDepositBody(), "old-writer")
+      );
+      expect(prepared.terms.transactionSummary).toBeDefined();
+      const change =
+        key === "actionId" ? "action_id = 'opa_replaced'" : "action_version = action_version + 1";
+      await getDb(env).execute(`UPDATE operations SET ${change} WHERE id = ?`, [prepared.id]);
+      const current = await readOperation(await request(`operations/${prepared.id}`));
+      expect(current.terms.transactionSummary).toBeUndefined();
+    }
+  );
+
+  it("binds custody instructions to the refreshed action and protects the review after a scope change", async () => {
+    const { positionId, walletId } = await seedQuotedCustodyWithdrawal();
+    const body = { positionId, amount: { kind: "shares", value: "10" } };
+    const prepareExit = () => request("earn/withdraw", "POST", body, "review-exit");
+    const original = await readOperation(await prepareExit());
+    const path = `operations/${original.id}`;
+    const list = `operations?operationIds=${original.id}`;
+    expect(original.terms.transactionSummary).toMatchObject({
+      walletId,
+      network: "devnet",
+      feePayer: owner,
+      feeKind: "network_wallet",
+      lastValidBlockHeight: "100",
+      providerChanges: "none",
+    });
+    unsigned = (await transaction("new withdrawal")).unsigned;
+    const previous = { actionId: original.actionId, version: original.version };
+    const refreshed = await readOperation(
+      await request(`${path}/refresh`, "POST", previous, "review-refresh")
+    );
+    expect(refreshed.version).toBe(original.version + 1);
+    expect(refreshed.actionId).not.toBe(original.actionId);
+    expect(refreshed.terms.transactionSummary?.instructions[0]?.dataLength).toBe(14);
+    expect(refreshed.terms.transactionSummary?.instructions[0]?.dataSha256).not.toBe(
+      original.terms.transactionSummary?.instructions[0]?.dataSha256
+    );
+    expect((await readOperation(await request(path))).terms).toEqual(refreshed.terms);
+    expect((await readOperation(await prepareExit())).terms).toEqual(original.terms);
+    expect((await request(`${path}/submit`, "POST", previous, "stale-submit")).status).toBe(409);
+
+    await getDb(env).execute("UPDATE api_keys SET wallet_scope = 'selected' WHERE id = ?", [
+      apiKey.id,
+    ]);
+    expect((await prepareExit()).status).toBe(403);
+    expect((await readOperation(await request(path))).terms.transactionSummary).toBeUndefined();
+    const page = z.object({ data: operationsPageSchema }).parse(await (await request(list)).json());
+    expect(page.data.operations).toHaveLength(1);
+    expect(page.data.operations[0]?.terms.transactionSummary).toBeUndefined();
+    expect(mocks.sign).not.toHaveBeenCalled();
   });
 
   it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
@@ -4621,6 +4824,7 @@ describe("Earn core operation HTTP flow", () => {
       id: "named_queue_build",
       unsignedTransaction: unsigned,
       lastValidBlockHeight: "100",
+      feeMode: "wallet",
       build: { quoted_assets: "9.8", token_mint: TOKEN },
     });
     const amount = { kind: "shares", value: "10" };
@@ -4637,10 +4841,14 @@ describe("Earn core operation HTTP flow", () => {
       nextAction: { type: "submit" },
       terms: {
         selectedOptionId: "solver_queue",
+        transactionSummary: { walletId, feePayer: owner, providerChanges: "none" },
         options: [{ id: "solver_queue" }, { id: "direct" }],
       },
     });
-    expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
+    expect(mocks.queuedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ scale: QUEUED_SCALE })
+    );
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
 
     const unknown = await request(
@@ -4682,6 +4890,7 @@ describe("Earn core operation HTTP flow", () => {
       id: "queue_read_build",
       unsignedTransaction: unsigned,
       lastValidBlockHeight: "100",
+      feeMode: "wallet",
       build: { quoted_assets: "9.8", token_mint: TOKEN },
     });
     const prepared = await request(
@@ -4945,6 +5154,7 @@ describe("Earn core operation HTTP flow", () => {
       id: "queued_build",
       unsignedTransaction: unsigned,
       lastValidBlockHeight: "100",
+      feeMode: "wallet",
       build: { quoted_assets: "9.8", token_mint: TOKEN },
     });
     const initial = await request(

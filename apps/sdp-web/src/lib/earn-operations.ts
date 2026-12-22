@@ -386,8 +386,13 @@ export function useEarnOperations() {
         await mutate((current) => (current ? { ...current, expanded: false } : current), {
           revalidate: false,
         });
-        // Activity's filtered reads go back to their newest page with the feed.
-        const [feed] = await Promise.all([mutate(), config.mutate(isEarnFilteredMovementKey)]);
+        // Strategies also owns this refresh. Revalidation alone skips unmounted Activity
+        // readers, so invalidate their snapshots and cursors even when the tab is closed.
+        const [feed] = await Promise.all([
+          mutate(),
+          config.mutate(earnQueryKeys.movementOlderPages(), undefined, { revalidate: false }),
+          config.mutate(isEarnFilteredMovementKey, undefined, { revalidate: true }),
+        ]);
         return feed;
       } finally {
         // A later refresh owns the stage from here.

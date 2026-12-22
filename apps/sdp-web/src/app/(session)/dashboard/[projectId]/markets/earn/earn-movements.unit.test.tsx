@@ -9,6 +9,7 @@ import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import type { ActivityWallet } from "@sdp/types/unified-transactions";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
@@ -224,19 +225,24 @@ function LinkedActivity(props: ActivityProps) {
   return <EarnMovements link={useEarnActivityLink(true, feed.operations)} {...props} />;
 }
 
+/** The project's cache, which outlives Activity: a second render in one test is a return to it. */
+let cache = new Map();
+
 function renderActivity(props: Partial<ActivityProps> = {}) {
   const onReview = vi.fn();
   const element = () => (
-    <EnglishTestI18n>
-      <LinkedActivity
-        onReview={onReview}
-        positions={[treasuryPosition, reservePosition]}
-        shelf={[treasury, reserve]}
-        strategies={[treasury, reserve]}
-        wallets={[treasuryWallet, opsWallet]}
-        {...props}
-      />
-    </EnglishTestI18n>
+    <SWRConfig value={{ provider: () => cache }}>
+      <EnglishTestI18n>
+        <LinkedActivity
+          onReview={onReview}
+          positions={[treasuryPosition, reservePosition]}
+          shelf={[treasury, reserve]}
+          strategies={[treasury, reserve]}
+          wallets={[treasuryWallet, opsWallet]}
+          {...props}
+        />
+      </EnglishTestI18n>
+    </SWRConfig>
   );
   const view = render(element());
   return { onReview, rerender: () => view.rerender(element()), unmount: view.unmount };
@@ -273,6 +279,7 @@ const linked: { operation: Operation | null | undefined; lookups: (string | null
 
 beforeEach(() => {
   vi.clearAllMocks();
+  cache = new Map();
   Object.assign(feed, {
     operations: [],
     activeIds: [],
@@ -756,6 +763,124 @@ describe("Activity states", () => {
     ).toBeDefined();
   });
 
+  it("clamps the URL once rows arrive and never jumps past the next loaded rows", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityPage=4");
+    feed.operations = undefined;
+    const view = renderActivity();
+    expect(window.location.search).toContain("activityPage=4");
+
+    const deposits = Array.from({ length: 55 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    feed.operations = deposits.slice(0, 30);
+    feed.hasMore = true;
+    view.rerender();
+    expect(window.location.search).toContain("activityPage=2");
+    expect(rowIds()[0]).toBe("deposit-25");
+    feed.operations = deposits;
+    view.rerender();
+    expect(rowIds()[0]).toBe("deposit-25");
+  });
+
+  it("waits for the strategy shelf before showing results for a restored filter", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=reserve");
+    feed.operations = [deposit("other", "completed")];
+    const props: Partial<ActivityProps> = { shelf: undefined };
+    const view = renderActivity(props);
+    expect(rowIds()).toEqual([]);
+    expect(window.location.search).toContain("activityStrategy=reserve");
+    props.shelf = [treasury, reserve];
+    view.rerender();
+    expect(reads.historyFilters.at(-1)?.strategyId).toBe("reserve");
+    expect(window.location.search).toContain("activityStrategy=reserve");
+  });
+
+  it("drops a retired strategy from the URL before it can filter the history", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=gone&activityPage=4");
+    feed.operations = [deposit("current", "completed")];
+    renderActivity();
+    expect(window.location.search).toBe("?tab=movements");
+    expect(reads.historyFilters.every((filter) => !filter?.strategyId)).toBe(true);
+    expect(rowIds()).toEqual(["current"]);
+  });
+
+  it("waits for the custody wallets before showing results for a restored one", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityWallet=cwlt_ops");
+    feed.operations = [
+      deposit("other", "completed"),
+      depositFrom({ walletId: "cwlt_ops" }, "ops", 1),
+    ];
+    reads.active.ids = new Set();
+    const props: Partial<ActivityProps> = { wallets: undefined };
+    const view = renderActivity(props);
+    expect(document.querySelector('[data-earn-loading="movements"]')).not.toBeNull();
+    // Nothing is asked for meanwhile, narrowed or not.
+    expect(reads.historyFilters).toEqual([]);
+    props.wallets = [treasuryWallet, opsWallet];
+    view.rerender();
+    expect(rowIds()).toEqual(["ops"]);
+    expect(reads.historyFilters.every((filter) => filter?.walletId === "cwlt_ops")).toBe(true);
+    expect(window.location.search).toBe("?tab=movements&activityWallet=cwlt_ops");
+  });
+
+  it.each([
+    ["a custody wallet that is gone", "", "cwlt_gone"],
+    ["a customer's wallet in Organization", "", OWNER],
+    ["a custody wallet in Customers", "&scope=customers", "cwlt_ops"],
+  ])("drops %s from the URL before it can filter the history", (_, scope, wallet) => {
+    const search = `?tab=movements${scope}`;
+    window.history.replaceState(null, "", `/${search}&activityWallet=${wallet}&activityPage=4`);
+    feed.operations = [deposit("current", "completed")];
+    reads.history.operations = feed.operations;
+    renderActivity();
+    expect(window.location.search).toBe(search);
+    expect(reads.historyFilters.every((filter) => !filter?.walletId && !filter?.ownerAddress)).toBe(
+      true
+    );
+    expect(rowIds()).toEqual(["current"]);
+  });
+
+  it("restores an address as a customer's, a custody wallet's own included", () => {
+    const search = `?tab=movements&scope=all&activityWallet=${treasuryWallet.publicKey}`;
+    window.history.replaceState(null, "", `/${search}`);
+    reads.history.operations = [
+      depositFrom({ ownerAddress: treasuryWallet.publicKey }, "theirs", 1),
+    ];
+    // The custody wallets say nothing about it, so it does not wait for them.
+    renderActivity({ wallets: undefined });
+    expect(rowIds()).toEqual(["theirs"]);
+    expect(reads.historyFilters.at(-1)).toMatchObject({ ownerAddress: treasuryWallet.publicKey });
+    expect(window.location.search).toBe(search);
+  });
+
+  it("starts another asset owner's list without this one's Filter or page", () => {
+    const filter = "activityKind=earn.deposit&activityStatus=deposited&activityStrategy=reserve";
+    window.history.replaceState(null, "", `/?tab=movements&${filter}&activityPage=2`);
+    renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "Customers" }));
+    expect(window.location.search).toBe("?tab=movements&scope=customers");
+    expect(reads.historyFilters.at(-1)).toEqual({ scope: "customers", status: "movement" });
+  });
+
+  it.each<[string, string, Partial<ActivityProps>]>([
+    ["strategy", "activityStrategy=reserve", { shelf: undefined, shelfFailed: true }],
+    ["wallet", "activityWallet=cwlt_ops", { wallets: undefined, walletsFailed: true }],
+  ])(
+    "lists nothing under a restored %s while what offers it could not be read",
+    (_, field, failed) => {
+      window.history.replaceState(null, "", `/?tab=movements&${field}`);
+      feed.operations = [deposit("other", "completed")];
+      renderActivity(failed);
+      expect(
+        screen.getByText("Not all activity for this filter could be read. Refresh to try again.")
+      ).toBeDefined();
+      expect(rowIds()).toEqual([]);
+      expect(reads.historyFilters).toEqual([]);
+      // The filter stays in the URL for the read that can answer it.
+      expect(window.location.search).toBe(`?tab=movements&${field}`);
+    }
+  );
+
   it("pages 25 at a time and loads older history from the last page", async () => {
     feed.operations = Array.from({ length: 30 }, (_, index) =>
       deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
@@ -770,6 +895,32 @@ describe("Activity states", () => {
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(feed.loadMore).toHaveBeenCalledOnce();
+  });
+
+  it("restores the filtered Activity page after navigating to an entity and back", async () => {
+    feed.operations = Array.from({ length: 30 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    reads.active.ids = new Set();
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "Deposit");
+    await choose(user, "Treasury Treasu…111111");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    const rows = rowIds();
+    expect(rows).toHaveLength(5);
+    view.unmount();
+    renderActivity();
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      activityKind: "earn.deposit",
+      activityPage: "2",
+      activityWallet: "cwlt_treasury",
+    });
+    expect(reads.historyFilters.at(-1)).toMatchObject({
+      kind: "earn.deposit",
+      walletId: "cwlt_treasury",
+    });
+    expect(rowIds()).toEqual(rows);
   });
 
   it("goes back to the newest rows when a refresh starts, filtered or not", async () => {
@@ -980,6 +1131,26 @@ describe("Activity filter", () => {
     });
   });
 
+  it("still offers every customer seen on a return to one customer's list", async () => {
+    const quiet = "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH";
+    window.history.replaceState(null, "", "/?tab=movements&scope=customers");
+    const theirs = depositFrom({ ownerAddress: OWNER }, "theirs", 1);
+    reads.history.operations = [depositFrom({ ownerAddress: quiet }, "others", 2), theirs];
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "9WzDXw…YtAWWM");
+    view.unmount();
+
+    reads.history.operations = [theirs];
+    renderActivity();
+    expect(rowIds()).toEqual(["theirs"]);
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices()).toEqual({
+      listed: ["Any", "9WzDXw…YtAWWM", "HN7cAB…e4YWrH"],
+      picked: ["9WzDXw…YtAWWM"],
+    });
+  });
+
   it("lists All's custody wallets first, and finds one by its address as itself", async () => {
     window.history.replaceState(null, "", "/?tab=movements&scope=all");
     reads.history.operations = [
@@ -1041,6 +1212,38 @@ describe("Activity filter", () => {
       walletId: "cwlt_treasury",
       word: undefined,
     });
+  });
+
+  it("offers All a pasted address only once the wallets are read, as it may be one of theirs", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [deposit("treasurys", "completed")];
+    const props: Partial<ActivityProps> = { wallets: undefined };
+    const view = renderActivity(props);
+    const user = userEvent.setup();
+
+    await pasteWallet(user, treasuryWallet.publicKey);
+    expect(screen.getByText("Loading…")).toBeDefined();
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.some((filter) => filter?.ownerAddress !== undefined)).toBe(false);
+
+    props.wallets = [treasuryWallet, opsWallet];
+    view.rerender();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(walletChoices().listed).toEqual(["Treasury Treasu…111111"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "all", walletId: "cwlt_treasury" });
+  });
+
+  it("takes a pasted address as a customer's when the wallets could not be read", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [deposit("treasurys", "completed")];
+    renderActivity({ wallets: undefined, walletsFailed: true });
+    const user = userEvent.setup();
+
+    await pasteWallet(user, OWNER);
+    expect(walletChoices().listed).toEqual(["9WzDXw…YtAWWM"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "all", ownerAddress: OWNER });
   });
 
   it("holds the table's place while a filter reads, and says when it could not", async () => {
@@ -1129,6 +1332,10 @@ describe("View in Earn links", () => {
     expect(screen.getByRole("button", { name: /^Filter/ }).textContent).toBe("Filter");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
+    expect(window.location.search).toBe("?tab=movements&activityPage=2");
+    view.unmount();
+    renderActivity();
+    expect(rowIds()).toContain("deposit-27");
   });
 
   it("turns to the linked row's page in the cleared list, not the one its Filter showed", async () => {
@@ -1209,6 +1416,32 @@ describe("View in Earn links", () => {
     expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn/treasury"
     );
+  });
+
+  it("lets a filter take over an unresolved link even if its movement arrives later", async () => {
+    const from = "/?tab=movements&transaction=missing&activityWallet=cwlt_ops";
+    window.history.replaceState(null, "", from);
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    const view = renderActivity();
+    // A link lists everything, whatever filter the URL also holds, and the pick starts from there.
+    expect(rowIds()).toEqual(["recent", "entry"]);
+    await choose(userEvent.setup(), "Deposit");
+    expect(window.location.search).toBe("?tab=movements&activityKind=earn.deposit");
+    expect(rowIds()).toEqual(["entry"]);
+    linked.operation = withdrawal("missing", "completed");
+    view.rerender();
+    expect(rowIds()).toEqual(["entry"]);
+  });
+
+  it("lets a direction filter take over when a linked movement is unavailable", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    linked.operation = null;
+    renderActivity();
+    await choose(userEvent.setup(), "Deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(reads.historyFilters.at(-1)?.kind).toBe("earn.deposit");
+    expect(rowIds()).toEqual(["entry"]);
   });
 
   it("names nothing and keeps the link when no operation is behind its movement", () => {

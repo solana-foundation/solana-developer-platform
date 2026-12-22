@@ -1,9 +1,16 @@
+import {
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import {
   earnWithdrawalPositionIds,
   firstRecoverableWithdrawal,
   isWithdrawalPosition,
+  type ProviderRequestState,
+  providerRequestState,
+  requestPastWaiting,
   reviewRecoveryPosition,
 } from "./earn-withdrawal-recovery";
 
@@ -44,6 +51,63 @@ const deposit = operation({
     source: { walletId: "wallet" },
     amount: { mint: "usdc", value: "1" },
   },
+});
+
+const requested = operation({ resourceRef: { kind: "earn.withdrawal_request", id: "request" } });
+/** A withdrawal still settling, its provider request last observed in this status. */
+const requestedAs = (status: EarnVaultWithdrawalRequestStatus) => ({
+  ...requested,
+  result: requested.result && {
+    ...requested.result,
+    withdrawalRequest: { status, paymentCanStartAt: null, sharesRecoverableAfter: null },
+  },
+});
+
+describe("providerRequestState", () => {
+  const STATES = {
+    creating: "waiting",
+    pending: "waiting",
+    fulfillable: "waiting",
+    expired_cancelable: "ready",
+    cancelling: "returning",
+    closed_or_unknown: "checking",
+    fulfilled: "checking",
+    cancelled: "checking",
+    failed: "checking",
+  } as const satisfies Record<EarnVaultWithdrawalRequestStatus, ProviderRequestState>;
+
+  it.each(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
+    "says where a %s request stands while its withdrawal settles",
+    (status) => {
+      const settling = requestedAs(status);
+      expect(providerRequestState(settling)).toBe(STATES[status]);
+      expect(providerRequestState({ ...settling, status: "completed" })).toBeUndefined();
+    }
+  );
+
+  it("waits on a request SDP has not observed, and on none where the operation has none", () => {
+    expect(providerRequestState(requested)).toBe("waiting");
+    expect(providerRequestState(operation({}))).toBeUndefined();
+    expect(providerRequestState(deposit)).toBeUndefined();
+  });
+});
+
+describe("requestPastWaiting", () => {
+  it("names none while what the route quoted stands", () => {
+    expect(requestPastWaiting(requestedAs("pending"))).toBeUndefined();
+    expect(requestPastWaiting(requestedAs("fulfillable"))).toBeUndefined();
+    // Not observed yet, or no request at all: an instant exit, a deposit.
+    expect(requestPastWaiting(requested)).toBeUndefined();
+    expect(requestPastWaiting(operation({}))).toBeUndefined();
+    expect(requestPastWaiting(deposit)).toBeUndefined();
+  });
+
+  it("names where the request stands once it can no longer be paid, or may have been", () => {
+    expect(requestPastWaiting(requestedAs("expired_cancelable"))).toBe("ready");
+    expect(requestPastWaiting(requestedAs("cancelling"))).toBe("returning");
+    expect(requestPastWaiting(requestedAs("closed_or_unknown"))).toBe("checking");
+    expect(requestPastWaiting(requestedAs("fulfilled"))).toBe("checking");
+  });
 });
 
 describe("earnWithdrawalPositionIds", () => {

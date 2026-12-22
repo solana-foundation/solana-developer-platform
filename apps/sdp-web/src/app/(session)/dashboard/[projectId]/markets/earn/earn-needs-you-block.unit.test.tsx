@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -163,6 +163,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
 });
 
@@ -306,6 +307,13 @@ describe("EarnNeedsYouBlock", () => {
     // Activity lists every movement, with no Needs action filter, so the link counts nothing.
     expect(links.at(-1)?.textContent).toBe("Show all activity");
     expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements&scope=organization`);
+    window.history.replaceState(
+      null,
+      "",
+      `${EARN}?scope=customers&activityWallet=abc&activityKind=earn.deposit&activityStrategy=old&activityStatus=failed&activityPage=3&transaction=previous`
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Show all activity" }));
+    expect(window.location.search).toBe("?scope=organization&tab=movements");
   });
 
   it("waits for the wallet list to name a wallet, and names none once it failed", () => {

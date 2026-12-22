@@ -346,6 +346,58 @@ describe("/api/playground/v1/[...path]", () => {
     });
   });
 
+  it("preserves the API's own retry time and body alongside the edge hint", async () => {
+    const body = { error: { code: "RATE_LIMITED" }, meta: { requestId: "req_test" } };
+    const request = upstreamRequest().mockResolvedValue(
+      Response.json(body, {
+        status: 429,
+        headers: {
+          "Retry-After": "14",
+          "X-Request-ID": "req_test",
+          "X-SDP-Edge-Backoff-Seconds": "360",
+        },
+      })
+    );
+    mocks.createSdpApiClient.mockResolvedValue({ request });
+
+    const response = await GET(playgroundRequest("GET", "/v1/wallets"));
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("14");
+    expect(response.headers.get("X-Request-ID")).toBe("req_test");
+    expect(response.headers.get("X-SDP-Edge-Backoff-Seconds")).toBe("360");
+    expect(await response.json()).toEqual(body);
+  });
+
+  it.each([403, 404, 429])(
+    "preserves an HTML edge %i and its trace without inventing an API error",
+    async (status) => {
+      const body = "<html>Request rejected</html>";
+      const request = upstreamRequest().mockResolvedValue(
+        new Response(body, {
+          status,
+          headers: {
+            "Content-Type": "text/html",
+            "X-Cloud-Trace-Id": "0123456789abcdef0123456789abcdef",
+            "X-SDP-Edge-Backoff-Seconds": "360",
+          },
+        })
+      );
+      mocks.createSdpApiClient.mockResolvedValue({ request });
+
+      const response = await GET(playgroundRequest("GET", "/v1/wallets"));
+
+      expect(response.status).toBe(status);
+      expect(response.headers.get("X-Cloud-Trace-Id")).toBe("0123456789abcdef0123456789abcdef");
+      expect(response.headers.get("X-SDP-Edge-Backoff-Seconds")).toBe("360");
+      expect(response.headers.get("Retry-After")).toBeNull();
+      expect(response.headers.get("X-Request-ID")).toBeNull();
+      expect(response.headers.get("Content-Type")).toBe("text/html");
+      expect(await response.text()).toBe(body);
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("fails closed with a generic 500 when the upstream call throws", async () => {
     const request = upstreamRequest().mockRejectedValue(new Error("socket hang up"));
     mocks.createSdpApiClient.mockResolvedValue({ request });

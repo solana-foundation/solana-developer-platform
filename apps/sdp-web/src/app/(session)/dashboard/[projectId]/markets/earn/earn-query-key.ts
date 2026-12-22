@@ -13,6 +13,9 @@ export const earnQueryKeys = {
     swapMints?: string
   ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
+  movementOlderPages: () => "dashboard-earn-movement-older-pages",
+  /** The customer wallets Activity's rows have named (`useEarnActivityOwners`), never a read. */
+  activityOwners: () => "dashboard-earn-activity-owners",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",
   latestMovementHistory: () => "dashboard-earn-latest-movement-history",

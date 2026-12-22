@@ -9,6 +9,7 @@ import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 import { parseStoredTimestamp } from "./timestamps";
 import { activityWalletSchema } from "./unified-transactions";
+import { SOLANA_CLUSTERS } from "./well-known-tokens";
 
 /** A tab advertises the optional response fields its operation reader accepts. */
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
@@ -26,6 +27,13 @@ export function operationFeatures(header: string | null | undefined): OperationF
   const requested = new Set(header?.split(",").map((token) => token.trim()));
   return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
 }
+
+/** The reconciliation verdict recorded with a failed Earn transaction. */
+export const earnTransactionFailureCodeSchema = z.enum([
+  "TRANSACTION_EXPIRED",
+  "TRANSACTION_FAILED",
+]);
+export type EarnTransactionFailureCode = z.infer<typeof earnTransactionFailureCodeSchema>;
 
 /** Lifecycle states included in movement history. */
 export const MOVEMENT_OPERATION_STATUSES = [
@@ -317,6 +325,58 @@ export const OPERATION_NETWORK_FEE_KIND = {
   sponsored: "network_sponsored",
 } as const satisfies Record<string, `network_${string}`>;
 
+/** Public metadata only. Never include instruction data, signatures or message bytes. */
+export const operationTransactionSummarySchema = z.strictObject({
+  walletId: identifier.describe("SDP custody wallet authorizing this action."),
+  network: z.enum(SOLANA_CLUSTERS),
+  feePayer: identifier.describe(
+    "Solana address that pays the network fee on the reviewed message."
+  ),
+  feeKind: z.enum(OPERATION_NETWORK_FEE_KIND).describe("Who pays, even when terms.fees is null."),
+  providerChanges: z
+    .enum(["none", "unknown"])
+    .describe(
+      "With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation."
+    ),
+  lastValidBlockHeight: z
+    .string()
+    .regex(/^\d+$/)
+    .nullable()
+    .describe(
+      "Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt."
+    ),
+  instructions: z
+    .array(
+      z.strictObject({
+        programAddress: identifier,
+        name: identifier
+          .nullable()
+          .describe("Recognized instruction name, or null when SDP has no decoder for this call."),
+        accounts: z
+          .array(
+            z.strictObject({
+              address: identifier,
+              signer: z.boolean(),
+              writable: z.boolean(),
+            })
+          )
+          .describe(
+            "Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions."
+          ),
+        dataLength: z.number().int().nonnegative().describe("Instruction data length in bytes."),
+        dataSha256: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .describe(
+            "Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request."
+          ),
+      })
+    )
+    .describe(
+      "Top-level instructions in execution order, before custody provider changes. Excludes inner calls."
+    ),
+});
+
 /** Optional details from the quote for the reviewed action only. */
 export const operationQuoteDetailsSchema = z.strictObject({
   providerFee: operationAmountSchema
@@ -346,6 +406,11 @@ export function splitOperationQuote<T extends z.infer<typeof operationQuoteDetai
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
   ...operationQuoteDetailsSchema.shape,
+  transactionSummary: operationTransactionSummarySchema
+    .optional()
+    .describe(
+      "Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations."
+    ),
   inputAmount: operationAmountSchema.nullable().optional(),
   description: z.string().min(1).max(512).optional(),
   expiresAt: z.string().datetime().nullable(),
@@ -455,7 +520,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("submit") })
     .describe(
-      "For a custody wallet, call /submit with actionId and version. Omit signedTransaction and follow any provider approval instructions."
+      "For a custody wallet, review terms.transactionSummary and the quoted amounts before calling /submit with actionId and version. Omit signedTransaction and follow any provider approval instructions."
     ),
   z
     .strictObject({ type: z.literal("select_option") })

@@ -88,17 +88,17 @@ created, in UTC as its header says, so everyone reads the same time off the list
 Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
 face value, by its mint, with its token amount beneath, an estimate's and a
 request's included. A USDC line goes to a screen reader alone where the row's
-mark shows USDC; a payout swap's mark shows the token it leaves, so the one it
-pays is always written out. A withdrawal under way shows its route's quote marked
-Estimate, or Set when paid over what was requested where the provider quotes
-none. Once its provider request can no longer be paid, or SDP is still checking
-how it closed (`providerRequestState`), it never shows that quote: Amount states
-what was requested, marked Requested, and the row's reason is the record's word
-for the request (Shares ready, Returning shares, Checking the outcome). A token
-with no USD price keeps its own units and says so: SDP records no
-price from the time of a movement, so never value one at today's. Recent
-activity, Needs action and the strategy record keep token amounts
-(`formatMovementTickerAmount`).
+mark shows USDC; until a payout swap pays, its mark shows the token it leaves,
+so its estimate writes out the one it pays. A withdrawal under way shows its
+route's quote marked Estimate, or Set when paid over what was requested where
+the provider quotes none. Once its provider request can no longer be paid, or
+SDP is still checking how it closed, it never shows that quote. One switch
+decides (`requestPastWaiting`): Amount states what was requested, marked
+Requested, and the row's reason is the record's word for the request (Shares
+ready, Returning shares, Checking the outcome). A token with no USD price keeps
+its own units and says so: SDP records no price from the time of a movement, so
+never value one at today's. Recent activity, Needs action and the strategy
+record keep token amounts (`formatMovementTickerAmount`).
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
@@ -121,29 +121,40 @@ its active ids (`useEarnActiveMovementIds`) once, then only when the feed names
 active work no walk has seen, so a completion reads nothing and its row stays
 listed. Neither read polls, so the list stays one batched poll, and the feed and
 these reads never write each other's caches: SWR drops a read in flight when its
-key is mutated. The feed keeps the last 100 operations it watched end (`ended`),
-which Activity lists, so a movement that ends past the feed's newest page keeps
-its row and final word under a filter. The read stamp re-reads the filtered
-reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
-(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps each
-filter's pages beside its read, never in its cache, and they belong to the
-read they follow, so a refresh clears a failed page, drops one still loading,
-and holds Load more until the newest page is read.
+key is mutated. Customers and All, which the feed does not list, read their
+newest page again on return and on focus. The feed keeps the last 100 operations
+it watched end (`ended`), which Activity lists, so a movement that ends past the
+feed's newest page keeps its row and final word under a filter. The read stamp
+re-reads the filtered reads (`isEarnFilteredMovementKey`) and turns the list back
+to its first page (the feed's `refreshes`, `usePagedList`'s `restart`). Load more
+keeps each filter's pages in a cache key of their own (`movementOlderPages`), so
+Back restores them, and they belong to the read they follow, so a refresh clears
+a failed page, drops one still loading, and holds Load more until the newest
+page is read.
 A row's word is the feed's projection, never the stored status a read matched. A
 withdrawal names no strategy or wallet until SDP records its movement, so a row
 the API listed under one belongs to it (`matchesEarnMovementQuery`).
+
+The URL holds the Filter and the page (`earnActivityParams` writes them,
+`readEarnActivityParams` reads them back), so Back from the strategy, wallet or
+customer a row links to (`DashboardIdentity`) lands on the same rows. A strategy
+or wallet the Filter does not offer leaves the URL. Until the shelf or the
+wallets that say so are read, Activity lists and requests nothing, so a restored
+filter never shows as if it were off.
 
 Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
 custody wallets (the API returns no inactive one, nor its movements) and, in
-Customers and All, the customers rows have named so far: no read lists every
-customer, so any other is found by pasting its address. One address can be a
-custody wallet's and a customer's at once: a customer picked by its entry stays
-that customer (`earnActivityWalletPick`), and only an address no row has named
-goes to the custody wallet it belongs to, even one pasted before the wallets are
-read (`resolveActivityWallet`). In Organization any other address says to switch
-to All.
+Customers and All, the customers rows have named so far, by ID once a row
+carries it. No read lists every customer, so the cache keeps those named
+(`useEarnActivityOwners`) for a return to the tab, and any other is found by
+pasting its address. One address can be a custody wallet's and a customer's at
+once, so a custody wallet goes by its id and an address always names a customer
+(`earnActivityWallet`). The list finds a custody wallet by its address, so All
+offers a pasted one as a customer's only once the wallets are read
+(`pastedActivityWallet`). In Organization any other address says to switch to
+All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
@@ -222,8 +233,9 @@ Withdrawal requests lists the strategy's custody requests only
 (`providerRequestState`, which Activity and Strategies read too:
 `result.withdrawalRequest.status`, never a deadline against the clock): Shares
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
-(from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
-promises neither payment nor return), Returning shares (`cancelling`), then
+(from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, or an end
+its withdrawal has not reached, neither of which promises payment or return),
+Returning shares (`cancelling`), then
 Shares returned. A ready request offers a member who can write Get shares back,
 which opens the withdraw section in place: it adopts the route choice already
 waiting on its position (`earnRouteChoicesByPosition`), else prepares All as it

@@ -33,8 +33,8 @@ export type ProviderRequestState =
   /** Its shares are set aside and the provider has not paid (`awaitsProviderRequest`). */
   | "waiting"
   /**
-   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned, so
-   * nothing promises either.
+   * It ended, and SDP has yet to settle how (`closed_or_unknown`, or any end the withdrawal itself
+   * has not reached): paid or returned, so nothing promises either.
    */
   | "checking"
   /** Its shares are on their way back (`cancelling`). */
@@ -57,15 +57,55 @@ export const PROVIDER_REQUEST_WORDS = {
  */
 export function providerRequestState(operation: Operation): ProviderRequestState | undefined {
   if (!awaitsProviderRequest(operation)) return undefined;
-  switch (operation.result?.withdrawalRequest?.status) {
+  const status = operation.result?.withdrawalRequest?.status;
+  switch (status) {
+    case undefined:
+    case "creating":
+    case "pending":
+    case "fulfillable":
+      return "waiting";
     case "expired_cancelable":
       return "ready";
     case "cancelling":
       return "returning";
     case "closed_or_unknown":
+    case "fulfilled":
+    case "cancelled":
+    case "failed":
+      // Only a terminal operation establishes how its request ended.
       return "checking";
-    default:
-      return "waiting";
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled withdrawal request status: ${String(exhaustive)}`);
+    }
+  }
+}
+
+/**
+ * Where a provider request stands once it no longer waits to be paid. What its route quoted no
+ * longer stands then, so Activity says what was requested, and this state is the reason given
+ * (`earnInFlightReasonKey`).
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The state, or undefined while the quote stands: the request still waits to be paid, or
+ *   the operation waits on none.
+ */
+export function requestPastWaiting(
+  operation: Operation
+): Exclude<ProviderRequestState, "waiting"> | undefined {
+  const state = providerRequestState(operation);
+  switch (state) {
+    case undefined:
+    case "waiting":
+      return undefined;
+    case "ready":
+    case "checking":
+    case "returning":
+      return state;
+    default: {
+      const exhaustive: never = state;
+      throw new Error(`Unhandled provider request state: ${String(exhaustive)}`);
+    }
   }
 }
 

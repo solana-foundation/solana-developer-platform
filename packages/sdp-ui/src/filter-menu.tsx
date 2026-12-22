@@ -250,16 +250,27 @@ function filterSearchText({ label, detail, keywords }: FilterMenuSearchOption): 
   return [label, detail, keywords].join(" ");
 }
 
-/** The pointer never moves focus here: a menu item would take it from the field mid-word. */
+/** Leaving a choice moves no focus: the menu would take it, from the field or from the choice. */
 function keepFocus(event: PointerEvent) {
   event.preventDefault();
+}
+
+/**
+ * Hover moves focus as in any menu, but never out of a search field, where it would cut a word, nor
+ * to a choice the arrows scrolled under a resting pointer: Safari sends a move there too, one that
+ * went nowhere.
+ */
+function guardHoverFocus(event: PointerEvent) {
+  const isResting = event.movementX === 0 && event.movementY === 0;
+  if (isResting || document.activeElement instanceof HTMLInputElement) event.preventDefault();
 }
 
 /**
  * A {@link FilterMenuOptions} with a search field of its own, for a list too long to scan or
  * whose values are pasted: a wallet by its name or its whole address. The field takes focus as
  * its submenu opens, the arrows move between it and the list, and Enter picks the only match,
- * which is highlighted and announced. In the phone's one panel the up arrow goes on to the
+ * which is highlighted and announced. Once the list has focus the pointer moves it too, so Enter
+ * always picks the one row highlighted. In the phone's one panel the up arrow goes on to the
  * section above.
  */
 export function FilterMenuSearchOptions({
@@ -336,7 +347,7 @@ export function FilterMenuSearchOptions({
         ref={list}
         value={value ?? ""}
         onValueChange={(next) => onChange(next === "" ? undefined : next)}
-        className="sm:max-h-60 sm:overflow-y-auto"
+        className="group/choices sm:max-h-60 sm:overflow-y-auto"
       >
         {rows.map((option, index) => (
           <DropdownMenuRadioItem
@@ -348,9 +359,9 @@ export function FilterMenuSearchOptions({
               field.current?.focus();
             }}
             onPointerLeave={keepFocus}
-            onPointerMove={keepFocus}
+            onPointerMove={guardHoverFocus}
             className={cn(
-              "text-body font-normal hover:bg-[var(--select-item-highlight-bg)]",
+              "text-body font-normal group-not-focus-within/choices:hover:bg-[var(--select-item-highlight-bg)]",
               onlyMatch && "bg-[var(--select-item-highlight-bg)]"
             )}
           >
