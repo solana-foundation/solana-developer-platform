@@ -582,6 +582,31 @@ describe("Customers by wallet", () => {
     expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
   });
 
+  it("shows every wallet between a cleared search and the next one, never the cleared one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderCustomers({
+      summary: testCustomersSummary([core]),
+      customers: ({ search }) => {
+        if (search === undefined) return listed([holdsCore]);
+        return listed(search === "b" ? [holdsPlus] : []);
+      },
+    });
+    const searches = () => listReads().flatMap(({ search }) => (search ? [search] : []));
+    await findWalletTable();
+    searchFor("a");
+    await screen.findByText("Nothing matches");
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear wallet search" }));
+    searchFor("b");
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(walletTable().getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(searches()).toEqual(["a"]);
+
+    expect(await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(searches()).toEqual(["a", "b"]);
+  });
+
   it("shows all of an open strategy's wallets in the list, without the search", async () => {
     renderCustomers({ summary: testCustomersSummary([{ ...core, walletCount: 7 }, plus]) });
     await findWalletTable();
