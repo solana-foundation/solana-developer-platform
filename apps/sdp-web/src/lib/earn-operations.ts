@@ -1,8 +1,12 @@
 "use client";
 
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import {
+  markCancellationsUnderWay,
+  withWithdrawalsTakenBack,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import {
   earnQueryKeys,
   isEarnFilteredMovementKey,
@@ -201,8 +205,11 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
     read: async (ids) => {
+      // SAFETY: only the feed writes this key, always with an EarnOperationsFeed.
+      const feed = cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
+      const operationIds = withWithdrawalsTakenBack(ids, feed?.operations).slice(0, 100);
       const page = await earnDashboardClient.operations(
-        { operationIds: ids.join(","), limit: 100 },
+        { operationIds: operationIds.join(","), limit: 100 },
         AbortSignal.timeout(10_000)
       );
       if (page.nextCursor !== null) throw new Error("Incomplete operation observation");
@@ -358,8 +365,9 @@ export function useEarnOperations() {
     }
     if (!outrun()) await updatePaging((current) => ({ ...current, stage: next }));
   }
+  const operations = useMemo(() => data && markCancellationsUnderWay(data.operations), [data]);
   return {
-    operations: data?.operations,
+    operations,
     activeIds: data?.activeIds,
     /** What the feed watched end, kept after it lets those rows go (`EarnOperationsFeed`). */
     ended: data?.ended,

@@ -1,7 +1,6 @@
 import { notImplemented } from "@sdp/earn/errors";
 import type {
   EarnVaultParRedemptionRequestPlan,
-  EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawalRequestPlan,
   EarnVaultTransactionPlan,
 } from "@sdp/earn/types";
@@ -20,6 +19,7 @@ import type { ClaimDiscoveredStrategyPositionInput } from "@/db/repositories/ear
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   createPostgresEarnVaultWithdrawalRequestsRepository,
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
   type EarnVaultWithdrawalMechanism,
   type EarnVaultWithdrawalRequestActionRow,
   type EarnVaultWithdrawalRequestRow,
@@ -47,7 +47,7 @@ import {
 import { earnRuntime } from "./runtime";
 import {
   assertExpiredStrategyEscrow,
-  assertStrategyRecoverySource,
+  assertWithdrawalCancelSource,
 } from "./strategy-withdrawal-recovery.service";
 import { createVaultDeadline } from "./vault-deadline";
 import {
@@ -63,7 +63,11 @@ import {
   currentRedemptionCycle,
   findClosingParEventInHistoryPage,
 } from "./vault-queued-withdrawal-reconciliation.service";
-import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
+import {
+  rethrowVaultProviderFailure,
+  withdrawalNotCancellable,
+  withdrawalTooLargeRefusal,
+} from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
@@ -551,117 +555,91 @@ export async function buildWalletQueuedWithdrawalRequest(
   return { ...row, lookupTables: unsigned.lookupTables };
 }
 
-/** Return proven expired queue escrow; this never cancels a live withdrawal. */
-export async function buildWalletQueuedWithdrawalRecovery(
+/** What a provider proved live before its cancellation is built, and what the build keeps of it. */
+interface ProvenWithdrawalCancel {
+  plan: EarnVaultTransactionPlan;
+  evidence: Partial<
+    Parameters<EarnVaultWithdrawalRequestsRepository["createWalletTransaction"]>[0]
+  >;
+}
+
+/** A queued request no solver paid in time, with its shares still in escrow. */
+async function proveExpiredEscrow(
   env: Env,
-  input: {
-    actor: QueuedWithdrawalActor;
-    position: QueuedWithdrawalPosition;
-    request: EarnVaultWithdrawalRequestRow;
-    /** Same-call evidence from choice planning, never read from a stored action. */
-    proof?: EarnVaultQueuedWithdrawalRequestLookup;
-    feePayer?: string;
-    custodyWalletId?: string;
-    fee?: VaultFeeMode;
-    allowedTransactionVersion?: SdpTransactionVersion;
-  }
-): Promise<WalletQueuedWithdrawalBuiltTransaction> {
-  const { environment, cluster } = currentClusterScope();
-  const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
-  const request = await repository.getById({
-    organizationId: input.actor.organizationId,
-    environment,
-    withdrawalRequestId: input.request.id,
-  });
-  if (request === null) throw notFound("Expired withdrawal escrow");
-  assertStrategyRecoverySource(request, input.actor, input.position);
-  if ((input.custodyWalletId ?? null) !== request.custody_wallet_id)
-    throw conflict("Expired escrow signing wallet changed");
+  request: EarnVaultWithdrawalRequestRow
+): Promise<ProvenWithdrawalCancel> {
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, createVaultDeadline());
-  if (client === null) throw notImplemented(request.provider, "expired withdrawal escrow recovery");
+  if (client === null) throw notImplemented(request.provider, "queued withdrawal cancellation");
   const runtime = earnRuntime(env);
-  const lookup =
-    input.proof ??
-    (await client.readQueuedWithdrawalRequest(runtime, {
-      providerReference: request.vault_address,
-      requestAddress: request.request_address,
-    }));
-  assertExpiredStrategyEscrow(request, lookup);
-  const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
+  const target = {
+    providerReference: request.vault_address,
+    requestAddress: request.request_address,
+  };
+  assertExpiredStrategyEscrow(request, await client.readQueuedWithdrawalRequest(runtime, target));
   const plan = await client.buildQueuedWithdrawalCancel(runtime, {
+    ...target,
+    owner: request.owner_address,
+  });
+  if (
+    plan.accepted?.shares === undefined ||
+    compareDecimalAmounts(plan.accepted.shares, request.shares) !== 0
+  )
+    throw conflict("The cancellation builder changed the shares it returns");
+  return { plan, evidence: { withdrawalRequestId: request.id } };
+}
+
+/**
+ * A redemption its operator hasn't paid. The provider's instruction names the owner's reused
+ * address, never an amount or a creation, so the build keeps the live request it was reviewed
+ * against and the worker checks it again before an SDP-controlled effect.
+ */
+async function provePendingRedemption(
+  env: Env,
+  request: EarnVaultWithdrawalRequestRow
+): Promise<ProvenWithdrawalCancel> {
+  const client = resolveVaultParRedemptionClient(env, request.provider, createVaultDeadline());
+  if (client === null) throw notImplemented(request.provider, "pending redemption cancellation");
+  const plan = await client.buildParRedemptionCancel(earnRuntime(env), {
     providerReference: request.vault_address,
     owner: request.owner_address,
     requestAddress: request.request_address,
   });
+  const cycle = await currentRedemptionCycle(
+    env,
+    client,
+    request,
+    request.owner_address,
+    plan.redemptionAmount
+  );
   if (
-    plan.cluster !== cluster ||
-    plan.assetIdentity.depositTokenMint !== request.token_mint ||
-    plan.assetIdentity.shareMint !== request.share_mint ||
-    plan.accepted?.shares === undefined ||
-    compareDecimalAmounts(plan.accepted.shares, request.shares) !== 0
+    cycle === null ||
+    cycle.mint !== request.intermediate_mint ||
+    cycle.signature !== request.creation_signature
   )
-    throw conflict("Escrow recovery builder changed the reviewed asset identity or shares");
-  const feePayer = queuedActionFeePayer(input, input.position.ownerAddress);
-  const unsigned = await compileWalletPlan({
-    actor: input.actor,
-    position: input.position,
+    throw conflict("The pending redemption changed. Review the current request again.");
+  return {
     plan,
-    memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
-    fee: input.fee,
-    feePayer,
-    allowedTransactionVersion: input.allowedTransactionVersion,
-  });
-  // Persist a live observation, not cancellation intent. The signed action's
-  // existing compare-and-set still decides whether submission can proceed.
-  const observed = await repository.advanceRequest({
-    organizationId: request.organization_id,
-    withdrawalRequestId: request.id,
-    toStatus: "expired_cancelable",
-    nonce: request.nonce,
-    creationTimestamp: request.creation_timestamp,
-  });
-  if (observed?.status !== "expired_cancelable")
-    throw conflict("Withdrawal escrow changed while preparing recovery");
-  const row = await repository.createWalletTransaction({
-    id: transactionId,
-    organizationId: input.actor.organizationId,
-    projectId: input.actor.projectId,
-    environment,
-    provider: request.provider,
-    custodyWalletId: request.custody_wallet_id,
-    feeMode: input.fee?.kind === "sponsored" ? "sponsored" : feePayer ? "partner" : "wallet",
-    operationOnly: true,
-    positionId: request.position_id,
-    withdrawalRequestId: request.id,
-    action: "cancel",
-    mechanism: "solver_queue",
-    ownerAddress: request.owner_address,
-    vaultAddress: request.vault_address,
-    tokenMint: request.token_mint,
-    shareMint: request.share_mint,
-    requestAddress: request.request_address,
-    feePayer: feePayer ?? null,
-    unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
-    lastValidBlockHeight: unsigned.lastValidBlockHeight,
-    createdBy: input.actor.userId ?? null,
-    initiatedByKeyId: input.actor.apiKeyId ?? null,
-  });
-  return { ...row, lookupTables: unsigned.lookupTables };
+    evidence: {
+      shareDecimals: request.share_decimals,
+      assetDecimals: request.asset_decimals,
+      intermediateMint: cycle.mint,
+      releaseAmount: cycle.amount,
+      releaseCreationSignature: cycle.signature,
+      releaseCreatedAt: cycle.createdAt,
+    },
+  };
 }
 
 /**
- * Snapshot the current request before exposing its cancellation transaction.
- * The provider instruction has no amount or creation identifier. The worker
- * checks the stored snapshot again before an SDP-controlled effect.
+ * Build the transaction that takes back a withdrawal its provider still holds, once the
+ * provider's live state shows that exact request. Nothing is cancelled until it is submitted.
  */
-export async function buildCurrentRedemptionRelease(
+export async function buildWalletQueuedWithdrawalCancel(
   env: Env,
   input: {
     actor: QueuedWithdrawalActor;
     position: QueuedWithdrawalPosition;
     request: EarnVaultWithdrawalRequestRow;
-    /** Live builder output from this same planning call only. */
-    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
@@ -671,42 +649,25 @@ export async function buildCurrentRedemptionRelease(
   EarnWalletWithdrawalRequestTransactionRow &
     Pick<WalletQueuedWithdrawalBuiltTransaction, "lookupTables">
 > {
-  const { position, request } = input;
+  const { actor, position, request } = input;
+  assertWithdrawalCancelSource(request, actor, position);
+  if (request.status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism])
+    throw withdrawalNotCancellable();
+  const prove = request.mechanism === "solver_queue" ? proveExpiredEscrow : provePendingRedemption;
+  const { plan, evidence } = await prove(env, request).catch(rethrowVaultProviderFailure);
   const { environment, cluster } = currentClusterScope();
   if (
-    request.organization_id !== input.actor.organizationId ||
-    request.project_id !== input.actor.projectId ||
-    request.environment !== environment ||
-    request.position_id !== position.id ||
-    request.provider !== position.provider ||
-    request.owner_address !== position.ownerAddress ||
-    request.custody_wallet_id !== (input.custodyWalletId ?? null) ||
-    request.vault_address !== position.vaultAddress ||
-    request.token_mint !== position.tokenMint ||
-    request.share_mint !== position.shareMint ||
-    request.mechanism !== "operator_redemption" ||
-    input.plan.cluster !== cluster ||
-    input.plan.assetIdentity.depositTokenMint !== position.tokenMint ||
-    input.plan.assetIdentity.shareMint !== position.shareMint
+    plan.cluster !== cluster ||
+    plan.assetIdentity.depositTokenMint !== request.token_mint ||
+    plan.assetIdentity.shareMint !== request.share_mint
   )
-    throw conflict("Redemption release does not match the authorized position and source");
-  const client = resolveVaultParRedemptionClient(env, request.provider, createVaultDeadline());
-  if (!client) throw conflict("The redemption provider is unavailable");
-  const cycle = await currentRedemptionCycle(
-    env,
-    client,
-    request,
-    position.ownerAddress,
-    input.plan.redemptionAmount
-  );
-  if (!cycle || cycle.mint !== request.intermediate_mint)
-    throw conflict("The pending redemption changed. Review the current request again.");
+    throw conflict("The cancellation builder changed the reviewed asset identity");
   const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
   const feePayer = queuedActionFeePayer(input, position.ownerAddress);
   const unsigned = await compileWalletPlan({
-    actor: input.actor,
+    actor,
     position,
-    plan: input.plan,
+    plan,
     memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
     fee: input.fee,
     feePayer,
@@ -715,33 +676,28 @@ export async function buildCurrentRedemptionRelease(
   const row = await createPostgresEarnVaultWithdrawalRequestsRepository(
     getDb(env)
   ).createWalletTransaction({
+    ...evidence,
     id: transactionId,
-    organizationId: input.actor.organizationId,
-    projectId: input.actor.projectId,
+    organizationId: actor.organizationId,
+    projectId: actor.projectId,
     environment,
-    provider: position.provider,
-    custodyWalletId: input.custodyWalletId ?? null,
+    provider: request.provider,
+    custodyWalletId: request.custody_wallet_id,
     feeMode: input.fee?.kind === "sponsored" ? "sponsored" : feePayer ? "partner" : "wallet",
     operationOnly: true,
-    positionId: position.id,
+    positionId: request.position_id,
     action: "cancel",
-    mechanism: "operator_redemption",
-    ownerAddress: position.ownerAddress,
-    vaultAddress: position.vaultAddress,
-    tokenMint: position.tokenMint,
-    shareMint: position.shareMint,
+    mechanism: request.mechanism,
+    ownerAddress: request.owner_address,
+    vaultAddress: request.vault_address,
+    tokenMint: request.token_mint,
+    shareMint: request.share_mint,
     requestAddress: request.request_address,
-    shareDecimals: request.share_decimals,
-    assetDecimals: request.asset_decimals,
-    intermediateMint: cycle.mint,
-    releaseAmount: cycle.amount,
-    releaseCreationSignature: cycle.signature,
-    releaseCreatedAt: cycle.createdAt,
     feePayer: feePayer ?? null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
-    createdBy: input.actor.userId ?? null,
-    initiatedByKeyId: input.actor.apiKeyId ?? null,
+    createdBy: actor.userId ?? null,
+    initiatedByKeyId: actor.apiKeyId ?? null,
   });
   return { ...row, lookupTables: unsigned.lookupTables };
 }
@@ -952,8 +908,9 @@ export async function submitWalletQueuedWithdrawalAction(
       environment: build.environment,
       withdrawalRequestId: build.withdrawal_request_id,
     });
-    if (request === null || build.position_id === null) throw notFound("Expired withdrawal escrow");
-    assertStrategyRecoverySource(request, input.actor, {
+    if (request?.mechanism !== "solver_queue" || build.position_id === null)
+      throw notFound("Expired withdrawal escrow");
+    assertWithdrawalCancelSource(request, input.actor, {
       id: build.position_id,
       provider: build.provider,
       ownerAddress: build.owner_address,

@@ -55,9 +55,10 @@ A withdrawal prepares the best open route itself, instant before delayed
 (ADR 0013): `terms.selectedOptionId` names it and `terms.options` lists the
 alternatives.
 A caller names another with `route` on the withdraw request, or with an
-advertised `optionId` on refresh (custody wallets, or `select_option` while a
-recovery waits). Later refreshes retain the route rather than choosing another.
-Refresh is preparation-only and unavailable after any submit acceptance.
+advertised `optionId` on refresh (custody wallets). Later refreshes retain the
+route rather than choosing another. Refresh is preparation-only and unavailable
+after any submit acceptance. While an operation says `canCancel`, `/cancel`
+stops it, or prepares the transaction that takes a pending withdrawal back.
 
 Funding swaps and deposits share one atomic transaction. The deposit uses the
 swap's guaranteed minimum output, leaving any excess in the wallet. Oversized

@@ -60,15 +60,15 @@ export interface EarnMovementActiveFilter {
 /** What a word asks of the stored row: in flight (the feed's active set), or a final status. */
 const WORD_READS = {
   depositing: { kind: "earn.deposit", status: "active" },
+  depositPending: { kind: "earn.deposit", status: "active" },
   deposited: { kind: "earn.deposit", status: "completed" },
   depositFailed: { kind: "earn.deposit", status: "failed" },
   expired: { status: "failed" },
   withdrawing: { kind: "earn.withdraw", status: "active" },
-  recovering: { kind: "earn.withdraw", status: "active" },
+  withdrawalPending: { kind: "earn.withdraw", status: "active" },
   withdrawn: { kind: "earn.withdraw", status: "completed" },
   withdrawalFailed: { kind: "earn.withdraw", status: "failed" },
-  sharesReturned: { kind: "earn.withdraw", status: "cancelled" },
-  recovered: { kind: "earn.withdraw", status: "completed" },
+  cancelling: { kind: "earn.withdraw", status: "active" },
   cancelled: { status: "cancelled" },
 } as const satisfies Record<
   EarnMovementWord,

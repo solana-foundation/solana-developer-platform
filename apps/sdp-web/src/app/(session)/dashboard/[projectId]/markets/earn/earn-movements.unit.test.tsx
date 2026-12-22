@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
-import { testEarnOperationsFeed } from "@/test/earn-operations";
+import { testCancellation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
@@ -323,7 +323,7 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Withdrawal");
     expect(leaving).toContain("Treasury vault");
     expect(leaving).toContain("All holdings");
-    expect(leaving).toContain("Withdrawing");
+    expect(leaving).toContain("Withdrawal pending");
     expect(leaving).toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
@@ -365,22 +365,28 @@ describe("Activity rows", () => {
     expect(amount("swap-missing")).toBe("—");
   });
 
-  it("never displays the requested shares as a completed recovery without evidence", () => {
-    const recovery = withdrawal("recovery", "completed");
-    recovery.terms.inputAmount = { mint: SHARES, value: "9.999065" };
-    recovery.terms.options = [
-      {
-        id: "recover_expired_escrow:request",
-        label: "Recover escrowed shares",
-        settlement: "instant",
-        estimatedSeconds: null,
-        mechanism: "recover_expired_escrow",
-      },
+  it("keeps a withdrawal one row while it is cancelled, saying where the cancellation stands", () => {
+    const leaving = withdrawal("leaving", "settling", {
+      resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
+      cancelRequestedAt: at(31),
+    });
+    feed.operations = [
+      testCancellation(leaving, { status: "awaiting_signature", createdAt: at(31) }),
+      leaving,
     ];
-    feed.operations = [recovery];
     renderActivity();
-    expect(row("recovery").textContent).toContain("The exact amount is unavailable.");
-    expect(row("recovery").textContent).not.toContain("9.999065");
+    expect(rowIds()).toEqual(["leaving"]);
+    expect(row("leaving").textContent).toContain("Cancelling");
+    expect(row("leaving").textContent).toContain("Waiting for a signature");
+  });
+
+  it("says what a cancelled withdrawal left, never the shares it asked for", () => {
+    const cancelled = withdrawal("cancelled", "cancelled", { result: settled("cancelled", null) });
+    cancelled.terms.inputAmount = { mint: SHARES, value: "9.999065" };
+    feed.operations = [cancelled];
+    renderActivity();
+    expect(row("cancelled").textContent).toContain("The shares are back in the position.");
+    expect(row("cancelled").textContent).not.toContain("9.999065");
   });
 
   it("reads each word from the status, never from which fields are present", () => {
@@ -405,9 +411,9 @@ describe("Activity rows", () => {
     ];
     renderActivity();
 
-    expect(row("settling-early").textContent).toContain("Withdrawing");
+    expect(row("settling-early").textContent).toContain("Withdrawal pending");
     expect(row("settling-early").textContent).not.toContain("Withdrawn");
-    expect(row("returned").textContent).toContain("Shares returned");
+    expect(row("returned").textContent).toContain("Cancelled");
     expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
@@ -415,8 +421,8 @@ describe("Activity rows", () => {
     expect(row("refused").textContent).toContain("Withdrawal failed");
     expect(row("refused").textContent).toContain("The fee sponsor rejected this transaction.");
     expect(row("done").textContent).toContain("Withdrawn");
-    // A recovery belongs to the review, never to a row.
-    expect(screen.queryByRole("button", { name: "Recovery options" })).toBeNull();
+    // Cancelling belongs to the strategy's page, never to a row.
+    expect(screen.queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
 
   it("keeps a failure's reason under Amount, where a phone reads the status", () => {
@@ -756,7 +762,7 @@ describe("Activity filter and search", () => {
     expect(rowIds()).toEqual(["in", "older-in"]);
   });
 
-  it("lists every active withdrawal across pages under Withdrawing, from the feed alone", async () => {
+  it("lists every pending withdrawal across pages, from the feed alone", async () => {
     // The feed holds all active work, the oldest exits included, beside its newest history.
     const exits = Array.from({ length: 30 }, (_, index) =>
       withdrawal(`exit-${index}`, "settling", { createdAt: at(59 - index) })
@@ -771,7 +777,7 @@ describe("Activity filter and search", () => {
     renderActivity();
     const user = userEvent.setup();
 
-    await choose(user, "Withdrawing");
+    await choose(user, "Withdrawal pending");
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(reads.activeFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(exits.slice(0, 25).map(({ id }) => id));

@@ -231,7 +231,7 @@ function summary(
     retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
     shelf,
-    shelfUnread: shelf.strategies === undefined && !shelf.error,
+    listingUnread: shelf.strategies === undefined && !shelf.error,
   };
 }
 
@@ -447,7 +447,7 @@ describe("MarketsOverview", () => {
       ["Deposited", "Steakhouse USDCDeposited", "—"],
       ["Deposit failed", "Gauntlet USDCDeposit failed", "150.00 USDC"],
       ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.99 USDC"],
-      ["Withdrawing", "Kamino gauntletWithdrawing", "All holdings"],
+      ["Withdrawal pending", "Kamino gauntletWithdrawal pending", "All holdings"],
       ["Depositing", "Steakhouse USDCDepositing", "50.00 USDC"],
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(

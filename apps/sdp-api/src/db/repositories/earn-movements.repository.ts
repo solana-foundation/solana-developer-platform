@@ -38,6 +38,10 @@ import {
   scheduleEarnObservations,
 } from "./earn-observation-claims";
 import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
+import {
+  CURRENT_REDEMPTION_RELEASED_AT_SQL,
+  FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL,
+} from "./earn-redemption-release.repository";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
@@ -687,13 +691,14 @@ export interface PositionLedgerTotals {
   unsettledMovementCount: number;
   /**
    * Non-terminal queued withdrawal requests: shares escrowed or burned out of
-   * the owner's wallet whose payout the ledger does not yet hold.
+   * the owner's wallet whose payout the ledger does not yet hold. A redemption
+   * its owner released is not one: its intermediate is back in the wallet.
    */
   openWithdrawalRequestCount: number;
   /**
-   * Movements and requests that changed at or after `changedSince`. Only
-   * financial transitions bump `updated_at`; scheduling and polling writes
-   * leave it alone.
+   * Movements and requests that changed at or after `changedSince`, a release
+   * included. Only financial transitions bump `updated_at`; scheduling and
+   * polling writes leave it alone.
    */
   recentChangeCount: number;
 }
@@ -970,6 +975,19 @@ export function fulfilledQueueQuantity(request: {
   return { denomination: request.share_mint, amount: request.shares };
 }
 
+/**
+ * How a fulfilled request's payout movement names it at the provider, shared by
+ * the writer and the read-side projection: by the signature that opened it. The
+ * ledger takes a reference once, and an operator redemption reuses one request
+ * address per owner.
+ */
+export function fulfilledQueueReference(request: {
+  creation_signature: string | null;
+  request_address: string;
+}): string {
+  return request.creation_signature ?? request.request_address;
+}
+
 function queuedRequestIdFromMovementId(movementId: string): string | null {
   return movementId.startsWith(QUEUED_FULFILLMENT_MOVEMENT_PREFIX)
     ? movementId.slice(QUEUED_FULFILLMENT_MOVEMENT_PREFIX.length)
@@ -1017,7 +1035,10 @@ function mapFulfilledQueueMovement(row: Record<string, unknown>): EarnMovementRo
     // has not observed a truthful source address.
     source_address: null,
     destination_address: String(row.owner_address),
-    provider_reference: String(row.request_address),
+    provider_reference: fulfilledQueueReference({
+      creation_signature: row.creation_signature == null ? null : String(row.creation_signature),
+      request_address: String(row.request_address),
+    }),
     signature: String(row.closing_signature),
     signed_transaction: null,
     last_valid_block_height: null,
@@ -1300,10 +1321,13 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 -- holding is closed. Keep the claim visible until the queue
                 -- lifecycle reaches fulfilled/cancelled/failed; cancellation
                 -- can restore the wallet balance without creating a movement.
+                -- A finalized release ends the redemptions it covers without
+                -- changing their rows, so those hold nothing back.
                 AND NOT EXISTS (
-                  SELECT 1 FROM earn_vault_withdrawal_requests queued
-                   WHERE queued.position_id = earn_positions.id
-                     AND queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                  SELECT 1 FROM earn_vault_withdrawal_requests request
+                   WHERE request.position_id = earn_positions.id
+                     AND request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                     AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
                 )
               RETURNING id`
           )
@@ -1512,18 +1536,29 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status = 'fulfilled' AND request.assets_paid IS NULL
                           THEN 1 ELSE 0 END,
                      0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                               AND released.finalized_at IS NULL
+                          THEN 1 ELSE 0 END,
                      -- Requests the filter below drops count through the
-                     -- updated_at their fulfilment movement copies.
-                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END,
+                     -- updated_at their fulfilment movement copies. A release
+                     -- leaves updated_at alone, so its own time counts too.
+                     CASE WHEN GREATEST(request.updated_at, released.finalized_at) >= ?
+                          THEN 1 ELSE 0 END,
                      -- An operator redemption burns its shares into the
-                     -- intermediate when it lands, so a cancel hands back the
-                     -- intermediate and the shares stay gone.
+                     -- intermediate when it lands, so a cancel or a release
+                     -- hands back the intermediate and the shares stay gone.
                      CASE WHEN request.status = 'fulfilled'
                             OR (request.status = 'cancelled'
                                 AND request.mechanism = 'operator_redemption')
+                            OR released.finalized_at IS NOT NULL
                           THEN -request.shares::numeric ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
+               -- A released redemption keeps the status it last had. This is
+               -- what tells it apart from one the provider still has to pay.
+               CROSS JOIN LATERAL (
+                 SELECT CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                             THEN ${CURRENT_REDEMPTION_RELEASED_AT_SQL} END AS finalized_at
+               ) released
                WHERE request.organization_id = ?
                  AND request.environment = ?
                  AND request.position_id = ANY(?::text[])

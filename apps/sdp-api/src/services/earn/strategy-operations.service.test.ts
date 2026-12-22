@@ -598,7 +598,7 @@ describe("asynchronous operation execution", () => {
       error: {
         code: "SIGNING_REJECTED",
         message:
-          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+          "The pending withdrawal changed after this cancellation was reviewed. If it's still pending, cancel it again.",
       },
     });
     expect(handle.prepare).not.toHaveBeenCalled();
@@ -1911,6 +1911,7 @@ describe("operation settlement projection", () => {
       creation_signature: "escrow-signature",
       closing_signature: null,
       cancel_signature: null,
+      cancel_requested_at: null,
       assets_paid: null,
       failure_reason: null,
       updated_at: claim.operation.updatedAt,
@@ -2045,10 +2046,80 @@ describe("operation settlement projection", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["operator_redemption", "creating", false],
+    ["operator_redemption", "pending", true],
+    ["operator_redemption", "closed_or_unknown", false],
+    ["solver_queue", "pending", false],
+    ["solver_queue", "fulfillable", false],
+    ["solver_queue", "expired_cancelable", true],
+    ["solver_queue", "cancelling", false],
+    ["solver_queue", "closed_or_unknown", false],
+  ] as const)("answers whether a %s request in %s can be cancelled: %s", async (...row) => {
+    const [mechanism, status, canCancel] = row;
+    queue(status, mechanism);
+    // The stored flag describes the preparation, which this withdrawal is long past.
+    claim.operation.canCancel = !canCancel;
+    const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(projected).toMatchObject({ canCancel, cancelRequestedAt: null });
+  });
+
+  it.each([
+    ["solver_queue", "expired_cancelable"],
+    ["operator_redemption", "pending"],
+  ] as const)(
+    "offers no second cancellation while a %s request's own one is on its way",
+    async (...row) => {
+      const [mechanism, status] = row;
+      queue(status, mechanism);
+      const requestedAt = "2026-11-18T00:00:30.000Z";
+      request = { ...request, cancel_requested_at: requestedAt };
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        cancelRequestedAt: requestedAt,
+      });
+    }
+  );
+
+  it("ends a redemption as cancelled once its own release finalizes", async () => {
+    queue("pending", "operator_redemption");
+    const acceptedAt = "2026-11-18T00:00:30.000Z";
+    const finalizedAt = "2026-11-18T00:01:00.000Z";
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt,
+      finalizedAt,
+      cancelsRequest: true,
+      signature: "release-signature",
+    });
+    const cancelled = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      updatedAt: finalizedAt,
+      nextAction: null,
+      canCancel: false,
+      cancelRequestedAt: acceptedAt,
+      error: null,
+      result: {
+        signature: "release-signature",
+        settledAmount: null,
+        settlementOutcome: "cancelled",
+      },
+    });
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("ends superseded redemption activity without claiming payout or cancellation", async () => {
     queue("pending", "operator_redemption");
     const finalizedAt = "2026-11-18T00:01:00.000Z";
-    mocks.supersedingRelease.mockResolvedValue({ id: "later-release", finalizedAt });
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt: "2026-11-18T00:00:30.000Z",
+      finalizedAt,
+      cancelsRequest: false,
+      signature: "release-signature",
+    });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
       updatedAt: finalizedAt,
@@ -2082,8 +2153,10 @@ describe("operation settlement projection", () => {
     claim.operation.status = "failed";
     claim.operation.error = { code: "ORIGINAL_FAILURE", message: "Original failure" };
     mocks.supersedingRelease.mockResolvedValue({
-      id: "later-release",
+      acceptedAt: "2026-11-18T00:00:30.000Z",
       finalizedAt: "2026-11-18T00:01:00.000Z",
+      cancelsRequest: false,
+      signature: "release-signature",
     });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",

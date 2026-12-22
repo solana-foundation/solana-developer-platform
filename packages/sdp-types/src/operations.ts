@@ -444,7 +444,7 @@ export const operationTermsSchema = z.strictObject({
         settlement: z
           .enum(EARN_WITHDRAWAL_SETTLEMENTS)
           .describe(
-            "Instant exits pay in the withdrawal transaction. Delayed exits open a request for later payout. Recoveries release assets without a payout."
+            "Instant exits pay in the withdrawal transaction. Delayed exits open a request for later payout. Cancelling a withdrawal is instant and pays nothing out."
           ),
         estimatedSeconds: z
           .number()
@@ -457,7 +457,7 @@ export const operationTermsSchema = z.strictObject({
         mechanism: identifier
           .optional()
           .describe(
-            "The kind of route: direct, provider_order, operator_redemption, solver_queue, recover_expired_escrow or release_current_redemption."
+            "The kind of route: direct, provider_order, operator_redemption or solver_queue. An operation that cancels a withdrawal takes recover_expired_escrow or release_current_redemption."
           ),
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
@@ -476,7 +476,7 @@ export const operationTermsSchema = z.strictObject({
           .nonnegative()
           .optional()
           .describe(
-            "For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route."
+            "For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and you cancel the withdrawal to get its shares back. Absent for every other route."
           ),
       })
     )
@@ -487,15 +487,13 @@ export const operationTermsSchema = z.strictObject({
   // Optional: operations prepared before it hold their prepared option alone.
   selectedOptionId: identifier
     .optional()
-    .describe(
-      "For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option)."
-    ),
+    .describe("For a prepared withdrawal, the id of the option its transaction takes."),
 });
 
 /**
  * The option a prepared withdrawal's transaction takes: the one `terms.selectedOptionId`
- * names, or for an operation prepared before that field, its only option. A withdrawal
- * waiting on `select_option` holds none.
+ * names, or for an operation prepared before that field, its only option. A stored
+ * `select_option` holds none.
  */
 export function preparedWithdrawalOption(
   operation: Pick<Operation, "nextAction" | "terms">
@@ -527,8 +525,9 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     ),
   z
     .strictObject({ type: z.literal("select_option") })
+    // Rows prepared before `/cancel` took over recoveries can still hold it.
     .describe(
-      "A recovery is available and pays nothing. Choose an id from terms.options. Send it as optionId to /refresh with actionId and version. Review the new transaction."
+      "Retired. Only withdrawals prepared before /cancel handled recoveries can still return it. Send an id from terms.options as optionId to /refresh with actionId and version."
     ),
   z
     .strictObject({ type: z.literal("refresh") })
@@ -565,7 +564,7 @@ const operationWithdrawalRequestSchema = z.strictObject({
   status: z
     .enum(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)
     .describe(
-      "The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved."
+      "The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable went unpaid, so you can cancel it. closed_or_unknown means the outcome remains unresolved."
     ),
   paymentCanStartAt: z
     .string()
@@ -577,7 +576,7 @@ const operationWithdrawalRequestSchema = z.strictObject({
     .datetime()
     .nullable()
     .describe(
-      "The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request."
+      "The end of the solver's payment window, in UTC. After it, cancel an unpaid withdrawal to get its shares back. Null until SDP observes the request."
     ),
 });
 
@@ -600,7 +599,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request."
+      "Whether /cancel works right now: on a preparation, before custody dispatch, during approval, and on a withdrawal the provider holds and hasn't paid. Requires earn.manage, plus earn.execute once the provider holds it."
     ),
   cancelRequestedAt: z
     .string()
@@ -640,7 +639,7 @@ export const operationSchema = z.strictObject({
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()
         .describe(
-          "recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount."
+          "cancelled means the provider's request was cancelled and paid nothing. recovered is how the operation that cancelled it ends: held assets came back, with no payout. settledAmount is null when SDP can't prove a returned amount."
         ),
     })
     .nullable(),
@@ -674,9 +673,18 @@ export const refreshOperationSchema = submitOperationSchema
     optionId: identifier
       .optional()
       .describe(
-        "The `id` from `terms.options` for the new route. Required for `select_option`. You can't switch here once the owner's wallet has the transaction."
+        "The `id` from `terms.options` for the new route. Omit it to keep the current one. You can't switch here once the owner's wallet has the transaction."
       ),
   });
+
+/**
+ * Who pays for the transaction that takes back a withdrawal the provider holds. Every other
+ * cancellation sends none, so both fields are ignored there.
+ */
+export const cancelOperationSchema = z.strictObject({
+  feePayer: operationFeePayer,
+  sponsorFees: operationSponsorFees,
+});
 
 /** Shared response for preparation, submission, refresh and cancellation. */
 export const operationResponseSchema = z.strictObject({ operation: operationSchema });

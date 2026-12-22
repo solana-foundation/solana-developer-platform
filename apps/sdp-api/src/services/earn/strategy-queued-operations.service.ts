@@ -6,12 +6,7 @@ import {
   supportsVaultWithdraw,
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
-import type {
-  EarnVaultDepositQuoteIssue,
-  EarnVaultParRedemptionProvider,
-  EarnVaultQueuedWithdrawalRequestLookup,
-  EarnVaultTransactionPlan,
-} from "@sdp/earn/types";
+import type { EarnVaultDepositQuoteIssue } from "@sdp/earn/types";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
@@ -25,7 +20,6 @@ import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provi
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
-  type EarnVaultWithdrawalRequestRow,
   type EarnWalletWithdrawalRequestTransactionRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
@@ -34,16 +28,11 @@ import type { Env } from "@/types/env";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
 import { StrategyOutputTooSmallError, strategyOutputFloor } from "./strategy-terms";
-import {
-  readExpiredStrategyWithdrawalRecoveries,
-  StrategyWithdrawalRecoveryDeferredError,
-} from "./strategy-withdrawal-recovery.service";
 import { createVaultDeadline } from "./vault-deadline";
 import {
   type AsyncWithdrawalQuoteScale,
   type AsyncWithdrawalTermsInput,
-  buildCurrentRedemptionRelease,
-  buildWalletQueuedWithdrawalRecovery,
+  buildWalletQueuedWithdrawalCancel,
   buildWalletQueuedWithdrawalRequest,
   type ParRedemptionTermsInput,
   type QueuedWithdrawalActor,
@@ -54,27 +43,19 @@ import {
 import {
   isVaultProviderRefusal,
   rethrowVaultProviderFailure,
-  vaultProviderErrorCode,
+  withdrawalNotCancellable,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
 /** One withdrawal route SDP can prepare, with everything its build needs. */
 export interface PreparedStrategyWithdrawalChoice {
   id: string;
-  /** Which builder prepares it: the vault's own exit, a provider request, or a recovery. */
-  kind: "direct" | "queued" | "recovery";
+  /** Which builder prepares it: the vault's own exit or a provider request. */
+  kind: "direct" | "queued";
   option: OperationOption;
   providerFee?: string;
   minimumRemainingShares?: string;
   queued?: { terms: AsyncWithdrawalTermsInput; scale: AsyncWithdrawalQuoteScale };
-  recovery?: EarnVaultWithdrawalRequestRow;
-  /** Reuse only the live proof from this call's choice planning. Never store it. */
-  recoveryProof?: EarnVaultQueuedWithdrawalRequestLookup;
-  /** The selected build records the live redemption amount and creation signature. */
-  currentRedemptionRelease?: {
-    request: EarnVaultWithdrawalRequestRow;
-    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
-  };
 }
 
 /**
@@ -98,25 +79,14 @@ export interface StrategyWithdrawalPlan {
   readonly provider: EarnProviderId;
   /** Exits the strategy's capabilities offer, best first. */
   readonly exits: readonly PlannedWithdrawalExit[];
-  /** Recoveries on record. They pay nothing, so the caller always picks one. */
-  readonly recoveries: readonly PreparedStrategyWithdrawalChoice[];
-  /** A recorded recovery SDP couldn't confirm in this call; retryable. */
-  readonly deferred: StrategyWithdrawalRecoveryDeferredError | null;
 }
 
 /** What a withdrawal prepares, and the routes its terms list beside it. */
-export type StrategyWithdrawalSelection =
-  | {
-      readonly kind: "prepare";
-      readonly choice: PreparedStrategyWithdrawalChoice;
-      /** The prepared route first, then every other open exit. */
-      readonly options: OperationOption[];
-    }
-  | {
-      readonly kind: "choose";
-      /** Open exits and the recoveries on record, best first. */
-      readonly options: OperationOption[];
-    };
+export interface StrategyWithdrawalSelection {
+  readonly choice: PreparedStrategyWithdrawalChoice;
+  /** The prepared route first, then every other open exit. */
+  readonly options: OperationOption[];
+}
 
 /** A route a caller names: an option from reviewed terms, or a request's exit route id. */
 export type WithdrawalRouteRequest = Pick<OperationOption, "id" | "mechanism">;
@@ -124,18 +94,9 @@ export type WithdrawalRouteRequest = Pick<OperationOption, "id" | "mechanism">;
 /** Logged whenever SDP passes over a closed exit, so a slower payout is never silent. */
 const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
 
-function requireWithdrawalQuantity(input: {
-  shares?: string;
-  intermediateAmount?: string;
-  recovery?: { actor: QueuedWithdrawalActor };
-}): void {
-  if (
-    (input.shares !== undefined && input.intermediateAmount !== undefined) ||
-    (input.shares === undefined &&
-      input.intermediateAmount === undefined &&
-      input.recovery === undefined)
-  )
-    throw badRequest("Choose strategy shares, held intermediate or tracked recovery");
+function requireWithdrawalQuantity(input: { shares?: string; intermediateAmount?: string }): void {
+  if ((input.shares === undefined) === (input.intermediateAmount === undefined))
+    throw badRequest("Choose strategy shares or held intermediate");
 }
 
 /** An option as the API returns it: name and settlement come from the route table. */
@@ -173,95 +134,6 @@ function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
 /** A route its provider reports closed, with the provider's own first reason. */
 function blocked(issues: readonly EarnVaultDepositQuoteIssue[]): PlannedWithdrawalExitOutcome {
   return closed(issues[0]?.message ?? null);
-}
-
-async function prepareRecoveryChoices(
-  env: Env,
-  input: { position: QueuedWithdrawalPosition; recovery?: { actor: QueuedWithdrawalActor } },
-  client: Parameters<typeof readExpiredStrategyWithdrawalRecoveries>[2]
-): Promise<{
-  choices: PreparedStrategyWithdrawalChoice[];
-  deferred: StrategyWithdrawalRecoveryDeferredError | null;
-}> {
-  if (input.recovery === undefined) return { choices: [], deferred: null };
-  let recoveries: Awaited<ReturnType<typeof readExpiredStrategyWithdrawalRecoveries>>;
-  try {
-    recoveries = await readExpiredStrategyWithdrawalRecoveries(
-      env,
-      { actor: input.recovery.actor, position: input.position },
-      client
-    );
-  } catch (error) {
-    if (error instanceof StrategyWithdrawalRecoveryDeferredError)
-      return { choices: [], deferred: error };
-    // Like a pending release, a recorded escrow SDP can't read fails closed.
-    rethrowVaultProviderFailure(error);
-  }
-  const route = EARN_WITHDRAWAL_ROUTE_BY_ID.recover_expired_escrow;
-  const choices = recoveries.map<PreparedStrategyWithdrawalChoice>(({ request, proof }) => {
-    const id = `${route.id}:${request.id}`;
-    const shares = { mint: request.share_mint, value: request.shares };
-    return {
-      id,
-      kind: "recovery",
-      recovery: request,
-      recoveryProof: proof,
-      option: routeOption(route, id, { estimatedSeconds: null, amount: shares, minimum: shares }),
-    };
-  });
-  return { choices, deferred: null };
-}
-
-/** Read one known owner request and reuse the builder's live validation once. */
-async function prepareCurrentRedemptionReleaseChoice(
-  env: Env,
-  input: { position: QueuedWithdrawalPosition; recovery?: { actor: QueuedWithdrawalActor } },
-  client: EarnVaultParRedemptionProvider | null
-): Promise<PreparedStrategyWithdrawalChoice[]> {
-  if (input.recovery === undefined || client === null) return [];
-  const {
-    position,
-    recovery: { actor },
-  } = input;
-  const request = await createPostgresEarnVaultWithdrawalRequestsRepository(
-    getDb(env)
-  ).findCurrentRedemptionRequest({
-    organizationId: actor.organizationId,
-    projectId: actor.projectId,
-    environment: currentClusterScope().environment,
-    positionId: position.id,
-    ownerAddress: position.ownerAddress,
-    custodyWalletId: position.custodyWalletId ?? null,
-  });
-  if (request === null) return [];
-  if (
-    request.provider !== position.provider ||
-    request.vault_address !== position.vaultAddress ||
-    request.token_mint !== position.tokenMint ||
-    request.share_mint !== position.shareMint
-  )
-    throw conflict("Pending redemption does not match the withdrawal strategy");
-  let plan: EarnVaultTransactionPlan & { redemptionAmount: string };
-  try {
-    plan = await client.buildParRedemptionCancel(earnRuntime(env), {
-      providerReference: position.vaultAddress,
-      owner: position.ownerAddress,
-      requestAddress: request.request_address,
-    });
-  } catch (error) {
-    // A known request may already have closed. Read failures still fail closed.
-    if (vaultProviderErrorCode(error) === "REDEMPTION_REFUSED") return [];
-    rethrowVaultProviderFailure(error);
-  }
-  const route = EARN_WITHDRAWAL_ROUTE_BY_ID.release_current_redemption;
-  return [
-    {
-      id: route.id,
-      kind: "recovery",
-      currentRedemptionRelease: { request, plan },
-      option: routeOption(route, route.id, { estimatedSeconds: null, minimum: null }),
-    },
-  ];
 }
 
 /** The par redemption a withdrawal asks for, when it meets the provider's minimum. */
@@ -314,7 +186,6 @@ export async function planStrategyWithdrawal(
     shares?: string;
     intermediateAmount?: string;
     slippageBps?: number;
-    recovery?: { actor: QueuedWithdrawalActor };
   }
 ): Promise<StrategyWithdrawalPlan> {
   requireWithdrawalQuantity(input);
@@ -326,16 +197,10 @@ export async function planStrategyWithdrawal(
   const reference = { providerReference: input.position.vaultAddress };
   const queueClient = supportsVaultQueuedWithdraw(client) ? client : null;
   const parClient = supportsVaultParRedemption(client) ? client : null;
-  const { shares, intermediateAmount } = input;
+  const { shares } = input;
   const [queueRead, parRead] = await Promise.allSettled([
     shares === undefined ? null : (queueClient?.getWithdrawalOptions(runtime, reference) ?? null),
-    shares === undefined && intermediateAmount === undefined
-      ? null
-      : (parClient?.getParRedemptionOptions(runtime, reference) ?? null),
-  ]);
-  const [escrowRecoveries, currentRedemptionReleases] = await Promise.all([
-    prepareRecoveryChoices(env, input, queueClient),
-    prepareCurrentRedemptionReleaseChoice(env, input, parClient),
+    parClient?.getParRedemptionOptions(runtime, reference) ?? null,
   ]);
 
   const exits: Array<Promise<PlannedWithdrawalExit>> = [];
@@ -453,7 +318,7 @@ export async function planStrategyWithdrawal(
     });
   }
 
-  if (parClient !== null && (shares !== undefined || intermediateAmount !== undefined)) {
+  if (parClient !== null) {
     const route = EARN_WITHDRAWAL_ROUTE_BY_ID.operator_redemption;
     plan(route, async () => {
       if (parRead.status === "rejected") return failedExit(parRead.reason);
@@ -496,8 +361,6 @@ export async function planStrategyWithdrawal(
       (left, right) =>
         earnWithdrawalRouteRank(left.route.id) - earnWithdrawalRouteRank(right.route.id)
     ),
-    recoveries: [...escrowRecoveries.choices, ...currentRedemptionReleases],
-    deferred: escrowRecoveries.deferred,
   };
 }
 
@@ -508,10 +371,8 @@ function prepareChoice(
   plan: StrategyWithdrawalPlan,
   choice: PreparedStrategyWithdrawalChoice
 ): StrategyWithdrawalSelection {
-  // A recovery is reviewed alone; an exit lists the other open exits as alternatives.
-  const others =
-    choice.kind === "recovery" ? [] : openChoices(plan).filter((other) => other.id !== choice.id);
-  return { kind: "prepare", choice, options: [choice.option, ...others.map((o) => o.option)] };
+  const others = openChoices(plan).filter((other) => other.id !== choice.id);
+  return { choice, options: [choice.option, ...others.map((o) => o.option)] };
 }
 
 /** Prepare the route a caller named, or say why it can't be taken now. */
@@ -521,12 +382,6 @@ function prepareNamedRoute(
 ): StrategyWithdrawalSelection {
   const route = earnWithdrawalRouteOf(wanted);
   if (route === null) throw badRequest("Choose one of the reviewed withdrawal options");
-  if (route.purpose === "recovery") {
-    const recovery = plan.recoveries.find((choice) => choice.id === wanted.id);
-    if (recovery === undefined)
-      throw badRequest("That recovery is no longer available for this position");
-    return prepareChoice(plan, recovery);
-  }
   const exit = plan.exits.find((planned) => planned.route.id === route.id);
   if (exit === undefined)
     throw badRequest(`This strategy has no ${route.label.toLowerCase()} route`);
@@ -555,32 +410,24 @@ function shareQuantity(value: string): string {
  *
  * 1. A route the caller names (the request's `route`, a refresh's `optionId`, or the route a
  *    refresh keeps) is prepared when it's open, and answered with its reason when it isn't.
- * 2. Otherwise a recovery on record waits for the caller to choose (`select_option`): it pays
- *    nothing, so SDP never picks it.
- * 3. Otherwise SDP prepares the first open exit, instant before delayed. A closed exit is
+ * 2. Otherwise SDP prepares the first open exit, instant before delayed. A closed exit is
  *    passed over and logged. An exit SDP couldn't read stops here with its 503, so an outage
  *    never moves anyone onto a slower route.
  *
+ * A withdrawal a provider already holds is never offered here: cancelling it is its own
+ * transaction (`prepareQueuedStrategyCancel`).
+ *
  * @param plan - What `planStrategyWithdrawal` found.
  * @param wanted - The option the caller named, when it named one.
- * @return The route to prepare with the options its terms list, or a choice to offer.
+ * @return The route to prepare with the options its terms list.
  * @throws 400 when the named route, or every route, is closed; 503 when the route SDP would
- *   take is unreadable or a recorded recovery couldn't be confirmed.
+ *   take is unreadable.
  */
 export function selectStrategyWithdrawal(
   plan: StrategyWithdrawalPlan,
   wanted?: WithdrawalRouteRequest
 ): StrategyWithdrawalSelection {
   if (wanted !== undefined) return prepareNamedRoute(plan, wanted);
-  if (plan.recoveries.length > 0) {
-    // The caller chooses among every exit, so one SDP couldn't read is a 503, never dropped.
-    for (const { outcome } of plan.exits)
-      if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
-    return {
-      kind: "choose",
-      options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
-    };
-  }
   const reasons = new Set<string>();
   for (const { route, outcome } of plan.exits) {
     switch (outcome.status) {
@@ -603,7 +450,6 @@ export function selectStrategyWithdrawal(
       }
     }
   }
-  if (plan.deferred !== null) throw plan.deferred;
   // Keep each distinct reason. A lone refusal already tells the caller what to fix.
   if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE);
   throw badRequest(
@@ -682,34 +528,68 @@ export async function prepareQueuedStrategyWithdrawal(
   return prepared(await buildWalletQueuedWithdrawalRequest(env, input));
 }
 
-/** A new reviewed exit can recover expired shares without reopening its original operation. */
-export async function prepareQueuedStrategyRecovery(
+/**
+ * Build the transaction that takes back a withdrawal its provider still holds, and the option
+ * its review lists. The request's own mechanism decides which, so every caller cancels the same
+ * way; the original operation ends once this one lands.
+ */
+export async function prepareQueuedStrategyCancel(
   env: Env,
-  input: QueuedStrategyPreparation & {
-    request: EarnVaultWithdrawalRequestRow;
-    proof?: EarnVaultQueuedWithdrawalRequestLookup;
-  }
-): Promise<PreparedQueuedStrategyTransaction> {
+  input: QueuedStrategyPreparation & { requestId: string }
+): Promise<PreparedQueuedStrategyTransaction & { option: OperationOption; description: string }> {
   requirePreparationSource(input);
-  return prepared(await buildWalletQueuedWithdrawalRecovery(env, input));
-}
-
-/** Prepare a new consent to release the owner's current pending redemption. */
-export async function prepareCurrentRedemptionRelease(
-  env: Env,
-  input: QueuedStrategyPreparation & {
-    request: EarnVaultWithdrawalRequestRow;
-    plan: EarnVaultTransactionPlan & { redemptionAmount: string };
+  const request = await createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).getById({
+    organizationId: input.actor.organizationId,
+    environment: currentClusterScope().environment,
+    withdrawalRequestId: input.requestId,
+  });
+  if (request === null) throw notFound("Withdrawal request");
+  const row = await buildWalletQueuedWithdrawalCancel(env, { ...input, request });
+  if (request.mechanism === "solver_queue") {
+    const route = EARN_WITHDRAWAL_ROUTE_BY_ID.recover_expired_escrow;
+    const shares = { mint: request.share_mint, value: request.shares };
+    return {
+      ...prepared(row),
+      description: `Cancel the expired withdrawal of ${request.shares} shares. The shares return to the wallet and nothing is paid out.`,
+      option: routeOption(route, `${route.id}:${request.id}`, {
+        estimatedSeconds: null,
+        amount: shares,
+        minimum: shares,
+      }),
+    };
   }
-): Promise<PreparedQueuedStrategyTransaction & { description: string }> {
-  requirePreparationSource(input);
-  const row = await buildCurrentRedemptionRelease(env, input);
   if (!row.release_created_at || !row.release_amount || !row.release_creation_signature)
     throw conflict("The pending redemption has no reviewable creation evidence");
+  const route = EARN_WITHDRAWAL_ROUTE_BY_ID.release_current_redemption;
   return {
     ...prepared(row),
-    description: `Release the pending redemption of ${row.release_amount} wYLDS created at ${row.release_created_at}. This revokes the burn delegation and pays no USDC.`,
+    description: `Cancel the pending redemption of ${row.release_amount} wYLDS created at ${row.release_created_at}. The wYLDS stays in the wallet and no USDC is paid.`,
+    // The provider guarantees no unlocked amount, so none is quoted.
+    option: routeOption(route, route.id, { estimatedSeconds: null, minimum: null }),
   };
+}
+
+/** The request a reviewed cancellation takes back, so refreshing it cancels the same one. */
+export async function cancelledStrategyRequestId(
+  env: Env,
+  { actor, position }: Pick<QueuedStrategyPreparation, "actor" | "position">,
+  option: WithdrawalRouteRequest
+): Promise<string> {
+  const [, requestId] = option.id.split(":");
+  if (requestId !== undefined) return requestId;
+  // A redemption's option names no request: an owner holds one open at a time.
+  const request = await createPostgresEarnVaultWithdrawalRequestsRepository(
+    getDb(env)
+  ).findCurrentRedemptionRequest({
+    organizationId: actor.organizationId,
+    projectId: actor.projectId,
+    environment: currentClusterScope().environment,
+    positionId: position.id,
+    ownerAddress: position.ownerAddress,
+    custodyWalletId: position.custodyWalletId ?? null,
+  });
+  if (request === null) throw withdrawalNotCancellable();
+  return request.id;
 }
 
 /** Recover exactly the stored build under the operation's authorized source. */

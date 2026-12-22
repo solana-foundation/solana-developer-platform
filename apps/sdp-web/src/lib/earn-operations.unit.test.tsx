@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import { testCancellation, testPendingWithdrawal } from "@/test/earn-operations";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
   type EarnOperationsFeed,
@@ -222,6 +223,66 @@ it("polls all active work and only one recent history page", async () => {
   await act(() => result.current.poll());
   expect(transport).toHaveBeenCalledTimes(4);
   expect(transport.mock.calls.every(([path]) => !String(path).includes("cursor="))).toBe(true);
+});
+
+it("reads a withdrawal as being cancelled for as long as the feed holds its cancellation", async () => {
+  const withdrawal = testPendingWithdrawal();
+  const cancellation = testCancellation(withdrawal, { status: "awaiting_signature" });
+  let active = [cancellation, withdrawal];
+  transport.mockImplementation(async (path: string) =>
+    new URL(path, "https://dashboard.test").searchParams.get("status") === "active"
+      ? page(active)
+      : page([])
+  );
+  const { result } = renderFeed();
+  const shown = () => result.current.operations?.find(({ id }) => id === withdrawal.id);
+  await waitFor(() => expect(shown()).toBeDefined());
+  expect(shown()).toMatchObject({
+    canCancel: false,
+    cancelRequestedAt: cancellation.createdAt,
+  });
+  // The custody provider turned it down: the withdrawal is there to cancel again.
+  active = [{ ...cancellation, status: "failed", nextAction: null }, withdrawal];
+  await act(() => result.current.poll());
+  expect(shown()).toEqual(withdrawal);
+});
+
+it("ends a withdrawal in the same read as the cancellation that took it back", async () => {
+  vi.useFakeTimers();
+  const withdrawal = testPendingWithdrawal();
+  const cancellation = testCancellation(withdrawal, { createdAt: "2026-11-14T00:00:00Z" });
+  let remote = [cancellation, withdrawal];
+  const reads: (string | null)[] = [];
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") !== null) return page(remote);
+    reads.push(query.get("operationIds"));
+    return page(remote.filter(({ id }) => query.get("operationIds")?.split(",").includes(id)));
+  });
+  const cache = new Map();
+  const { result } = renderHook(
+    () => ({
+      feed: useEarnOperations(),
+      toast: useEarnOperation(cancellation.id, cancellation, undefined, true),
+    }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      ),
+    }
+  );
+  const statuses = () => result.current.feed.operations?.map(({ id, status }) => `${id} ${status}`);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(statuses()).toEqual(["cancel-withdrawal-1 submitted", "withdrawal-1 settling"]);
+
+  remote = [
+    { ...cancellation, status: "completed", nextAction: null },
+    { ...withdrawal, status: "cancelled", nextAction: null, canCancel: false },
+  ];
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(result.current.toast.operation?.status).toBe("completed");
+  expect(statuses()).toEqual(["cancel-withdrawal-1 completed", "withdrawal-1 cancelled"]);
+  expect(reads).toEqual(["cancel-withdrawal-1,withdrawal-1"]);
 });
 
 it("keeps an old pending exit mounted when it disappears outside recent history", async () => {

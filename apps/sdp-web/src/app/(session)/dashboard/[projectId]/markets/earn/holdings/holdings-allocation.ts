@@ -16,6 +16,7 @@ import {
   type EarnDepositFundingStrategy,
   earnDepositFundingMints,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { isIntlDecimalLiteral } from "@/lib/token-amount-format";
@@ -70,6 +71,8 @@ export interface HoldingsAllocationPosition {
   tokenMint: string;
   tokenValue?: string;
   parIntermediate?: Pick<EarnVaultPositionIntermediate, "mint" | "amount" | "tokenValue">;
+  /** What its withdrawals have pending with their provider. */
+  pendingExit?: EarnPendingExit | null;
 }
 
 /**
@@ -96,19 +99,57 @@ export interface VaultShareMintVocabulary {
 /**
  * A position is open while it is not closed and its holding is not provably
  * empty: shares and any par intermediate both zero, by the rule the API's
- * close-out uses. Shared with the Active-positions table so the summary and
- * the rows beneath it always describe the same set.
+ * close-out uses. A withdrawal pending with its provider keeps it open, since
+ * nothing is paid yet. Shared with the Active-positions table so the summary
+ * and the rows beneath it always describe the same set.
  */
 export function isOpenVaultPosition(
-  position: Pick<HoldingsAllocationPosition, "closedAt" | "shares" | "parIntermediate">
+  position: Pick<
+    HoldingsAllocationPosition,
+    "closedAt" | "shares" | "parIntermediate" | "pendingExit"
+  >
 ): boolean {
   return (
     position.closedAt === null &&
-    (position.shares === undefined ||
+    (position.pendingExit != null ||
+      position.shares === undefined ||
       !isEarnVaultHoldingEmpty({
         shares: position.shares,
         parIntermediate: position.parIntermediate,
       }))
+  );
+}
+
+/**
+ * Whether any position has a withdrawal pending with its provider. The API's totals leave out a
+ * position whose every share is there, so net principal and earnings wait until it is paid.
+ *
+ * @param positions - The positions a figure counts, undefined while unread.
+ * @returns Whether the figure would leave some of them out.
+ */
+export function hasPendingExit(
+  positions: readonly Pick<HoldingsAllocationPosition, "pendingExit">[] | undefined
+): boolean {
+  return positions?.some(({ pendingExit }) => pendingExit != null) ?? false;
+}
+
+/**
+ * Whether all a position has left is a withdrawal whose provider sets the amount when it pays:
+ * no one can state its value until then, and a zero would say the money is gone.
+ *
+ * @param position - The position's units, and what its withdrawals have pending.
+ * @returns Whether its value waits for the payout.
+ */
+export function awaitsPayoutAmount({
+  parIntermediate,
+  pendingExit,
+  shares,
+}: Pick<HoldingsAllocationPosition, "shares" | "parIntermediate" | "pendingExit">): boolean {
+  return (
+    pendingExit != null &&
+    pendingExit.tokenValue === undefined &&
+    shares !== undefined &&
+    isEarnVaultHoldingEmpty({ shares, parIntermediate })
   );
 }
 
@@ -398,6 +439,7 @@ export function onShelfPositions<Position extends { id: string }>(
 /**
  * Value-weighted APY across every open position. Missing values, rates, or
  * catalogue matches poison the estimate so a partial portfolio never looks complete.
+ * What a withdrawal has pending earns no rate, so it neither weighs nor poisons.
  */
 export function estimatedHoldingsApy({
   positions,
@@ -407,7 +449,9 @@ export function estimatedHoldingsApy({
   strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;
-  const open = positions.filter(isOpenVaultPosition);
+  const open = positions.filter((position) =>
+    isOpenVaultPosition({ ...position, pendingExit: null })
+  );
   if (open.length === 0) return undefined;
   // A par intermediate earns no strategy rate this page can state, so it
   // poisons the estimate the way a missing rate does.
@@ -479,13 +523,14 @@ function deployedVaultValue(
  * @param strategy - The strategy, with the share mint its positions issue when known.
  * @param positions - The positions read; only the strategy's open ones count.
  * @param unrecordedShareMints - The allocation's witness, undefined when unavailable.
- * @returns How many open positions it has, and their value when it can be stated.
+ * @returns How many open positions it has, and their value when it can be stated or why it waits
+ *   (`awaitsPayoutAmount`).
  */
 export function strategyPositionValue(
   strategy: { provider: string; providerReference: string; shareMint?: string },
   positions: readonly HoldingsStrategyPosition[] | undefined,
   unrecordedShareMints: ReadonlySet<string> | undefined
-): { count: number; unrecorded?: boolean; value?: string } {
+): { count: number; unrecorded?: boolean; awaitsPayout?: boolean; value?: string } {
   const active = (positions ?? []).filter(
     (position) =>
       isOpenVaultPosition(position) &&
@@ -502,6 +547,7 @@ export function strategyPositionValue(
     (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
   if (unrecorded) return { count: active.length, unrecorded };
   if (active.length === 0) return { count: 0 };
+  if (active.every(awaitsPayoutAmount)) return { count: active.length, awaitsPayout: true };
   const values = active.map(earnVaultHoldingValue);
   if (values.some((value) => value === undefined)) return { count: active.length };
   return { count: active.length, value: sumDecimalStrings(values as string[]) };

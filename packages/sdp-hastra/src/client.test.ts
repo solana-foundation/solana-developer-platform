@@ -1166,7 +1166,7 @@ describe("Hastra par redemption", () => {
           owner: OWNER,
           requestAddress: request,
         })
-      ).rejects.toThrow(/already closed/);
+      ).rejects.toMatchObject({ code: "WITHDRAWAL_REQUEST_NOT_FOUND" });
 
       // Only an empty system account is skipped: anything else still decodes.
       dusted.accounts.set(request, {

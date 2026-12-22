@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
+import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -35,7 +36,7 @@ const position = (s: OperationScope) => `position_${s.organizationId}`;
 const queues = () => createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
 const operations = () => createOperationsRepository(getDb(env));
 
-async function prepare(id: string, s = scope) {
+async function prepare(id: string, s = scope, releaseCreationSignature?: string) {
   await queues().createWalletTransaction({
     ...s,
     id,
@@ -52,6 +53,7 @@ async function prepare(id: string, s = scope) {
     shareDecimals: 6,
     assetDecimals: 6,
     intermediateMint: INTERMEDIATE,
+    releaseCreationSignature,
     unsignedTransaction: "AQ==",
     lastValidBlockHeight: "1000",
   });
@@ -485,7 +487,7 @@ describe("current redemption release storage", () => {
       resourceRef: null,
       error: {
         code: "TRANSACTION_EXPIRED",
-        message: "The current redemption release expired before it landed",
+        message: "The cancellation expired before it landed",
       },
     });
     expect(
@@ -547,6 +549,9 @@ describe("current redemption release storage", () => {
     const p = await prepare("release_1");
     await operations().requestExecution(scope, p.claim, p.signed);
     await expect(queues().findSupersedingRedemptionRelease(requestScope)).resolves.toBeNull();
+    await expect(queues().getById(requestScope)).resolves.toMatchObject({
+      cancel_requested_at: null,
+    });
     await expect(
       queues().claimUnsettledActions({ environment: "sandbox", limit: 10 })
     ).resolves.toHaveLength(1);
@@ -566,8 +571,11 @@ describe("current redemption release storage", () => {
     ]);
     expect(staleObservation).toBeNull();
     await expect(queues().findSupersedingRedemptionRelease(requestScope)).resolves.toEqual({
-      id: "release_1",
+      acceptedAt: expect.any(String),
       finalizedAt: expect.any(String),
+      // `prepare` consented to another creation, so this request is only covered.
+      cancelsRequest: false,
+      signature: p.signed.signature,
     });
     for (const changed of [
       { organizationId: foreign.organizationId },
@@ -596,6 +604,121 @@ describe("current redemption release storage", () => {
     ).toEqual(historical);
     expect(await getDb(env).queryOne("SELECT COUNT(*)::int AS count FROM earn_movements")).toEqual({
       count: 0,
+    });
+  });
+
+  it("says when a request's own cancellation was accepted, until it fails or lands", async () => {
+    await pendingRequest();
+    const request = { ...scope, withdrawalRequestId: "historical_A" };
+    const requestedAt = async () => (await queues().getById(request))?.cancel_requested_at;
+    const cancel = (id: string) => prepare(id, scope, "request_signature_historical_A");
+
+    const first = await cancel("release_1");
+    // A preparation nobody submitted requests nothing.
+    await expect(requestedAt()).resolves.toBeNull();
+    await operations().requestExecution(scope, first.claim, first.signed);
+    await expect(requestedAt()).resolves.toEqual(expect.any(String));
+    await fail(first);
+    await expect(requestedAt()).resolves.toBeNull();
+
+    const second = await cancel("release_2");
+    await operations().requestExecution(scope, second.claim, second.signed);
+    const acceptedAt = await requestedAt();
+    expect(acceptedAt).toEqual(expect.any(String));
+    await expect(queues().findSupersedingRedemptionRelease(request)).resolves.toBeNull();
+    await queues().recordCurrentRedemptionReleaseFinalized(second.input);
+    await expect(queues().findSupersedingRedemptionRelease(request)).resolves.toEqual({
+      acceptedAt,
+      finalizedAt: expect.any(String),
+      cancelsRequest: true,
+      signature: second.signed.signature,
+    });
+  });
+
+  describe("and the position's ledger", () => {
+    const ledger = () => createPostgresEarnMovementsRepository(getDb(env));
+    async function totals(changedSince = "2000-01-01T00:00:00.000Z") {
+      const read = await ledger().aggregatePositionLedgers({
+        organizationId: scope.organizationId,
+        environment: scope.environment,
+        positionIds: [position(scope)],
+        changedSince,
+      });
+      return read.get(position(scope));
+    }
+    async function release(creationSignature: string) {
+      const p = await prepare("release_1", scope, creationSignature);
+      await operations().requestExecution(scope, p.claim, p.signed);
+      return p;
+    }
+
+    it("settles a released redemption: its intermediate is back and its shares stay burned", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      // Accepted is not final: the provider could still pay it.
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 1,
+        settledShares: "0",
+      });
+
+      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 0,
+        settledShares: "-10",
+        finalizedWithdrawals: "0",
+        unvaluedWithdrawalCount: 0,
+        unsettledMovementCount: 0,
+      });
+    });
+
+    it("counts the release as a recent change, since a balance read before it lacks the return", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = 'historical_A'"
+      );
+      const since = (offsetMs: number) => totals(new Date(Date.now() + offsetMs).toISOString());
+      expect((await since(-60_000))?.recentChangeCount).toBe(1);
+      expect((await since(60_000))?.recentChangeCount).toBe(0);
+    });
+
+    it("keeps withholding a redemption the release only covers, since its payout was never seen", async () => {
+      await pendingRequest();
+      // The owner redeemed again outside SDP; that later redemption is the one released.
+      const p = await release("signature_of_a_later_redemption");
+      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 1,
+        settledShares: "0",
+      });
+    });
+
+    it("lets a released holding close once it empties, never from a balance read before the release", async () => {
+      await pendingRequest();
+      const updatedAt = async () => {
+        const row = await getDb(env).queryOne<{ updated_at: string }>(
+          "SELECT updated_at FROM earn_positions WHERE id = ?",
+          [position(scope)]
+        );
+        if (row === null) throw new Error("Missing release position");
+        return row.updated_at;
+      };
+      const close = (observedUpdatedAt: string) =>
+        ledger().closeVaultPositionIfEmpty({
+          positionId: position(scope),
+          organizationId: scope.organizationId,
+          observedUpdatedAt,
+        });
+      const pending = await updatedAt();
+      await expect(close(pending)).resolves.toBe(false);
+
+      const p = await release("request_signature_historical_A");
+      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+
+      await expect(close(pending)).resolves.toBe(false);
+      await expect(close(await updatedAt())).resolves.toBe(true);
     });
   });
 

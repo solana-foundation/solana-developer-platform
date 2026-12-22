@@ -25,6 +25,7 @@ import {
   type ClaimDiscoveredStrategyPositionInput,
   claimDiscoveredStrategyPosition,
   fulfilledQueueQuantity,
+  fulfilledQueueReference,
   queuedFulfillmentMovementId,
 } from "@/db/repositories/earn-movements.repository";
 import {
@@ -56,11 +57,20 @@ type EarnVaultWithdrawalRequestActionKind = "request" | "cancel";
 export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
 
 /**
- * A request as its scoped reads return it, with the ledger movement that recorded its payout:
- * null until SDP stores one.
+ * The one status each provider's request can be cancelled from: an operator redemption for as
+ * long as it is open, a solver's queued request only once its payment window has passed.
  */
+export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
+  operator_redemption: "pending",
+  solver_queue: "expired_cancelable",
+} as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
+
+/** A request as its scoped reads return it, with what SDP recorded beside it. */
 export interface EarnVaultWithdrawalRequestReadRow extends EarnVaultWithdrawalRequestRow {
+  /** The ledger movement that recorded its payout: null until SDP stores one. */
   payout_movement_id: string | null;
+  /** When a cancellation still in force was accepted for this request, else null. */
+  cancel_requested_at: string | null;
 }
 
 /** The stored payout movement, by the unique index on `withdrawal_request_id`. */
@@ -68,6 +78,27 @@ const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
     WHERE movement.withdrawal_request_id = earn_vault_withdrawal_requests.id
       AND movement.organization_id = earn_vault_withdrawal_requests.organization_id
   ) AS payout_movement_id`;
+
+/**
+ * Each by a unique index: the live cancel action, the build a custody approval is holding, or the
+ * release that holds a redemption's reused address until it lands or definitely fails.
+ */
+const CANCEL_REQUESTED_AT_SQL = `COALESCE(
+    (SELECT action.created_at FROM earn_vault_withdrawal_request_actions action
+      WHERE action.withdrawal_request_id = earn_vault_withdrawal_requests.id
+        AND action.organization_id = earn_vault_withdrawal_requests.organization_id
+        AND action.action = 'cancel' AND action.status <> 'failed'),
+    (SELECT build.created_at FROM earn_wallet_withdrawal_request_transactions build
+      WHERE build.id = earn_vault_withdrawal_requests.async_cancel_build_id
+        AND build.organization_id = earn_vault_withdrawal_requests.organization_id),
+    (SELECT release.consumed_at FROM earn_vault_withdrawal_request_pda_leases lease
+      JOIN earn_wallet_withdrawal_request_transactions release ON release.id = lease.lease_token
+      WHERE lease.environment = earn_vault_withdrawal_requests.environment
+        AND lease.request_address = earn_vault_withdrawal_requests.request_address
+        AND lease.occupied
+        AND release.organization_id = earn_vault_withdrawal_requests.organization_id
+        AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature)
+  ) AS cancel_requested_at`;
 
 export interface EarnVaultWithdrawalRequestRow {
   id: string;
@@ -363,16 +394,6 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     provider: string;
     requestAddress: string;
   }): Promise<EarnVaultWithdrawalRequestRow | null>;
-  findOldestExpiredEscrow(params: {
-    organizationId: string;
-    projectId: string;
-    environment: SdpEnvironment;
-    positionId: string;
-    ownerAddress: string;
-    custodyWalletId: string | null;
-    beforeUnixSeconds: string;
-    after?: { createdAt: string; id: string };
-  }): Promise<EarnVaultWithdrawalRequestRow | null>;
   list(params: {
     organizationId: string;
     environment: SdpEnvironment;
@@ -515,6 +536,7 @@ function mapReadRequest(row: Record<string, unknown>): EarnVaultWithdrawalReques
   return {
     ...mapRequest(row),
     payout_movement_id: row.payout_movement_id == null ? null : String(row.payout_movement_id),
+    cancel_requested_at: row.cancel_requested_at == null ? null : String(row.cancel_requested_at),
   };
 }
 
@@ -937,7 +959,7 @@ async function recordFulfilledQueueMovement(
       ownerAddress,
       request.vault_address,
       request.owner_address,
-      request.request_address,
+      fulfilledQueueReference(request),
       request.closing_signature,
       null,
       request.idempotency_fingerprint,
@@ -1091,7 +1113,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getById(params) {
       const row = await db
         .prepare(
-          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL} FROM earn_vault_withdrawal_requests
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${CANCEL_REQUESTED_AT_SQL}
+             FROM earn_vault_withdrawal_requests
             WHERE id = ? AND organization_id = ? AND environment = ?`
         )
         .bind(params.withdrawalRequestId, params.organizationId, params.environment)
@@ -1117,7 +1140,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       if (params.withdrawalRequestIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL} FROM earn_vault_withdrawal_requests
+          `SELECT *, ${PAYOUT_MOVEMENT_ID_SQL}, ${CANCEL_REQUESTED_AT_SQL}
+             FROM earn_vault_withdrawal_requests
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
@@ -1129,38 +1153,6 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         )
         .all<Record<string, unknown>>();
       return (rows.results ?? []).map(mapReadRequest);
-    },
-
-    async findOldestExpiredEscrow(params) {
-      const bindings: unknown[] = [
-        params.organizationId,
-        params.projectId,
-        params.environment,
-        params.positionId,
-        params.ownerAddress,
-        params.custodyWalletId,
-        params.beforeUnixSeconds,
-      ];
-      let cursor = "";
-      if (params.after !== undefined) {
-        cursor = "AND (created_at, id) > (?, ?)";
-        bindings.push(params.after.createdAt, params.after.id);
-      }
-      const row = await db.queryOne<Record<string, unknown>>(
-        `SELECT * FROM earn_vault_withdrawal_requests
-         WHERE organization_id = ? AND project_id = ? AND environment = ?
-           AND position_id = ? AND owner_address = ?
-           AND custody_wallet_id IS NOT DISTINCT FROM ?::text
-           AND mechanism = 'solver_queue'
-           AND async_cancel_build_id IS NULL
-           AND status IN (${sqlLiteralList(EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-           AND nonce IS NOT NULL AND creation_timestamp IS NOT NULL
-           AND deadline_timestamp IS NOT NULL AND deadline_timestamp::numeric < ?::numeric
-           ${cursor}
-         ORDER BY created_at ASC, id ASC LIMIT 1`,
-        bindings
-      );
-      return row === null ? null : mapRequest(row);
     },
 
     async list(params) {
@@ -1464,8 +1456,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             throw conflict("Finalized escrow recovery does not match its canonical build");
         }
         const chainFinalized = finalizedRecovery || input.chainFinalized === true;
-        const cancelFromStatus =
-          request.mechanism === "operator_redemption" ? "pending" : "expired_cancelable";
+        const cancelFromStatus = EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism];
         if (!finalizedRecovery && request.status !== cancelFromStatus) {
           throw conflict(
             `Queued withdrawal cannot be cancelled while status is ${request.status}`,

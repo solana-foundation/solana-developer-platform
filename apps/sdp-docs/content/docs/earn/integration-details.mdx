@@ -12,7 +12,7 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Sign the unchanged `transaction` with the owner's wallet and any `feePayer`. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | A recovery is available and pays nothing. Choose an `id` from `terms.options`. Send it as `optionId` to `/refresh` and review the new terms. |
+| `select_option` | Retired. Only a withdrawal prepared before `/cancel` handled recoveries can return it. Send an `id` from `terms.options` as `optionId` to `/refresh` and review the new terms. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. [Review the transaction](#review-a-custody-transaction). Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
 | `sign_in_provider` | Follow `instructions` or `handoffUrl` to approve with your provider before `expiresAt` if supplied. Keep polling. Don't submit again. |
@@ -46,7 +46,7 @@ Review the new pair before submitting, even if the amount stayed the same.
 1. Check `walletId` and `network`. Compare the mint and decimal value in
    `terms.inputAmount` with the amount you intend to spend. Check
    `terms.estimate`, `terms.minimum` and any `terms.swap` or `terms.payout`
-   for the output assets and limits. A recovery can have no payout.
+   for the output assets and limits. A cancellation has no payout.
 2. Check `feePayer` against the expected Solana address. `feeKind` identifies
    who pays even when `terms.fees` is `null`. A missing quote leaves the
    fee unknown. Account rent is separate.
@@ -90,11 +90,13 @@ provider can add instructions and set a priority fee, so `terms.fees` is
 ### Cancellation
 
 With `earn.manage`, send `{}` to `POST /v1/operations/{operationId}/cancel`
-with an `Idempotency-Key` while `canCancel` is true. This can be before
-dispatch or during approval. You can't cancel while dispatch is uncertain
-or execution is underway.
+with an `Idempotency-Key` while `canCancel` is true. That's before dispatch,
+during approval, and again while a provider holds a
+[pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). You
+can't cancel while dispatch is uncertain or execution is underway.
 
-A request clears the approval prompt. **Wait for `status: "cancelled"`.**
+During approval, a request clears the prompt. **Wait for `status:
+"cancelled"`.**
 Even with `cancelRequestedAt` set, a transaction can still land. SDP polls
 acknowledged cancellations and retries uncertain or declined requests at
 least five minutes apart.
@@ -113,7 +115,7 @@ creates the request. Keep tracking the operation for the actual payout.
 | `CUSTODY_EXECUTION_REFUSED` | Keep polling and contact support. A finalized receipt can fail checks on instructions, fee payer, lifetime or fees. Reservations stay in place during review. Verified execution resumes settlement. If review confirms no Earn effect, the operation ends `failed`. Never retry automatically. |
 
 A verified custody transaction stays recorded even if the withdrawal later
-ends `cancelled` or a [release](#release-a-pending-redemption) supersedes it.
+ends `cancelled`.
 Endpoints that require synchronous signing, including the signer check,
 return `400 BAD_REQUEST` with `details.reason` set to `async_custody_required`
 for an async-only wallet.
@@ -139,17 +141,16 @@ or program, or delivery at or before the source transaction's slot.
 
 Check `nextAction` and `canCancel` before changing an operation.
 
-- With an owner address, you can refresh or cancel only during
-  `select_option`. Once you have a transaction, SDP can't revoke it.
-  If you decline to sign, close the prompt.
+- With an owner address, you already have the transaction and SDP can't revoke
+  it, so you can't refresh or cancel it. If you decline to sign, close the
+  prompt.
 - With a custody wallet, you can refresh or cancel before submission.
-- After submission, refresh is unavailable. While `canCancel` is true, you can
-  [request cancellation](#cancellation) before custody dispatch or during approval.
+- After submission, you can't refresh. You can still [cancel](#cancellation)
+  while `canCancel` is true.
 
 Refresh returns new terms without signing or sending. Pass `optionId` to
-switch routes. It's required for `select_option`. Otherwise, omitting it
-keeps the current route or returns `400`
-if the route closed. Cancellation requires `earn.manage` and `canCancel: true`.
+switch routes. Omitting it keeps the current route or returns `400` if the
+route closed.
 
 For `409 CONFLICT`, check `details.reason`.
 
@@ -159,56 +160,8 @@ For `409 CONFLICT`, check `details.reason`.
 | `wallet_transaction_outcome_unknown` | The owner has a transaction that could still land. Check its status. |
 | `stale_operation_action` | Read the latest action and review it again. |
 | `operation_in_progress` | Keep polling or retry shortly. |
-| `operation_not_cancellable` | Check `canCancel` before requesting cancellation. |
+| `operation_not_cancellable` | There's nothing to cancel right now. Read the operation again and check `canCancel`. |
 | `deposit_ineligible` | Wait for [wallet eligibility](#provider-eligibility) to change before refreshing. |
-
-## Recover expired withdrawal escrow
-
-When `result.withdrawalRequest.status` is `expired_cancelable`, the payment
-window has passed. Check `sharesRecoverableAfter` for the deadline.
-
-1. [Prepare a recovery](/docs/earn/withdrawals#recoveries) for the tracked
-   position. Expiry alone doesn't prove the request still holds shares.
-2. If offered, choose **Recover expired escrowed shares** with `/refresh`.
-   Review the transaction, then sign and submit.
-3. Check for `settlementOutcome: "recovered"` and the returned share mint
-   and amount. The original withdrawal becomes `cancelled`. There's no payout.
-
-Recover one request at a time. SDP checks up to three requests, oldest first,
-and offers the first verified recovery. If all three are stale, other routes
-remain available but no recovery appears, even if more requests exist.
-With no route left, preparation returns `503 SERVICE_UNAVAILABLE`.
-
-## Release a pending redemption
-
-For `operator_redemption`, [prepare a recovery](/docs/earn/withdrawals#recoveries)
-and select **Release current pending redemption** (`release_current_redemption`)
-with `/refresh`. This option can appear even with no free shares or
-intermediate tokens. An issuer freeze can still block it.
-
-Review the pending redemption's amount and creation time in `terms.description`.
-SDP checks the request again before signing or broadcasting. If the operation
-says the release needs a fresh review, prepare a new withdrawal and select the
-release again. The onchain instruction closes the request at the owner's
-reusable address. If you hold signed bytes, discard them when the request
-changes. The release revokes the provider's burn delegation if present and
-pays no USDC.
-
-| Operation | Verified result |
-| --- | --- |
-| Release | `recovered` with `settledAmount: null`. No shares or payout are delivered. Check `parIntermediate` for the current balance. |
-| Original redemption | `failed` with `REDEMPTION_SUPERSEDED`. Tracking ends without a proven payout or failure. Its financial record stays unchanged. |
-
-Don't retry the original withdrawal automatically or build another release
-while its outcome is uncertain. The original stays closed to `/cancel`.
-
-For an SDP broadcast, `TRANSACTION_EXPIRED` means the blockhash expired
-and two finalized history checks at least 30 seconds apart found no
-transaction. The second check must miss on every configured RPC endpoint,
-with at least two answering. With only one, the operation stays pending.
-
-Once SDP proves the transaction never ran, it releases the redemption
-address and you can prepare again.
 
 ## Request quotas
 

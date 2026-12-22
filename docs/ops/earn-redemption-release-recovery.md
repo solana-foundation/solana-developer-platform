@@ -66,8 +66,8 @@ failure rolls back completion and the address cooldown.
 ## Check the result
 
 Read the operation and its audit record. The release result is `recovered` with
-`settledAmount: null`; it establishes no PRIME return or USDC payout. Earlier
-covered withdrawal activity ends with `REDEMPTION_SUPERSEDED` and leaves active
-polling. Its historical financial fields stay unchanged. That bookkeeping
-result does not establish nonexecution or permit an automatic retry of the
-original withdrawal.
+`settledAmount: null`; it establishes no PRIME return or USDC payout. The
+withdrawal it cancelled ends `cancelled`, and earlier covered ones end with
+`REDEMPTION_SUPERSEDED`. All of them leave active polling, and their historical
+financial fields stay unchanged. That bookkeeping result does not establish
+nonexecution or permit an automatic retry of the original withdrawal.

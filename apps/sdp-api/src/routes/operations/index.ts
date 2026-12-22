@@ -1,5 +1,6 @@
 import { MOVEMENTS } from "@sdp/types/movements";
 import {
+  cancelOperationSchema,
   compareEarnHistory,
   type OperationOption,
   preparedWithdrawalOption,
@@ -25,15 +26,17 @@ import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/auth
 import { idempotent, markIdempotencyCommitted } from "@/middleware/idempotency";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
 import { projectContextMiddleware } from "@/middleware/project-context";
-import { requireAction } from "@/middleware/require-action";
+import { assertCallerMayPerform, requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams, validateQuery } from "@/middleware/validate";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import {
   type AuthorizedEarnPreparation,
+  type AuthorizedEarnWithdrawal,
   authorizeEarnDeposit,
   authorizeStoredEarnWithdrawal,
   earnOperationActor,
   prepareEarnStrategyAction,
+  prepareEarnWithdrawalCancel,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
@@ -45,6 +48,7 @@ import {
   projectEarnOperations,
   submitEarnOperation,
 } from "@/services/earn/strategy-operations.service";
+import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   assertReviewedOperationAction,
   createOperationsService,
@@ -54,7 +58,6 @@ import { approvalDeadlines } from "./approval-deadlines";
 import { operationReplayBody, operationSuccess } from "./response";
 import {
   dashboardOperationsListQuerySchema,
-  emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
   operationsListQuerySchema as querySchema,
 } from "./schemas";
@@ -62,6 +65,12 @@ import {
 interface AuthorizedOperation {
   record: OperationRecord;
   preparation: AuthorizedEarnPreparation | null;
+}
+
+interface AuthorizedCancel {
+  record: OperationRecord;
+  /** Set once a provider holds the withdrawal, which only a new transaction can take back. */
+  held: { requestId: string; canCancel: boolean; withdrawal: AuthorizedEarnWithdrawal } | null;
 }
 
 /**
@@ -147,6 +156,26 @@ async function authorizeRefresh(
     default:
       return assertNever(intent);
   }
+}
+
+/**
+ * Before a withdrawal reaches its provider, cancelling only stops SDP. Once the provider holds it,
+ * cancelling moves the wallet's assets, so it needs what the withdrawal itself needed.
+ */
+async function authorizeCancel(c: AppContext, input: AuthorizeInput): Promise<AuthorizedCancel> {
+  const { record } = await authorizeOperation(c, true);
+  const { resourceRef } = record.operation;
+  if (resourceRef?.kind !== "earn.withdrawal_request") return { record, held: null };
+  assertCallerMayPerform(c, "earn.execute");
+  const { canCancel, result } = await projectEarnOperation(c.env, record.scope, record.operation);
+  if (result === null) throw notFound("Earn position");
+  const withdrawal = await authorizeStoredEarnWithdrawal(c, {
+    kind: "earn.withdraw",
+    positionId: result.positionId,
+    amount: { kind: "all" },
+    ...cancelOperationSchema.parse(input.body),
+  });
+  return { record, held: { requestId: resourceRef.id, canCancel, withdrawal } };
 }
 
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */
@@ -367,8 +396,8 @@ operations.post(
   readOrCancelContext,
   requireAction("earn.manage"),
   validateParams(paramsSchema, invalidFields),
-  validateBody(emptyBody, invalidFields),
-  authorize((c) => authorizeOperation(c, true)),
+  validateBody(cancelOperationSchema, invalidFields),
+  authorize(authorizeCancel),
   idempotent({
     key: "required",
     serverErrors: "rerun",
@@ -376,7 +405,11 @@ operations.post(
     replayBody: operationReplayBody,
   }),
   async (c) => {
-    const { record } = getAuthorized<AuthorizedOperation>(c);
+    const { record, held } = getAuthorized<AuthorizedCancel>(c);
+    if (held !== null) {
+      if (!held.canCancel) throw withdrawalNotCancellable();
+      return prepareEarnWithdrawalCancel(c, held.withdrawal, held.requestId);
+    }
     const service = createOperationsService(c.env);
     const operation = await service.cancelPreparation(record.scope, record.operation.id);
     markIdempotencyCommitted(c);

@@ -148,7 +148,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       description:
         direction === "deposit"
           ? "Veda skips the [mainnet TVL floor](/docs/earn/strategies#minimum-mainnet-vault-size). Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
-          : "Prepares a withdrawal net of fees and queue discounts. For `select_option`, pick a route with `/refresh`. To re-review a release, prepare again. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
+          : "Prepares a withdrawal net of fees and queue discounts. To take one back later, [cancel it](/docs/earn/withdrawals#cancel-a-pending-withdrawal). Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",

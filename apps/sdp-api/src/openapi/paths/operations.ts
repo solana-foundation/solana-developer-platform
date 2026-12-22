@@ -1,5 +1,6 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
+  cancelOperationSchema,
   OPERATION_FEATURES_HEADER,
   refreshOperationSchema,
   submitOperationSchema,
@@ -13,7 +14,6 @@ import {
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   dashboardOperationsListQuerySchema,
-  emptyOperationBodySchema,
   operationIdParamsSchema,
   operationsListQuerySchema,
 } from "@/routes/operations/schemas";
@@ -92,7 +92,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         optionId: "solver_queue",
       },
     }),
-    cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
+    cancel: withOpenApi(cancelOperationSchema, { example: {} }),
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
@@ -119,7 +119,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         };
         errors[503].description = "SDP couldn't verify eligibility or prepare the new terms.";
       } else {
-        errors[409].description = `${conflict} \`operation_not_cancellable\` means the preparation can't be cancelled in its current state.`;
+        errors[409].description = `${conflict} \`operation_not_cancellable\` means there's nothing to cancel right now. Read the operation again and check \`canCancel\`.`;
       }
     }
     const descriptions = {
@@ -128,7 +128,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       refresh:
         "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:
-        "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.",
+        "Cancels an operation whose `canCancel` is true. Once a provider holds the withdrawal, this instead returns a second operation, whose transaction [takes it back](/docs/earn/withdrawals#cancel-a-pending-withdrawal).",
     };
     registry.registerPath({
       ...common,
@@ -157,8 +157,15 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           ? {
               200: {
                 description:
-                  "Check `status`. A `cancelRequestedAt` timestamp alone doesn't confirm cancellation. The transaction could still execute.",
+                  "The operation you cancelled. Check `status`. A `cancelRequestedAt` timestamp alone doesn't confirm cancellation. The transaction could still execute.",
                 content: jsonContent(response),
+              },
+              202: {
+                description:
+                  "A new operation that takes the withdrawal back from the provider and pays nothing out. Follow its `nextAction`, then poll the original until it's `cancelled`.",
+                content: jsonContent(
+                  operationResponseExample(EARN_OPERATION_EXAMPLES.cancelHeld, publicOnly)
+                ),
               },
             }
           : {

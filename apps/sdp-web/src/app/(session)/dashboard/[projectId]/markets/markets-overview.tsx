@@ -366,7 +366,7 @@ function RecentMovementRow({
         </Link>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block truncate" tone={status.tone}>
+        <StatusText className="block whitespace-normal" tone={status.tone}>
           {word}
         </StatusText>
       </TableCell>
@@ -378,7 +378,7 @@ function RecentMovementRow({
               {name}
             </span>
             {/* On a phone the status column drops out, so the word reads here. */}
-            <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
+            <StatusText className="block whitespace-normal @2xl:hidden" tone={status.tone}>
               {word}
             </StatusText>
           </span>

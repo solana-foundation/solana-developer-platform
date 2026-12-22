@@ -14,7 +14,8 @@ export type EarnWithdrawalSettlement = (typeof EARN_WITHDRAWAL_SETTLEMENTS)[numb
  * - An **exit** pays the owner. `instant` pays in the withdrawal's own transaction. `delayed`
  *   files a request or order that the provider, its operator or a solver pays out later.
  * - A **recovery** gives back what an earlier delayed exit still holds (escrowed shares, a
- *   pending redemption). It pays nothing, so SDP never prepares one unless the caller picks it.
+ *   pending redemption). It pays nothing, so it is never offered beside an exit: only cancelling
+ *   that withdrawal (`POST /v1/operations/{id}/cancel`) prepares one.
  *
  * SDP prepares the first exit a withdrawal can take, so instant comes before delayed. The
  * others stay listed in the operation's `terms.options` for a caller who wants one.
@@ -33,13 +34,13 @@ export const EARN_WITHDRAWAL_ROUTES = [
     id: "recover_expired_escrow",
     purpose: "recovery",
     settlement: "instant",
-    label: "Recover expired escrowed shares",
+    label: "Cancel withdrawal",
   },
   {
     id: "release_current_redemption",
     purpose: "recovery",
     settlement: "instant",
-    label: "Release current pending redemption",
+    label: "Cancel withdrawal",
   },
 ] as const satisfies readonly EarnWithdrawalRouteDefinition[];
 
@@ -69,7 +70,7 @@ type EarnWithdrawalExitRoute = Extract<EarnWithdrawalRoute, { purpose: "exit" }>
 
 /**
  * The exits a caller can ask for by name on `POST /v1/earn/withdraw`, in SDP's order. A
- * recovery is never requested up front: SDP offers it with the position's live obligation.
+ * recovery is never one of them: cancelling the withdrawal it takes back prepares it.
  */
 export const EARN_WITHDRAWAL_EXIT_ROUTE_IDS: readonly EarnWithdrawalExitRouteId[] =
   EARN_WITHDRAWAL_ROUTES.filter(

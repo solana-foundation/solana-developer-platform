@@ -27,7 +27,12 @@ import {
   testFundingWallet,
   testTokenBalance,
 } from "@/test/earn-funding-wallets";
-import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
+import {
+  testCancellation,
+  testEarnOperation,
+  testEarnOperationsFeed,
+  testPendingWithdrawal,
+} from "@/test/earn-operations";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
@@ -208,7 +213,7 @@ function summary(
     retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
     shelf,
-    shelfUnread: false,
+    listingUnread: false,
   };
 }
 
@@ -267,8 +272,8 @@ function waitingRequest(changes: Partial<Operation> = {}): Operation {
 }
 
 /**
- * A solver-queue request out of a position, in the request state the API last recorded, paid
- * from Nov 20 and recoverable after Nov 27 (PRO-2695).
+ * A solver-queue request out of a position, in the request state the API last recorded: paid from
+ * Nov 20, and there to cancel once unpaid after Nov 27 (PRO-2695).
  */
 function queuedRequest(
   status: NonNullable<NonNullable<Operation["result"]>["withdrawalRequest"]>["status"],
@@ -280,6 +285,8 @@ function queuedRequest(
     createdAt: changes.createdAt ?? "2026-11-13T12:00:00Z",
     intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
     resourceRef: { kind: "earn.withdrawal_request", id: `queued-${positionId}` },
+    canCancel: status === "expired_cancelable",
+    cancelRequestedAt: status === "cancelling" ? "2026-11-28T12:00:00Z" : null,
     result: {
       positionId,
       strategyId: "strategy-steakhouse",
@@ -305,8 +312,6 @@ const mocks: {
   ended: Operation[];
   /** The feed's read state over its rows: `operations: undefined` while it reads. */
   feed: Partial<FeedFixture>;
-  /** The operations an open section's review observes, by id. */
-  observed: Set<string>;
 } = {
   environment: "sandbox",
   canWrite: true,
@@ -315,7 +320,6 @@ const mocks: {
   operations: [],
   ended: [],
   feed: {},
-  observed: new Set(),
 };
 
 beforeEach(() => {
@@ -326,7 +330,6 @@ beforeEach(() => {
   mocks.operations = [];
   mocks.ended = [];
   mocks.feed = {};
-  mocks.observed = new Set();
   vi.spyOn(holdingsSummary, "useHoldingsSummary").mockImplementation(() => mocks.summary);
   vi.spyOn(catalogueShelves, "useHoldingsCatalogueShelves").mockImplementation(() => mocks.shelves);
   vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
@@ -337,15 +340,13 @@ beforeEach(() => {
   // preparation never answers, so nothing past it runs.
   stubResizeObserver();
   stubFundingWallets(testFundingWallet("wallet-1", "Treasury", [testTokenBalance(USDC, "500")]));
-  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((operationId, initial) => {
-    if (operationId !== undefined) mocks.observed.add(operationId);
-    return {
-      operation: initial,
-      error: undefined,
-      refresh: async () => undefined,
-      update: async () => undefined,
-    };
-  });
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((_operationId, initial) => ({
+    operation: initial,
+    error: undefined,
+    refresh: async () => undefined,
+    update: async () => undefined,
+  }));
+  vi.spyOn(earnDashboardClient, "cancel").mockImplementation(() => new Promise(() => {}));
   vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(() => new Promise(() => {}));
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(() => new Promise(() => {}));
   sessionStorage.clear();
@@ -354,6 +355,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -361,9 +363,10 @@ afterEach(() => {
 });
 
 beforeAll(async () => {
-  // Transform both sections once, so the first one a test opens waits on no build and
+  // Transform the sections once, so the first one a test opens waits on no build and
   // findByRole's timeout covers only the open.
   await Promise.all([
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-cancel-section"),
     import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-section"),
     import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section"),
   ]);
@@ -650,7 +653,7 @@ describe("EarnStrategyRecord", () => {
     expect(body).not.toMatch(/\b0(\.0+)?%/);
   });
 
-  it("gives a member who cannot write no actions and no recovery, but lets them read a request", () => {
+  it("gives a member who cannot write no actions, but lets them read a request", () => {
     mocks.canWrite = false;
     // The request escrowed every share, so the position reads empty while it is open.
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
@@ -659,9 +662,21 @@ describe("EarnStrategyRecord", () => {
 
     expect(headerActions().queryAllByRole("button")).toHaveLength(0);
     const waiting = request("waiting");
-    expect(waiting.textContent).toContain("Waiting for payment");
+    expect(waiting.textContent).toContain("Withdrawal pending");
     expect(waiting.textContent).toContain("Awaiting payment from Kamino to Treasury.");
     expect(within(waiting).queryByRole("button")).toBeNull();
+  });
+
+  it("says how much a pending withdrawal asked for, or who sets the amount", () => {
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [testPendingWithdrawal()];
+    renderRecord();
+    expect(band().textContent).toBe("Withdrawal pending100.00 USDC requested.");
+    cleanup();
+
+    mocks.operations = [testPendingWithdrawal({}, "provider_order")];
+    renderRecord();
+    expect(band().textContent).toBe("Withdrawal pendingKamino sets the amount when it pays.");
   });
 
   it("says from when the provider pays a request, with nothing to press", () => {
@@ -670,59 +685,38 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const waiting = request("waiting");
-    expect(waiting.textContent).toContain("Waiting for payment");
+    expect(waiting.textContent).toContain("Withdrawal pending");
     expect(waiting.textContent).toContain("Kamino can pay Treasury starting Nov 20, 2026.");
     expect(within(waiting).queryByRole("button")).toBeNull();
+    expect(headerActions().queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
 
-  it("offers Get shares back where the provider did not pay, preparing the recovery in place", async () => {
+  it("cancels an unpaid withdrawal in place from the header", async () => {
     const user = userEvent.setup();
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("expired_cancelable")];
     renderRecord();
 
     const ready = request("ready");
-    expect(ready.textContent).toContain("Shares ready");
+    expect(ready.textContent).toContain("Withdrawal not paid");
     expect(ready.textContent).toContain(
-      "Not paid to Treasury by Nov 27, 2026. Get the shares back, then withdraw again."
+      "Not paid to Treasury by Nov 27, 2026. Cancel it to get the shares back, then withdraw again."
     );
-    await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
-    const section = await screen.findByRole("region", { name: "Get shares back" });
+    // The header's Cancel is the only one for a lone request.
+    expect(within(ready).queryByRole("button")).toBeNull();
+    const cancel = headerActions().getByRole("button", { name: "Cancel withdrawal" });
+    await user.click(cancel);
+    const section = await screen.findByRole("region", { name: "Cancel withdrawal" });
     expect(document.activeElement).toBe(within(section).getByRole("heading"));
-    // Nothing to fill in, so it prepares All as it opens; SDP answers with the recovery route.
-    await waitFor(() => expect(earnDashboardClient.withdraw).toHaveBeenCalledOnce());
-    expect(earnDashboardClient.withdraw).toHaveBeenCalledWith(
-      expect.objectContaining({ positionId: "position-1", amount: { kind: "all" } }),
+    expect(cancel.getAttribute("aria-pressed")).toBe("true");
+    expect(earnDashboardClient.cancel).toHaveBeenCalledExactlyOnceWith(
+      "request-1",
       expect.any(String)
     );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("answers a route choice already waiting on the position from Get shares back", async () => {
-    const user = userEvent.setup();
-    const choice = waitingRequest({
-      id: "route-choice",
-      status: "prepared",
-      resourceRef: null,
-      nextAction: { type: "select_option" },
-      createdAt: "2026-11-28T12:00:00Z",
-    });
-    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
-    mocks.operations = [choice, queuedRequest("expired_cancelable")];
-    renderRecord();
-
-    await user.click(within(request("ready")).getByRole("button", { name: "Get shares back" }));
-    expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
-    // The section takes up the choice waiting on the position rather than preparing another,
-    // though Needs action lists the unpaid request in its place.
-    expect([...mocks.observed]).toEqual(["route-choice"]);
-    expect(earnDashboardClient.withdraw).not.toHaveBeenCalled();
-    expect(earnDashboardClient.refresh).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("offers Get shares back for a request that set aside part of a position still held", async () => {
-    const user = userEvent.setup();
+  it("keeps the other verbs beside Cancel while part of the position is still held", () => {
     mocks.summary = summary({
       balances: { positions: [position({ shares: "500", tokenValue: "601.96" })] },
     });
@@ -738,48 +732,99 @@ describe("EarnStrategyRecord", () => {
     ];
     renderRecord();
 
-    const ready = request("ready");
-    expect(ready.textContent).toContain("500.00 USDC");
-    // Any withdrawal from the position lists the recovery beside its open exits, to be chosen.
-    await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
-    expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
-    await waitFor(() => expect(earnDashboardClient.withdraw).toHaveBeenCalledOnce());
-    expect(earnDashboardClient.withdraw).toHaveBeenCalledWith(
-      expect.objectContaining({ positionId: "position-1", amount: { kind: "all" } }),
-      expect.any(String)
+    expect(request("ready").textContent).toContain("500.00 USDC");
+    const verbs = ["Cancel withdrawal", "Withdraw more", "Deposit"];
+    expect(headerActions().getAllByRole("button")).toEqual(
+      verbs.map((name) => headerActions().getByRole("button", { name }))
     );
   });
 
-  it("holds Get shares back's place while positions read again, so the row keeps its height", () => {
-    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
-    mocks.operations = [queuedRequest("expired_cancelable")];
-    const view = renderRecord();
-    expect(within(request("ready")).getByRole("button", { name: "Get shares back" })).toBeTruthy();
+  it("gives each request its own Cancel where several can be cancelled", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(earnDashboardClient, "cancel").mockRejectedValue(new Error("Veda can't be read"));
+    mocks.summary = summary({
+      balances: {
+        positions: [position({ shares: "0" }), position({ id: "position-2", shares: "0" })],
+      },
+    });
+    mocks.operations = [
+      queuedRequest("expired_cancelable"),
+      queuedRequest("expired_cancelable", {
+        id: "request-2",
+        positionId: "position-2",
+        createdAt: "2026-11-01T12:00:00Z",
+      }),
+    ];
+    renderRecord();
 
-    // Shown once, the record stays while the positions read again.
-    mocks.summary = summary(POSITIONS_READING);
-    view.rerender(recordElement());
-
-    const ready = request("ready");
-    expect(ready.textContent).toContain("Get the shares back, then withdraw again.");
-    expect(within(ready).queryByRole("button")).toBeNull();
-    expect(ready.querySelector(".animate-pulse")).not.toBeNull();
+    expect(headerActions().queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
+    const cancels = screen.getAllByRole("button", { name: "Cancel withdrawal" });
+    expect(cancels.map((button) => button.dataset.earnCancel)).toEqual(["request-1", "request-2"]);
+    const [, second] = cancels;
+    if (second === undefined) throw new Error("Expected a second Cancel");
+    await user.click(second);
+    const section = await screen.findByRole("region", { name: "Cancel withdrawal" });
+    expect(earnDashboardClient.cancel).toHaveBeenCalledExactlyOnceWith(
+      "request-2",
+      expect.any(String)
+    );
+    await within(section).findByText("Veda can't be read");
+    await user.click(within(section).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "Cancel withdrawal" })).toBeNull();
+    expect(document.activeElement).toBe(second);
   });
 
-  it("tells a writer nothing to press where the request's position has closed", () => {
+  it.each([
+    { link: "request-1", opens: true },
+    // One already paid, cancelled or not there to cancel yet.
+    { link: "request-elsewhere", opens: false },
+  ])("answers a link to cancel $link once, leaving the URL", async ({ link, opens }) => {
+    window.history.replaceState(null, "", `/?cancel=${link}`);
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    if (opens) await screen.findByRole("region", { name: "Cancel withdrawal" });
+    expect(earnDashboardClient.cancel).toHaveBeenCalledTimes(opens ? 1 : 0);
+    expect(screen.queryByRole("region") !== null).toBe(opens);
+    expect(window.location.search).toBe("");
+  });
+
+  it("spins Cancel while SDP moves the cancellation, the request reading Cancelling", () => {
+    const withdrawal = {
+      ...queuedRequest("expired_cancelable"),
+      canCancel: false,
+      cancelRequestedAt: "2026-11-28T12:00:00Z",
+    };
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [withdrawal];
+    announceEarnSubmission({
+      projectId: "prj_test_sandbox",
+      operation: testCancellation(withdrawal),
+      names: { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" },
+      moving: true,
+    });
+    renderRecord();
+
+    const cancel = () => headerActions().queryByRole("button", { name: /^Cancel withdrawal/ });
+    expect(cancel()?.getAttribute("aria-busy")).toBe("true");
+    expect(request("returning").textContent).toContain("Cancelling");
+    act(() => markEarnSubmissionMoving("cancel-request-1", false));
+    expect(cancel()).toBeNull();
+  });
+
+  it("still cancels a request whose position has closed: the provider holds its shares", () => {
     mocks.summary = summary({
       balances: { positions: [position({ shares: "0", closedAt: "2026-11-30T00:00:00Z" })] },
     });
     mocks.operations = [queuedRequest("expired_cancelable")];
     renderRecord();
 
-    const ready = request("ready");
-    expect(ready.textContent).toContain("Not paid to Treasury by Nov 27, 2026.");
-    expect(ready.textContent).not.toContain("Get the shares back");
-    expect(within(ready).queryByRole("button")).toBeNull();
+    expect(request("ready").textContent).toContain("Cancel it to get the shares back");
+    expect(headerActions().getByRole("button", { name: "Cancel withdrawal" })).toBeTruthy();
   });
 
-  it("tells a member who cannot write that a request went unpaid, without Get shares back", () => {
+  it("tells a member who cannot write that a request went unpaid, with nothing to press", () => {
     mocks.canWrite = false;
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("expired_cancelable")];
@@ -787,18 +832,21 @@ describe("EarnStrategyRecord", () => {
 
     const ready = request("ready");
     expect(ready.textContent).toContain("Not paid to Treasury by Nov 27, 2026.");
-    expect(ready.textContent).not.toContain("Get the shares back");
+    expect(ready.textContent).not.toContain("Cancel it");
     expect(within(ready).queryByRole("button")).toBeNull();
+    expect(headerActions().queryAllByRole("button")).toHaveLength(0);
   });
 
-  it("says a request's shares are on their way back while the provider returns them", () => {
+  it("says a request is being cancelled while its provider closes it", () => {
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("cancelling")];
     renderRecord();
 
     const returning = request("returning");
-    expect(returning.textContent).toContain("Returning shares");
-    expect(returning.textContent).toContain("The shares are on their way back to Treasury.");
+    expect(returning.textContent).toContain("Cancelling");
+    expect(returning.textContent).toContain(
+      "Kamino is closing the request. Nothing is paid to Treasury."
+    );
     expect(within(returning).queryByRole("button")).toBeNull();
   });
 
@@ -816,7 +864,7 @@ describe("EarnStrategyRecord", () => {
     expect(within(checking).queryByRole("button")).toBeNull();
   });
 
-  it("lists a request whose shares came back, without opening anything", () => {
+  it("lists a cancelled request, without opening anything", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     mocks.operations = [
       waitingRequest({
@@ -834,7 +882,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const returned = request("returned");
-    expect(returned.textContent).toContain("Shares returned");
+    expect(returned.textContent).toContain("Cancelled");
     expect(returned.textContent).toContain(
       "Back in the position from Treasury. Requested Nov 11, 2026."
     );

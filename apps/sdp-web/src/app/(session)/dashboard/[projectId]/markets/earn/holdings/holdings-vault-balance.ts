@@ -1,4 +1,5 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 
 type VaultMovementKind = "deposit" | "withdrawal";
@@ -7,7 +8,10 @@ export interface VaultPositionsRead {
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
-  positions: readonly Pick<EarnVaultPosition, "id" | "shares" | "tokenValue" | "parIntermediate">[];
+  positions: readonly (Pick<
+    EarnVaultPosition,
+    "id" | "shares" | "tokenValue" | "parIntermediate"
+  > & { pendingExit?: EarnPendingExit | null })[];
 }
 
 export interface VaultMovementBalanceState {

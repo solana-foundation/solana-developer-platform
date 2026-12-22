@@ -51,6 +51,20 @@ export const FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `EXISTS (
     AND release.release_finalized_at IS NOT NULL
 )`;
 
+/**
+ * When a finalized release gave back exactly this request's intermediate, else null. A release
+ * covers every earlier request at its reused address, but it cancelled only the one whose creation
+ * signature the owner consented to. SDP never learned how an older one ended, so a reader of
+ * balances or earnings must not count that one as returned.
+ */
+export const CURRENT_REDEMPTION_RELEASED_AT_SQL = `(
+  SELECT MAX(release.release_finalized_at)
+  FROM earn_wallet_withdrawal_request_transactions release
+  WHERE ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+    AND release.release_finalized_at IS NOT NULL
+    AND release.release_creation_signature = request.creation_signature
+)`;
+
 /** Scope for freezing a historical request without assigning it a later cycle's outcome. */
 export interface CurrentRedemptionRequestFenceInput {
   organizationId: string;
@@ -121,6 +135,18 @@ export function isQueuedBuildFencedByCurrentRedemptionReleaseWithin(
   );
 }
 
+/** A finalized release that ended an open request's tracking. */
+export interface SupersedingRedemptionRelease {
+  acceptedAt: string;
+  finalizedAt: string;
+  /**
+   * Whether it gave back exactly this request. A release also covers older requests at its
+   * reused address, and SDP never learned how those ended.
+   */
+  cancelsRequest: boolean;
+  signature: string | null;
+}
+
 /** Releasing a provider request changes no historical financial request row. */
 export interface CurrentRedemptionReleaseRepository {
   findSupersedingRedemptionRelease(input: {
@@ -128,7 +154,7 @@ export interface CurrentRedemptionReleaseRepository {
     projectId: string;
     environment: SdpEnvironment;
     withdrawalRequestId: string;
-  }): Promise<{ id: string; finalizedAt: string } | null>;
+  }): Promise<SupersedingRedemptionRelease | null>;
   isRequestFencedByCurrentRedemptionRelease(
     input: CurrentRedemptionRequestFenceInput
   ): Promise<boolean>;
@@ -332,19 +358,37 @@ export function createCurrentRedemptionReleaseRepository(
 ): CurrentRedemptionReleaseRepository {
   return {
     async findSupersedingRedemptionRelease(input) {
-      const row = await db.queryOne<{ id: string; finalized_at: string }>(
-        `SELECT release.id, release.release_finalized_at AS finalized_at
+      const row = await db.queryOne<{
+        accepted_at: string;
+        finalized_at: string;
+        cancels_request: boolean;
+        signature: string | null;
+      }>(
+        `SELECT release.consumed_at AS accepted_at, release.release_finalized_at AS finalized_at,
+           COALESCE(release.release_creation_signature = request.creation_signature, FALSE)
+             AS cancels_request,
+           attempt.signature
          FROM earn_vault_withdrawal_requests request
          JOIN earn_wallet_withdrawal_request_transactions release
            ON ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+         JOIN operation_attempts attempt ON attempt.id = release.consumed_attempt_id
+           AND attempt.organization_id = release.organization_id
          WHERE request.id = ? AND request.organization_id = ?
            AND request.project_id = ? AND request.environment = ?
            AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND release.release_finalized_at IS NOT NULL
-         ORDER BY release.release_finalized_at DESC, release.id DESC LIMIT 1`,
+         -- Its own cancellation first, so a later release of another request never replaces it.
+         ORDER BY cancels_request DESC, release.release_finalized_at DESC, release.id DESC LIMIT 1`,
         [input.withdrawalRequestId, ...values(input)]
       );
-      return row === null ? null : { id: row.id, finalizedAt: row.finalized_at };
+      return row === null
+        ? null
+        : {
+            acceptedAt: row.accepted_at,
+            finalizedAt: row.finalized_at,
+            cancelsRequest: row.cancels_request,
+            signature: row.signature,
+          };
     },
     isRequestFencedByCurrentRedemptionRelease(input) {
       return isRequestFencedByCurrentRedemptionReleaseWithin(db, input);
@@ -386,6 +430,15 @@ export function createCurrentRedemptionReleaseRepository(
           [input.transactionId, ...values(input)]
         );
         if (updated === null) throw notFound("Current redemption release");
+        if (build.release_finalized_at == null) {
+          // The release refills the holding, as a cancelled request does. Reopening and bumping
+          // the position makes a close decided on the empty balance before it fail its check.
+          await tx.execute(
+            `UPDATE earn_positions SET closed_at = NULL, updated_at = sdp_iso_now()
+             WHERE id = ? AND organization_id = ?`,
+            [build.position_id, input.organizationId]
+          );
+        }
         return { ...updated, last_valid_block_height: String(updated.last_valid_block_height) };
       });
     },

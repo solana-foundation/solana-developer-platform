@@ -6,7 +6,10 @@ import { currentMinimumRpcSlot, observeRpcRead, prepareRpcRead } from "@sdp/rpc/
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
+import {
+  EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
@@ -74,7 +77,10 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
-  type EarnVaultWithdrawalRequestRow,
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnVaultWithdrawalMechanism,
+  generateEarnVaultWithdrawalRequestId,
+  generateEarnWalletWithdrawalRequestTransactionId,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as walletTransactions from "@/db/repositories/earn-wallet-transactions.repository";
 import {
@@ -108,13 +114,12 @@ import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
   PlannedWithdrawalExit,
   PreparedStrategyWithdrawalChoice,
-  prepareCurrentRedemptionRelease,
-  prepareQueuedStrategyRecovery,
   StrategyWithdrawalPlan,
 } from "@/services/earn/strategy-queued-operations.service";
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
 import * as intentExecution from "@/services/earn/vault-intent-execution.service";
+import * as queuedWithdraw from "@/services/earn/vault-queued-withdraw.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type {
   WalletDepositBuildInput,
@@ -197,7 +202,6 @@ function missReplayStepLookup() {
 
 /** Switches a test flips, beside the collaborators it replaces. */
 interface FlowSwitches {
-  recoveryRequest: EarnVaultWithdrawalRequestRow | null;
   withdrawalEnabled: boolean;
   withdrawalChoices: boolean;
   directWithdrawalAvailable: boolean;
@@ -209,9 +213,8 @@ const mocks: FlowSwitches &
     | "quoteWithdrawal"
     | "readPositions"
     | "choiceReads"
-    | "recoveryBuild"
     | "queuedBuild"
-    | "releaseBuild"
+    | "cancelBuild"
     | "sign"
     | "transactionHandle"
     | "broadcast",
@@ -222,10 +225,8 @@ const mocks: FlowSwitches &
   quoteWithdrawal: vi.fn(),
   readPositions: vi.fn(),
   choiceReads: vi.fn(),
-  recoveryBuild: vi.fn(),
   queuedBuild: vi.fn(),
-  releaseBuild: vi.fn(),
-  recoveryRequest: null,
+  cancelBuild: vi.fn(),
   withdrawalEnabled: false,
   withdrawalChoices: false,
   directWithdrawalAvailable: true,
@@ -289,57 +290,6 @@ function planFlowWithdrawal(
   ...args: Parameters<typeof actualPlanWithdrawal>
 ): Promise<StrategyWithdrawalPlan> {
   mocks.choiceReads(...args);
-  if (mocks.recoveryRequest !== null) {
-    const request = mocks.recoveryRequest;
-    const recoveryPlan = (
-      recovery: StrategyWithdrawalPlan["recoveries"][number]
-    ): Promise<StrategyWithdrawalPlan> =>
-      Promise.resolve({ provider: "kamino", exits: [], recoveries: [recovery], deferred: null });
-    if (request.mechanism === "operator_redemption") {
-      const route = routeRow("release_current_redemption");
-      return recoveryPlan({
-        id: route.id,
-        kind: "recovery",
-        currentRedemptionRelease: {
-          request,
-          plan: {
-            redemptionAmount: "9",
-            cluster: "devnet" as const,
-            instructions: [],
-            lookupTables: [],
-            assetIdentity: {
-              depositTokenMint: request.token_mint,
-              shareMint: request.share_mint,
-            },
-          },
-        },
-        option: {
-          id: route.id,
-          label: route.label,
-          settlement: route.settlement,
-          estimatedSeconds: null,
-          mechanism: route.id,
-          minimum: null,
-        },
-      });
-    }
-    const route = routeRow("recover_expired_escrow");
-    const id = `${route.id}:${request.id}`;
-    return recoveryPlan({
-      id,
-      kind: "recovery",
-      recovery: request,
-      option: {
-        id,
-        label: route.label,
-        settlement: route.settlement,
-        estimatedSeconds: null,
-        mechanism: route.id,
-        amount: { mint: request.share_mint, value: request.shares },
-        minimum: { mint: request.share_mint, value: request.shares },
-      },
-    });
-  }
   if (!mocks.withdrawalChoices) return actualPlanWithdrawal(...args);
   const direct = openExit("direct", "direct");
   return Promise.resolve({
@@ -353,8 +303,6 @@ function planFlowWithdrawal(
           },
       openExit("solver_queue", "queued"),
     ],
-    recoveries: [],
-    deferred: null,
   });
 }
 
@@ -369,11 +317,8 @@ function spyOnFlowBoundaries() {
     partial: true,
   }).mockImplementation(resolveFlowClient);
   vi.spyOn(vaultExecution, "broadcastVaultTransaction").mockImplementation(mocks.broadcast);
-  vi.spyOn(queuedOperations, "prepareQueuedStrategyRecovery").mockImplementation(
-    mocks.recoveryBuild
-  );
-  vi.spyOn(queuedOperations, "prepareCurrentRedemptionRelease").mockImplementation(
-    mocks.releaseBuild
+  vi.spyOn(queuedWithdraw, "buildWalletQueuedWithdrawalCancel").mockImplementation(
+    mocks.cancelBuild
   );
   vi.spyOn(queuedOperations, "planStrategyWithdrawal").mockImplementation(planFlowWithdrawal);
   vi.mocked(vi.spyOn(queuedOperations, "prepareQueuedStrategyWithdrawal"), {
@@ -490,7 +435,6 @@ beforeEach(async () => {
   mocks.withdrawalEnabled = false;
   mocks.withdrawalChoices = false;
   mocks.directWithdrawalAvailable = true;
-  mocks.recoveryRequest = null;
   mocks.readPositions.mockResolvedValue([]);
   mocks.quoteWithdrawal.mockResolvedValue({
     assetsOut: "9.9",
@@ -3760,438 +3704,386 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["missing", "zero"])(
-    "prepares a separate escrow recovery with a %s wallet balance and retains its custody source",
-    async (walletBalance) => {
-      const walletId = await seedOperationCustodyWallet(`escrow_recovery_${walletBalance}`);
-      const positionId = generateEarnPositionId();
-      const requestId = `request_expired_${walletBalance}`;
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Escrow holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+  describe("cancelling a withdrawal its provider holds", () => {
+    const PRIME = "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7";
+    const WYLDS = "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih";
+
+    beforeEach(() => {
+      mocks.withdrawalEnabled = true;
+      mocks.withdrawalChoices = true;
+      mocks.queuedBuild.mockResolvedValue({
+        id: "held_build",
+        unsignedTransaction: unsigned,
+        lastValidBlockHeight: "100",
+        feeMode: "wallet",
+        build: { quoted_assets: "9.8", token_mint: TOKEN },
+      });
+      // The builder's stored row, with this suite's bytes in place of a provider's.
+      mocks.cancelBuild.mockImplementation(
+        (
+          binding: Env,
+          input: Parameters<typeof queuedWithdraw.buildWalletQueuedWithdrawalCancel>[1]
+        ) => {
+          const { actor, request: held } = input;
+          return createPostgresEarnVaultWithdrawalRequestsRepository(
+            getDb(binding)
+          ).createWalletTransaction({
+            id: generateEarnWalletWithdrawalRequestTransactionId(),
+            organizationId: actor.organizationId,
+            projectId: actor.projectId,
+            environment: "sandbox",
+            provider: held.provider,
+            positionId: held.position_id,
+            custodyWalletId: held.custody_wallet_id,
+            action: "cancel",
+            mechanism: held.mechanism,
+            ownerAddress: held.owner_address,
+            vaultAddress: held.vault_address,
+            tokenMint: held.token_mint,
+            shareMint: held.share_mint,
+            requestAddress: held.request_address,
+            unsignedTransaction: unsigned,
+            lastValidBlockHeight: "100",
+            operationOnly: true,
+            ...(held.mechanism === "solver_queue"
+              ? { withdrawalRequestId: held.id }
+              : {
+                  shareDecimals: held.share_decimals,
+                  assetDecimals: held.asset_decimals,
+                  intermediateMint: held.intermediate_mint,
+                  releaseAmount: "9",
+                  releaseCreationSignature: held.creation_signature ?? undefined,
+                  releaseCreatedAt: "2026-11-30T00:00:00.000Z",
+                }),
+          });
+        }
       );
-      await getDb(env).execute(
+    });
+
+    /** A withdrawal that landed with its provider, and the operation that asked for it. */
+    async function seedHeldWithdrawal(
+      mechanism: EarnVaultWithdrawalMechanism,
+      {
+        custody = true,
+        status = EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism],
+      }: { custody?: boolean; status?: EarnVaultWithdrawalRequestStatus } = {}
+    ) {
+      const redemption = mechanism === "operator_redemption";
+      const provider = redemption ? "hastra" : "kamino";
+      const [vault, share] = redemption ? [PRIME, PRIME] : [VAULT, SHARE];
+      const walletId = custody ? await seedOperationCustodyWallet("held_withdrawal") : null;
+      const positionId = generateEarnPositionId();
+      const requestId = generateEarnVaultWithdrawalRequestId();
+      const db = getDb(env);
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, custody_wallet_id, owner_address, vault_address, share_mint, token_mint, label,
+         activated_at)
+         VALUES (?, ?, ?, 'sandbox', ?, 'vault_direct', ?, ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+        [
+          positionId,
+          tenant.org.id,
+          tenant.project.id,
+          provider,
+          walletId,
+          walletId ? null : owner,
+          vault,
+          share,
+          TOKEN,
+        ]
+      );
+      const prepared = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" }, route: "solver_queue" },
+        "held-withdrawal"
+      );
+      expect(prepared.status, await prepared.clone().text()).toBe(202);
+      const { id: operationId } = await readOperation(prepared);
+      await db.execute(
         `INSERT INTO earn_vault_withdrawal_requests (
          id, organization_id, project_id, environment, provider, position_id,
          custody_wallet_id, owner_address, vault_address, token_mint, share_mint,
-         request_address, status, shares, quoted_assets, share_decimals, asset_decimals,
-         discount_bps, nonce, creation_timestamp, provider_state_observed,
-         maturity_timestamp, deadline_timestamp, client_request_id, idempotency_fingerprint,
-         creation_signature)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', ?, ?, ?, ?, ?, ?, ?, 'expired_cancelable',
-                 '10', '9.9', 6, 6, 25, 7, 1700000000, TRUE, 1700000060, 1700000120,
-                 'original-exit', 'original-fingerprint', 'original-signature')`,
+         request_address, status, mechanism, shares, quoted_assets, share_decimals,
+         asset_decimals, intermediate_mint, intermediate_amount, discount_bps, nonce,
+         creation_timestamp, maturity_timestamp, deadline_timestamp, provider_state_observed,
+         client_request_id, idempotency_fingerprint, creation_signature)
+         VALUES (?, ?, ?, 'sandbox', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '9', 6, 6, ?, ?, ?, ?, ?, ?,
+                 ?, TRUE, 'held', 'held-fingerprint', 'held-signature')`,
         [
           requestId,
           tenant.org.id,
           tenant.project.id,
+          provider,
           positionId,
           walletId,
           owner,
-          VAULT,
+          vault,
           TOKEN,
-          SHARE,
+          share,
           VAULT,
+          status,
+          mechanism,
+          ...(redemption
+            ? ["0", WYLDS, "9", null, null, null, null, null]
+            : ["10", null, null, 25, 7, 1_700_000_000, 1_700_000_060, 1_700_000_120]),
         ]
       );
-      const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
-      const originalRequest = await repository.getById({
-        organizationId: tenant.org.id,
-        environment: "sandbox",
-        withdrawalRequestId: requestId,
-      });
-      if (originalRequest === null) throw new Error("Missing expired request fixture");
-      mocks.recoveryRequest = originalRequest;
-      mocks.withdrawalEnabled = true;
-      mocks.readPositions.mockResolvedValue(
-        walletBalance === "missing"
-          ? []
-          : [
-              {
-                providerReference: VAULT,
-                owner,
-                tokenMint: TOKEN,
-                shareMint: SHARE,
-                cluster: "devnet",
-                shares: "0",
-              },
-            ]
-      );
-      mocks.recoveryBuild.mockImplementation(
-        async (binding: Env, input: Parameters<typeof prepareQueuedStrategyRecovery>[1]) => {
-          const build = await createPostgresEarnVaultWithdrawalRequestsRepository(
-            getDb(binding)
-          ).createWalletTransaction({
-            id: `recovery_build_${walletBalance}`,
-            organizationId: input.actor.organizationId,
-            projectId: input.actor.projectId,
-            environment: "sandbox",
-            provider: input.position.provider,
-            positionId: input.position.id,
-            custodyWalletId: input.custodyWalletId,
-            withdrawalRequestId: input.request.id,
-            action: "cancel",
-            mechanism: "solver_queue",
-            ownerAddress: input.position.ownerAddress,
-            vaultAddress: input.position.vaultAddress,
-            tokenMint: input.position.tokenMint,
-            shareMint: input.position.shareMint,
-            requestAddress: input.request.request_address,
-            unsignedTransaction: unsigned,
-            lastValidBlockHeight: "100",
-            operationOnly: true,
-          });
-          return {
-            id: build.id,
-            unsignedTransaction: unsigned,
-            lastValidBlockHeight: "100",
-            ownerAddress: build.owner_address,
-            custodyWalletId: build.custody_wallet_id ?? null,
-            feeMode: build.fee_mode ?? "wallet",
-            feePayer: build.fee_payer,
-            action: build.action,
-            build,
-          } satisfies Awaited<ReturnType<typeof prepareQueuedStrategyRecovery>>;
-        }
-      );
-
-      const override = await request(
-        "earn/withdraw",
-        "POST",
-        { positionId, amount: { kind: "all" }, source: { walletId: "another_wallet" } },
-        "recovery-source-override"
-      );
-      expect(override.status).toBe(400);
-      const response = await request(
-        "earn/withdraw",
-        "POST",
-        { positionId, amount: { kind: "all" } },
-        "prepare-escrow-recovery"
-      );
-      expect(response.status, await response.clone().text()).toBe(202);
-      const operation = await readOperation(response);
-      const storedSource = () =>
-        getDb(env).queryOne("SELECT source FROM operations WHERE id = ?", [operation.id]);
-      expect(await storedSource()).toEqual({ source: { walletId } });
-      expect(operation.nextAction).toEqual({ type: "select_option" });
-      expect(operation.terms.options).toHaveLength(1);
-      expect(operation.terms.options[0]).toMatchObject({
-        id: `recover_expired_escrow:${requestId}`,
-        mechanism: "recover_expired_escrow",
-        minimum: { mint: SHARE, value: "10" },
-      });
-      expect(mocks.recoveryBuild).not.toHaveBeenCalled();
-      expect(mocks.choiceReads).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          position: expect.objectContaining({
-            id: positionId,
-            custodyWalletId: walletId,
-            ownerAddress: owner,
-          }),
-          shares: undefined,
-          recovery: {
-            actor: expect.objectContaining({
-              organizationId: tenant.org.id,
-              projectId: tenant.project.id,
-            }),
-          },
-        })
-      );
-
-      const selected = await request(
-        `operations/${operation.id}/refresh`,
-        "POST",
-        {
-          actionId: operation.actionId,
-          version: operation.version,
-          optionId: `recover_expired_escrow:${requestId}`,
-        },
-        "select-escrow-recovery"
-      );
-      expect(selected.status, await selected.clone().text()).toBe(202);
-      const reviewed = await readOperation(selected);
-      expect(await storedSource()).toEqual({ source: { walletId } });
-      expect(mocks.recoveryBuild.mock.calls[0]?.[1]).toMatchObject({
-        custodyWalletId: walletId,
-        position: { id: positionId, custodyWalletId: walletId, ownerAddress: owner },
-        request: { id: requestId },
-      });
-      expect(reviewed.nextAction).toEqual({ type: "submit" });
-      expect(reviewed.actionId).not.toBe(operation.actionId);
-      expect(reviewed.version).toBe(operation.version + 1);
-      const submitted = await request(
-        `operations/${operation.id}/submit`,
-        "POST",
-        { actionId: reviewed.actionId, version: reviewed.version },
-        "submit-escrow-recovery"
-      );
-      expect(submitted.status, await submitted.clone().text()).toBe(202);
-      expect((await readOperation(submitted)).status).toBe("queued");
-      expect(mocks.sign).not.toHaveBeenCalled();
-      expect(mocks.broadcast).not.toHaveBeenCalled();
-      expect(
-        await repository.getById({
-          organizationId: tenant.org.id,
-          environment: "sandbox",
-          withdrawalRequestId: requestId,
-        })
-      ).toEqual(originalRequest);
-    }
-  );
-
-  it.each(["owner", "custody"] as const)(
-    "explicitly reviews a current Hastra release with all wYLDS delegated through %s signing",
-    async (source) => {
-      const primeMint = "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7";
-      const wYldsMint = "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih";
-      const walletId =
-        source === "custody" ? await seedOperationCustodyWallet("current_release") : null;
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, custody_wallet_id, owner_address, vault_address, share_mint, token_mint,
-         label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'hastra', 'vault_direct', ?, ?, ?, ?, ?,
-                 'Hastra holding', sdp_iso_now())`,
+      await db.execute(
+        `UPDATE operations SET status = 'settling', resource_ref = ?::jsonb,
+           next_action = ?::jsonb WHERE id = ?`,
         [
-          positionId,
-          tenant.org.id,
-          tenant.project.id,
-          walletId,
-          walletId ? null : owner,
-          primeMint,
-          primeMint,
-          TOKEN,
+          JSON.stringify({ kind: "earn.withdrawal_request", id: requestId }),
+          JSON.stringify({ type: "wait", reason: "Waiting for provider settlement" }),
+          operationId,
         ]
       );
-      const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
-      const seedRequest = async (id: string) => {
-        await getDb(env).execute(
-          `INSERT INTO earn_vault_withdrawal_requests (
-           id, organization_id, project_id, environment, provider, position_id,
-           custody_wallet_id, owner_address, vault_address, token_mint, share_mint,
-           request_address, status, mechanism, shares, quoted_assets, share_decimals,
-           asset_decimals, intermediate_mint, intermediate_amount, provider_state_observed,
-           client_request_id, idempotency_fingerprint, creation_signature)
-           VALUES (?, ?, ?, 'sandbox', 'hastra', ?, ?, ?, ?, ?, ?, ?, 'pending',
-                   'operator_redemption', '0', '2000', 6, 6, ?, '2000', TRUE, ?, ?, ?)`,
-          [
-            id,
-            tenant.org.id,
-            tenant.project.id,
-            positionId,
-            walletId,
-            owner,
-            primeMint,
-            TOKEN,
-            primeMint,
-            VAULT,
-            wYldsMint,
-            id,
-            `${id}_fingerprint`,
-            `${id}_signature`,
-          ]
+      mocks.choiceReads.mockClear();
+      return { operationId, positionId, requestId, walletId };
+    }
+
+    const cancel = (operationId: string, key: string, body: object = {}, authKey = apiKey) =>
+      request(`operations/${operationId}/cancel`, "POST", body, key, authKey);
+
+    const readHeld = async (operationId: string) =>
+      readOperation(await request(`operations/${operationId}`));
+
+    it.each([
+      ["solver_queue", "owner"],
+      ["solver_queue", "custody"],
+      ["operator_redemption", "owner"],
+      ["operator_redemption", "custody"],
+    ] as const)(
+      "reviews and queues one transaction that takes back a %s held for a %s source",
+      async (mechanism, source) => {
+        const custody = source === "custody";
+        const { operationId, positionId, requestId, walletId } = await seedHeldWithdrawal(
+          mechanism,
+          { custody }
         );
-        const row = await repository.getById({
-          organizationId: tenant.org.id,
-          environment: "sandbox",
-          withdrawalRequestId: id,
+        expect(await readHeld(operationId)).toMatchObject({
+          status: "settling",
+          canCancel: true,
+          cancelRequestedAt: null,
         });
-        if (row === null) throw new Error("Missing pending redemption fixture");
-        return row;
-      };
-      const requestA = await seedRequest("redemption_a");
-      mocks.recoveryRequest = requestA;
-      mocks.withdrawalEnabled = true;
-      mocks.readPositions.mockResolvedValue([
-        {
-          providerReference: primeMint,
-          owner,
-          tokenMint: TOKEN,
-          shareMint: primeMint,
-          cluster: "devnet",
-          shares: "0",
-          parIntermediate: {
-            mint: wYldsMint,
-            amount: "2000",
-            withdrawableAmount: "0",
-            tokenValue: "2000",
+        const storedRequests = () =>
+          getDb(env).queryMany("SELECT * FROM earn_vault_withdrawal_requests ORDER BY id");
+        const requestsBefore = await storedRequests();
+
+        const response = await cancel(operationId, "cancel-held");
+        expect(response.status, await response.clone().text()).toBe(202);
+        const reviewed = await readOperation(response);
+        const shares = { mint: SHARE, value: "10" };
+        const [id, returned, description] =
+          mechanism === "solver_queue"
+            ? [
+                `recover_expired_escrow:${requestId}`,
+                shares,
+                "Cancel the expired withdrawal of 10 shares. The shares return to the wallet and nothing is paid out.",
+              ]
+            : [
+                "release_current_redemption",
+                null,
+                "Cancel the pending redemption of 9 wYLDS created at 2026-11-30T00:00:00.000Z. The wYLDS stays in the wallet and no USDC is paid.",
+              ];
+        expect(reviewed.id).not.toBe(operationId);
+        expect(reviewed).toMatchObject({
+          intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+          nextAction: { type: custody ? "submit" : "sign_transaction" },
+          terms: {
+            description,
+            inputAmount: returned,
+            estimate: returned,
+            minimum: returned,
+            selectedOptionId: id,
+            options: [{ id, label: "Cancel withdrawal" }],
+            // A custody caller reviews the transaction itself, as for any other preparation.
+            ...(custody && { transactionSummary: { walletId, feePayer: owner } }),
           },
-        },
-      ]);
-      mocks.releaseBuild.mockImplementation(
-        async (binding: Env, input: Parameters<typeof prepareCurrentRedemptionRelease>[1]) => {
-          const build = await createPostgresEarnVaultWithdrawalRequestsRepository(
-            getDb(binding)
-          ).createWalletTransaction({
-            id: `release_build_${source}`,
-            organizationId: input.actor.organizationId,
-            projectId: input.actor.projectId,
-            environment: "sandbox",
-            provider: input.position.provider,
-            positionId: input.position.id,
-            custodyWalletId: input.custodyWalletId,
-            action: "cancel",
-            mechanism: "operator_redemption",
-            shareDecimals: input.request.share_decimals,
-            assetDecimals: input.request.asset_decimals,
-            intermediateMint: wYldsMint,
-            ownerAddress: input.position.ownerAddress,
-            vaultAddress: input.position.vaultAddress,
-            tokenMint: input.position.tokenMint,
-            shareMint: input.position.shareMint,
-            requestAddress: input.request.request_address,
-            unsignedTransaction: unsigned,
-            lastValidBlockHeight: "100",
-            operationOnly: true,
-          });
-          return {
-            id: build.id,
-            unsignedTransaction: unsigned,
-            lastValidBlockHeight: "100",
-            ownerAddress: build.owner_address,
-            custodyWalletId: build.custody_wallet_id ?? null,
-            feeMode: build.fee_mode ?? "wallet",
-            feePayer: build.fee_payer,
-            action: build.action,
-            build,
-            description:
-              "Release the pending redemption of 9 wYLDS created at 2026-11-30T00:00:00.000Z.",
-          } satisfies Awaited<ReturnType<typeof prepareCurrentRedemptionRelease>>;
-        }
-      );
+        });
+        expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
+        const built = mocks.cancelBuild.mock.calls[0]?.[1];
+        expect(built).toMatchObject({
+          actor: { organizationId: tenant.org.id, projectId: tenant.project.id },
+          position: { id: positionId, ownerAddress: owner },
+          request: { id: requestId },
+        });
+        expect(built.custodyWalletId).toBe(walletId ?? undefined);
+        // The request itself says what comes back, so no balance is read and no exit is quoted.
+        expect(mocks.readPositions).not.toHaveBeenCalled();
+        expect(mocks.choiceReads).not.toHaveBeenCalled();
 
-      const override = await request(
-        "earn/withdraw",
-        "POST",
-        { positionId, amount: { kind: "all" }, source: { ownerAddress: VAULT } },
-        "release-source-override"
-      );
-      expect(override.status).toBe(400);
-      const response = await request(
-        "earn/withdraw",
-        "POST",
-        { positionId, amount: { kind: "all" } },
-        "prepare-release"
-      );
-      expect(response.status, await response.clone().text()).toBe(202);
-      const operation = await readOperation(response);
-      expect(operation.nextAction).toEqual({ type: "select_option" });
-      expect(operation.terms.options).toEqual([
-        expect.objectContaining({
-          id: "release_current_redemption",
-          mechanism: "release_current_redemption",
-          minimum: null,
-        }),
-      ]);
-      expect(operation.terms.options[0]).not.toHaveProperty("amount");
-      expect(mocks.releaseBuild).not.toHaveBeenCalled();
-      const premature = await request(
-        `operations/${operation.id}/submit`,
-        "POST",
-        { actionId: operation.actionId, version: operation.version },
-        "release-before-review"
-      );
-      expect(premature.status).toBe(409);
-
-      // Hastra reuses this address. The reviewed option follows current state,
-      // while each historical request retains its own settlement outcome.
-      await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_requests SET status = 'fulfilled', fulfilled_at = sdp_iso_now(), closing_signature = 'fulfilled_a' WHERE id = ?",
-        [requestA.id]
-      );
-      const requestB = await seedRequest("redemption_b");
-      mocks.recoveryRequest = requestB;
-      const requestSnapshots = await getDb(env).queryMany(
-        "SELECT * FROM earn_vault_withdrawal_requests ORDER BY id"
-      );
-      const selected = await request(
-        `operations/${operation.id}/refresh`,
-        "POST",
-        {
-          actionId: operation.actionId,
-          version: operation.version,
-          optionId: "release_current_redemption",
-        },
-        "select-release"
-      );
-      expect(selected.status, await selected.clone().text()).toBe(202);
-      const reviewed = await readOperation(selected);
-      expect(reviewed.terms).toMatchObject({ inputAmount: null, estimate: null, minimum: null });
-      expect(reviewed.nextAction).toMatchObject({
-        type: source === "custody" ? "submit" : "sign_transaction",
-      });
-      expect(mocks.releaseBuild.mock.calls[0]?.[1]).toMatchObject({
-        actor: { organizationId: tenant.org.id, projectId: tenant.project.id },
-        position: { id: positionId, ownerAddress: owner },
-        request: { id: requestB.id },
-      });
-      const otherKey = await seedEarnApiKey(env, tenant, {
-        id: "another-release-principal",
-        grants: ["earn.read", "earn.execute"],
-        environment: "sandbox",
-      });
-      const submitBody =
-        source === "custody"
+        const body = custody
           ? { actionId: reviewed.actionId, version: reviewed.version }
           : action(reviewed);
-      const wrongPrincipal = await request(
-        `operations/${operation.id}/submit`,
-        "POST",
-        submitBody,
-        "release-other-principal",
-        otherKey
-      );
-      expect(wrongPrincipal.status, await wrongPrincipal.clone().text()).toBe(409);
+        const otherKey = await seedEarnApiKey(env, tenant, {
+          id: "another-cancel-principal",
+          grants: ["earn.read", "earn.execute"],
+          environment: "sandbox",
+        });
+        const wrongPrincipal = await request(
+          `operations/${reviewed.id}/submit`,
+          "POST",
+          body,
+          "submit-cancel-other-principal",
+          otherKey
+        );
+        expect(wrongPrincipal.status, await wrongPrincipal.clone().text()).toBe(409);
+        const submitted = await request(
+          `operations/${reviewed.id}/submit`,
+          "POST",
+          body,
+          "submit-cancel"
+        );
+        expect(submitted.status, await submitted.clone().text()).toBe(202);
+        expect(await readOperation(submitted)).toMatchObject({
+          status: "queued",
+          result: null,
+          canCancel: false,
+        });
+        // The accepted cancellation can't be revised, and the route itself moves nothing.
+        for (const rejected of [
+          await cancel(reviewed.id, "cancel-the-cancellation"),
+          await request(
+            `operations/${reviewed.id}/refresh`,
+            "POST",
+            { actionId: reviewed.actionId, version: reviewed.version },
+            "refresh-the-cancellation"
+          ),
+        ]) {
+          expect(rejected.status, await rejected.clone().text()).toBe(409);
+          expect(await rejected.json()).toMatchObject({
+            error: { details: { reason: "operation_already_submitted" } },
+          });
+        }
+        expect(await storedRequests()).toEqual(requestsBefore);
+        expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
+        expect(mocks.sign).not.toHaveBeenCalled();
+        expect(mocks.transactionHandle).not.toHaveBeenCalled();
+        expect(mocks.broadcast).not.toHaveBeenCalled();
+      }
+    );
+
+    it("reports an accepted cancellation on the withdrawal and refuses a second", async () => {
+      const { operationId } = await seedHeldWithdrawal("operator_redemption");
+      const reviewed = await readOperation(await cancel(operationId, "first-cancel"));
       const submitted = await request(
-        `operations/${operation.id}/submit`,
+        `operations/${reviewed.id}/submit`,
         "POST",
-        submitBody,
-        "submit-release"
+        { actionId: reviewed.actionId, version: reviewed.version },
+        "submit-first-cancel"
       );
       expect(submitted.status, await submitted.clone().text()).toBe(202);
-      expect(await readOperation(submitted)).toMatchObject({
-        status: "queued",
-        result: null,
+      expect(await readHeld(operationId)).toMatchObject({
+        status: "settling",
         canCancel: false,
+        cancelRequestedAt: expect.any(String),
       });
-      for (const mutation of ["refresh", "cancel"]) {
-        const rejected = await request(
-          `operations/${operation.id}/${mutation}`,
-          "POST",
-          mutation === "cancel"
-            ? {}
-            : {
-                actionId: reviewed.actionId,
-                version: reviewed.version,
-                optionId: "release_current_redemption",
-              },
-          `release-reject-${mutation}`
-        );
-        expect(rejected.status, await rejected.clone().text()).toBe(409);
-        expect(await rejected.json()).toMatchObject({
-          error: { details: { reason: "operation_already_submitted" } },
+      const second = await cancel(operationId, "second-cancel");
+      expect(second.status, await second.clone().text()).toBe(409);
+      expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses while only the provider can end it, before building anything", async () => {
+      const { operationId } = await seedHeldWithdrawal("solver_queue", { status: "pending" });
+      expect((await readHeld(operationId)).canCancel).toBe(false);
+      const refused = await cancel(operationId, "cancel-too-early");
+      expect(refused.status, await refused.clone().text()).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: {
+          message: "This withdrawal can't be cancelled now. SDP keeps tracking its outcome.",
+          details: { reason: "operation_not_cancellable" },
+        },
+      });
+      expect(mocks.cancelBuild).not.toHaveBeenCalled();
+    });
+
+    it("needs both grants, and hides another tenant's withdrawal", async () => {
+      const { operationId } = await seedHeldWithdrawal("operator_redemption");
+      for (const missing of ["earn.execute", "earn.manage"] as const) {
+        const limited = await seedEarnApiKey(env, tenant, {
+          id: `cancel-without-${missing}`,
+          grants: (["earn.read", "earn.execute", "earn.manage"] as const).filter(
+            (grant) => grant !== missing
+          ),
+          environment: "sandbox",
         });
+        const refused = await cancel(operationId, `cancel-without-${missing}`, {}, limited);
+        expect(refused.status, await refused.clone().text()).toBe(403);
       }
-      expect(
-        await getDb(env).queryMany("SELECT * FROM earn_vault_withdrawal_requests ORDER BY id")
-      ).toEqual(requestSnapshots);
-      expect(
-        await getDb(env).queryOne(
-          "SELECT count(*) AS count FROM earn_vault_withdrawal_request_actions"
-        )
-      ).toEqual({ count: 0 });
-      expect(await getDb(env).queryOne("SELECT count(*) AS count FROM earn_movements")).toEqual({
-        count: 0,
-      });
-      expect(mocks.sign).not.toHaveBeenCalled();
-      expect(mocks.transactionHandle).not.toHaveBeenCalled();
-      expect(mocks.broadcast).not.toHaveBeenCalled();
-    }
-  );
+      const stranger = await seedEarnApiKey(
+        env,
+        await seedEarnAuthzTenant(env, "cancel_stranger", { environment: "sandbox" }),
+        {
+          id: "cancel-stranger",
+          grants: ["earn.read", "earn.execute", "earn.manage"],
+          environment: "sandbox",
+        }
+      );
+      const hidden = await cancel(operationId, "cancel-as-stranger", {}, stranger);
+      expect(hidden.status, await hidden.clone().text()).toBe(404);
+      expect(mocks.cancelBuild).not.toHaveBeenCalled();
+    });
+
+    it("answers a retried key with the same cancellation, even after the withdrawal ended", async () => {
+      const { operationId, positionId, requestId } =
+        await seedHeldWithdrawal("operator_redemption");
+      // The key that asked for the withdrawal already names that operation.
+      const reused = await cancel(operationId, "held-withdrawal");
+      expect(reused.status, await reused.clone().text()).toBe(422);
+      const first = await readOperation(await cancel(operationId, "retried-cancel"));
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET status = 'cancelled', cancelled_at = sdp_iso_now(), closing_signature = 'cancelled' WHERE id = ?",
+        [requestId]
+      );
+      await getDb(env).execute("UPDATE earn_positions SET closed_at = sdp_iso_now() WHERE id = ?", [
+        positionId,
+      ]);
+      const replayed = await cancel(operationId, "retried-cancel");
+      expect(replayed.status, await replayed.clone().text()).toBe(202);
+      expect((await readOperation(replayed)).id).toBe(first.id);
+    });
+
+    it.each(["solver_queue", "operator_redemption"] as const)(
+      "refreshes a %s cancellation into the same cancellation",
+      async (mechanism) => {
+        const { operationId, requestId } = await seedHeldWithdrawal(mechanism);
+        const reviewed = await readOperation(await cancel(operationId, "cancel-then-refresh"));
+        const response = await request(
+          `operations/${reviewed.id}/refresh`,
+          "POST",
+          { actionId: reviewed.actionId, version: reviewed.version },
+          "refresh-cancel"
+        );
+        expect(response.status, await response.clone().text()).toBe(202);
+        const refreshed = await readOperation(response);
+        expect(refreshed).toMatchObject({ id: reviewed.id, version: reviewed.version + 1 });
+        expect(refreshed.terms.selectedOptionId).toBe(reviewed.terms.selectedOptionId);
+        expect(mocks.cancelBuild.mock.calls.map(([, input]) => input.request.id)).toEqual([
+          requestId,
+          requestId,
+        ]);
+        expect(mocks.choiceReads).not.toHaveBeenCalled();
+      }
+    );
+
+    it("lets an owner name who pays for the cancellation, and nothing else", async () => {
+      const { operationId } = await seedHeldWithdrawal("operator_redemption", { custody: false });
+      const source = await cancel(operationId, "cancel-with-source", { source: {} });
+      expect(source.status, await source.clone().text()).toBe(400);
+      const response = await cancel(operationId, "cancel-with-payer", { feePayer: VAULT });
+      expect(response.status, await response.clone().text()).toBe(202);
+      expect((await readOperation(response)).intent).toMatchObject({ feePayer: VAULT });
+      expect(mocks.cancelBuild.mock.calls[0]?.[1]).toMatchObject({ feePayer: VAULT });
+    });
+
+    it("keeps a custody wallet's configured payer", async () => {
+      const { operationId } = await seedHeldWithdrawal("operator_redemption");
+      const response = await cancel(operationId, "cancel-with-custody-payer", { feePayer: VAULT });
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(mocks.cancelBuild).not.toHaveBeenCalled();
+    });
+  });
 
   async function fireblocksDepositBody() {
     const walletId = "cwlt_provider_execution";

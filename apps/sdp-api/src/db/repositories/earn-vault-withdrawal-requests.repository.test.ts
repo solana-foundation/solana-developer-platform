@@ -609,6 +609,18 @@ describe("Earn queued withdrawal repository", () => {
     return repository.createSignedRequest(input);
   }
 
+  async function endReuseEmbargo(requestAddress: string) {
+    await getDb(env)
+      .prepare(
+        `UPDATE earn_vault_withdrawal_request_pda_leases
+            SET expires_at = '2000-01-01T00:00:00.000Z',
+                reuse_not_before = '2000-01-01T00:00:00.000Z'
+          WHERE environment = 'sandbox' AND request_address = ?`
+      )
+      .bind(requestAddress)
+      .run();
+  }
+
   async function fundCustodyPosition(
     requestedAmount: string,
     settledAt = "2026-08-01T00:00:00.000Z"
@@ -1766,111 +1778,6 @@ describe("Earn queued withdrawal repository", () => {
   });
 
   describe("exact finalized escrow recovery", () => {
-    it("filters foreign positions before offering one of more than 32 expired requests", async () => {
-      let addressIndex = 0;
-      const nextAddress = () => `RecoveryQueue${String(addressIndex++).padStart(20, "0")}`;
-      await Promise.all(
-        Array.from({ length: 33 }, async () => {
-          const created = await createRequest({
-            positionId: OWNER_POSITION,
-            custodyWalletId: null,
-            ownerAddress: OWNER_ADDRESS,
-            requestAddress: nextAddress(),
-          });
-          await repository.advanceRequest({
-            organizationId: ORG,
-            withdrawalRequestId: created.request.id,
-            toStatus: "expired_cancelable",
-            nonce: "7",
-            creationTimestamp: "1700000000",
-          });
-        })
-      );
-      const first = await createRequest({ requestAddress: nextAddress() });
-      await repository.advanceRequest({
-        organizationId: ORG,
-        withdrawalRequestId: first.request.id,
-        toStatus: "expired_cancelable",
-        nonce: "7",
-        creationTimestamp: "1700000000",
-      });
-      await Promise.all(
-        Array.from({ length: 33 }, async () => {
-          const created = await createRequest({ requestAddress: nextAddress() });
-          await repository.advanceRequest({
-            organizationId: ORG,
-            withdrawalRequestId: created.request.id,
-            toStatus: "expired_cancelable",
-            nonce: "7",
-            creationTimestamp: "1700000000",
-          });
-        })
-      );
-      expect(
-        await repository.findOldestExpiredEscrow({
-          organizationId: ORG,
-          projectId: PROJECT,
-          environment: "sandbox",
-          positionId: POSITION,
-          ownerAddress: OWNER,
-          custodyWalletId: WALLET,
-          beforeUnixSeconds: "1800000000",
-        })
-      ).toMatchObject({ id: first.request.id });
-    });
-
-    it("advances past stale candidates in creation order without repeating a timestamp", async () => {
-      const candidates = [];
-      for (const suffix of ["b", "a", "c"]) {
-        const created = await createRequest({ requestId: `expired_candidate_${suffix}` });
-        await repository.advanceRequest({
-          organizationId: ORG,
-          withdrawalRequestId: created.request.id,
-          toStatus: "expired_cancelable",
-          nonce: "7",
-          creationTimestamp: "1700000000",
-        });
-        await getDb(env)
-          .prepare("UPDATE earn_vault_withdrawal_requests SET created_at = ? WHERE id = ?")
-          .bind("2026-11-01T00:00:00.000Z", created.request.id)
-          .run();
-        candidates.push(created.request.id);
-      }
-      const scope = {
-        organizationId: ORG,
-        projectId: PROJECT,
-        environment: "sandbox" as const,
-        positionId: POSITION,
-        ownerAddress: OWNER,
-        custodyWalletId: WALLET,
-        beforeUnixSeconds: "1800000000",
-      };
-      const found = [];
-      let after: { createdAt: string; id: string } | undefined;
-      for (let index = 0; index < candidates.length; index += 1) {
-        const candidate = await repository.findOldestExpiredEscrow({ ...scope, after });
-        expect(candidate).not.toBeNull();
-        if (candidate === null) throw new Error("Expected the next scoped recovery candidate");
-        found.push(candidate.id);
-        after = { createdAt: candidate.created_at, id: candidate.id };
-      }
-      expect(found).toEqual([...candidates].sort());
-      await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = 'held' WHERE id = ?",
-        [found[0]]
-      );
-      await expect(repository.findOldestExpiredEscrow(scope)).resolves.toMatchObject({
-        id: found[1],
-      });
-      await expect(repository.findOldestExpiredEscrow({ ...scope, after })).resolves.toBeNull();
-      await expect(
-        repository.findOldestExpiredEscrow({ ...scope, projectId: OTHER_PROJECT })
-      ).resolves.toBeNull();
-      await expect(
-        repository.findOldestExpiredEscrow({ ...scope, environment: "production" })
-      ).resolves.toBeNull();
-    });
-
     async function recoveryBuild() {
       const created = await createRequest();
       await repository.advanceRequest({
@@ -1951,6 +1858,43 @@ describe("Earn queued withdrawal repository", () => {
       expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
         reason: { details: { reason: "queued_withdrawal_lease_unavailable" } },
       });
+    });
+
+    it("reads back when a cancellation in force was accepted, and forgets a failed one", async () => {
+      const { request, input } = await recoveryBuild();
+      const scope = { organizationId: ORG, environment: "sandbox" as const };
+      const requestedAt = async () => {
+        const one = await repository.getById({ ...scope, withdrawalRequestId: request.id });
+        const [listed] = await repository.getByIds({
+          ...scope,
+          projectId: PROJECT,
+          withdrawalRequestIds: [request.id],
+        });
+        expect(listed?.cancel_requested_at).toBe(one?.cancel_requested_at);
+        return one?.cancel_requested_at;
+      };
+      // A preparation nobody submitted requests nothing.
+      await expect(requestedAt()).resolves.toBeNull();
+
+      const db = getDb(env);
+      await db.transaction((tx) =>
+        reserveAsyncEscrowRecovery(tx, input, input.walletTransactionId)
+      );
+      await expect(requestedAt()).resolves.toEqual(expect.any(String));
+
+      const { action } = await repository.createSignedCancel({
+        ...input,
+        recoverFinalizedWalletBuild: false,
+      });
+      await expect(requestedAt()).resolves.toBe(action.created_at);
+
+      await repository.failActionAndRecoverRequest({
+        actionId: action.id,
+        organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
+        failureReason: "blockhash expired",
+      });
+      await expect(requestedAt()).resolves.toBeNull();
     });
 
     it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {
@@ -2245,15 +2189,7 @@ describe("Earn queued withdrawal repository", () => {
     await expect(createRequest(reuseTerms)).rejects.toThrow(
       "This wallet's previous redemption request closed moments ago. Try again in a few minutes."
     );
-    await getDb(env)
-      .prepare(
-        `UPDATE earn_vault_withdrawal_request_pda_leases
-            SET expires_at = '2000-01-01T00:00:00.000Z',
-                reuse_not_before = '2000-01-01T00:00:00.000Z'
-          WHERE environment = 'sandbox' AND request_address = ?`
-      )
-      .bind(requestAddress)
-      .run();
+    await endReuseEmbargo(requestAddress);
 
     const reused = await createRequest(reuseTerms);
     expect(reused.request.id).not.toBe(created.request.id);
@@ -2975,6 +2911,45 @@ describe("Earn queued withdrawal repository", () => {
       amount_requested: "2000",
       token_amount_settled: "2000",
     });
+  });
+
+  it("ledgers every payout of a wallet whose redemptions reuse one request address", async () => {
+    const requestAddress = "ParReusedRequestAddress11111111111111111";
+    const payouts = [];
+    for (const amount of ["10", "20"]) {
+      const { request } = await createRequest({
+        mechanism: "operator_redemption",
+        requestAddress,
+        intermediateMint: INTERMEDIATE_MINT,
+        intermediateAmount: amount,
+        quotedAssets: amount,
+        discountBps: null,
+        maturityTimestamp: null,
+        deadlineTimestamp: null,
+      });
+      const paid = await repository.advanceRequest({
+        withdrawalRequestId: request.id,
+        organizationId: ORG,
+        toStatus: "fulfilled",
+        closingSignature: `par-paid-${amount}`,
+        assetsPaid: amount,
+      });
+      expect(paid?.status).toBe("fulfilled");
+      await endReuseEmbargo(requestAddress);
+      payouts.push({
+        withdrawal_request_id: request.id,
+        provider_reference: request.creation_signature,
+        token_amount_settled: amount,
+      });
+    }
+    const recorded = await getDb(env)
+      .prepare(
+        `SELECT withdrawal_request_id, provider_reference, token_amount_settled
+           FROM earn_movements WHERE position_id = ? ORDER BY withdrawal_request_id`
+      )
+      .bind(POSITION)
+      .all();
+    expect(recorded.results).toEqual(payouts);
   });
 
   it("keeps an operator redemption's burned shares out of the share ledger after a cancel", async () => {

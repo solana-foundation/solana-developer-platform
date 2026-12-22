@@ -50,11 +50,11 @@ type ClusterRpc = ReturnType<typeof createClusterRpc>;
 const RELEASE_ABSENCE_RECHECK_MS = 30_000;
 const RELEASE_FAILED = {
   code: "TRANSACTION_FAILED",
-  message: "The current redemption release failed on chain",
+  message: "The cancellation failed on chain",
 };
 const RELEASE_EXPIRED = {
   code: "TRANSACTION_EXPIRED",
-  message: "The current redemption release expired before it landed",
+  message: "The cancellation expired before it landed",
 };
 
 /** One cluster client serves every chain read a release pass makes. */
@@ -245,7 +245,7 @@ export async function projectCurrentRedemptionRelease(
         : operation.updatedAt,
     nextAction:
       status === "settling"
-        ? { type: "wait", reason: "Waiting for the current redemption release to finalize" }
+        ? { type: "wait", reason: "Waiting for the cancellation to finalize" }
         : null,
     // Release evidence replaces an earlier pass's recovery error; a terminal operation keeps its own.
     error: isTerminalOperationStatus(operation.status) ? operation.error : null,
@@ -300,7 +300,7 @@ export async function advanceCurrentRedemptionRelease(
       resourceRef: { kind: "earn.redemption_release", id: buildId },
       nextAction:
         status === "settling"
-          ? { type: "wait", reason: "Waiting for the current redemption release to finalize" }
+          ? { type: "wait", reason: "Waiting for the cancellation to finalize" }
           : null,
       error: status === "failed" ? error : null,
     });
