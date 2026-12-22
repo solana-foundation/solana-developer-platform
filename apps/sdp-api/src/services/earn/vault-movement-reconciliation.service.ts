@@ -48,6 +48,7 @@ import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
+import { recordNetworkFee } from "@/services/earn/network-fees";
 import {
   type UnsentTransactionVerdict,
   unsentVerdictsAtFinalized,
@@ -628,6 +629,12 @@ async function reconcileFinalizedMovement(
   }
   const receipt = chain.receipt;
   if (!receipt?.executionResultKnown) return "unchanged";
+  // The network charged for a landed failure too.
+  await recordNetworkFee(
+    env,
+    { id: movement.request_id, organizationId: movement.organization_id },
+    receipt
+  );
   if (receipt.err !== null) {
     const verdict = describeVaultSimulationError(receipt.err);
     getLogger().warn(
@@ -741,10 +748,6 @@ async function reconcileExpiredMovement(
     const transaction = receipt.parsed;
     if (!transaction.executionResultKnown) {
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
-    }
-    if (transaction.err !== null) {
-      await failMovement(ledger, movement, describeVaultSimulationError(transaction.err).message);
-      return "failed";
     }
     return reconcileMovement(
       env,

@@ -501,19 +501,21 @@ async function recordStrategyTransaction(
  * Serialize with /submit after verification. Both transitions, the position,
  * build consumption and the finalized movement commit together. No execution
  * request, dispatch or intermediate sendable movement can become visible.
+ *
+ * @returns The attempt it recorded, or null when /submit owns the execution or the scan is stale.
  */
 export async function recordOwnerTransaction(
   env: Env,
   scan: OwnerTransactionScan,
   built: EarnWalletTransactionRow,
   verified: VerifiedOwnerTransaction
-) {
+): Promise<string | null> {
   const scope = {
     organizationId: scan.organization_id,
     projectId: scan.project_id,
     environment: scan.environment,
   };
-  await getDb(env).transaction(async (tx) => {
+  return getDb(env).transaction(async (tx) => {
     const current = await tx.queryOne(
       `UPDATE operations SET owner_scan_status = 'completed'
         WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
@@ -533,7 +535,7 @@ export async function recordOwnerTransaction(
         built.id,
       ]
     );
-    if (!current) return;
+    if (!current) return null;
     const db = asTransactionalClient(tx);
     const operations = createOperationsRepository(db);
     const claim = await operations.claimAction(scope, scan.id, {
@@ -544,7 +546,7 @@ export async function recordOwnerTransaction(
     // A concurrent /submit owns execution even before its worker starts.
     if (attempt.executionRequestedAt !== null || attempt.signedTransaction !== null) {
       await operations.release(scope, claim);
-      return;
+      return null;
     }
     if (
       operation.nextAction?.type !== "sign_transaction" ||
@@ -575,5 +577,6 @@ export async function recordOwnerTransaction(
     await operations.transition(scope, claim, { ...result, status: "submitted" });
     await operations.transition(scope, claim, { ...result, status: "completed" });
     await operations.release(scope, claim);
+    return attempt.id;
   });
 }

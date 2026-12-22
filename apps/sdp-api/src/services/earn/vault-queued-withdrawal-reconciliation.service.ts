@@ -41,6 +41,7 @@ import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
 } from "@/services/earn/execution-registry";
+import { recordNetworkFee } from "@/services/earn/network-fees";
 import { epochSecondsIso } from "@/services/earn/provider-lifecycle-time";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
@@ -108,7 +109,7 @@ interface QueueReconciliationStats {
 
 interface RawTransactionResponse {
   blockTime?: bigint | number | null;
-  meta: { err: unknown | null; logMessages?: readonly string[] | null } | null;
+  meta: { err: unknown | null; fee?: bigint; logMessages?: readonly string[] | null } | null;
 }
 
 interface RawSignatureInfo {
@@ -558,6 +559,11 @@ export async function reconcileAction(
   if (status?.confirmationStatus === "finalized") {
     const receipt = await finalizedQueueTransaction(chain.rpc, actionRow.signature);
     if (!receipt?.meta || receipt.meta.err === undefined) return "unchanged";
+    await recordNetworkFee(
+      env,
+      { id: actionRow.client_request_id, organizationId: actionRow.organization_id },
+      { fee: receipt.meta.fee, blockTime: receipt.blockTime }
+    );
     if (receipt.meta.err !== null) {
       await failAction(ledger, actionRow, describeError(receipt.meta.err));
       return "failed";
@@ -862,6 +868,11 @@ async function recoverAbsentCreation(
         `Queued withdrawal action ${actionRow.id} has no historical execution result`
       );
     }
+    await recordNetworkFee(
+      env,
+      { id: actionRow.client_request_id, organizationId: actionRow.organization_id },
+      { fee: transaction.meta.fee, blockTime: transaction.blockTime }
+    );
     if (transaction.meta.err !== null) {
       await failAction(ledger, actionRow, describeError(transaction.meta.err));
       return "failed";

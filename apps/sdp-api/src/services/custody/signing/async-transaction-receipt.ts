@@ -167,6 +167,8 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
   }
   const feeLamports = receipt.meta.fee.toString();
   if (comparison.kind === "instruction_mismatch") return { ...comparison, feeLamports };
+  // A review can accept a transaction another account paid for. That fee is not the wallet's.
+  const walletPaid = comparison.kind === "matched" || comparison.feePayer === null;
   const logs = receipt.meta.logMessages;
   return {
     ...comparison,
@@ -190,6 +192,7 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
         slot: receipt.slot.toString(),
         blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
       };
+      if (walletPaid) context.feeLamports = feeLamports;
       if (corroborated) context.corroborated = true;
       if (evidence === "events" && logs?.length) context.logs = [...logs];
       return { blockHeight, context };

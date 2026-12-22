@@ -23,6 +23,7 @@ import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { verifyEarnTransactionSubmission } from "./async-custody";
 import { resolveVaultParRedemptionClient } from "./execution-registry";
+import { recordNetworkFee } from "./network-fees";
 import type {
   OperationObservationRpc,
   UnsentTransactionVerdict,
@@ -35,6 +36,8 @@ interface FinalizedReleaseTransaction {
   signature: string | null;
   executionResultKnown: boolean;
   error: unknown | null;
+  /** Unset on the custody lane, which records its own receipt's fee. */
+  fee?: bigint;
   logs: readonly string[] | null;
   blockTime: string | null;
 }
@@ -92,6 +95,7 @@ export async function readFinalizedTransaction(
         signature: transaction.transaction.signatures[0] ?? null,
         executionResultKnown: transaction.meta?.err !== undefined,
         error: transaction.meta?.err ?? null,
+        fee: transaction.meta?.fee,
         logs: transaction.meta?.logMessages ?? null,
         blockTime: transaction.blockTime?.toString() ?? null,
       };
@@ -348,6 +352,11 @@ export async function advanceCurrentRedemptionRelease(
   }
   if (transaction.signature !== claim.attempt.signature || !transaction.executionResultKnown)
     return update("settling");
+  await recordNetworkFee(
+    env,
+    { id: claim.attempt.id, organizationId: scope.organizationId },
+    transaction
+  );
   // A finalized error proves no instruction effects survived. The terminal
   // operation transition releases the PDA fence in the same DB transaction.
   if (transaction.error !== null) return update("failed");

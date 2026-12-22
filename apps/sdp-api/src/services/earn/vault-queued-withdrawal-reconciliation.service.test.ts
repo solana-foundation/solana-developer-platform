@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   type EarnVaultWithdrawalRequestActionRow,
@@ -201,6 +202,15 @@ function historicalTransaction(
     },
   };
 }
+
+const insertNetworkFee = vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
+/** What `historicalTransaction` paid, against the attempt that submitted the action. */
+const recordedFee = {
+  attemptId: "request-key",
+  organizationId: "org_test",
+  lamports: "5000",
+  blockTime: "1700000000",
+};
 
 function fakeLedger(current: EarnVaultWithdrawalRequestRow) {
   return {
@@ -939,6 +949,7 @@ describe("queued withdrawal reconciliation", () => {
         ).rejects.toThrow("no historical execution result");
         expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
         expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+        expect(insertNetworkFee).not.toHaveBeenCalled();
       });
 
       it("recovers successful finalized creation history with one transaction read", async () => {
@@ -987,7 +998,7 @@ describe("queued withdrawal reconciliation", () => {
           send: vi.fn().mockResolvedValue({
             transaction: { signatures: [action().signature] },
             blockTime: 1_700_000_000,
-            meta: { err: null, logMessages: ["authenticated creation"] },
+            meta: { err: null, fee: 5_000n, logMessages: ["authenticated creation"] },
           }),
         });
         await expect(
@@ -1004,6 +1015,7 @@ describe("queued withdrawal reconciliation", () => {
           expect.objectContaining({ creationTimestamp: "1700000000" })
         );
         expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+        expect(insertNetworkFee).toHaveBeenCalledExactlyOnceWith(expect.anything(), recordedFee);
       });
     }
   );
@@ -1119,6 +1131,8 @@ describe("queued withdrawal reconciliation", () => {
     });
     expect(ledger.advanceAction).not.toHaveBeenCalled();
     expect(ledger.advanceRequest).not.toHaveBeenCalled();
+    // The network charged for the rejection too.
+    expect(insertNetworkFee).toHaveBeenCalledExactlyOnceWith(expect.anything(), recordedFee);
   });
 
   it("dispatches finalized lifecycle decoding through a non-Veda provider capability", async () => {

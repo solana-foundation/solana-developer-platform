@@ -1,0 +1,44 @@
+import type { DatabaseExecutor } from "@/db/client";
+
+export interface LandedNetworkFee {
+  attemptId: string | null;
+  organizationId: string;
+  lamports: string;
+  /** Unix seconds, or null while the RPC has not dated the block. */
+  blockTime: string | null;
+}
+
+/**
+ * Keep the first fee recorded for an attempt. Its own build says who paid: submission checked that
+ * fee payer against the signed message, and a custody receipt another account paid for carries no
+ * fee. An id that names no attempt, such as the request id of a movement older than operations,
+ * records nothing, and neither does null.
+ */
+export function insertNetworkFee(db: DatabaseExecutor, fee: LandedNetworkFee): Promise<number> {
+  return db.execute(
+    // MATERIALIZED keeps the build lookup on its primary key. Inlined, the JSON operator is not
+    // leakproof and row security would scan both build tables.
+    `WITH attempt AS MATERIALIZED (
+       SELECT id, organization_id, project_id, environment, build_ref ->> 'id' AS build_id
+         FROM operation_attempts WHERE id = ? AND organization_id = ?
+     ), build AS (
+       SELECT id, organization_id, custody_wallet_id, owner_address, fee_mode, fee_payer
+         FROM earn_wallet_transactions
+       UNION ALL
+       SELECT id, organization_id, custody_wallet_id, owner_address, fee_mode, fee_payer
+         FROM earn_wallet_withdrawal_request_transactions
+     )
+     INSERT INTO operation_attempt_network_fees
+       (attempt_id, organization_id, project_id, environment, owner_address,
+        fee_mode, fee_payer, lamports, landed_at)
+     SELECT attempt.id, attempt.organization_id, attempt.project_id, attempt.environment,
+            CASE WHEN build.custody_wallet_id IS NULL THEN build.owner_address END,
+            build.fee_mode, COALESCE(build.fee_payer, build.owner_address), ?::bigint,
+            COALESCE(to_timestamp(?::double precision), now())
+       FROM attempt
+       JOIN build ON build.id = attempt.build_id
+                 AND build.organization_id = attempt.organization_id
+     ON CONFLICT (attempt_id) DO NOTHING`,
+    [fee.attemptId, fee.organizationId, fee.lamports, fee.blockTime]
+  );
+}

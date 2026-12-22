@@ -815,6 +815,13 @@ describe("Earn customer balances", () => {
       )
     );
 
+  const recordedFees = () =>
+    getDb(env).queryMany(
+      `SELECT attempt.operation_id, fee.owner_address, fee.fee_mode, fee.fee_payer, fee.lamports
+         FROM operation_attempt_network_fees fee
+         JOIN operation_attempts attempt ON attempt.id = fee.attempt_id`
+    );
+
   const sampleSignature = (index: number) =>
     getBase58Decoder().decode(new Uint8Array(64).fill(index));
 
@@ -911,6 +918,15 @@ describe("Earn customer balances", () => {
         shares_out: "9",
         amount_settled: "9.75",
       });
+      expect(await recordedFees()).toEqual([
+        {
+          operation_id: operation.id,
+          owner_address: owner,
+          fee_mode: "wallet",
+          fee_payer: owner,
+          lamports: 5_000,
+        },
+      ]);
       expect(
         await getDb(env).queryOne(
           "SELECT execution_requested_at, dispatch_started_at, observation_only FROM operation_attempts"
@@ -1719,6 +1735,8 @@ describe("Earn customer balances", () => {
     );
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    // The submission's own settlement records what it paid.
+    expect(await recordedFees()).toEqual([]);
     expect(
       await getDb(env).queryOne(
         "SELECT execution_requested_at IS NOT NULL AS queued, observation_only FROM operation_attempts"

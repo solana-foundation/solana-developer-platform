@@ -588,6 +588,9 @@ tables from four to three. A compact retry builds a new route with fresh reads.
 
 `earn_movements` and `earn_positions` remain financial authority. Operations
 coordinate execution; provider withdrawal requests own their obligations.
+`operation_attempt_network_fees` keeps what each landed attempt paid the
+network, for reporting only. Settlement writes it from the receipt it already
+read; the repositories guide lists what it misses.
 Canonical wallet transaction tables store new builds and enforce tenant RLS.
 Old build tables remain unused by the replacement, with no copying or dual
 writes. Strategy references retain synchronized aliases where current ledger

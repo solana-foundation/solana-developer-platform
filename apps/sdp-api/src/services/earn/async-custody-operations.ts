@@ -23,6 +23,7 @@ import {
   reserveAsyncEarnDeposit,
   reserveAsyncEscrowRecovery,
 } from "./async-custody";
+import { recordNetworkFee } from "./network-fees";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
 /** The explicit execution lane owns recovery independently of stored receipt bytes. */
@@ -167,6 +168,12 @@ async function completedOutcome(
       });
     }
     const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
+    const { feeLamports, blockTime } = receipt.finalizedContext;
+    await recordNetworkFee(
+      env,
+      { id: claim.attempt.id, organizationId: scope.organizationId },
+      { fee: feeLamports, blockTime }
+    );
     if (refusal !== null)
       getLogger().fatal({
         event: "sdp_api_custody_async_committed_after_refusal",
