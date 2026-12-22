@@ -119,12 +119,13 @@ function fundingWallet(id: string, label: string, publicKey: string): EarnFundin
     balances: [],
   };
 }
+// Both keys decode to 32 bytes, since Filter takes nothing else for an address.
 const treasuryWallet = fundingWallet(
   "cwlt_treasury",
   "Treasury",
-  "Treasury111111111111111111111111111111111111"
+  "Treasury11111111111111111111111111111111111"
 );
-const opsWallet = fundingWallet("cwlt_ops", "", "OpsWa11et1111111111111111111111111111111111");
+const opsWallet = fundingWallet("cwlt_ops", "", "opsWa11et1111111111111111111111111111111111");
 
 function deposit(
   id: string,
@@ -614,9 +615,10 @@ describe("Activity rows", () => {
     const link = within(row("treasury-deposit")).getByRole("link", { name: "Open Treasury USDC" });
     expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
     expect(link.dataset.earnActivityRow).toBe("treasury-deposit");
-    const retired = within(row("retired-deposit"));
-    expect(retired.queryByRole("link")).toBeNull();
-    expect(retired.queryByRole("button")).toBeNull();
+    const retired = row("retired-deposit");
+    expect(within(retired).queryByRole("link")).toBeNull();
+    // Nothing opens the row; its wallet's address can still be copied.
+    expect(retired.querySelector("[data-earn-activity-row]")).toBeNull();
     expect(onReview).not.toHaveBeenCalled();
   });
 
@@ -674,9 +676,9 @@ describe("Activity rows", () => {
 
     const wallet = (id: string) => row(id).querySelectorAll("td")[4]?.textContent;
     expect(wallet("labelled")).toBe("Treasury");
-    expect(wallet("unlabelled")).toBe("OpsWa1…111111");
+    expect(wallet("unlabelled")).toBe("opsWa1…111111");
     expect(wallet("owner")).toBe("9WzDXw…YtAWWM");
-    expect(wallet("exit")).toBe("OpsWa1…111111");
+    expect(wallet("exit")).toBe("opsWa1…111111");
     expect(row("exit").textContent).not.toContain("cwlt_");
   });
 
@@ -1086,7 +1088,12 @@ describe("Activity filter", () => {
     expect(
       screen.getByText("Not an organization wallet. Switch to All to search customer wallets.")
     ).toBeDefined();
-    await user.clear(screen.getByRole("textbox", { name: "Name or address" }));
+    const search = screen.getByRole("textbox", { name: "Name or address" });
+    await user.clear(search);
+    // Cut short, it is no wallet's address in All either.
+    await user.paste(OWNER.slice(0, 42));
+    expect(screen.getByText("No matches for your search.")).toBeDefined();
+    await user.clear(search);
     await user.paste(treasuryWallet.publicKey);
     expect(walletChoices().listed).toEqual(["Treasury Treasu…111111"]);
     await user.keyboard("{Enter}");
@@ -1163,7 +1170,7 @@ describe("Activity filter", () => {
     await user.click(screen.getByRole("button", { name: /^Filter/ }));
     expect(walletChoices().listed).toEqual([
       "Any",
-      "OpsWa1…111111",
+      "opsWa1…111111",
       "Treasury Treasu…111111",
       "9WzDXw…YtAWWM",
     ]);
@@ -1323,7 +1330,7 @@ describe("View in Earn links", () => {
       deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
     );
     const view = renderActivity();
-    await choose(userEvent.setup(), "OpsWa1…111111");
+    await choose(userEvent.setup(), "opsWa1…111111");
     expect(rowIds()).toEqual([]);
     expect(screen.getByRole("button", { name: /^Filter/ }).textContent).toBe("Filter1");
 
