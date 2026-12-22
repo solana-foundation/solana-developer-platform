@@ -87,10 +87,9 @@ and starts a new earnings period after a full exit. See
 for the limits of balance observations.
 
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
-the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
-`nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout. For unsponsored
-withdrawals, the wallet can also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+the route and [limits](/docs/earn/withdrawals#withdrawal-limits) before signing.
+For unsponsored withdrawals, the wallet can also [broadcast an instant
+withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
 using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
@@ -100,11 +99,14 @@ Keep token amounts as decimal strings.
 
 For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
 Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)
-before retrying an uncertain submission.
+before retrying an uncertain submission. While its `canCancel` is `true`, offer
+the signer [Cancel](/docs/earn/withdrawals#cancel-a-pending-withdrawal). It pays
+nothing out.
 
 ## Server requests
 
-Grant `earn.execute` on your project API key. It includes Earn Read.
+Grant `earn.execute` on your project API key. It includes Earn Read. Add
+`earn.manage` to cancel pending withdrawals.
 Keep `SDP_API_KEY` on the backend and use the API URL for your project.
 
 Use the same wallet address for the deposit and balance read. Take the

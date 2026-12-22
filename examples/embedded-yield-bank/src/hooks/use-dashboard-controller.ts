@@ -7,7 +7,6 @@ import {
   hasSavedSubmission,
   prepareDepositOperation,
   prepareWithdrawalOperation,
-  refreshPreparedOperation,
   requestOperationCancellation,
   resumePendingOperation,
   submitPreparedOperation,
@@ -294,15 +293,6 @@ export function useDashboardController() {
     [observe]
   );
 
-  const chooseRoute = useCallback(
-    async (operation: EarnOperation, optionId: string) => {
-      const prepared = await refreshPreparedOperation(operation, optionId);
-      observe([prepared]);
-      return prepared;
-    },
-    [observe]
-  );
-
   /**
    * Best-effort cleanup of a preparation the customer walked away from. A key
    * without Earn Manage refuses every cancel, so the first refusal ends the
@@ -374,7 +364,6 @@ export function useDashboardController() {
     retry: () => void refresh(),
     refresh: refreshDashboard,
     prepare,
-    chooseRoute,
     discard,
     confirm,
   };

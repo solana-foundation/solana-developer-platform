@@ -109,8 +109,9 @@ Public docs and AI artifacts should mirror the supported public surface only.
   `packages/sdp-types/src/earn-withdrawal-routes.ts` declares every route; `selectStrategyWithdrawal`
   (`apps/sdp-api/src/services/earn/strategy-queued-operations.service.ts`) prepares the first open
   exit, instant before delayed, and lists the rest in `terms.options`. Callers name another with
-  `route` or refresh `optionId`; a recovery is never picked for them. New routes follow the provider
-  guide's "Add a withdrawal route".
+  `route` or refresh `optionId`. `POST /v1/operations/{id}/cancel` is the one way to cancel, offered
+  while the operation says `canCancel`; a recovery is never a withdrawal route. New routes follow the
+  provider guide's "Add a withdrawal route".
 - **Prod never rolls back on its own after a promotion.** A rollout that fails before its canary is
   restored; three failed canary runs leave the new revision serving. Either way prod is held
   (`sdp_prod_hold`), as after a manual dispatch, until a dispatch with `clear_hold` passes its canary,

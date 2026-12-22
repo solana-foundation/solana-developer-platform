@@ -151,55 +151,21 @@ export async function resumePendingOperation(): Promise<EarnOperation | null> {
   });
 }
 
-async function updatePreparedOperation(
-  operationId: string,
-  {
-    action,
-    input,
-  }:
-    | { action: "cancel"; input: Record<string, never> }
-    | {
-        action: "refresh";
-        input: { actionId: string; version: number; optionId?: string };
-      }
-): Promise<EarnOperation> {
-  return withOperationLock(async () => {
-    assertNoPendingSubmission();
-    const keyName = `northstar:${action}:${operationId}:${JSON.stringify(input)}`;
-    const key = window.localStorage.getItem(keyName) ?? crypto.randomUUID();
-    window.localStorage.setItem(keyName, key);
-    const operation = await request(
-      `/api/operations/${encodeURIComponent(operationId)}/${action}`,
-      { ...input, idempotencyKey: key }
-    );
-    window.localStorage.removeItem(keyName);
-    return operation;
-  });
-}
-
 export async function requestOperationCancellation(
   operation: EarnOperation
 ): Promise<EarnOperation> {
   if (!operation.canCancel)
     throw new Error("This operation cannot be cancelled");
-  return updatePreparedOperation(operation.id, { action: "cancel", input: {} });
-}
-
-/** Refresh prepares only an advertised action before any submission is accepted. */
-export async function refreshPreparedOperation(
-  operation: EarnOperation,
-  optionId?: string
-): Promise<EarnOperation> {
-  if (
-    operation.status !== "prepared" ||
-    (operation.nextAction?.type !== "refresh" &&
-      operation.nextAction?.type !== "select_option")
-  )
-    throw new Error("This operation cannot be refreshed");
-  const input: { actionId: string; version: number; optionId?: string } = {
-    actionId: operation.actionId,
-    version: operation.version,
-  };
-  if (optionId) input.optionId = optionId;
-  return updatePreparedOperation(operation.id, { action: "refresh", input });
+  return withOperationLock(async () => {
+    assertNoPendingSubmission();
+    const keyName = `northstar:cancel:${operation.id}`;
+    const key = window.localStorage.getItem(keyName) ?? crypto.randomUUID();
+    window.localStorage.setItem(keyName, key);
+    const cancelled = await request(
+      `/api/operations/${encodeURIComponent(operation.id)}/cancel`,
+      { idempotencyKey: key }
+    );
+    window.localStorage.removeItem(keyName);
+    return cancelled;
+  });
 }

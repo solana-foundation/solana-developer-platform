@@ -33,7 +33,7 @@ import {
   type DatabaseExecutor,
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
-import { conflict } from "@/lib/errors";
+import { conflict, internalError } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
@@ -41,6 +41,10 @@ import {
   scheduleEarnObservations,
 } from "./earn-observation-claims";
 import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
+import {
+  CURRENT_REDEMPTION_RELEASED_AT_SQL,
+  FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL,
+} from "./earn-redemption-release.repository";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
@@ -760,13 +764,14 @@ export interface PositionLedgerTotals {
   unsettledMovementCount: number;
   /**
    * Non-terminal queued withdrawal requests: shares escrowed or burned out of
-   * the owner's wallet whose payout the ledger does not yet hold.
+   * the owner's wallet whose payout the ledger does not yet hold. A redemption
+   * its owner released is not one: its intermediate is back in the wallet.
    */
   openWithdrawalRequestCount: number;
   /**
-   * Movements and requests that changed at or after `changedSince`. Only
-   * financial transitions bump `updated_at`; scheduling and polling writes
-   * leave it alone.
+   * Movements and requests that changed at or after `changedSince`, a release
+   * included. Only financial transitions bump `updated_at`; scheduling and
+   * polling writes leave it alone.
    */
   recentChangeCount: number;
 }
@@ -1046,6 +1051,18 @@ export function fulfilledQueueQuantity(request: {
   return { denomination: request.share_mint, amount: request.shares };
 }
 
+/**
+ * How a fulfilled request's payout movement names it at the provider, shared by
+ * the writer and the read-side projection: by the signature that opened it. The
+ * ledger takes a reference once, and an operator redemption reuses one request
+ * address per owner, so the address never stands in.
+ */
+export function fulfilledQueueReference(creationSignature: string | null): string {
+  if (creationSignature === null)
+    throw internalError("Fulfilled withdrawal request has no creation signature");
+  return creationSignature;
+}
+
 function queuedRequestIdFromMovementId(movementId: string): string | null {
   return movementId.startsWith(QUEUED_FULFILLMENT_MOVEMENT_PREFIX)
     ? movementId.slice(QUEUED_FULFILLMENT_MOVEMENT_PREFIX.length)
@@ -1093,7 +1110,9 @@ function mapFulfilledQueueMovement(row: Record<string, unknown>): EarnMovementRo
     // has not observed a truthful source address.
     source_address: null,
     destination_address: String(row.owner_address),
-    provider_reference: String(row.request_address),
+    provider_reference: fulfilledQueueReference(
+      row.creation_signature == null ? null : String(row.creation_signature)
+    ),
     signature: String(row.closing_signature),
     signed_transaction: null,
     last_valid_block_height: null,
@@ -1435,12 +1454,15 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 -- holding is closed. Keep the claim visible until the queue
                 -- lifecycle reaches fulfilled/cancelled/failed; cancellation
                 -- can restore the wallet balance without creating a movement.
+                -- A finalized release ends the redemptions it covers without
+                -- changing their rows, so those hold nothing back.
                 AND NOT EXISTS (
-                  SELECT 1 FROM earn_vault_withdrawal_requests queued
-                    LEFT JOIN earn_request_balances inventory ON inventory.request_id = queued.id
+                  SELECT 1 FROM earn_vault_withdrawal_requests request
+                    LEFT JOIN earn_request_balances inventory ON inventory.request_id = request.id
                       AND inventory.status = 'active'
-                   WHERE queued.position_id = earn_positions.id
-                     AND (queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                   WHERE request.position_id = earn_positions.id
+                     AND ((request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                           AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL})
                        OR inventory.receipt_slot > bank.oldest_slot
                        OR inventory.closing_slot > bank.oldest_slot)
                 )
@@ -1755,13 +1777,18 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status = 'fulfilled' AND (CASE WHEN persisted.id IS NULL THEN request.assets_paid ELSE persisted.token_amount_settled END) IS NULL
                           THEN 1 ELSE 0 END,
                      0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                               AND released.finalized_at IS NULL THEN 1 ELSE 0 END,
                      CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
+                                        released.finalized_at,
                                         sdp_try_parse_timestamp(persisted.updated_at)) >= ?::timestamptz THEN 1 ELSE 0 END,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN jsonb_build_object(
-                       'kind', request.status, 'id', request.id, 'closingSlot', inventory.closing_slot::text,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                               OR released.finalized_at IS NOT NULL THEN jsonb_build_object(
+                       'kind', CASE WHEN released.finalized_at IS NOT NULL THEN 'cancelled' ELSE request.status END,
+                       'id', request.id, 'closingSlot', inventory.closing_slot::text,
                        'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
-                       'closedAt', sdp_format_timestamp(sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at))),
+                       'closedAt', sdp_format_timestamp(COALESCE(released.finalized_at,
+                         sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at)))),
                        'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot::text,
                        'amount', COALESCE(persisted.token_amount_settled, request.assets_paid),
                        'intermediateMint', request.intermediate_mint,
@@ -1775,6 +1802,12 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   AND persisted.position_id = request.position_id
                   AND persisted.organization_id = request.organization_id
                   AND persisted.environment = request.environment
+               -- A released redemption keeps the status it last had. This is
+               -- what tells it apart from one the provider still has to pay.
+               CROSS JOIN LATERAL (
+                 SELECT CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                             THEN ${CURRENT_REDEMPTION_RELEASED_AT_SQL} END AS finalized_at
+               ) released
                WHERE request.organization_id = ?
                  AND request.environment = ?
                  AND request.position_id IN (SELECT id FROM holdings)

@@ -111,7 +111,8 @@ describe("rethrowVaultProviderFailure", () => {
       expect.objectContaining({
         code: "CONFLICT",
         statusCode: 409,
-        message: "The queued withdrawal no longer exists or is already closed",
+        message: "This withdrawal can't be cancelled now. SDP keeps tracking its outcome.",
+        details: { reason: "operation_not_cancellable" },
       })
     );
   });

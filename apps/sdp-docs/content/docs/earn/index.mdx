@@ -47,7 +47,7 @@ returns.
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Accepts the signed transaction or starts custody execution. |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Updates terms or selects a withdrawal route while refresh is available. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | When `canCancel` is true, cancels a preparation or requests cancellation before custody dispatch or during approval. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels an operation while `canCancel` is true, including a withdrawal its provider hasn't paid yet. |
 
 ## Guides
 

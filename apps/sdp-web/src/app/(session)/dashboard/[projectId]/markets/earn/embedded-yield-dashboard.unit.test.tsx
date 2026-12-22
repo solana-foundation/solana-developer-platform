@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import * as dashboard from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testCancellation } from "@/test/earn-operations";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
@@ -708,12 +709,12 @@ function customerOperations(): Operation[] {
   });
 }
 
-it("shows Activity outcomes beside legacy movements and omits unsigned preparations", async () => {
-  const [recovered, returned, expired, unsigned] = customerOperations();
-  if (!recovered.result || !returned.result) throw new Error("missing withdrawal results");
-  recovered.result.settlementOutcome = "recovered";
-  returned.status = "cancelled";
-  returned.result.settlementOutcome = "cancelled";
+it("shows Activity outcomes beside legacy movements, one row per withdrawal", async () => {
+  const [paid, cancelled, expired, unsigned] = customerOperations();
+  if (!cancelled.result) throw new Error("missing withdrawal result");
+  cancelled.status = "cancelled";
+  cancelled.result.settlementOutcome = "cancelled";
+  const cancellation = testCancellation(cancelled, { status: "completed" });
   expired.status = "failed";
   expired.error = { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" };
   expired.result = null;
@@ -721,7 +722,7 @@ it("shows Activity outcomes beside legacy movements and omits unsigned preparati
   unsigned.resourceRef = null;
   unsigned.result = null;
   vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [recovered, returned, expired, unsigned],
+    operations: [paid, cancellation, cancelled, expired, unsigned],
     legacyMovements: [
       {
         id: "legacy-withdrawal",
@@ -740,16 +741,13 @@ it("shows Activity outcomes beside legacy movements and omits unsigned preparati
   fireEvent.click(
     walletTable().getByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })
   );
-  expect(await screen.findByText("Recovered")).toBeDefined();
-  expect(screen.getByText("Shares returned")).toBeDefined();
+  expect(await screen.findByText("Cancelled")).toBeDefined();
+  expect(screen.getByText("Withdrawn")).toBeDefined();
   expect(screen.getByText("Expired")).toBeDefined();
-  expect(screen.queryByText(unsigned.id)).toBeNull();
-  expect(screen.getAllByText(/^(op_\d|legacy-withdrawal)$/).map((row) => row.textContent)).toEqual([
-    recovered.id,
-    "legacy-withdrawal",
-    returned.id,
-    expired.id,
-  ]);
+  // Neither an unsigned preparation nor the operation that cancelled a withdrawal is a row.
+  expect(
+    screen.getAllByText(/^((cancel-)?op_\d|legacy-withdrawal)$/).map((row) => row.textContent)
+  ).toEqual([paid.id, "legacy-withdrawal", cancelled.id, expired.id]);
 });
 
 it("shows activity before a customer's first settlement without offering to bind an ID", async () => {

@@ -68,3 +68,58 @@ export async function prepareEarnOperation(
   operationKeys.release(fingerprint, kept);
   return operation;
 }
+
+/** Sends one action on the version of an operation that was reviewed. */
+function requestOperationAction(
+  operation: Operation,
+  action: "submit" | "cancel" | "refresh",
+  optionId: string | undefined,
+  key: string
+): Promise<Operation> {
+  const reviewed = { actionId: operation.actionId, version: operation.version };
+  switch (action) {
+    case "submit":
+      return earnDashboardClient.submit(operation.id, reviewed, key);
+    case "cancel":
+      return earnDashboardClient.cancel(operation.id, key);
+    case "refresh":
+      return earnDashboardClient.refresh(
+        operation.id,
+        optionId ? { ...reviewed, optionId } : reviewed,
+        key
+      );
+    default: {
+      const unknownAction: never = action;
+      throw new Error(`Unknown operation action: ${unknownAction}`);
+    }
+  }
+}
+
+/**
+ * Acts on an operation under its retry key. A submission keeps its key, since the same
+ * transaction is only ever sent once; the others release theirs once SDP answers.
+ *
+ * @param operation - The operation, at the version reviewed.
+ * @param action - What to do with it. Cancelling a withdrawal its provider already holds answers
+ *   with a new operation: the one that takes it back.
+ * @param optionId - The route a refresh switches to.
+ * @returns The operation SDP answered with.
+ * @throws When the browser can't keep the key, or SDP refuses.
+ */
+export async function sendOperationAction(
+  operation: Operation,
+  action: "submit" | "cancel" | "refresh",
+  optionId?: string
+): Promise<Operation> {
+  const fingerprint = JSON.stringify([
+    operation.id,
+    action,
+    operation.actionId,
+    operation.version,
+    optionId,
+  ]);
+  const key = durableKey(fingerprint);
+  const updated = await requestOperationAction(operation, action, optionId, key);
+  if (action !== "submit") operationKeys.release(fingerprint, key);
+  return updated;
+}

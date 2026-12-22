@@ -31,6 +31,7 @@ import {
   operationTermsSchema,
   operationTransactionSummarySchema,
   operationTransitionRequiresResourceReference,
+  readableOperationNextActionSchema,
   SDP_PROGRESS_OPERATION_STATUSES,
   splitOperationQuote,
   TERMINAL_OPERATION_STATUSES,
@@ -46,10 +47,8 @@ import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { watchEarnCustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
-import {
-  acceptCurrentRedemptionReleaseWithin,
-  releaseCurrentRedemptionReleaseWithin,
-} from "@/db/repositories/earn-redemption-release.repository";
+import { releaseCurrentRedemptionReleaseWithin } from "@/db/repositories/earn-redemption-release.repository";
+import { acceptQueuedWithdrawalWithin } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
@@ -272,7 +271,7 @@ const storedSignActionExpirySchema = z.looseObject({
 const storedOperationNextActionSchema = z.preprocess((value) => {
   const action = storedSignActionExpirySchema.safeParse(value);
   return action.success ? action.data : value;
-}, operationNextActionSchema);
+}, readableOperationNextActionSchema);
 
 const rowSchema = z.object({
   id: z.string(),
@@ -509,8 +508,10 @@ function parseRecord(value: unknown): OperationRecord {
         !row.has_submitted &&
         (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
         (("walletId" in row.source && row.next_action?.type === "submit") ||
-          (row.next_action?.type === "select_option" &&
-            row.build_ref?.kind === "earn.withdrawal_options"))),
+          (row.kind === "earn.withdraw" &&
+            row.build_ref?.kind === "earn.withdrawal_options" &&
+            row.next_action?.type === "refresh" &&
+            row.terms.selectedOptionId === undefined))),
     error: row.error,
     result: null,
     cancelRequestedAt: row.cancel_requested_at,
@@ -1274,7 +1275,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       );
     },
 
-    /** Unexposed choices and server-held unsigned builds cannot broadcast independently. */
+    /** Server-held unsigned builds cannot broadcast independently. */
     async cancelUndispatched(scope: OperationScope, id: string): Promise<Operation | null> {
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
@@ -1289,10 +1290,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           sameJson(attempt.resourceRef, row.operation.resourceRef);
         const localUnsigned =
           row.actionPurpose === "execute" &&
-          ("walletId" in row.source ||
-            (row.operation.nextAction?.type === "select_option" &&
-              row.operation.buildRef?.kind === "earn.withdrawal_options" &&
-              attempt === null)) &&
+          "walletId" in row.source &&
           row.operation.resourceRef === null &&
           (attempt === null ||
             (attempt.signedTransaction === null && attempt.dispatchStartedAt === null));
@@ -1381,7 +1379,12 @@ export function createOperationsRepository(db: DatabaseClient) {
          WHERE id = ? AND ${scopeSql}`,
         [auditIntentId, attempt.id, ...scopeValues(scope)]
       );
-      await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
+      await acceptQueuedWithdrawalWithin(
+        tx,
+        scope,
+        attempt,
+        signed?.stage === "fully_signed" ? signed.signature : null
+      );
       await wakeRecovery(tx, scope, claim.operation.id);
       return true;
     },
@@ -1408,7 +1411,12 @@ export function createOperationsRepository(db: DatabaseClient) {
            WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
-        await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
+        await acceptQueuedWithdrawalWithin(
+          tx,
+          scope,
+          attempt,
+          signed?.stage === "fully_signed" ? signed.signature : null
+        );
         await wakeRecovery(tx, scope, claim.operation.id);
         return parseAttempt(updated);
       });

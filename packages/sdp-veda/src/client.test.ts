@@ -777,10 +777,11 @@ describe("queued withdrawal capability", () => {
     expect(String(input.rentPayer)).toBe(SPONSOR);
   });
 
-  it("builds a plain cancellation plan for the named request", async () => {
+  it("builds a plain cancellation plan with the live request it takes back", async () => {
     mocks.buildVedaQueuedWithdrawalCancelPlan.mockResolvedValue({
       ...plan(),
       accepted: { shares: "2.5" },
+      request: queuedRequest({ status: "expiredCancelable" }),
     });
 
     const result = await client.buildQueuedWithdrawalCancel(sandbox, {
@@ -790,6 +791,19 @@ describe("queued withdrawal capability", () => {
     });
 
     expect(result.accepted).toEqual({ shares: "2.5" });
+    expect(result.request).toEqual({
+      requestAddress: VAULT_B,
+      providerReference: VAULT_A,
+      owner: OWNER,
+      nonce: "3",
+      assetMint: DEPOSIT_MINT,
+      shares: "2.5",
+      assets: "2.4875",
+      creationTimestamp: "1800000000",
+      maturityTimestamp: "1800000060",
+      deadlineTimestamp: "1800000180",
+      status: "expiredCancelable",
+    });
     const [, , input] = mocks.buildVedaQueuedWithdrawalCancelPlan.mock.calls[0] as [
       unknown,
       unknown,

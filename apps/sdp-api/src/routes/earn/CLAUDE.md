@@ -40,12 +40,14 @@ until every supported proxy strips these fields for older tabs. A stored
 dashboard body replays through `operationReplayBody` (`idempotent`'s
 `replayBody`), which drops the payout swap's fields for a retry that no longer
 advertises `payout-terms`, and a queued payout's `result.movementId` for one that
-doesn't advertise `payout-movement`; the key and its outcome are unchanged. A new
+doesn't advertise `payout-movement`. The observed `result.requestAmount` needs
+`request-amount`. The key and its outcome are unchanged. A new
 optional operation field gets its own feature: the previous web already sends the
 existing ones.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
-use `earn.execute`; safe preparation cancellation uses `earn.manage`.
+use `earn.execute`; cancellation uses `earn.manage`, plus `earn.execute` once a
+provider holds the withdrawal, because it then prepares a transaction.
 
 ### Public OpenAPI promotion
 
@@ -162,8 +164,8 @@ admission follows replay. A replay cannot skip fresh credential and wallet
 binding checks. Wallet bindings come from authentication, not an independent
 route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row via `replayFromRecord`, before quota, with `projectEarnOperation`'s
-view (the row can trail its movement). Any other same-key answer goes through
-`answerFromRecord`.
+view (the row can trail its movement). That includes a `/cancel` that prepared a
+second operation. Any other same-key answer goes through `answerFromRecord`.
 
 The operations service checks the configured project deposit limit after
 replay and before building an owner-address deposit. Its admission hook
@@ -298,9 +300,9 @@ passes a route over (logged as `sdp_api_earn_withdrawal_route_closed`); an
 unreadable route stops with its 503. A swap Jupiter won't route is a refusal
 (`SWAP_REFUSED`); its outage is unreadable. `terms.selectedOptionId` names the
 prepared option and `terms.options` lists it first, then the other open exits;
-`intent.route` keeps what the request named. A recovery on record answers
-`nextAction: select_option` (an exit SDP can't read then answers its 503, never
-dropped from the choice) and is reviewed alone. A build whose simulation
+`intent.route` keeps what the request named. A recovery is never among them:
+only `/cancel` on the withdrawal it takes back prepares one. `select_option` is
+retired: the row parser reads a stored one as `refresh`. A build whose simulation
 runs a token account short throws `WithdrawalTokenShortfall` in its balance
 words. Preparation answers `details.reason: withdrawal_route_unavailable` with
 `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`) only for an
@@ -360,8 +362,9 @@ The minute sweep repairs the record from the original attempt.
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
 nonexecution. Exposed owner transactions may have been broadcast independently.
-After submit acceptance, only track the outcome. Refresh and cancellation must
-return `409 CONFLICT`. A definite signing rejection or proven nonexecution is
+After submit acceptance, only track the outcome. Refresh must return
+`409 CONFLICT`, and so must cancellation unless the operation says `canCancel`.
+A definite signing rejection or proven nonexecution is
 terminal `failed`, with no refresh action. Retrying after that known failure
 uses a new deposit/withdrawal request and idempotency key. Unknown outcomes
 retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
@@ -372,8 +375,22 @@ capability. The public route checks `earn.manage`. Discard a preparation only
 before submit and before exposing an owner transaction. Serialize that barrier
 against submission and retain it across action versions. After submit, allow a
 best-effort cancellation request only for `CUSTODY_ASYNC_CANCELLABLE_STATUSES`
-before dispatch or during pending provider approval. A landed queued withdrawal
-cannot be cancelled through the operation. Refresh stays unavailable after submit.
+before dispatch or during pending provider approval. Refresh stays unavailable
+after submit.
+
+**`/cancel` is the one way to cancel, for every provider.** Once a provider
+holds the withdrawal (`resourceRef` names an `earn.withdrawal_request`),
+`canCancel` comes from that row: its status is the one its mechanism can be
+cancelled from (`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS`) and no cancellation
+is under way (`cancelRequestedAt`, set from the moment one is submitted).
+`/cancel` then answers `202` with a second operation
+(`prepareEarnWithdrawalCancel`), reviewed, signed and tracked like any other; the
+withdrawal ends `cancelled` when that one lands. Every refusal is one `409`,
+`operation_not_cancellable` (`withdrawalNotCancellable`), a provider's own
+included. A provider order has no such row, so `/cancel` refuses it. A new
+cancellable mechanism adds its status there, its recovery row to
+`EARN_WITHDRAWAL_ROUTES` and its branch in `prepareQueuedStrategyCancel`, never a
+route or a flag.
 
 Permission/expiry cleanup remains an internal worker safety mechanism.
 Observation-only attempts never regain broadcast authority. Signed bytes such
@@ -499,6 +516,8 @@ unexplained surplus at that point could have preceded or followed the exit,
 so withhold it until the timing is known.
 A verified receipt can supply the pre-balance for single-account providers.
 Order queue payouts and cancellations by the closing transaction's slot.
+A standalone release returns the intermediate only for the redemption whose
+creation signature it proves. Reusing the address proves no payout or return.
 When only escrow links two deposits, withhold the period estimate if the
 receipts cannot establish which landed first, the deposit or the payout.
 A prepared owner build blocks balance inference until its scan resolves. A
@@ -548,33 +567,28 @@ escrow distinct from payout and unknown amounts unknown.
 The observer may skip optional holding closure; a detail read that closes an
 empty holding must return its persisted closure in that same response.
 
-Expired solver recovery adds zero provider reads without an eligible recorded
-request and one live proof read on the usual path. Skip stale closed or no-longer
-expired candidates in position-scoped creation order, capped at three proof
-reads instead of unbounded N+1 reads. Stop at the first proven recovery; never
-scan another position. After three stale candidates, one database lookahead
-returns no recovery if exhausted or defers recovery if more remain. Deferred
-recovery omits only that option; other available routes remain usable. With no
-surviving route, return retryable `503 SERVICE_UNAVAILABLE`. Actual proof or
-provider-read failures still fail closed. Reusing that call's validated proof
-in build admission avoids a duplicate proof read before existing provider
-validation and simulation. Never persist
-that evidence or accept it from a caller; every later preparation or refresh
-reads fresh provider state.
-Offer one recovery choice per review.
+Cancelling a queued request proves only the escrow it names, from the live
+request the provider's cancel build reads and hands back: two RPC requests per
+review or refresh with a warm pool, where reading it separately took four. Never
+scan other requests, persist that evidence or accept it from a caller; every
+later preparation or refresh reads fresh provider state. At submission, lock
+the withdrawal request and recheck cancellation before accepting a second
+review. Migration 0338 checks for open requests without an operation before
+removing recovery by position. If it fails, keep the previous API serving
+until the request settles or its original operation can be verified and restored.
 Route reads degrade independently, but when no route survives, an unreadable
 provider or an unusable swap quote (`SWAP_UNAVAILABLE`) answers `503`, never
 the no-route `400`. Reads of a recorded
 obligation (expired escrow, pending release) fail closed through
 `rethrowVaultProviderFailure`.
-Returning shares is `settlementOutcome: recovered`, not delivered asset payout.
-The new reviewed withdrawal retains source grants and leaves the original
-operation's post-submit cancellation barrier intact.
+Returning shares is `settlementOutcome: recovered` on the cancellation, never a
+delivered payout. A cancellation keeps the position's source grants.
 
-Hastra release uses `release_current_redemption`, with explicit selection even
-when it is the only route. A bounded project/position lookup must find a known
-pending operator redemption. Bind consent to the live amount, creation time
-and authenticated creation signature. Recheck before signing or broadcasting.
+Cancelling a Hastra redemption prepares `release_current_redemption` for the
+request its operation names. Refreshing that review only rebuilds it for the same
+redemption: once that one is closed the refresh is refused, whatever the address
+holds by then. Bind consent to the live amount, creation time and authenticated
+creation signature. Recheck before signing or broadcasting.
 The provider instruction targets the reusable address, so an external broadcast
 can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its
@@ -591,22 +605,31 @@ endpoints answering, fails it `TRANSACTION_EXPIRED`. A single endpoint leaves
 it pending; two pooled misses can come from a lagging or pruned backend. An observation-only
 release is adopted for the same proof. Match the organization, project, environment,
 position, owner, custody source, provider, PDA and mints. Causal row ordering is local bookkeeping, never onchain cycle
-proof. Leave the historical financial row unchanged; end its operation with
-`REDEMPTION_SUPERSEDED`, null settled amount and null settlement outcome. This
-terminates tracking without proving nonexecution or permitting an automatic
-retry. Covered requests and actions leave background polling. Close the current request and
+proof. Leave the financial request row unchanged. The request the release
+closed, matched by the last authenticated creation before the finalized
+cancellation, ends its operation `cancelled` with no
+settled amount. Any earlier one it covers ends `REDEMPTION_SUPERSEDED` with a
+null outcome too, which stops tracking without proving nonexecution or
+permitting an automatic retry. Covered requests and actions leave background
+polling. Close the current request and
 revoke only Hastra's burn delegation if still present; preserve unrelated
 delegates. Guarantee no unlocked
 amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
-Keep the existing exact-byte signing and post-submit cancel/refresh barriers.
+Keep the existing exact-byte signing and post-submit refresh barriers.
+
+While a redemption is closed with an unknown outcome, the operation returns
+`withdrawalRequest.status: closed_or_unknown` with both dates null. The dashboard
+withholds the total until history proves the outcome.
 
 Manual recovery of a finalized release with unreadable events requires an
 authenticated operator and a second reviewer for the exact request. The
 command alerts on-call before writing and verifies the finalized receipt.
 Both identities, evidence, completion and cooldown commit together under a
 fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
-The normal worker verifies provider events automatically.
+The normal worker verifies provider events automatically. After manual recovery,
+match the amount in the finalized cancellation receipt to the creation it
+closed. If it differs from the quote, always read that creation's receipt.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

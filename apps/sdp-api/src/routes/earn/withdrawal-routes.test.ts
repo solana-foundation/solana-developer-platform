@@ -1,11 +1,14 @@
 import {
   EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
+  EARN_WITHDRAWAL_ROUTE_BY_ID,
   EARN_WITHDRAWAL_ROUTES,
+  earnWithdrawalReturns,
   earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
+  escrowRecoveryOptionId,
+  requestIdOfOption,
 } from "@sdp/types/earn-withdrawal-routes";
 import {
-  type OperationNextAction,
   type OperationOption,
   operationSchema,
   preparedWithdrawalOption,
@@ -18,7 +21,6 @@ function option(id: string): OperationOption {
   return { id, label: id, settlement: "instant", estimatedSeconds: null };
 }
 
-const submit: OperationNextAction = { type: "submit" };
 const terms = { expiresAt: null, estimate: null, minimum: null, fees: null };
 
 describe("the withdrawal route table", () => {
@@ -50,6 +52,24 @@ describe("the withdrawal route table", () => {
   it("reads no route from an id nothing declares", () => {
     expect(earnWithdrawalRouteOf(option("swap"))).toBeNull();
   });
+
+  it.each([
+    ["direct", null],
+    ["provider_order", null],
+    ["operator_redemption", "intermediate"],
+    ["release_current_redemption", "intermediate"],
+    ["solver_queue", "shares"],
+    ["recover_expired_escrow", "shares"],
+  ] as const)("says what cancelling %s gives back", (id, returned) => {
+    expect(earnWithdrawalReturns(EARN_WITHDRAWAL_ROUTE_BY_ID[id])).toBe(returned);
+  });
+
+  it("names the request only on a queue cancellation's option", () => {
+    const id = escrowRecoveryOptionId("request:1");
+    expect(earnWithdrawalRouteOf(option(id))?.id).toBe("recover_expired_escrow");
+    expect(requestIdOfOption(id)).toBe("request:1");
+    expect(requestIdOfOption("release_current_redemption")).toBeNull();
+  });
 });
 
 describe("the option a prepared withdrawal takes", () => {
@@ -58,30 +78,19 @@ describe("the option a prepared withdrawal takes", () => {
   it("is the one terms.selectedOptionId names", () => {
     expect(
       preparedWithdrawalOption({
-        nextAction: submit,
         terms: { ...terms, options, selectedOptionId: "solver_queue" },
       })?.id
     ).toBe("solver_queue");
     expect(
       preparedWithdrawalOption({
-        nextAction: submit,
         terms: { ...terms, options, selectedOptionId: "provider_order" },
-      })
-    ).toBeNull();
-  });
-
-  it("is none while the withdrawal waits for a choice, even among one option", () => {
-    expect(
-      preparedWithdrawalOption({
-        nextAction: { type: "select_option" },
-        terms: { ...terms, options: [option("recover_expired_escrow:request")] },
       })
     ).toBeNull();
   });
 
   it("is an older operation's only option, and none among several", () => {
     const older = (held: OperationOption[]) =>
-      preparedWithdrawalOption({ nextAction: submit, terms: { ...terms, options: held } });
+      preparedWithdrawalOption({ terms: { ...terms, options: held } });
     expect(older([option("direct")])?.id).toBe("direct");
     expect(older(options)).toBeNull();
     expect(older([])).toBeNull();

@@ -4,6 +4,7 @@ import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-mo
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import { reconcileEarnProviderOrders } from "@/services/earn/provider-settlement.service";
+import { repairRedemptionReleaseOutcomes } from "@/services/earn/strategy-redemption-release.service";
 import {
   reconcileEarnVaultMovementBatch,
   repairUnvaluedDeposits,
@@ -96,6 +97,7 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
     reconcileEarnVaultQueuedWithdrawals(env),
     reconcileEarnProviderOrders(env),
     repairEarnAcceptanceAudits(env, environment),
+    repairRedemptionReleaseOutcomes(env, environment),
   ]).then((results) => {
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []

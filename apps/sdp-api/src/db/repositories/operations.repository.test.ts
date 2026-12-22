@@ -1363,8 +1363,8 @@ describe("durable operations repository", () => {
         intent: { kind: "earn.withdraw", positionId: "position_1", amount: { kind: "all" } },
         prepared: {
           ...input().prepared,
-          nextAction: { type: "select_option" },
-          buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
+          nextAction: { type: "refresh" },
+          buildRef: null,
         },
       })
     );
@@ -1805,7 +1805,7 @@ describe("durable operations repository", () => {
     ).toEqual([]);
   });
 
-  it("cancels unexposed choices and custody builds while exposed owner bytes remain uncertain", async () => {
+  it("cancels custody builds while exposed owner bytes remain uncertain", async () => {
     const ownerOperation = await repository().createOrReplay(input());
     expect(ownerOperation.record.operation.canCancel).toBe(false);
     await expect(
@@ -1815,23 +1815,6 @@ describe("durable operations repository", () => {
     expect(
       await repository().cancelUndispatched(scope, ownerOperation.record.operation.id)
     ).toBeNull();
-    const choice = await repository().createOrReplay(
-      input({
-        requestKey: "unexposed-choice",
-        intent: { kind: "earn.withdraw", positionId: "position_1", amount: { kind: "all" } },
-        prepared: {
-          ...input().prepared,
-          nextAction: { type: "select_option" },
-          buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
-        },
-      })
-    );
-    expect(choice.record.operation.canCancel).toBe(true);
-    const cancelled = await repository().cancelPreparation(scope, choice.record.operation.id);
-    expect(cancelled).toMatchObject({ status: "cancelled", canCancel: false });
-    expect(await repository().cancelPreparation(scope, choice.record.operation.id)).toEqual(
-      cancelled
-    );
     const custody = await repository().createOrReplay(
       input({
         requestKey: "custody",
@@ -1845,9 +1828,48 @@ describe("durable operations repository", () => {
       })
     );
     expect(custody.record.operation.canCancel).toBe(true);
-    expect(await repository().cancelPreparation(scope, custody.record.operation.id)).toMatchObject({
+    const cancelled = await repository().cancelPreparation(scope, custody.record.operation.id);
+    expect(cancelled).toMatchObject({ status: "cancelled", canCancel: false });
+    expect(await repository().cancelPreparation(scope, custody.record.operation.id)).toEqual(
+      cancelled
+    );
+  });
+
+  it("still lists a project holding a route choice an earlier revision stored", async () => {
+    const intent = { kind: "earn.withdraw", positionId: "p", amount: { kind: "all" } } as const;
+    const [choice, other] = await Promise.all(
+      ["choice", "other"].map((requestKey) =>
+        repository().createOrReplay(input({ requestKey, intent }))
+      )
+    );
+    const id = choice?.record.operation.id ?? "";
+    await getDb(env).execute(
+      "UPDATE operations SET next_action = ?::jsonb, build_ref = ?::jsonb WHERE id = ?",
+      [
+        JSON.stringify({ type: "select_option" }),
+        JSON.stringify({ kind: "earn.withdrawal_options", id: "choices_1" }),
+        id,
+      ]
+    );
+    const listed = await repository().list(scope, {
+      before: null,
+      limit: 10,
+      ownerAddress: "owner",
+      status: "active",
+    });
+    expect(listed.map((row) => row.operation.id).sort()).toEqual(
+      [id, other?.record.operation.id].sort()
+    );
+    // This choice exposed no transaction, even for an external owner.
+    expect((await repository().get(scope, id))?.operation).toMatchObject({
+      status: "prepared",
+      nextAction: { type: "refresh" },
+      canCancel: true,
+    });
+    expect(await repository().cancelPreparation(scope, id)).toMatchObject({
       status: "cancelled",
       canCancel: false,
+      nextAction: null,
     });
   });
 
@@ -1956,11 +1978,11 @@ describe("durable operations repository", () => {
     }
   });
 
-  it("retains authorized withdrawal source across option selection without relying on a build row", async () => {
+  it("retains authorized withdrawal source across a refresh without relying on a build row", async () => {
     const prepared = {
       ...input().prepared,
-      nextAction: { type: "select_option" as const },
-      buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
+      nextAction: { type: "refresh" as const },
+      buildRef: null,
     };
     const withdrawal = input({
       intent: { kind: "earn.withdraw", positionId: "discovered-selector", amount: { kind: "all" } },

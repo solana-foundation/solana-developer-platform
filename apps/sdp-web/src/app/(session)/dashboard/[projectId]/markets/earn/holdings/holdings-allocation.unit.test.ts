@@ -19,6 +19,7 @@ import {
   holdingsShelfScope,
   isOpenVaultPosition,
   onShelfPositions,
+  strategyPositionValue,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
 } from "./holdings-allocation";
@@ -655,6 +656,59 @@ describe("a par intermediate left by a cancelled request", () => {
         strategies: [{ provider: "hastra", providerReference: "prime", currentApy: "0.07" }],
       })
     ).toBeUndefined();
+  });
+});
+
+describe("a withdrawal pending with its provider", () => {
+  const strategy = { provider: "kamino", providerReference: "vault-a", shareMint: SHARE_MINT };
+  /** Every share is set aside, so the wallet itself holds none. */
+  const leaving = (tokenValue?: string) =>
+    openPosition({ shares: "0", tokenValue: "0", pendingExit: { tokenValue } });
+
+  it("stays in its position, counted until it is paid", () => {
+    expect(isOpenVaultPosition(leaving("100"))).toBe(true);
+    expect(isOpenVaultPosition({ ...leaving("100"), closedAt: "2026-11-30T00:00:00Z" })).toBe(
+      false
+    );
+    const positions = [leaving("100"), openPosition({ tokenValue: "20" })];
+    expect(summarize({ wallets: [wallet([])], positions }).deployedValue).toBe("120");
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      count: 2,
+      value: "120",
+    });
+  });
+
+  it("never reads 0 while its provider sets the amount when it pays", () => {
+    expect(strategyPositionValue(strategy, [leaving()], new Set())).toEqual({
+      count: 1,
+      awaitsPayout: true,
+    });
+    // Nor does a total state only what is still held beside it.
+    const positions = [leaving(), openPosition({ tokenValue: "20" })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      count: 2,
+      awaitsPayout: true,
+    });
+    expect(summarize({ wallets: [wallet([])], positions })).toMatchObject({
+      deployedValue: undefined,
+      deployedAbsence: "awaitsPayout",
+    });
+  });
+
+  it("names a balance no one could read ahead of a payout it also waits for", () => {
+    const positions = [leaving(), openPosition({ tokenValue: undefined })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({ count: 2 });
+    expect(summarize({ wallets: [wallet([])], positions }).deployedAbsence).toBe("unreadable");
+  });
+
+  it("leaves est. APY to what still earns, whether or not its own strategy states a rate", () => {
+    const positions = [
+      { ...leaving("100"), providerReference: "unrated" },
+      openPosition({ tokenValue: "20" }),
+    ];
+    expect(
+      estimatedHoldingsApy({ positions, strategies: [{ ...strategy, currentApy: "0.04" }] })
+    ).toBe("0.04");
   });
 });
 

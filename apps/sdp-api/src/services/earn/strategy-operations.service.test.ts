@@ -9,7 +9,12 @@ import {
   buildTransactionMessage,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
-import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
+import { EARN_WITHDRAWAL_ROUTES } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
@@ -599,7 +604,7 @@ describe("asynchronous operation execution", () => {
       error: {
         code: "SIGNING_REJECTED",
         message:
-          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+          "The pending withdrawal changed after this cancellation was reviewed. If it's still pending, cancel it again.",
       },
     });
     expect(handle.prepare).not.toHaveBeenCalled();
@@ -1923,6 +1928,7 @@ describe("operation settlement projection", () => {
       creation_signature: "escrow-signature",
       closing_signature: null,
       cancel_signature: null,
+      cancel_requested_at: null,
       assets_paid: null,
       failure_reason: null,
       updated_at: claim.operation.updatedAt,
@@ -1968,15 +1974,18 @@ describe("operation settlement projection", () => {
       ...request,
       status: "pending",
       creation_timestamp: "1763337600",
+      quoted_assets: "9.8",
       updated_at: observedAt,
     };
     const pending = await scoped(() => projectEarnOperation(env, scope, creating));
     expect(creating.status).toBe("submitted");
     expect(creating.updatedAt).toBe(claim.operation.updatedAt);
+    expect(creating.result?.requestAmount).toBeUndefined();
     expect(pending.status).toBe("settling");
     expect(pending.updatedAt).toBe(observedAt);
     expect(pending.result).toEqual({
       ...creating.result,
+      requestAmount: { mint: "underlying", value: "9.8" },
       withdrawalRequest: {
         status: "pending",
         paymentCanStartAt: "2025-11-18T00:00:00.000Z",
@@ -2057,10 +2066,126 @@ describe("operation settlement projection", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  const mechanisms = EARN_WITHDRAWAL_ROUTES.filter((route) => route.purpose === "recovery").map(
+    (route) => route.takesBack
+  );
+  it.each(
+    mechanisms.flatMap((mechanism) =>
+      EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES.map((status) => ({ mechanism, status }))
+    )
+  )(
+    "checks whether a $mechanism request in $status can be cancelled",
+    async ({ mechanism, status }) => {
+      queue(status, mechanism);
+      const canCancel = status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism];
+      // The stored flag describes the preparation, which this withdrawal is long past.
+      claim.operation.canCancel = !canCancel;
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({ canCancel, cancelRequestedAt: null });
+    }
+  );
+
+  it.each(mechanisms)(
+    "offers no second cancellation while a %s request's own one is on its way",
+    async (mechanism) => {
+      queue(EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism], mechanism);
+      const requestedAt = "2026-11-18T00:00:30.000Z";
+      request = { ...request, cancel_requested_at: requestedAt };
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        cancelRequestedAt: requestedAt,
+      });
+    }
+  );
+
+  it.each([false, true])(
+    "withholds the amount while a closed redemption awaits proof (release %s)",
+    async (released) => {
+      queue(released ? "pending" : "closed_or_unknown", "operator_redemption");
+      if (released)
+        mocks.supersedingRelease.mockResolvedValue({
+          acceptedAt: "2026-11-18T00:00:30.000Z",
+          finalizedAt: "2026-11-18T00:01:00.000Z",
+          cancelsRequest: null,
+          signature: "release-signature",
+        });
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: "settling",
+        canCancel: false,
+        error: null,
+        result: {
+          settledAmount: null,
+          settlementOutcome: null,
+          withdrawalRequest: {
+            status: "closed_or_unknown",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: null,
+          },
+        },
+      });
+    }
+  );
+
+  it.each(["REDEMPTION_SUPERSEDED", "ORIGINAL_FAILURE"])(
+    "only repairs a proven superseded failure before the sweep (%s)",
+    async (code) => {
+      queue("pending", "operator_redemption");
+      claim.operation.status = "failed";
+      claim.operation.error = { code, message: "Earlier worker" };
+      mocks.supersedingRelease.mockResolvedValue({
+        acceptedAt: "2026-11-18T00:00:30.000Z",
+        finalizedAt: "2026-11-18T00:01:00.000Z",
+        cancelsRequest: true,
+        signature: "release-signature",
+      });
+      const repaired = code === "REDEMPTION_SUPERSEDED";
+      expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+        status: repaired ? "cancelled" : "failed",
+        error: repaired ? null : claim.operation.error,
+        result: { settledAmount: null, settlementOutcome: repaired ? "cancelled" : null },
+      });
+    }
+  );
+
+  it("ends a redemption as cancelled once its own release finalizes", async () => {
+    queue("pending", "operator_redemption");
+    const acceptedAt = "2026-11-18T00:00:30.000Z";
+    const finalizedAt = "2026-11-18T00:01:00.000Z";
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt,
+      finalizedAt,
+      cancelsRequest: true,
+      signature: "release-signature",
+    });
+    const cancelled = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      updatedAt: finalizedAt,
+      nextAction: null,
+      canCancel: false,
+      cancelRequestedAt: acceptedAt,
+      error: null,
+      result: {
+        signature: "release-signature",
+        settledAmount: null,
+        settlementOutcome: "cancelled",
+      },
+    });
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("ends superseded redemption activity without claiming payout or cancellation", async () => {
     queue("pending", "operator_redemption");
     const finalizedAt = "2026-11-18T00:01:00.000Z";
-    mocks.supersedingRelease.mockResolvedValue({ id: "later-release", finalizedAt });
+    mocks.supersedingRelease.mockResolvedValue({
+      acceptedAt: "2026-11-18T00:00:30.000Z",
+      finalizedAt,
+      cancelsRequest: false,
+      signature: "release-signature",
+    });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
       updatedAt: finalizedAt,
@@ -2094,8 +2219,10 @@ describe("operation settlement projection", () => {
     claim.operation.status = "failed";
     claim.operation.error = { code: "ORIGINAL_FAILURE", message: "Original failure" };
     mocks.supersedingRelease.mockResolvedValue({
-      id: "later-release",
+      acceptedAt: "2026-11-18T00:00:30.000Z",
       finalizedAt: "2026-11-18T00:01:00.000Z",
+      cancelsRequest: false,
+      signature: "release-signature",
     });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "failed",
@@ -2679,6 +2806,11 @@ describe("projected errors and statuses", () => {
       mocks.withdrawal.mockResolvedValue({
         project_id: scope.projectId,
         status: requestStatus,
+        mechanism: "solver_queue",
+        creation_timestamp: null,
+        maturity_timestamp: null,
+        deadline_timestamp: null,
+        cancel_requested_at: null,
         position_id: "position",
         custody_wallet_id: "wallet",
         owner_address: owner,

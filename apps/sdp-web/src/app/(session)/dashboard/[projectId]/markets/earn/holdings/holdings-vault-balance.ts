@@ -1,5 +1,9 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
+import {
+  earnVaultHoldingValue,
+  earnVaultWalletValue,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 
 type VaultMovementKind = "deposit" | "withdrawal";
 
@@ -7,7 +11,10 @@ export interface VaultPositionsRead {
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
-  positions: readonly Pick<EarnVaultPosition, "id" | "shares" | "tokenValue" | "parIntermediate">[];
+  positions: readonly (Pick<
+    EarnVaultPosition,
+    "id" | "shares" | "tokenValue" | "parIntermediate"
+  > & { pendingExit?: EarnPendingExit | null })[];
 }
 
 export interface VaultMovementBalanceState {
@@ -62,7 +69,7 @@ export function pendingVaultBalanceReads<Activity extends VaultActivity>(
   const acknowledgedMovements = new Set(read?.afterMovementIds);
   const unreadablePositions = new Set(
     read?.positions
-      .filter((position) => earnVaultHoldingValue(position) === undefined)
+      .filter((position) => earnVaultWalletValue(position) === undefined)
       .map(({ id }) => id)
   );
   return activities.filter(
@@ -73,6 +80,14 @@ export function pendingVaultBalanceReads<Activity extends VaultActivity>(
       (!acknowledgedMovements.has(movement.movementId) ||
         unreadablePositions.has(movement.positionId))
   );
+}
+
+/**
+ * What one position's row shows: its whole value, or what its wallet still has while a pending
+ * withdrawal's amount is unknown, which the row's status says. Undefined only when unread.
+ */
+function rowValue(position: VaultPositionsRead["positions"][number]): string | undefined {
+  return earnVaultHoldingValue(position) ?? earnVaultWalletValue(position);
 }
 
 /**
@@ -94,12 +109,12 @@ export function displayedVaultBalance(
   const syncing = pendingVaultBalanceReads(activities, latest, positionId).length > 0;
   if (latest === undefined) return { value: undefined, syncing };
   const position = latest.positions.find((candidate) => candidate.id === positionId);
-  const value = position ? earnVaultHoldingValue(position) : "0";
+  const value = position ? rowValue(position) : "0";
   if (value !== undefined && !readError && !syncing) return { value, syncing: false };
   for (let index = reads.length - 1; index >= 0; index -= 1) {
     const read = reads[index];
     const previous = read?.positions.find((candidate) => candidate.id === positionId);
-    const previousValue = previous ? earnVaultHoldingValue(previous) : undefined;
+    const previousValue = previous ? rowValue(previous) : undefined;
     if (
       previousValue !== undefined &&
       pendingVaultBalanceReads(activities, read, positionId).length === 0
