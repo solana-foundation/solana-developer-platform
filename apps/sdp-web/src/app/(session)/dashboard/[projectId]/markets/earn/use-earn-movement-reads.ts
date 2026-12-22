@@ -247,34 +247,34 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
   };
 }
 
-/** What the walks for one strategy and direction found. */
+/** What the walks for one filter found. */
 interface EarnActiveMovementScope {
-  /** The strategy and direction walked. */
+  /** The filter walked. */
   scope: string;
   /** The feed's active set the newest walk ran for. */
   readFor: readonly string[];
-  /** Every active id a walk ran for: each one's strategy is known, listed or not. */
+  /** Every active id a walk ran for: each one's strategy and wallet are known, listed or not. */
   classified: ReadonlySet<string>;
-  /** The ids the walks listed. A movement keeps its strategy, so one listed stays listed. */
+  /** The ids the walks listed. A movement keeps its strategy and wallet, so one listed stays. */
   ids: ReadonlySet<string>;
 }
 
 /**
- * The ids of one strategy's active work: the API knows which strategy a withdrawal leaves before
- * SDP records a movement for it, and the feed only says where each one stands. Read once per
- * strategy and direction, and again only when the feed names active work no walk has seen, never
- * on a timer. Work that leaves the active set finished in the strategy it started in, so a
- * completion reads nothing and its row stays listed while it takes its final word.
+ * The ids of a strategy's or wallet's active work: the API knows which strategy and wallet a
+ * withdrawal leaves before SDP records a movement for it, and the feed only says where each one
+ * stands. Read once per filter, and again only when the feed names active work no walk has seen,
+ * never on a timer. Work that leaves the active set finished where it started, so a completion
+ * reads nothing and its row stays listed while it takes its final word.
  *
- * @param filter - The strategy and direction, or null without a strategy.
+ * @param filter - The strategy, wallet and direction, or null without a strategy or wallet.
  * @param activeIds - The feed's active operation ids.
- * @returns The ids, undefined until the first walk for this strategy lands.
+ * @returns The ids, undefined until the first walk for this filter lands.
  */
 export function useEarnActiveMovementIds(
   filter: EarnMovementActiveFilter | null,
   activeIds: readonly string[] | undefined
 ): { ids: ReadonlySet<string> | undefined; error: Error | undefined } {
-  const scope = filter === null ? null : JSON.stringify([filter.strategyId, filter.kind ?? ""]);
+  const scope = filter === null ? null : JSON.stringify(earnQueryKeys.movementActive(filter, []));
   const [known, setKnown] = useState<EarnActiveMovementScope | null>(null);
   const current = known !== null && known.scope === scope ? known : null;
   const readFor =

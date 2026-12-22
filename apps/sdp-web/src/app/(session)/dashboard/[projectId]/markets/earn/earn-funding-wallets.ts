@@ -432,8 +432,13 @@ export function walletDisplayName(wallet: EarnFundingWallet | undefined, fallbac
   return wallet?.label?.trim() || fallback;
 }
 
+/** What a list, a filter or a sentence calls a custody wallet: its label, else its short address. */
+export function fundingWalletName(wallet: EarnFundingWallet): string {
+  return walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+}
+
 /**
- * What a list or a sentence calls a custody wallet: its label, else its shortened address.
+ * A custody wallet's name (`fundingWalletName`), found by its id.
  *
  * @param walletId - The custody wallet's SDP id, which never renders.
  * @param walletById - The wallet list, by id.
@@ -446,9 +451,7 @@ export function custodyWalletName(
   unknown: string
 ): string {
   const wallet = walletById.get(walletId);
-  return wallet === undefined
-    ? unknown
-    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+  return wallet === undefined ? unknown : fundingWalletName(wallet);
 }
 
 export function movementSource(

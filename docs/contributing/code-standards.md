@@ -56,8 +56,10 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   `normalizeStoredTimestamp` for known historical SDP values.
   See [`@sdp/types/timestamps`](../../packages/sdp-types/src/timestamps.ts).
 - **Dashboard.** Format instants with the viewer's locale and IANA time zone
-  using `apps/sdp-web/src/lib/date-format.ts`. The formatter reads known legacy
-  SDP timestamps as UTC during the rollout. Keep date-only values in
+  using `apps/sdp-web/src/lib/date-format.ts`. A time every viewer must read
+  alike shows in UTC instead and says so beside it, as Earn Activity's
+  Created (UTC) and a delayed withdrawal's dates do. The formatter reads known
+  legacy SDP timestamps as UTC during the rollout. Keep date-only values in
   `YYYY-MM-DD`. Resolve a user's wall-clock input in their time zone before
   submitting an instant, and test daylight-saving transition behavior.
 - **Caches and protocols.** Name Unix-millisecond fields `storedAtMs`,

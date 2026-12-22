@@ -343,6 +343,7 @@
     "loadMore": "Load more",
     "noOptionsAvailable": "No options available.",
     "noSearchMatches": "No matches for your search.",
+    "onlySearchMatch": "{option} is the only match. Press Enter to select it.",
     "required": "(required)",
     "selectAnOption": "Select an option",
     "search": "Search…",
