@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe("Plume multi-owner position read", () => {
-  it("reads three owners of one vault in two account requests and one price request", async () => {
+  it("reads three owners of one vault in one account request and one price request", async () => {
     const f = await chainWith([nOpal]);
     const price = priceVaults();
     const shareAccounts = [
@@ -56,17 +56,14 @@ describe("Plume multi-owner position read", () => {
 
     expect(read.failures).toEqual([]);
     expect(read.snapshots.map(({ shares }) => shares)).toEqual(["10", "2.5", "0"]);
-    expect(f.methods).toEqual(["getMultipleAccounts", "getMultipleAccounts"]);
-    expect(f.batches.map(sorted)).toEqual(
-      expect.arrayContaining([
-        sorted([nOpal.oftStore, nOpal.tokenEscrow, nOpal.shareMint, usdc]),
-        sorted(shareAccounts),
-      ])
-    );
+    expect(f.methods).toEqual(["getMultipleAccounts"]);
+    expect(f.batches.map(sorted)).toEqual([
+      sorted([...shareAccounts, nOpal.oftStore, nOpal.tokenEscrow, nOpal.shareMint, usdc]),
+    ]);
     expect(price).toHaveBeenCalledTimes(1);
   });
 
-  it("reads each vault's proof once and fetches each vault's price once", async () => {
+  it("reads two vaults in one account request, with each vault's proof and price read once", async () => {
     const f = await chainWith([nOpal, nBnd]);
     const price = priceVaults();
     const shareAccounts = await Promise.all(
@@ -80,16 +77,13 @@ describe("Plume multi-owner position read", () => {
     );
 
     expect(read.snapshots).toHaveLength(4);
-    expect(f.batches.map(sorted)).toEqual(
-      expect.arrayContaining([
-        sorted([
-          ...[nOpal, nBnd].flatMap((vault) => [vault.oftStore, vault.tokenEscrow, vault.shareMint]),
-          usdc,
-        ]),
-        sorted(shareAccounts),
-      ])
-    );
-    expect(f.batches).toHaveLength(2);
+    expect(f.batches.map(sorted)).toEqual([
+      sorted([
+        ...shareAccounts,
+        ...[nOpal, nBnd].flatMap((vault) => [vault.oftStore, vault.tokenEscrow, vault.shareMint]),
+        usdc,
+      ]),
+    ]);
     expect(sorted(price.mock.calls.map(([path]) => path))).toEqual(
       sorted([pricePath(nOpal), pricePath(nBnd)])
     );
@@ -192,13 +186,9 @@ describe("Plume multi-owner position read", () => {
       snapshots: [{ owner: holderA, providerReference: nOpal.shareMint, shares: "10" }],
       failures: [{ owner: holderB, providerReference: unknownReference, cause: notConfigured }],
     });
-    expect(f.batches.map(sorted)).toEqual(
-      expect.arrayContaining([
-        sorted([nOpal.oftStore, nOpal.tokenEscrow, nOpal.shareMint, usdc]),
-        [shareAccount],
-      ])
-    );
-    expect(f.batches).toHaveLength(2);
+    expect(f.batches.map(sorted)).toEqual([
+      sorted([shareAccount, nOpal.oftStore, nOpal.tokenEscrow, nOpal.shareMint, usdc]),
+    ]);
     expect(price.mock.calls.map(([path]) => path)).toEqual([pricePath(nOpal)]);
   });
 
