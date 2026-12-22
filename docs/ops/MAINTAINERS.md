@@ -12,10 +12,6 @@ How the API moves from `main` to the dev and production Cloud Run services, how 
 
 Read this before deploying, approving a release, troubleshooting a failed Cloud Run rollout, or rolling production back.
 
-### [Public Docs Discovery](./docs-discovery.md)
-
-How to roll out the Vercel firewall exception for machine-readable docs, run the unauthenticated smoke check and roll back one host.
-
 ### [Doppler Secrets Operations](./doppler-secrets.md)
 
 How Doppler is used for local development, secret-aware CI, and Vercel configuration, plus the boundary between Doppler and the API's GCP runtime configuration.

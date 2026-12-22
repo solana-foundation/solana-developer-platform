@@ -1,7 +1,7 @@
 import { docsOrigin } from "./lib/docs-deployments.mjs";
 
 // A Vercel project rule for "firewall rules add --data". Keep it last, after abuse
-// controls. vercel.json cannot express this action. See docs/ops/docs-discovery.md.
+// controls. vercel.json cannot express this action.
 export function discoveryRule(deployment) {
   const host = new URL(docsOrigin(deployment)).hostname;
   const reads = [
