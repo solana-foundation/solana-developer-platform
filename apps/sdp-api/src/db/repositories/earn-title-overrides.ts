@@ -62,10 +62,13 @@ export function earnTitleListReadSql(table: EarnTitleTable): {
   columns: string;
   /** FROM fragment: the table and its active-override join. */
   from: string;
+  title: string;
 } {
-  const title = table === "earn_strategies" ? "name" : "label";
+  const column = table === "earn_strategies" ? "name" : "label";
+  const title = `COALESCE(title_override.title, ${table}.${column})`;
   return {
-    columns: `${table}.*, COALESCE(title_override.title, ${table}.${title}) AS ${displayColumnOf(table)}`,
+    columns: `${table}.*, ${title} AS ${displayColumnOf(table)}`,
+    title,
     from: `${table}
         LEFT JOIN earn_strategy_title_overrides AS title_override
                ON ${overrideMatchSql(table)}`,

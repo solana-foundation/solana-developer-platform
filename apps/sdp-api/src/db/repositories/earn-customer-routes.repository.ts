@@ -222,6 +222,13 @@ export const CUSTOMER_HISTORY_POSITION_SQL = `${OWNER_POSITION}
     OR EXISTS (SELECT 1 FROM earn_customer_routes r
       WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${WATCH_EVIDENCE}))`;
 
+export const CUSTOMER_ROUTE_LABEL_SQL = {
+  label: "COALESCE(b.label, r.vault_address)",
+  join: `LEFT JOIN earn_wallet_transactions b ON b.id = r.build_id
+        AND b.organization_id = r.organization_id AND b.project_id = r.project_id
+        AND b.environment = r.environment AND b.owner_address = r.owner_address`,
+};
+
 export function customerHistoryRowsSql(
   scope: OperationScope,
   owners: readonly string[] | undefined
@@ -255,11 +262,9 @@ export function customerHistoryRowsSql(
       -- Every observed route with a matching owner position qualifies above.
       -- Probe the indexed position table, never rescan the tracked result per watch.
       SELECT r.build_id, r.provider, false, NULL, r.owner_address, r.token_mint,
-             r.vault_address, COALESCE(b.label,r.vault_address), false, false
+             r.vault_address, ${CUSTOMER_ROUTE_LABEL_SQL.label}, false, false
       FROM earn_customer_routes r
-      LEFT JOIN earn_wallet_transactions b ON b.id = r.build_id
-        AND b.organization_id = r.organization_id AND b.project_id = r.project_id
-        AND b.environment = r.environment AND b.owner_address = r.owner_address
+      ${CUSTOMER_ROUTE_LABEL_SQL.join}
       WHERE r.organization_id = ? AND r.project_id = ? AND r.environment = ?
         ${filter.sql("r.owner_address")}
         AND (r.observed_holding OR r.status = 'active')

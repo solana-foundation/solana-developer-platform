@@ -83,6 +83,12 @@ each earlier deposit scan searches through its slot. Once an attempt has
 `execution_requested_at`, the worker must record or fail the deposit first,
 even while the operation still says `prepared`.
 
+A Customers wallet's status and its strategies in each view are decided once,
+in `earn-customer-page.repository.ts`: the status CTE chain, the view predicate
+and the view's strategy membership are builders that `listEarnCustomerPage`
+and `listEarnCustomerMembership` share. Never restate them in another query or
+in JavaScript; `customerViewStatuses` is the only view-to-status mapping.
+
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in

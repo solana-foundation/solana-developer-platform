@@ -72,7 +72,7 @@ import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-re
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
-import { customerHistory } from "./customer-history";
+import { readCustomerLedgers } from "./customer-history";
 import { earnCustomerTotals } from "./customer-totals";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
 import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion";
@@ -247,7 +247,7 @@ function positionSummary(
   principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>,
   unavailable: readonly EarnPositionHolding[],
-  customerHistory: EarnCorePositionSummary["customerHistory"]
+  customers: Awaited<ReturnType<typeof readCustomerLedgers>>["customers"] | undefined
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
@@ -296,11 +296,10 @@ function positionSummary(
   );
   return {
     ...summary,
-    customerHistory: query.includeOwnerAddresses ? customerHistory : undefined,
-    customerTotals:
-      customerHistory === undefined
-        ? undefined
-        : earnCustomerTotals(customerHistory.positions, counted, live, summary.totalsByStrategy),
+    customerHistory: query.includeOwnerAddresses ? customers?.history : undefined,
+    customerTotals: customers
+      ? earnCustomerTotals(customers.history.positions, counted, live, customers.membership)
+      : undefined,
     costBasisCoverage: unknownCostBasisPositionCount > 0 ? "unknown" : "complete",
     unknownCostBasisPositionCount,
     totalsByStrategy: summary.totalsByStrategy.map((strategy) => ({
@@ -497,7 +496,7 @@ async function loadEarnPositions(
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
     if (query.includeCustomerRoutes) {
-      const result = await customerHistory(
+      const result = await readCustomerLedgers(
         getDb(c.env),
         repo,
         { ...scope, projectId },
@@ -509,9 +508,15 @@ async function loadEarnPositions(
     }
     const ledger = await readSettledPrincipals(repo, scope, rows, liveReadStartedAt, hydrated.live);
     const result = await persistPositionRead(repo, ledger, hydrated);
-    return { ...hydrated, ...result, history: undefined };
+    return { ...hydrated, ...result, customers: undefined };
   };
-  const { holdings, live, closedPositionIds, principals, history } = await hydrate(candidateRows);
+  const {
+    holdings,
+    live,
+    closedPositionIds,
+    principals,
+    customers: customerLedgers,
+  } = await hydrate(candidateRows);
   const observedRows = candidateRows.filter((row) => {
     if (closedPositionIds.has(row.id)) return false;
     if (!discoveredIds.has(row.id)) return true;
@@ -578,7 +583,7 @@ async function loadEarnPositions(
     principals,
     query,
     customers.unavailable,
-    history
+    customerLedgers
   );
   const last = visible.at(-1);
   return {
