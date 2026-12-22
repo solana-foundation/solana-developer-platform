@@ -1,28 +1,50 @@
 // @vitest-environment jsdom
 
-import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCustomer } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
-import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { OrganizationRole } from "@sdp/types/roles";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SWRConfig } from "swr";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import * as dashboard from "@/lib/dashboard-fetch";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import {
+  dashboardErrorResponse,
+  sentDashboardRequests,
+  stubDashboardFetch,
+} from "@/test/dashboard-fetch";
+import {
+  CUSTOMER_ADDRESS,
+  customersSummaryResponse,
+  OTHER_CUSTOMER_ADDRESS,
+  testCustomerPosition,
+  testCustomerRecord,
+  testCustomersSummary,
+  testEarnCustomer,
+  testEarnCustomersPage,
+  testStrategyCount,
+} from "@/test/earn-customers";
+import { testEarnOperation } from "@/test/earn-operations";
+import { testEarnStrategy } from "@/test/earn-strategies";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
+import { required } from "@/test/required";
 import { stubResizeObserver } from "@/test/resize-observer";
-import { FreshSWRCache } from "@/test/swr";
-import { customerPortfolio } from "./earn-customers-data";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
+import type { EarnCustomersSummary } from "./earn-data";
 import * as earnData from "./earn-data";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const ambient = vi.hoisted(() => ({ role: "member", environment: "sandbox" as SdpEnvironment }));
+const ambient = vi.hoisted((): { role: OrganizationRole; environment: SdpEnvironment } => ({
+  role: "member",
+  environment: "sandbox",
+}));
 // The real module's other exports stay, so a token mark's optional workspace read finds none.
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
@@ -32,132 +54,38 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   }),
 }));
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const EURC = WELL_KNOWN_TOKENS.EURC.mints["mainnet-beta"].address;
-const READ_AT = Date.parse("2026-12-08T12:00:00Z");
-const INTEGRATION = "/dashboard/markets/earn?tab=integration";
-const SHARED_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
-const SECOND_ADDRESS = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const EURC = requiredWellKnownMint("EURC", "mainnet-beta");
+const POSITIONS_PATH = "/api/dashboard/markets/earn/positions";
+const CUSTOMERS_PATH = "/api/dashboard/markets/earn/customers";
+const PREVIEW_PAGE_SIZE = "5";
 const HELD_EXCLUDES =
   "Includes funds deposited outside SDP. Excludes holdings in other currencies.";
 const WALLET_DID_NOT_ANSWER =
   "This wallet did not answer the last read. Its value is withheld rather than counted as zero.";
-const refresh = vi.fn(async () => {});
-type StrategyTotal = EarnCorePositionSummary["totalsByStrategy"][number];
 
-function strategyDefinition(): EarnCoreStrategy {
-  return {
-    ...earnStrategyParticipation("kamino"),
-    id: "strategy_1",
-    provider: "kamino",
-    providerReference: "core",
-    name: "Core USDC",
-    sourceKind: "defi",
-    depositMints: [USDC],
-    apyType: "variable",
-    liquidityTerm: "delayed",
-    redemptionDelayDays: 3,
-    status: "active",
-    depositSlippage: null,
-    withdrawalSlippage: null,
-    hostCluster: "devnet",
-    fundable: true,
-    feeSponsored: false,
-    createdAt: "2026-12-01T00:00:00Z",
-    updatedAt: "2026-12-01T00:00:00Z",
-    rate: {
-      value: null,
-      measure: "apy",
-      basis: "provider_reported",
-      observedAt: null,
-      source: { provider: "kamino", providerReference: "core" },
-    },
-    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
-    termsUrl: "https://kamino.com/terms",
-  };
-}
+type CustomersQuery = Record<string, string>;
 
-function snapshot(
-  input: readonly {
-    ref: string;
-    label: string;
-    mint?: string;
-    wallets: readonly { address: string; value?: string }[];
-  }[]
-): EarnCorePositionSummary {
-  const tokens = (
-    tokenMint: string,
-    values: readonly (string | undefined)[],
-    walletCount: number
-  ) => {
-    const known = values.filter((value) => value !== undefined);
-    const unavailablePositionCount = values.length - known.length;
-    return {
-      tokenMint,
-      walletCount,
-      positionCount: values.length,
-      unavailablePositionCount,
-      tokenValue: unavailablePositionCount === 0 ? sumDecimalAmounts(known) : undefined,
-      costBasis: null,
-      earned: null,
-    };
-  };
-  const totalsByStrategy = input.map(({ ref, label, mint = USDC, wallets }): StrategyTotal => {
-    const ownerAddresses = [...new Set(wallets.map((wallet) => wallet.address))];
-    return {
-      provider: "kamino",
-      providerReference: ref,
-      label,
-      walletCount: ownerAddresses.length,
-      positionCount: wallets.length,
-      ownerAddresses,
-      totalsByToken: [
-        tokens(
-          mint,
-          wallets.map((wallet) => wallet.value),
-          ownerAddresses.length
-        ),
-      ],
-      positions: wallets.map((wallet, index) => ({
-        id: `${ref}-${index}`,
-        ownerAddress: wallet.address,
-        provider: "kamino",
-        providerReference: ref,
-        label,
-        tokenMint: mint,
-        shareMint: "share-mint",
-        createdAt: null,
-        closedAt: null,
-        tokenValue: wallet.value,
-      })),
-    };
-  });
-  const held = input.flatMap(({ mint = USDC, wallets }) =>
-    wallets.map((wallet) => ({ ...wallet, mint }))
-  );
-  const totalsByToken = [...new Set(held.map((wallet) => wallet.mint))].map((mint) => {
-    const inMint = held.filter((wallet) => wallet.mint === mint);
-    return tokens(
-      mint,
-      inMint.map((wallet) => wallet.value),
-      new Set(inMint.map((wallet) => wallet.address)).size
-    );
-  });
-  return {
-    costBasisCoverage: "unknown",
-    unknownCostBasisPositionCount: held.length,
-    walletCount: new Set(held.map((wallet) => wallet.address)).size,
-    positionCount: held.length,
-    unavailablePositionCount: held.filter((wallet) => wallet.value === undefined).length,
-    totalsByStrategy,
-    totalsByToken,
-  };
-}
+const core = { ref: "core", label: "Core USDC", value: "5.91" };
+const plus = { ref: "plus", label: "Plus USDC", value: "7.13" };
+const euro = { ref: "euro", label: "Euro Yield", tokenMint: EURC };
+const inEuro = { providerReference: "euro", label: "Euro Yield", tokenMint: EURC };
+const inPlus = { providerReference: "plus", label: "Plus USDC" };
+const holdsCore = testEarnCustomer({ positions: [testCustomerPosition({ tokenValue: "5.91" })] });
+const holdsPlus = testEarnCustomer({
+  ownerAddress: OTHER_CUSTOMER_ADDRESS,
+  positions: [testCustomerPosition({ ...inPlus, tokenValue: "7.13" })],
+});
 
 let tabRow: HTMLDivElement;
+let fetchMock: Mock<typeof fetch>;
+
+function strategyDefinition(ref: string, apy: string) {
+  const strategy = testEarnStrategy({ id: `strategy_${ref}`, providerReference: ref });
+  return { ...strategy, rate: { ...strategy.rate, value: apy } };
+}
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/");
   stubMatchMedia();
   stubResizeObserver();
   ambient.role = "member";
@@ -165,332 +93,536 @@ beforeEach(() => {
   tabRow = document.createElement("div");
   document.body.append(tabRow);
   vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
-    strategies: [strategyDefinition()],
+    strategies: [strategyDefinition("core", "0.04"), strategyDefinition("plus", "0.08")],
     isLoading: false,
     error: undefined,
-    refresh,
+    refresh: async () => {},
+  });
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
   });
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   tabRow.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  refresh.mockClear();
 });
 
-function renderDashboard(summary: EarnCorePositionSummary | undefined, error?: Error) {
-  vi.spyOn(earnData, "useEarnWalletPositionSummary").mockReturnValue({
-    summary,
-    error,
-    isInitialLoading: false,
-    readAt: summary ? READ_AT : undefined,
-    refresh,
+function listed(
+  customers: EarnCustomer[],
+  page?: Parameters<typeof testEarnCustomersPage>[1]
+): Response {
+  return Response.json({ data: testEarnCustomersPage(customers, page) });
+}
+
+function renderCustomers({
+  summary,
+  customers = () => listed([holdsCore]),
+  search = "",
+}: {
+  summary: EarnCustomersSummary | (() => Response);
+  customers?: (query: CustomersQuery) => Response | Promise<Response>;
+  search?: string;
+}) {
+  window.history.replaceState(null, "", `/${search}`);
+  fetchMock = stubDashboardFetch(({ path }) => {
+    const url = new URL(path, window.location.origin);
+    switch (url.pathname) {
+      case POSITIONS_PATH:
+        return typeof summary === "function" ? summary() : customersSummaryResponse(summary);
+      case CUSTOMERS_PATH:
+        return customers(Object.fromEntries(url.searchParams));
+      default:
+        throw new Error(`Unexpected request to ${path}`);
+    }
   });
   return render(
-    <FreshSWRCache>
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
       <EnglishI18n>
         <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
-          <EmbeddedYieldDashboard integrationHref={INTEGRATION} />
+          <EmbeddedYieldDashboard integrationHref="/dashboard/markets/earn?tab=integration" />
         </DashboardHeaderTabsTrailingContext.Provider>
       </EnglishI18n>
-    </FreshSWRCache>
+    </SWRConfig>
   );
 }
 
-function reading(label: string): string | undefined {
+function customersReads(): CustomersQuery[] {
+  return sentDashboardRequests(fetchMock)
+    .map(({ path }) => new URL(path, window.location.origin))
+    .filter(({ pathname }) => pathname === CUSTOMERS_PATH)
+    .map(({ searchParams }) => Object.fromEntries(searchParams));
+}
+const previewReads = () =>
+  customersReads().filter(({ pageSize }) => pageSize === PREVIEW_PAGE_SIZE);
+const listReads = () => customersReads().filter(({ pageSize }) => pageSize !== PREVIEW_PAGE_SIZE);
+const expectLastListRead = (query: CustomersQuery) =>
+  waitFor(() => expect(listReads().at(-1)).toEqual(query));
+
+function reading(label: string): string | null {
   const heading = screen.getByText(label);
-  return (
-    (heading.tagName === "H2" ? heading.nextElementSibling : heading.previousElementSibling)
-      ?.textContent ?? undefined
-  );
+  const figure =
+    heading.tagName === "H2" ? heading.nextElementSibling : heading.previousElementSibling;
+  return required(figure).textContent;
 }
 
-function walletTable() {
-  return within(screen.getByRole("table", { name: "By wallet" }));
-}
+const walletTable = () => within(screen.getByRole("table", { name: "By wallet" }));
+const findWalletTable = async () => within(await screen.findByRole("table", { name: "By wallet" }));
 
-function expandStrategy(name: string) {
-  const trigger = screen.getByRole("button", { name: new RegExp(name) });
-  fireEvent.click(trigger);
-  return trigger;
-}
-
-describe("Earn Customers", () => {
-  it("counts a wallet across strategies once and shows the sum of its positions", () => {
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: SHARED_ADDRESS, value: "7.13" }] },
-      ])
+function walletCells(table: Awaited<ReturnType<typeof findWalletTable>>) {
+  return table
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .slice(1)
+        .map((cell) => cell.textContent)
     );
+}
 
-    expect(reading("Customer wallets")).toBe("1");
+function openStrategy(name: string) {
+  const trigger = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+  fireEvent.click(trigger);
+  const panel = document.getElementById(required(trigger.getAttribute("aria-controls")));
+  return { trigger, preview: within(required(panel)) };
+}
+
+async function openBreakdown() {
+  fireEvent.click(await screen.findByRole("radio", { name: "Breakdown" }));
+  const figure = screen.getByRole("figure", { name: "Customer value by strategy" });
+  return {
+    ring: figure.querySelector("svg + span"),
+    rows: within(figure)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  };
+}
+
+const searchBox = () =>
+  screen.getByRole("searchbox", { name: "Search customer wallet address or reference" });
+const searchFor = (value: string) => fireEvent.change(searchBox(), { target: { value } });
+const nextPage = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+
+async function filterByStrategy(name: string) {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Filter" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Strategy/ }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+}
+
+describe("Customers readings and strategies", () => {
+  it("shows the active view's totals, its strategies and its wallets in the API's order", async () => {
+    renderCustomers({
+      summary: testCustomersSummary(
+        [
+          { ...core, value: "1", walletCount: 2, positionCount: 2 },
+          { ...plus, value: "3" },
+        ],
+        { active: { walletCount: 2, earned: [{ tokenMint: USDC, value: "0.03" }] } }
+      ),
+      customers: () =>
+        listed([
+          testEarnCustomer({ positions: [testCustomerPosition({ tokenValue: "0.25" })] }),
+          testEarnCustomer({
+            ownerAddress: OTHER_CUSTOMER_ADDRESS,
+            positions: [
+              testCustomerPosition({ tokenValue: "0.75" }),
+              testCustomerPosition({ ...inPlus, tokenValue: "3" }),
+            ],
+          }),
+        ]),
+    });
+
+    expect(walletCells(await findWalletTable())).toEqual([
+      ["Core USDC", "1", "0.25 USDC"],
+      ["Core USDC, Plus USDC", "2", "3.75 USDC"],
+    ]);
+    expect(reading("Customer wallets")).toBe("2");
     expect(
       screen.getByRole("button", { name: /full balance in that strategy.*deposits outside SDP/ })
     ).toBeTruthy();
-    expect(reading("Open positions")).toBe("2");
-    expect(reading("Wallet holdings")).toBe("$13.04");
-    expect(reading("est. APY")).toBe("—");
-    expect(reading("Est. earnings")).toBe("—");
+    expect(reading("Open positions")).toBe("3");
+    expect(reading("Wallet holdings")).toBe("$4.00");
     expect(
       screen.getByRole("button", { name: "Includes funds deposited outside SDP." })
     ).toBeTruthy();
-    // Strategies list the largest first, each amount by its ticker.
-    const plus = screen.getByRole("button", { name: /^Plus USDC/ });
-    const core = screen.getByRole("button", { name: /^Core USDC/ });
-    expect(plus.compareDocumentPosition(core) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(plus.textContent).toBe("Plus USDC1 wallet1 position7.13 USDC");
-    // A wallet names the strategy it holds the most in first.
-    const cells = walletTable().getAllByRole("cell");
-    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
-      "Plus USDC, Core USDC",
-      "2",
-      "13.04 USDC",
-    ]);
+    expect(reading("est. APY")).toBe("7.0%");
+    expect(reading("Est. earnings")).toBe("+$0.03");
+    const larger = screen.getByRole("button", { name: /^Plus USDC/ });
+    const smaller = screen.getByRole("button", { name: /^Core USDC/ });
+    expect(larger.compareDocumentPosition(smaller)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(larger.textContent).toBe("Plus USDC1 wallet1 position3.00 USDC");
+    expect(screen.queryByText(/Some customer wallet details are missing/)).toBeNull();
   });
 
-  it("states a non-dollar holding by its ticker and leaves it out of the dollar total", () => {
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-        {
-          ref: "euro",
-          label: "Euro Yield",
-          mint: EURC,
-          wallets: [{ address: SHARED_ADDRESS, value: "0.004" }],
+  it("shows what exited customers earned in Closed, and zero for what they hold", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([core], {
+        closed: {
+          walletCount: 1,
+          earned: [{ tokenMint: USDC, value: "-0.000002" }],
+          strategies: [testStrategyCount(plus)],
         },
-      ])
-    );
+      }),
+      customers: () => listed([testEarnCustomer({ history: [testCustomerRecord(inPlus)] })]),
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: "Closed" }));
 
+    await waitFor(() => expect(walletCells(walletTable())).toEqual([["Plus USDC", "0", "0.00"]]));
+    expect(reading("Customer wallets")).toBe("1");
+    expect(reading("Open positions")).toBe("0");
+    expect(reading("Wallet holdings")).toBe("$0.00");
+    expect(reading("est. APY")).toBe("—");
+    expect(reading("Est. earnings")).toBe("≈$0.00");
+    expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Plus USDC/ }).textContent).toBe(
+      "Plus USDC1 wallet0 positions0.00"
+    );
+    expect(screen.queryByRole("button", { name: /^Core USDC/ })).toBeNull();
+  });
+
+  it("states a non-dollar holding by its ticker and leaves it out of the dollar total", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([core, { ...euro, value: "0.004" }]),
+      customers: () =>
+        listed([
+          testEarnCustomer({
+            positions: [
+              testCustomerPosition({ tokenValue: "5.91" }),
+              testCustomerPosition({ ...inEuro, tokenValue: "0.004" }),
+            ],
+          }),
+        ]),
+    });
+
+    expect(walletCells(await findWalletTable())).toEqual([
+      ["Core USDC, Euro Yield", "2", "5.91 USDC, <0.01 EURC"],
+    ]);
     expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
       "Euro Yield1 wallet1 position<0.01 EURC"
     );
-    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
-
-    fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
-    const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
-    expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    const { rows, ring } = await openBreakdown();
+    expect(ring?.textContent).toBe("$5.91");
+    expect(rows).toEqual([
       "Core USDC1 wallet · 1 position$5.91100.0%",
       "Euro Yield1 wallet · 1 position<0.01 EURC",
     ]);
-    // The ring's total is Wallet holdings: its center and Core's row.
-    expect(legend.getAllByText("$5.91")).toHaveLength(2);
   });
 
-  it("previews a strategy's largest wallets in its own currency", () => {
-    const wallets = ["3", "9", "1", "7", "5", "8"].map((value, index) => ({
-      address: `Euro${index}Wallet6GiwEFCFx`,
-      value,
-    }));
-    renderDashboard(snapshot([{ ref: "euro", label: "Euro Yield", mint: EURC, wallets }]));
+  it("keeps the dollar total when only a position in another currency is unread", async () => {
+    renderCustomers({ summary: testCustomersSummary([core, euro]) });
 
-    const trigger = expandStrategy("Euro Yield");
-    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
-    if (!panel) throw new Error("Missing strategy panel");
-    expect(within(panel).getByText("Largest 5 of 6")).toBeTruthy();
-    expect(
-      within(panel)
-        .getAllByRole("button", { name: /^Copy wallet address/ })
-        .map((button) => button.getAttribute("aria-label"))
-    ).toEqual([1, 5, 3, 4, 0].map((index) => `Copy wallet address Euro${index}Wallet6GiwEFCFx`));
-  });
-
-  it("keeps the dollar total when only a position in another currency is unread", () => {
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-        { ref: "euro", label: "Euro Yield", mint: EURC, wallets: [{ address: SECOND_ADDRESS }] },
-      ])
-    );
-
+    const { rows, ring } = await openBreakdown();
     expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
-    const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
-    expect(legend.getAllByText("$5.91")).toHaveLength(2);
-    expect(legend.getAllByRole("listitem").at(-1)?.textContent).toBe(
-      "Euro Yield1 wallet · 1 positionCould not read"
-    );
+    expect(ring?.textContent).toBe("$5.91");
+    expect(rows.at(-1)).toBe("Euro Yield1 wallet · 1 positionCould not read");
   });
 
-  it("draws no dollar total while nothing held is in dollars", () => {
-    renderDashboard(
-      snapshot([
-        {
-          ref: "euro",
-          label: "Euro Yield",
-          mint: EURC,
-          wallets: [{ address: SHARED_ADDRESS, value: "4" }],
-        },
-      ])
-    );
+  it("draws no dollar total while nothing held is in dollars", async () => {
+    renderCustomers({ summary: testCustomersSummary([{ ...euro, value: "4" }]) });
 
+    const { rows, ring } = await openBreakdown();
     expect(reading("Wallet holdings")).toBe("—");
     expect(
       screen.getByRole("button", {
         name: "A dollar total requires positions denominated in dollar stablecoins.",
       })
     ).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
-    const figure = screen.getByRole("figure", { name: "Customer value by strategy" });
-    expect(figure.querySelector("svg")).toBeNull();
-    expect(within(figure).getByRole("listitem").textContent).toBe(
-      "Euro Yield1 wallet · 1 position4.00 EURC"
-    );
+    expect(ring).toBeNull();
+    expect(rows).toEqual(["Euro Yield1 wallet · 1 position4.00 EURC"]);
   });
 
-  it("withholds an unread wallet and strategy's totals while keeping their counts", () => {
-    renderDashboard(
-      snapshot([
-        {
-          ref: "core",
-          label: "Core USDC",
-          wallets: [{ address: SHARED_ADDRESS, value: "5.91" }, { address: SECOND_ADDRESS }],
-        },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
-      ])
-    );
+  it("withholds every total an unread position is part of, and keeps the counts", async () => {
+    const partlyRead = testEarnCustomer({
+      ownerAddress: OTHER_CUSTOMER_ADDRESS,
+      positions: [
+        testCustomerPosition({ tokenValue: undefined }),
+        testCustomerPosition({ ...inPlus, tokenValue: "7.13" }),
+      ],
+    });
+    renderCustomers({
+      summary: testCustomersSummary(
+        [{ ...core, value: undefined, walletCount: 2, positionCount: 2 }, plus],
+        { active: { walletCount: 2 } }
+      ),
+      customers: ({ providerReference }) =>
+        listed(providerReference === "plus" ? [partlyRead] : [holdsCore, partlyRead]),
+    });
 
+    expect(walletCells(await findWalletTable())).toEqual([
+      ["Core USDC", "1", "5.91 USDC"],
+      ["Core USDC, Plus USDC", "2", "Could not read"],
+    ]);
     expect(reading("Wallet holdings")).toBe("Could not read");
     expect(reading("Customer wallets")).toBe("2");
-    // The unread wallet sorts last.
-    const rows = walletTable().getAllByRole("row");
-    expect(rows).toHaveLength(3);
-    expect(rows[1]?.textContent).toContain("5.91 USDC");
-    expect(rows[2]?.textContent).toContain("Could not read");
-    const core = expandStrategy("Core USDC");
-    expect(within(core).getByText("Could not read")).toBeTruthy();
-    expect(screen.getByText(WALLET_DID_NOT_ANSWER)).toBeTruthy();
-    expect(screen.queryByText("Some wallet values could not be read.")).toBeNull();
-    const plus = expandStrategy("Plus USDC");
-    expect(core.getAttribute("aria-expanded")).toBe("false");
-    expect(plus.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.queryByText(WALLET_DID_NOT_ANSWER)).toBeNull();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
-    // No ring: Plus is not 100% of what is held, so each strategy states its amount.
-    const figure = screen.getByRole("figure", { name: "Customer value by strategy" });
-    expect(figure.querySelector("svg")).toBeNull();
     expect(
-      within(figure)
-        .getAllByRole("listitem")
-        .map((row) => row.textContent)
-    ).toEqual([
+      screen.getByText("Some customer wallet details are missing. Refresh to try again.")
+    ).toBeTruthy();
+
+    const unread = openStrategy("Core USDC");
+    expect(await unread.preview.findByText(WALLET_DID_NOT_ANSWER)).toBeTruthy();
+    expect(within(unread.trigger).getByText("Could not read")).toBeTruthy();
+    const read = openStrategy("Plus USDC");
+    expect(await read.preview.findByText("7.13")).toBeTruthy();
+    expect(screen.queryByText(WALLET_DID_NOT_ANSWER)).toBeNull();
+    expect(unread.trigger.getAttribute("aria-expanded")).toBe("false");
+
+    // No ring: Plus is not 100% of what is held, so each strategy states its amount.
+    const { rows, ring } = await openBreakdown();
+    expect(ring).toBeNull();
+    expect(rows).toEqual([
       "Plus USDC1 wallet · 1 position7.13 USDC",
       "Core USDC2 wallets · 2 positionsCould not read",
     ]);
   });
 
-  it("links an expanded strategy to its record", () => {
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-      ])
+  it("reads an open strategy's first wallets once, each with what it holds there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderCustomers({
+      summary: testCustomersSummary([{ ...core, walletCount: 7 }]),
+      customers: () =>
+        listed([
+          testEarnCustomer({
+            reference: "customer_1",
+            positions: [
+              testCustomerPosition({ tokenValue: "3" }),
+              testCustomerPosition({ ...inPlus, tokenValue: "4" }),
+            ],
+          }),
+          testEarnCustomer({
+            ownerAddress: OTHER_CUSTOMER_ADDRESS,
+            positions: [testCustomerPosition({ tokenValue: "5" })],
+          }),
+        ]),
+    });
+    await findWalletTable();
+
+    const { preview } = openStrategy("Core USDC");
+    expect(await preview.findByText("Newest 2 of 7")).toBeTruthy();
+    expect(preview.getAllByText(/^\d\.\d\d$/).map((amount) => amount.textContent)).toEqual([
+      "3.00",
+      "5.00",
+    ]);
+    expect(preview.getByRole("button", { name: `customer_1 (${CUSTOMER_ADDRESS})` })).toBeTruthy();
+    expect(preview.getByRole("link", { name: "Open the strategy" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/strategy_core"
     );
 
-    expandStrategy("Core USDC");
-    expect(screen.getByRole("link", { name: "Open the strategy" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn/strategy_1"
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(listReads().length).toBeGreaterThan(1);
+    expect(previewReads()).toEqual([
+      {
+        view: "active",
+        provider: "kamino",
+        providerReference: "core",
+        page: "1",
+        pageSize: PREVIEW_PAGE_SIZE,
+      },
+    ]);
+  });
+});
+
+describe("Customers by wallet", () => {
+  it("asks for what its controls say, from page 1 after every change but the page", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([core, plus], {
+        closed: { walletCount: 59, strategies: [testStrategyCount(core)] },
+      }),
+      customers: () => listed([holdsCore], { total: 59 }),
+    });
+
+    expect(await screen.findByText("Page 1 of 3")).toBeTruthy();
+    expect(listReads()).toEqual([{ view: "active", page: "1", pageSize: "25" }]);
+    await nextPage();
+    await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
+
+    await filterByStrategy("Plus USDC");
+    const inStrategy = { view: "active", provider: "kamino", providerReference: "plus" };
+    await expectLastListRead({ ...inStrategy, page: "1", pageSize: "25" });
+    await nextPage();
+    await expectLastListRead({ ...inStrategy, page: "2", pageSize: "25" });
+
+    for (const typed of ["T", "Ti", "Tide "]) searchFor(typed);
+    expect(listReads().filter(({ search }) => search !== undefined)).toEqual([]);
+    const searched = { ...inStrategy, search: "Tide" };
+    await expectLastListRead({ ...searched, page: "1", pageSize: "25" });
+    expect(listReads().filter(({ search }) => search !== undefined)).toHaveLength(1);
+    await nextPage();
+    await expectLastListRead({ ...searched, page: "2", pageSize: "25" });
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Rows per page" }));
+    await user.click(await screen.findByRole("option", { name: "50 rows" }));
+    await expectLastListRead({ ...searched, page: "1", pageSize: "50" });
+    await nextPage();
+    await expectLastListRead({ ...searched, page: "2", pageSize: "50" });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Closed" }));
+    await expectLastListRead({ view: "closed", page: "1", pageSize: "25" });
   });
 
-  it("jumps to filtered wallets, clears the search and resets pagination", () => {
-    const addresses = Array.from({ length: 28 }, (_, index) => `Wallet${index + 100}6GiwEFCFx`);
-    renderDashboard(
-      snapshot([
-        {
-          ref: "core",
-          label: "Core USDC",
-          wallets: addresses.slice(0, 27).map((address, index) => ({
-            address,
-            value: String(index + 1),
-          })),
-        },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: addresses[27], value: "50" }] },
-      ])
-    );
-    expect(walletTable().getAllByRole("row")).toHaveLength(26);
-    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
-    expect(walletTable().getAllByRole("row")).toHaveLength(4);
-
-    const search = screen.getByRole("searchbox", {
-      name: "Search customer wallet address or reference",
+  it("offers neither pages nor a page size while one page holds every wallet", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([core]),
+      customers: () => listed([holdsCore], { total: 25 }),
     });
-    fireEvent.change(search, { target: { value: addresses[27] } });
-    expect(walletTable().getAllByRole("row")).toHaveLength(2);
 
-    expandStrategy("Core USDC");
-    expect(screen.getByText("Largest 5 of 27")).toBeTruthy();
-    expect(
-      screen.getAllByRole("button", { name: `Copy wallet address ${addresses[26]}` })
-    ).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
-    expect(document.activeElement?.textContent).toBe("By wallet");
-    expect(walletTable().getAllByRole("row")).toHaveLength(26);
-    expect(
-      screen.queryByRole("button", { name: `Copy wallet address ${addresses[27]}` })
-    ).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
-    expect(walletTable().getAllByRole("row")).toHaveLength(3);
-
-    const searchAfterJump = screen.getByRole("searchbox", {
-      name: "Search customer wallet address or reference",
-    });
-    fireEvent.change(searchAfterJump, { target: { value: addresses[26] } });
-    expect(walletTable().getAllByRole("row")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
-    expect(document.activeElement?.textContent).toBe("By wallet");
-    expect(walletTable().getAllByRole("row")).toHaveLength(26);
+    await findWalletTable();
+    expect(screen.queryByRole("combobox", { name: "Rows per page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   });
 
-  it("restores the wallet search, strategy and page on browser Back and Back to customers", async () => {
-    window.history.replaceState(null, "", "/?tab=customers&customers=all");
-    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-      operations: [],
-      nextCursor: null,
+  it("holds the last rows until a new filter's read lands", async () => {
+    const first = Promise.withResolvers<Response>();
+    const filtered = Promise.withResolvers<Response>();
+    const { container } = renderCustomers({
+      summary: testCustomersSummary([core, plus]),
+      customers: ({ providerReference }) =>
+        providerReference === "plus" ? filtered.promise : first.promise,
     });
-    const wallets = Array.from({ length: 26 }, (_, index) => ({
-      address: `TargetWallet${index}`,
-      value: String(index + 1),
-    }));
-    renderDashboard(
-      snapshot([
-        {
-          ref: "core",
-          label: "Core USDC",
-          wallets: [...wallets, { address: "OtherWallet", value: "50" }],
-        },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: "TargetPlus", value: "50" }] },
-      ])
-    );
-    expandStrategy("Core USDC");
-    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Target" } });
-    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
-    const wallet = () => walletTable().getByRole("button", { name: "TargetWallet0" });
-    const expectList = async () => {
-      expect(await screen.findByRole("searchbox")).toHaveProperty("value", "Target");
-      expect(window.location.search).toBe("?tab=customers&customers=all");
-      expect(walletTable().getAllByRole("row")).toHaveLength(2);
-      expect(wallet()).toBeDefined();
-    };
-    fireEvent.click(wallet());
-    expect(window.location.search).toBe("?tab=customers&customers=all&customer=TargetWallet0");
+    const skeleton = () => container.querySelector('[data-earn-loading="customer-wallets"]');
+
+    await screen.findByRole("searchbox");
+    expect(skeleton()).not.toBeNull();
+    first.resolve(listed([holdsCore]));
+    await findWalletTable();
+    expect(skeleton()).toBeNull();
+
+    await filterByStrategy("Plus USDC");
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(walletTable().getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
+    filtered.resolve(listed([holdsPlus]));
+    expect(await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(walletTable().queryByRole("button", { name: CUSTOMER_ADDRESS })).toBeNull();
+  });
+
+  it("says a new filter's read failed instead of showing the last rows, and retries it", async () => {
+    let failing = true;
+    renderCustomers({
+      summary: testCustomersSummary([core, plus]),
+      customers: ({ search }) => {
+        if (search === undefined) return listed([holdsCore]);
+        return failing ? dashboardErrorResponse(500, "read failed") : listed([holdsPlus]);
+      },
+    });
+    await findWalletTable();
+
+    searchFor("7wyp");
+    const failure = within(await screen.findByRole("alert"));
+    expect(failure.getByText("Couldn’t load Earn")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
+    failing = false;
+    fireEvent.click(failure.getByRole("button", { name: "Try again" }));
+    expect(
+      (await findWalletTable()).getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })
+    ).toBeTruthy();
+  });
+
+  it("says when no wallet matches and clears only the search from there", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([core, plus]),
+      customers: ({ search, providerReference }) => {
+        if (search !== undefined) return listed([]);
+        return listed(providerReference === "plus" ? [holdsPlus] : [holdsCore]);
+      },
+    });
+    await findWalletTable();
+    await filterByStrategy("Plus USDC");
+    await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS });
+
+    searchFor("nope");
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(searchBox()).toHaveProperty("value", "");
+    expect(
+      (await findWalletTable()).getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })
+    ).toBeTruthy();
+  });
+
+  it("shows all of an open strategy's wallets in the list, without the search", async () => {
+    renderCustomers({ summary: testCustomersSummary([{ ...core, walletCount: 7 }, plus]) });
+    await findWalletTable();
+    searchFor("Tide");
+    await expectLastListRead({ view: "active", search: "Tide", page: "1", pageSize: "25" });
+
+    const { preview } = openStrategy("Core USDC");
+    fireEvent.click(await preview.findByRole("button", { name: "Show all 7" }));
+
+    expect(document.activeElement?.textContent).toBe("By wallet");
+    expect(searchBox()).toHaveProperty("value", "");
+    await expectLastListRead({
+      view: "active",
+      provider: "kamino",
+      providerReference: "core",
+      page: "1",
+      pageSize: "25",
+    });
+  });
+
+  it("restores the search, strategy and page after a visit to a wallet", async () => {
+    const search = "?tab=customers&customers=all";
+    renderCustomers({
+      summary: testCustomersSummary([core, plus]),
+      customers: ({ page }) => listed([page === "2" ? holdsPlus : holdsCore], { total: 26 }),
+      search,
+    });
+    await findWalletTable();
+    await filterByStrategy("Plus USDC");
+    searchFor("Target");
+    await waitFor(() => expect(listReads().at(-1)?.search).toBe("Target"));
+    await nextPage();
+    const secondPage = async () =>
+      (await findWalletTable()).findByRole("button", { name: OTHER_CUSTOMER_ADDRESS });
+
+    fireEvent.click(await secondPage());
+    expect(window.location.search).toBe(`${search}&customer=${OTHER_CUSTOMER_ADDRESS}`);
     window.history.back();
-    await expectList();
-    fireEvent.click(wallet());
+    fireEvent.click(await secondPage());
     fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
-    await expectList();
+
+    expect(await secondPage()).toBeTruthy();
+    expect(window.location.search).toBe(search);
+    expect(searchBox()).toHaveProperty("value", "Target");
   });
 
+  it("shortens the search's placeholder on a phone", async () => {
+    stubMatchMedia((query) => query === "(max-width: 767px)");
+    renderCustomers({ summary: testCustomersSummary([core]) });
+
+    expect((await screen.findByRole("searchbox")).getAttribute("placeholder")).toBe("Search");
+  });
+
+  it("says a failed copy until the next press copies the address", async () => {
+    const user = userEvent.setup();
+    renderCustomers({ summary: testCustomersSummary([core]) });
+    const table = await findWalletTable();
+    const copy = () =>
+      table.getByRole("button", { name: `Copy wallet address ${CUSTOMER_ADDRESS}` });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"));
+
+    await user.click(copy());
+    expect(table.getByRole("status").textContent).toBe("Could not copy the wallet address.");
+    expect(copy().getAttribute("title")).toBe("Could not copy the wallet address.");
+
+    await user.click(copy());
+    expect(table.getByRole("status").textContent).toBe("Wallet address copied.");
+    expect(copy().getAttribute("title")).toBeNull();
+    await expect(navigator.clipboard.readText()).resolves.toBe(CUSTOMER_ADDRESS);
+  });
+});
+
+describe("Customers without wallets or a fresh read", () => {
   it.each([
     {
       env: "sandbox",
@@ -502,619 +634,298 @@ describe("Earn Customers", () => {
       title: "No customer positions yet",
       line: "After you prepare a deposit for a customer wallet, any balance it holds in that strategy appears here.",
     },
-  ] as const)(
-    "gives a $env project with no positions one link to Embed",
-    ({ env, title, line }) => {
-      ambient.environment = env;
-      renderDashboard(snapshot([]));
+  ] as const)("gives a $env project with no customers one link to Embed", async (row) => {
+    ambient.environment = row.env;
+    renderCustomers({ summary: testCustomersSummary([]) });
 
-      expect(screen.getByText(title)).toBeTruthy();
-      expect(screen.getByText(line)).toBeTruthy();
-      const links = screen.getAllByRole("link");
-      expect(links).toHaveLength(1);
-      expect(screen.getByRole("link", { name: "Open Embed" }).getAttribute("href")).toBe(
-        "/dashboard/prj_test_sandbox/markets/earn?tab=integration"
-      );
-      expect(screen.queryByText("By wallet")).toBeNull();
-    }
-  );
-
-  it("filters by strategy and copies the full address of a matching wallet", async () => {
-    // A phone: under the shell's 768px and the filter menu's 40rem.
-    stubMatchMedia((query) => query === "(max-width: 767px)" || query === "(width < 40rem)");
-    const user = userEvent.setup();
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
-      ])
-    );
-
-    expect(
-      screen
-        .getByRole("searchbox", { name: "Search customer wallet address or reference" })
-        .getAttribute("placeholder")
-    ).toBe("Search");
-    await user.click(screen.getByRole("button", { name: "Filter" }));
-    await user.click(screen.getByRole("menuitemradio", { name: "Plus USDC" }));
-    expect(walletTable().getAllByRole("row")).toHaveLength(2);
-    await user.click(
-      walletTable().getByRole("button", { name: `Copy wallet address ${SECOND_ADDRESS}` })
-    );
-    await expect(navigator.clipboard.readText()).resolves.toBe(SECOND_ADDRESS);
-  });
-
-  it("says a failed copy until the next press copies the address", async () => {
-    const user = userEvent.setup();
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-      ])
-    );
-    const copy = () =>
-      walletTable().getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` });
-    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"));
-
-    await user.click(copy());
-    expect(walletTable().getByRole("status").textContent).toBe(
-      "Could not copy the wallet address."
-    );
-    expect(copy().getAttribute("title")).toBe("Could not copy the wallet address.");
-
-    await user.click(copy());
-    expect(walletTable().getByRole("status").textContent).toBe("Wallet address copied.");
-    expect(copy().getAttribute("title")).toBeNull();
-    await expect(navigator.clipboard.readText()).resolves.toBe(SHARED_ADDRESS);
-  });
-
-  it("says when no wallet matches and clears only the search from there", async () => {
-    const user = userEvent.setup();
-    renderDashboard(
-      snapshot([
-        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
-        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
-      ])
-    );
-
-    const search = screen.getByRole("searchbox", {
-      name: "Search customer wallet address or reference",
-    });
-    expect(search.getAttribute("placeholder")).toBe("Address or reference");
-    await user.click(screen.getByRole("button", { name: "Filter" }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Strategy/ }));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Plus USDC" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    fireEvent.change(search, { target: { value: "nope" } });
-    expect(screen.getByText("Nothing matches")).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
-    expect(search).toHaveProperty("value", "");
-    // The strategy filter stays: only Plus USDC's wallet lists.
-    expect(walletTable().getAllByRole("row")).toHaveLength(2);
-    expect(
-      walletTable().getByRole("button", { name: `Copy wallet address ${SECOND_ADDRESS}` })
-    ).toBeTruthy();
-  });
-
-  it("keeps listed wallet addresses when a summary omits position details", () => {
-    const summary = snapshot([
-      { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+    expect(await screen.findByText(row.title)).toBeTruthy();
+    expect(screen.getByText(row.line)).toBeTruthy();
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration",
     ]);
-    const [strategy] = summary.totalsByStrategy;
-    if (!strategy) throw new Error("Missing test strategy");
-    strategy.positions = undefined;
-    renderDashboard(summary);
-
-    expect(reading("Customer wallets")).toBe("1");
-    expect(
-      walletTable().getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` })
-    ).toBeTruthy();
-    expect(walletTable().getByText("Could not read")).toBeTruthy();
-    expect(
-      screen.getByText("Some customer wallet details are missing. Refresh to try again.")
-    ).toBeTruthy();
+    expect(screen.queryByText("By wallet")).toBeNull();
   });
 
-  it("ports the last read time into the tab row and refreshes the summary", async () => {
-    renderDashboard(snapshot([]), new Error("read failed"));
-
-    await waitFor(() => {
-      expect(tabRow.querySelector("time")?.dateTime).toBe("2026-12-08T12:00:00.000Z");
+  it("says a view has no wallets while another view has some", async () => {
+    renderCustomers({
+      summary: testCustomersSummary([], {
+        closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
+        all: { walletCount: 1, strategies: [testStrategyCount(core)] },
+      }),
     });
-    fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
-    expect(refresh).toHaveBeenCalledOnce();
-    expect(
-      screen.getByText("Could not refresh customer positions. Showing the last read.")
-    ).toBeTruthy();
+
+    expect(await screen.findByText("No wallets in this view")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open Embed" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Closed" })).toBeTruthy();
   });
 
-  it("offers a retry when the first read fails", () => {
-    renderDashboard(undefined, new Error("read failed"));
+  it("reads the summary and the list again from the tab row, keeping the last read if one fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00Z") });
+    let failing = false;
+    renderCustomers({
+      summary: () =>
+        failing
+          ? dashboardErrorResponse(500, "read failed")
+          : customersSummaryResponse(testCustomersSummary([core])),
+    });
+    await findWalletTable();
+    const readTime = () => tabRow.querySelector("time")?.dateTime;
+    await waitFor(() => expect(readTime()).toBe("2026-12-08T12:00:00.000Z"));
 
-    expect(tabRow.querySelector("time")).toBeNull();
-    const failure = within(screen.getByRole("alert"));
+    failing = true;
+    vi.setSystemTime(new Date("2026-12-08T12:05:00Z"));
+    fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
+
+    expect(
+      await screen.findByText("Could not refresh customer positions. Showing the last read.")
+    ).toBeTruthy();
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(reading("Wallet holdings")).toBe("$5.91");
+    expect(readTime()).toBe("2026-12-08T12:00:00.000Z");
+  });
+
+  it("offers a retry when the first read fails", async () => {
+    let failing = true;
+    renderCustomers({
+      summary: () =>
+        failing
+          ? dashboardErrorResponse(500, "read failed")
+          : customersSummaryResponse(testCustomersSummary([core])),
+    });
+
+    const failure = within(await screen.findByRole("alert"));
     expect(failure.getByText("Couldn’t load Earn")).toBeTruthy();
     expect(
       failure.getByText("Customer positions could not be read. Nothing was changed.")
     ).toBeTruthy();
-    fireEvent.click(failure.getByRole("button", { name: "Try again" }));
-    expect(refresh).toHaveBeenCalledOnce();
-    expect(
-      within(tabRow).getByRole("button", { name: "Read customer positions again" })
-    ).toBeTruthy();
+    expect(tabRow.querySelector("time")).toBeNull();
     expect(screen.queryByRole("link", { name: "Open Embed" })).toBeNull();
+    failing = false;
+    fireEvent.click(failure.getByRole("button", { name: "Try again" }));
+    expect(await findWalletTable()).toBeTruthy();
   });
 });
 
-function closedSnapshot() {
-  const summary = snapshot([]);
-  const mint = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
-  summary.customerHistory = {
-    references: { [SHARED_ADDRESS]: "customer_12345" },
-    positions: ["Steakhouse", "Veda"].map((label, i) => ({
-      id: label,
-      provider: i ? "veda" : "kamino",
-      providerReference: label,
-      ownerAddress: SHARED_ADDRESS,
-      tokenMint: mint,
-      label,
-      deposits: i ? "2" : "3",
-      withdrawals: i ? "1.999998" : "3",
-      earned: i ? "-0.000002" : "0",
-      pending: false,
-      firstActivity: "2026-09-02T10:00:00.000Z",
-      lastActivity: "2026-09-02T13:00:00.000Z",
-    })),
-  };
-  return summary;
+const exitedRecords = [
+  testCustomerRecord({
+    id: "Steakhouse",
+    providerReference: "Steakhouse",
+    label: "Steakhouse",
+    deposits: "3",
+    withdrawals: "3",
+  }),
+  testCustomerRecord({
+    id: "Veda",
+    providerReference: "Veda",
+    label: "Veda",
+    deposits: "2",
+    withdrawals: "1.999998",
+    earned: "-0.000002",
+  }),
+];
+const exitedCustomer = testEarnCustomer({
+  reference: "customer_12345",
+  status: "closed",
+  history: exitedRecords,
+});
+
+function renderCustomer(customer: () => EarnCustomer[]) {
+  return renderCustomers({
+    summary: testCustomersSummary([core]),
+    customers: ({ ownerAddress }) => listed(ownerAddress === undefined ? [holdsCore] : customer()),
+    search: `?tab=customers&customer=${CUSTOMER_ADDRESS}`,
+  });
 }
 
 function customerOperations(): Operation[] {
-  const mint = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
-  const source = { ownerAddress: SHARED_ADDRESS };
+  const source = { ownerAddress: CUSTOMER_ADDRESS };
   return ["3", "1.999998", "2", "3"].map((value, i): Operation => {
     const strategyId = i === 0 || i === 3 ? "Steakhouse" : "Veda";
-    const at = `2026-09-02T1${3 - i}:00:00.000Z`;
+    const amount = { mint: USDC, value };
     const intent: Operation["intent"] =
       i < 2
         ? { kind: "earn.withdraw", positionId: strategyId, amount: { kind: "all" } }
-        : { kind: "earn.deposit", source, strategyId, amount: { mint, value } };
-    return {
+        : { kind: "earn.deposit", source, strategyId, amount };
+    return testEarnOperation({
       id: `op_${i}`,
       kind: intent.kind,
       intent,
-      status: "completed",
-      environment: "sandbox",
-      actionId: "action",
-      version: 1,
-      nextAction: null,
-      terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
-      buildRef: null,
       resourceRef: { kind: "earn.movement", id: `movement_${i}` },
       result: {
         positionId: strategyId,
         strategyId,
         source,
         signature: `signature_${i}`,
-        settledAmount: { mint, value },
+        settledAmount: amount,
         settlementOutcome: "delivered",
       },
-      canCancel: false,
-      cancelRequestedAt: null,
-      error: null,
-      createdAt: at,
-      updatedAt: at,
-    };
+      createdAt: `2026-09-02T1${3 - i}:00:00.000Z`,
+    });
   });
 }
 
-it("shows Activity outcomes beside legacy movements and omits unsigned preparations", async () => {
-  const [recovered, returned, expired, unsigned] = customerOperations();
-  if (!recovered.result || !returned.result) throw new Error("missing withdrawal results");
-  recovered.result.settlementOutcome = "recovered";
-  returned.status = "cancelled";
-  returned.result.settlementOutcome = "cancelled";
-  expired.status = "failed";
-  expired.error = { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" };
-  expired.result = null;
-  unsigned.status = "prepared";
-  unsigned.resourceRef = null;
-  unsigned.result = null;
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [recovered, returned, expired, unsigned],
-    legacyMovements: [
-      {
-        id: "legacy-withdrawal",
-        createdAt: "2026-09-02T12:30:00.000Z",
-        positionId: "Steakhouse",
-        mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
-        direction: "withdrawal",
-        status: "finalized",
-        settled: "3",
-      },
-    ],
-    nextCursor: null,
+describe("Customer detail", () => {
+  it("reads one exited wallet with its lifetime figures and pages its operations", async () => {
+    const operations = vi
+      .spyOn(earnDashboardClient, "operations")
+      .mockResolvedValueOnce({ operations: customerOperations(), nextCursor: "next" })
+      .mockResolvedValue({ operations: [], nextCursor: null });
+    renderCustomer(() => [exitedCustomer]);
+
+    expect(await screen.findByText("$4.999998")).toBeTruthy();
+    expect(screen.getByText("$5.00")).toBeTruthy();
+    expect(reading("est. APY")).toBe("—");
+    expect(reading("Est. earnings")).toBe("≈$0.00");
+    expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeTruthy();
+    expect(screen.getByText(/customer_12345/)).toBeTruthy();
+    expect(screen.getByText("Veda · Closed")).toBeTruthy();
+    expect(customersReads()).toEqual([
+      { view: "all", ownerAddress: CUSTOMER_ADDRESS, page: "1", pageSize: "1" },
+    ]);
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("link", { name: "Withdrawal" })).toHaveLength(2)
+    );
+    expect(screen.getAllByRole("link", { name: "Deposit" })).toHaveLength(2);
+    expect(screen.getByText("1.999998 USDC")).toBeTruthy();
+    await nextPage();
+    await waitFor(() =>
+      expect(operations).toHaveBeenLastCalledWith({
+        ownerAddress: CUSTOMER_ADDRESS,
+        includeLegacy: "true",
+        cursor: "next",
+        limit: 25,
+      })
+    );
   });
-  renderDashboard(closedSnapshot());
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  fireEvent.click(
-    walletTable().getByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })
-  );
-  expect(await screen.findByText("Recovered")).toBeDefined();
-  expect(screen.getByText("Shares returned")).toBeDefined();
-  expect(screen.getByText("Expired")).toBeDefined();
-  expect(screen.queryByText(unsigned.id)).toBeNull();
-  expect(screen.getAllByText(/^(op_\d|legacy-withdrawal)$/).map((row) => row.textContent)).toEqual([
-    recovered.id,
-    "legacy-withdrawal",
-    returned.id,
-    expired.id,
-  ]);
-});
 
-it("shows activity before a customer's first settlement without offering to bind an ID", async () => {
-  const operation = customerOperations()[3];
-  operation.status = "failed";
-  operation.result = null;
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [operation],
-    nextCursor: null,
-  });
-  window.history.replaceState(null, "", `/?tab=customers&customer=${SHARED_ADDRESS}&customers=all`);
-  renderDashboard(snapshot([]));
-  expect(await screen.findByRole("link", { name: "Deposit" })).toBeDefined();
-  expect(screen.getByText(SHARED_ADDRESS)).toBeDefined();
-  expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
-});
-
-it("opens the same closed customer by reference under a strategy and in By wallet", async () => {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  summary.customerHistory.references[SHARED_ADDRESS] = "tide-wallet";
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
-  });
-  renderDashboard(summary);
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  const strategy = screen.getByRole("button", { name: /Steakhouse/ });
-  fireEvent.click(strategy);
-  const listItem = strategy.closest("li");
-  if (!listItem) throw new Error("missing strategy row");
-  const preview = within(listItem);
-  const name = `tide-wallet (${SHARED_ADDRESS})`;
-  expect(walletTable().getByRole("button", { name })).toBeDefined();
-  expect(
-    preview.getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` })
-  ).toBeDefined();
-  fireEvent.click(preview.getByRole("button", { name }));
-  await waitFor(() =>
-    expect(new URLSearchParams(window.location.search).get("customer")).toBe(SHARED_ADDRESS)
-  );
-  expect(screen.getByText(/tide-wallet/)).toBeDefined();
-});
-
-it("keeps a fully exited customer and pages its owner-specific operations", async () => {
-  const operations = vi
-    .spyOn(earnDashboardClient, "operations")
-    .mockResolvedValueOnce({ operations: customerOperations(), nextCursor: "next" })
-    .mockResolvedValue({ operations: [], nextCursor: null });
-  renderDashboard(closedSnapshot());
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  expect(reading("Customer wallets")).toBe("1");
-  expect(reading("Est. earnings")).toBe("≈$0.00");
-  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
-  expect(walletTable().getByText("customer_12345")).toBeDefined();
-  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
-  expect(reading("est. APY")).toBe("—");
-  expect(screen.getByText("$4.999998")).toBeDefined();
-  expect(reading("Est. earnings")).toBe("≈$0.00");
-  expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
-  expect(screen.getByText(/customer_12345/)).toBeDefined();
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: /next page/i }).hasAttribute("disabled")).toBe(false)
-  );
-  expect(screen.getAllByRole("link", { name: "Withdrawal" })).toHaveLength(2);
-  expect(screen.getAllByRole("link", { name: "Deposit" })).toHaveLength(2);
-  expect(screen.getByText("1.999998 USDC")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: /next page/i }));
-  await waitFor(() =>
-    expect(operations).toHaveBeenCalledWith({
-      ownerAddress: SHARED_ADDRESS,
-      includeLegacy: "true",
-      cursor: "next",
-      limit: 25,
-    })
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Back to customers" }));
-  expect(reading("Customer wallets")).toBe("1");
-});
-
-it.each([
-  ["0.000002", "≈$0.00", "+$0.000002"],
-  ["-0.031234", "−$0.03", "−$0.031234"],
-  ["0", "$0.00", "$0.00"],
-])("matches the Strategies summary and exact hint for %s in earnings", (earned, shown, exact) => {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  summary.customerHistory.positions[1].earned = earned;
-  renderDashboard(summary);
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  expect(reading("Est. earnings")).toBe(shown);
-  expect(
-    screen.getByRole("button", { name: /Est\. earnings are/ }).getAttribute("aria-label")
-  ).toContain(`Est. earnings are ${exact}.`);
-});
-
-it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
-  const history = closedSnapshot();
-  expect(customerPortfolio(history, "active").walletCount).toBe(0);
-  expect(customerPortfolio(history, "closed").strategies).toHaveLength(2);
-  const live = snapshot([
-    { ref: "Steakhouse", label: "Steakhouse", wallets: [{ address: SHARED_ADDRESS, value: "1" }] },
-  ]);
-  const reentered = { ...live, customerHistory: history.customerHistory };
-  expect(customerPortfolio(reentered, "closed").walletCount).toBe(0);
-  expect(customerPortfolio(reentered, "active").walletCount).toBe(1);
-  for (const view of ["active", "all"] as const) {
-    for (const row of customerPortfolio(reentered, view).strategies) {
-      expect(row.wallets[0].reference).toBe("customer_12345");
-    }
-  }
-  expect(customerPortfolio(reentered, "all").wallets[0].strategies).toHaveLength(2);
-  if (!history.customerHistory) throw new Error("missing history");
-  history.customerHistory.positions[0].pending = true;
-  expect(customerPortfolio(history, "closed").walletCount).toBe(0);
-  expect(customerPortfolio(history, "active").walletCount).toBe(1);
-});
-
-it("keeps settled flows for the same asset alongside a watch without a ledger", async () => {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  summary.customerHistory.positions.push({
-    ...summary.customerHistory.positions[0],
-    id: "watch-only",
-    providerReference: "third-vault",
-    label: "Other USDC",
-    tracked: false,
-    deposits: null,
-    withdrawals: null,
-    earned: null,
-  });
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
-  });
-  renderDashboard(summary);
-  fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
-  expect(screen.getByText("$5.00")).toBeDefined();
-  expect(screen.getByText("$4.999998")).toBeDefined();
-  expect(reading("Est. earnings")).toBe("—");
-});
-
-it("keeps sub-cent dollar and token earnings distinct in the summary and hint", () => {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  const first = summary.customerHistory.positions[0];
-  first.tokenMint = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
-  first.earned = "0.000001";
-  renderDashboard(summary);
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  expect(reading("Est. earnings")).toBe("+<0.01 SOL, ≈$0.00");
-  expect(screen.getByRole("button", { name: /0\.000001 SOL, −\$0\.000002/ })).toBeDefined();
-});
-
-it("keeps currencies separate and never assumes a missing payout or basis is zero", async () => {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  const second = summary.customerHistory.positions[1];
-  second.tokenMint = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
-  second.earned = "2";
-  second.pending = true;
-  second.withdrawals = null;
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
-  });
-  renderDashboard(summary);
-  fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
-  expect(screen.getByText("$3.00, 2.00 SOL")).toBeDefined();
-  expect(screen.getByText("$3.00, — SOL")).toBeDefined();
-  expect(screen.getByText("$0.00, — SOL")).toBeDefined();
-});
-
-it("withholds old earnings when another position re-enters the same strategy, and includes older ledger records", async () => {
-  const live = snapshot([
-    {
-      ref: "Steakhouse",
-      label: "Steakhouse",
-      mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
-      wallets: [{ address: SHARED_ADDRESS, value: "6" }],
-    },
-  ]);
-  live.customerHistory = closedSnapshot().customerHistory;
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    legacyMovements: [
-      {
-        id: "legacy-deposit",
-        createdAt: "2026-08-12T10:00:00.000Z",
-        positionId: "Steakhouse",
-        mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
-        direction: "deposit",
-        status: "finalized",
-        settled: "3",
-      },
-    ],
-    nextCursor: null,
-  });
-  renderDashboard(live);
-  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
-  expect(await screen.findByText("legacy-deposit")).toBeDefined();
-  expect(reading("Est. earnings")).toBe("—");
-  expect(screen.queryByRole("button", { name: /−\$0\.000002/ })).toBeNull();
-  expect(screen.getByText("$5.00")).toBeDefined();
-  expect(screen.getByText("$4.999998")).toBeDefined();
-});
-
-function unassignedSnapshot() {
-  const summary = closedSnapshot();
-  if (!summary.customerHistory) throw new Error("missing history");
-  summary.customerHistory.references = {};
-  return summary;
-}
-
-it.each(["viewer", "admin"] as const)(
-  "hides Add reference for %s when assigned or unauthorized",
-  (role) => {
-    ambient.role = role;
-    const summary = closedSnapshot();
-    if (!summary.customerHistory) throw new Error("missing history");
-    if (role === "viewer") summary.customerHistory.references = {};
+  it("says a wallet the read does not return could not load, and still lists its operations", async () => {
     vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-      operations: [],
+      operations: [testEarnOperation({ status: "failed" })],
       nextCursor: null,
     });
-    renderDashboard(summary);
-    fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-    fireEvent.click(
-      screen.getAllByRole("button", {
-        name: role === "admin" ? `customer_12345 (${SHARED_ADDRESS})` : SHARED_ADDRESS,
-      })[0]
-    );
-    if (role === "admin") expect(screen.getByText(/customer_12345/)).toBeDefined();
+    renderCustomer(() => []);
+
+    expect(await screen.findByText("Couldn’t load Earn")).toBeTruthy();
+    expect(await screen.findByText("deposit-1")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
-  }
-);
+  });
 
-it("validates and saves a permanent reference only once", async () => {
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
-  });
-  const pending = Promise.withResolvers<Awaited<ReturnType<typeof dashboard.dashboardFetch>>>();
-  const save = vi.spyOn(dashboard, "dashboardFetch").mockReturnValue(pending.promise);
-  renderDashboard(unassignedSnapshot());
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
-  fireEvent.click(screen.getByRole("button", { name: "Add reference" }));
-  const input = screen.getByRole("textbox", { name: "Customer reference" });
-  const submit = screen.getByRole("button", { name: "Save reference" });
-  expect(submit.hasAttribute("disabled")).toBe(true);
-  expect(submit.getAttribute("aria-busy")).not.toBe("true");
-  fireEvent.change(input, { target: { value: "name@example.org" } });
-  fireEvent.click(submit);
-  expect(screen.getByRole("alert").textContent).toContain("1 to 128");
-  expect(save).not.toHaveBeenCalled();
-  fireEvent.change(input, { target: { value: "customer_2" } });
-  fireEvent.click(submit);
-  expect(save).toHaveBeenCalledWith("/api/dashboard/markets/earn/customer-reference", {
-    method: "PUT",
-    body: {
-      ownerAddress: SHARED_ADDRESS,
-      reference: "customer_2",
-    },
-  });
-  const back = screen.getByRole("button", { name: "Back to customers" });
-  expect(back.hasAttribute("disabled")).toBe(true);
-  expect(submit.getAttribute("aria-disabled")).toBe("true");
-  expect(submit.getAttribute("aria-busy")).toBe("true");
-  fireEvent.click(submit);
-  expect(save).toHaveBeenCalledTimes(1);
-  fireEvent.click(back);
-  expect(input.hasAttribute("disabled")).toBe(true);
-  pending.resolve({ ok: true, status: 200, data: { data: { reference: "customer_2" } } });
-  expect(await screen.findByText("Customer reference saved.")).toBeDefined();
-  expect(back.hasAttribute("disabled")).toBe(false);
-  expect(screen.getByText(/customer_2/)).toBeDefined();
-  expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
-});
-
-it.each([
-  ["CONFLICT", /already has a reference/],
-  ["IDEMPOTENCY_KEY_IN_FLIGHT", /Could not save/],
-] as const)("explains a concurrent reference claim for %s", async (code, expected) => {
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
-  });
-  vi.spyOn(dashboard, "dashboardFetch").mockResolvedValue({
-    ok: false,
-    status: 409,
-    code,
-    error: "conflict",
-    body: null,
-  });
-  renderDashboard(unassignedSnapshot());
-  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
-  fireEvent.click(screen.getByRole("button", { name: "Add reference" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Customer reference" }), {
-    target: { value: "customer_2" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save reference" }));
-  expect(await screen.findByText(expected)).toBeDefined();
-  const retry = screen.getByRole("button", { name: "Save reference" });
-  expect(retry.getAttribute("aria-busy")).not.toBe("true");
-  expect(retry.hasAttribute("disabled")).toBe(false);
-  expect(retry.getAttribute("aria-disabled")).not.toBe("true");
-});
-
-it("weights the selected wallets by current dollar holdings and keeps lifetime earnings separate", async () => {
-  const summary = snapshot([
-    {
-      ref: "core",
-      label: "Core",
-      wallets: [
-        { address: SHARED_ADDRESS, value: "3" },
-        { address: SECOND_ADDRESS, value: "4" },
+  it("shows Activity outcomes beside legacy movements and omits unsigned preparations", async () => {
+    const [recovered, returned, expired, unsigned] = customerOperations();
+    required(recovered.result).settlementOutcome = "recovered";
+    returned.status = "cancelled";
+    required(returned.result).settlementOutcome = "cancelled";
+    expired.status = "failed";
+    expired.error = { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" };
+    expired.result = null;
+    unsigned.status = "prepared";
+    unsigned.resourceRef = null;
+    unsigned.result = null;
+    vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+      operations: [recovered, returned, expired, unsigned],
+      legacyMovements: [
+        {
+          id: "legacy-withdrawal",
+          createdAt: "2026-09-02T12:30:00.000Z",
+          positionId: "Steakhouse",
+          mint: USDC,
+          direction: "withdrawal",
+          status: "finalized",
+          settled: "3",
+        },
       ],
-    },
-    { ref: "plus", label: "Plus", wallets: [{ address: SHARED_ADDRESS, value: "1" }] },
-  ]);
-  const strategy = strategyDefinition();
-  vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
-    strategies: ["core", "plus"].map((ref, i) => ({
-      ...strategy,
-      id: ref,
-      providerReference: ref,
-      rate: { ...strategy.rate, value: i ? "0.08" : "0.04" },
-    })),
-    isLoading: false,
-    error: undefined,
-    refresh,
+      nextCursor: null,
+    });
+    renderCustomer(() => [exitedCustomer]);
+
+    expect(await screen.findByText("Recovered")).toBeTruthy();
+    expect(screen.getByText("Shares returned")).toBeTruthy();
+    expect(screen.getByText("Expired")).toBeTruthy();
+    expect(
+      screen.getAllByText(/^(op_\d|legacy-withdrawal)$/).map((row) => row.textContent)
+    ).toEqual([recovered.id, "legacy-withdrawal", returned.id, expired.id]);
   });
-  const ledger = closedSnapshot().customerHistory?.positions[0];
-  if (!ledger) throw new Error("missing ledger");
-  summary.customerHistory = {
-    references: {},
-    positions: summary.totalsByStrategy.flatMap((group) =>
-      (group.positions ?? []).map((position) => ({
-        ...ledger,
-        id: position.id,
-        ownerAddress: position.ownerAddress,
-        tokenMint: position.tokenMint,
-        providerReference: group.providerReference,
-        label: group.label,
-        earned: "0.01",
-        deposits: position.tokenValue ?? null,
-        withdrawals: "0.01",
-      }))
-    ),
-  };
-  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
-    operations: [],
-    nextCursor: null,
+});
+
+describe("Customer reference", () => {
+  const unassigned = testEarnCustomer({ history: exitedRecords });
+
+  it.each([
+    { role: "viewer", reference: null },
+    { role: "admin", reference: "customer_12345" },
+  ] as const)(
+    "offers a $role no reference to add on a wallet whose reference is $reference",
+    async (row) => {
+      ambient.role = row.role;
+      renderCustomer(() => [{ ...unassigned, reference: row.reference }]);
+
+      expect(await screen.findByText("Veda · Closed")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+    }
+  );
+
+  async function openReference(reference: () => string | null) {
+    renderCustomer(() => [{ ...unassigned, reference: reference() }]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add reference" }));
+    return {
+      input: screen.getByRole("textbox", { name: "Customer reference" }),
+      submit: screen.getByRole("button", { name: "Save reference" }),
+    };
+  }
+
+  it("validates and saves a permanent reference once, then reads the customers again", async () => {
+    let stored: string | null = null;
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof dashboard.dashboardFetch>>>();
+    const save = vi.spyOn(dashboard, "dashboardFetch").mockReturnValue(pending.promise);
+    const { input, submit } = await openReference(() => stored);
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(input, { target: { value: "name@example.org" } });
+    fireEvent.click(submit);
+    expect(screen.getByRole("alert").textContent).toContain("1 to 128");
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "customer_2" } });
+    fireEvent.click(submit);
+    expect(save).toHaveBeenCalledExactlyOnceWith("/api/dashboard/markets/earn/customer-reference", {
+      method: "PUT",
+      body: { ownerAddress: CUSTOMER_ADDRESS, reference: "customer_2" },
+    });
+    const back = screen.getByRole("button", { name: "Back to customers" });
+    expect(back.hasAttribute("disabled")).toBe(true);
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    expect(submit.getAttribute("aria-busy")).toBe("true");
+    expect(input.hasAttribute("disabled")).toBe(true);
+    expect(customersReads()).toHaveLength(1);
+
+    stored = "customer_2";
+    pending.resolve({ ok: true, status: 200, data: { data: { reference: "customer_2" } } });
+    expect(await screen.findByText("Customer reference saved.")).toBeTruthy();
+    expect(screen.getByText(/customer_2/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+    expect(back.hasAttribute("disabled")).toBe(false);
+    await waitFor(() => expect(customersReads()).toHaveLength(2));
   });
-  renderDashboard(summary);
-  expect(reading("est. APY")).toBe("4.5%");
-  expect(reading("Est. earnings")).toBe("+$0.03");
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
-  expect(reading("est. APY")).toBe("5.0%");
-  expect(reading("Est. earnings")).toBe("+$0.02");
-  expect(screen.getByText("$4.00", { selector: "dd" })).toBeDefined();
-  expect(screen.getByRole("button", { name: "Add reference" })).toBeDefined();
+
+  it.each([
+    ["CONFLICT", /already has a reference/],
+    ["IDEMPOTENCY_KEY_IN_FLIGHT", /Could not save/],
+  ] as const)("explains a concurrent reference claim for %s", async (code, expected) => {
+    vi.spyOn(dashboard, "dashboardFetch").mockResolvedValue({
+      ok: false,
+      status: 409,
+      code,
+      error: "conflict",
+      body: null,
+    });
+    const { input, submit } = await openReference(() => null);
+    fireEvent.change(input, { target: { value: "customer_2" } });
+    fireEvent.click(submit);
+
+    expect(await screen.findByText(expected)).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "Save reference" });
+    expect(retry.getAttribute("aria-busy")).not.toBe("true");
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    expect(retry.getAttribute("aria-disabled")).not.toBe("true");
+  });
 });
