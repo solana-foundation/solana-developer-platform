@@ -90,6 +90,25 @@ describe("readOwnerHoldings", () => {
     assert.equal(peak(), 4);
   });
 
+  it("hands the next request to whichever slot frees first", async () => {
+    const holdings = Array.from({ length: 5 }, (_, index) => holding(`h${index}`, 60));
+    const { requests, steps } = recorder(holdings, (accounts) =>
+      accounts.includes("h0-0") ? 20 : 1
+    );
+    let requestsWhenSlowFinished = 0;
+
+    await readOwnerHoldings({
+      ...steps,
+      fetch: async (accounts) => {
+        const batch = await steps.fetch(accounts);
+        if (accounts.includes("h0-0")) requestsWhenSlowFinished = requests.length;
+        return batch;
+      },
+    });
+
+    assert.equal(requestsWhenSlowFinished, 5);
+  });
+
   it("returns one result per holding in input order when later requests finish first", async () => {
     const holdings = [holding("first", 60), holding("second", 60), holding("third", 60)];
     const { steps } = recorder(holdings, (accounts) => (accounts.includes("first-0") ? 20 : 1));
@@ -132,6 +151,18 @@ describe("readOwnerHoldings", () => {
 
     assert.deepEqual(values(results), ["a", deriveFailure, readFailure, "d"]);
     assert.deepEqual(requests, [["a-0", "unread-0", "d-0"]]);
+  });
+
+  it("rejects a holding over 100 accounts before any request and reads the rest", async () => {
+    const holdings = [holding("a", 1), holding("big", 101), holding("max", 100)];
+    const { requests, steps } = recorder(holdings);
+
+    const results = await readOwnerHoldings(steps);
+
+    assert.deepEqual(requests, [["a-0"], holding("max", 100).accounts]);
+    assert.equal(results[0]?.status === "fulfilled" && results[0].value, "a");
+    assert.equal(results[2]?.status === "fulfilled" && results[2].value, "max");
+    assert.ok(results[1]?.status === "rejected" && results[1].reason instanceof RangeError);
   });
 
   it("makes no request for no holdings", async () => {

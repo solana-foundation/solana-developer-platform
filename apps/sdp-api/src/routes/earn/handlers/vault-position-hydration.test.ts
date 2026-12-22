@@ -404,7 +404,6 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
     ]);
     await expect(first).resolves.toEqual(expected);
     await expect(second).resolves.toEqual(expected);
-    expect(mocks.resolveClient).toHaveBeenCalledTimes(2);
   });
 
   it("never shares across a different environment, RPC endpoint, owner, reference set or minimum slot", async () => {
@@ -667,6 +666,37 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
 
     expect(mocks.readVaultPositionsForOwners).not.toHaveBeenCalled();
     expect(mocks.readVaultPositions.mock.calls.map(([, input]) => input.owner)).toEqual(owners);
+  });
+
+  it("resolves each provider's client once per hydration, on one deadline, for every job it plans", async () => {
+    mocks.readVaultPositions.mockImplementation(
+      async (_ctx: unknown, input: EarnVaultPositionInput) => {
+        const request = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
+        observeRpcRead(request, { result: { context: { slot: 300 } } });
+        return input.providerReferences.map((reference) => snapshot(input.owner, reference));
+      }
+    );
+
+    const live = await hydrate(
+      [
+        holding("p1", "vault-a"),
+        holding("p2", "vault-b", OTHER_OWNER),
+        holding("p3", "vault-c", THIRD_OWNER),
+        { ...holding("p4", "vault-d"), provider: "veda" },
+      ],
+      { minimumSlotByPositionId: new Map([["p3", 100]]) }
+    );
+
+    expect(mocks.resolveClient.mock.calls.map(([, provider]) => provider)).toEqual([
+      "kamino",
+      "veda",
+    ]);
+    expect(new Set(mocks.resolveClient.mock.calls.map(([, , deadline]) => deadline)).size).toBe(1);
+    expect(mocks.readVaultPositionsForOwners).toHaveBeenCalledOnce();
+    expect(mocks.readVaultPositions.mock.calls.map(([, input]) => input.owner).sort()).toEqual(
+      [OWNER, THIRD_OWNER].sort()
+    );
+    expect(live.size).toBe(4);
   });
 
   it("reads each minimum slot in its own scope at the caller's commitment, and the rest unscoped", async () => {
