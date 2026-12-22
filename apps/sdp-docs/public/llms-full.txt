@@ -38036,6 +38036,74 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
 }
 ```
 
+```json tab="400 fees"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Vault deposit simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+    "details": {
+      "reason": "insufficient_sol",
+      "payer": "owner",
+      "simulation": "\"AccountNotFound\""
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 missing account"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "The wallet has no USDC funding account. Send USDC to the wallet and retry.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "cause": "missing_token_account",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":3012}]}"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 balance"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "The wallet has too little USDC. Fund the wallet or deposit a smaller amount.",
+    "details": {
+      "reason": "insufficient_token_balance",
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":1}]}"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 capacity"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "This deposit exceeds the vault cap. Try a smaller amount or wait for capacity.",
+    "details": {
+      "reason": "deposit_limit_exceeded",
+      "simulation": "{\"InstructionError\":[0,{\"Custom\":7062}]}"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
 Error responses use the [standard error shape](/docs/reference/conventions/errors).
 
 ---
@@ -38952,6 +39020,38 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "message": "Use a decimal amount such as 10.5"
         }
       ]
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 fees"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Vault withdrawal simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+    "details": {
+      "reason": "insufficient_sol",
+      "payer": "owner",
+      "simulation": "\"AccountNotFound\""
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+```json tab="400 balance"
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Withdrawal exceeds the live strategy token value. Withdraw less or choose all.",
+    "details": {
+      "reason": "withdrawal_limit_exceeded"
     }
   },
   "meta": {

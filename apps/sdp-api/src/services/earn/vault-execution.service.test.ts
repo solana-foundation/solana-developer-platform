@@ -20,6 +20,7 @@ import {
   generateKeyPairSigner,
   getAddressDecoder,
   getBase58Decoder,
+  getBase58Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionSizeLimit,
@@ -28,8 +29,8 @@ import {
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
   findAssociatedTokenPda,
-  getTransferCheckedInstructionDataEncoder,
-  getTransferInstructionDataEncoder,
+  getTransferCheckedInstruction,
+  getTransferInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -563,6 +564,7 @@ describe("vault execution validation", () => {
         () => ({ address: TOKEN_PROGRAM_ADDRESS, role: AccountRole.READONLY })
       );
       accounts[0] = { address: ownerAddress, role: AccountRole.WRITABLE_SIGNER };
+      accounts[1] = { address: feePayerAddress, role: AccountRole.WRITABLE };
       accounts[3] = { address: mint, role: AccountRole.READONLY };
       accounts[slot] = { address: ata, role: AccountRole.WRITABLE };
       const assetIdentity = { ...plan.assetIdentity, depositTokenMint: mint };
@@ -658,48 +660,80 @@ describe("vault execution validation", () => {
     it("checks the failed transfer's source before blaming the owner", async () => {
       const ata = await source();
       const checked = provider === "veda";
-      const data = getBase58Decoder().decode(
-        checked
-          ? getTransferCheckedInstructionDataEncoder().encode({ amount: 10n, decimals: 6 })
-          : getTransferInstructionDataEncoder().encode({ amount: 10n })
-      );
+      const fields = { source: ata, mint, destination: feePayerAddress, authority: ownerAddress };
+      function build(input: {
+        source: Address;
+        mint: Address;
+        destination: Address;
+        authority: Address;
+      }) {
+        const instruction = checked
+          ? getTransferCheckedInstruction({ ...input, amount: 10n, decimals: 6 })
+          : getTransferInstruction({ ...input, amount: 10n });
+        return {
+          accounts: instruction.accounts.map((meta) => meta.address),
+          data: getBase58Decoder().decode(instruction.data),
+        };
+      }
+      const valid = build(fields);
       const logs = [
         `Program ${program} invoke [1]`,
         `Program ${TOKEN_PROGRAM_ADDRESS} invoke [2]`,
         "Program log: Error: insufficient funds",
         `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`,
       ];
-      let fromOwner = true;
-      simulateSend.mockImplementation(async () => {
-        const wire = simulatedWire.at(-1);
-        if (!wire) throw new Error("Expected simulation wire");
-        const tx = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
-        const keys = getCompiledTransactionMessageDecoder().decode(tx.messageBytes).staticAccounts;
-        const src = keys.indexOf(fromOwner ? ata : mint);
-        const accounts = checked ? [src, keys.indexOf(mint), 1, 0] : [src, 1, 0];
-        return {
-          value: {
-            err: { InstructionError: [0, { Custom: 1 }] },
-            logs,
-            innerInstructions: [
-              {
-                index: 0,
-                instructions: [
-                  { programIdIndex: keys.indexOf(TOKEN_PROGRAM_ADDRESS), accounts, data },
-                ],
-              },
-            ],
-          },
-        };
-      });
+      const transfer = ({ accounts, data }: typeof valid) => {
+        simulateSend.mockImplementationOnce(async () => {
+          const wire = simulatedWire.at(-1);
+          if (!wire) throw new Error("Expected simulation wire");
+          const tx = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
+          const keys = getCompiledTransactionMessageDecoder().decode(
+            tx.messageBytes
+          ).staticAccounts;
+          return {
+            value: {
+              err: { InstructionError: [0, { Custom: 1 }] },
+              logs,
+              innerInstructions: [
+                {
+                  index: 0,
+                  instructions: [
+                    {
+                      programIdIndex: keys.indexOf(TOKEN_PROGRAM_ADDRESS),
+                      accounts: accounts.map((key) => {
+                        const index = keys.indexOf(key);
+                        return index === -1 ? keys.length : index;
+                      }),
+                      data,
+                    },
+                  ],
+                },
+              ],
+            },
+          };
+        });
+      };
+      transfer(valid);
       await expect(simulate(ata)).resolves.toMatchObject({
         ok: false,
         refusal: { reason: "insufficient_token_balance", mint },
       });
       expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBe(true);
       expect(simulateSend).toHaveBeenCalledTimes(1);
-      fromOwner = false;
-      await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      const bytes = getBase58Encoder().encode(valid.data);
+      for (const invalid of [
+        build({ ...fields, source: mint }),
+        build({ ...fields, authority: mint }),
+        build({ ...fields, destination: SYSTEM_PROGRAM_ADDRESS }),
+        { ...valid, accounts: valid.accounts.slice(0, -1) },
+        { ...valid, data: "0-invalid-base58" },
+        { ...valid, data: getBase58Decoder().decode(bytes.slice(0, -1)) },
+        { ...valid, data: getBase58Decoder().decode(Uint8Array.from([...bytes, 0])) },
+        ...(checked ? [build({ ...fields, mint: ata })] : []),
+      ]) {
+        transfer(invalid);
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
       simulateSend.mockResolvedValue({
         value: { err: { InstructionError: [0, { Custom: 1 }] }, logs },
       });

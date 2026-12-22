@@ -75,7 +75,7 @@ export const earnDepositConflictResponse = {
   ),
 };
 
-function preparationExample(message: string, details: Record<string, string>) {
+function preparationExample(message: string, details: Record<string, unknown>) {
   return {
     value: { error: { code: "BAD_REQUEST", message, details }, meta: { requestId: "req_example" } },
   };

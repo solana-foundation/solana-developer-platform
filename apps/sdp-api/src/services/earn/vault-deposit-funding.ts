@@ -2,16 +2,23 @@ import type { EarnVaultDepositSource } from "@sdp/earn/types";
 import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
+  type AccountMeta,
+  AccountRole,
   type Address,
   type AddressesByLookupTableAddress,
   address,
   getBase58Encoder,
+  isSolanaError,
   type Transaction,
 } from "@solana/kit";
 import {
   findAssociatedTokenPda,
-  TRANSFER_CHECKED_DISCRIMINATOR,
-  TRANSFER_DISCRIMINATOR,
+  getTransferCheckedInstructionDataDecoder,
+  getTransferInstructionDataDecoder,
+  identifyTokenInstruction,
+  parseTransferCheckedInstruction,
+  parseTransferInstruction,
+  TokenInstruction,
 } from "@solana-program/token";
 import { z } from "zod";
 import {
@@ -31,7 +38,14 @@ const parsedTransfer = z.discriminatedUnion("type", [
   z.object({ type: z.literal("transfer"), info: transferInfo }),
   z.object({ type: z.literal("transferChecked"), info: transferInfo.extend({ mint: z.string() }) }),
 ]);
-const compiledTransfer = z.object({ accounts: z.array(rpcIndex), data: z.string() });
+const compiledTransfer = z.object({
+  accounts: z.array(rpcIndex),
+  // Bound untrusted base58 input before decoding. Each byte takes at most two digits.
+  data: z
+    .string()
+    .min(1)
+    .max(2 * getTransferCheckedInstructionDataDecoder().fixedSize),
+});
 
 interface FundingLeg {
   tokenProgram: Address;
@@ -63,18 +77,43 @@ function fundsFromOwner(
   if (!compiled.success) return false;
   const message = resolveSimulationMessage(transaction, lookupTables);
   if (!message || message.keys[transfer.programIdIndex] !== tokenProgram) return false;
-  const { keys } = message;
-  const { accounts, data } = compiled.data;
-  const source = accounts[0];
-  if (source === undefined || keys[source] !== ata || !/^[1-9A-HJ-NP-Za-km-z]{9,14}$/.test(data))
-    return false;
-  const bytes = getBase58Encoder().encode(data);
-  const checked = bytes[0] === TRANSFER_CHECKED_DISCRIMINATOR && bytes.length === 10;
-  if (!checked && !(bytes[0] === TRANSFER_DISCRIMINATOR && bytes.length === 9)) return false;
-  const checkedMint = accounts[1];
-  if (checked && (checkedMint === undefined || keys[checkedMint] !== mint)) return false;
-  const authority = accounts[checked ? 3 : 2];
-  return authority !== undefined && keys[authority] === owner;
+  // Inner instructions supply indexes only. The token parsers use account
+  // order to name the accounts and do not consult their access roles.
+  const accounts: AccountMeta[] = [];
+  for (const index of compiled.data.accounts) {
+    const key = message.keys[index];
+    if (!key) return false;
+    accounts.push({ address: key, role: AccountRole.READONLY });
+  }
+  try {
+    const data = getBase58Encoder().encode(compiled.data.data);
+    const instruction = { programAddress: tokenProgram, accounts, data };
+    // These two transfer layouts are shared by SPL Token and Token-2022.
+    switch (identifyTokenInstruction(instruction)) {
+      case TokenInstruction.Transfer: {
+        if (data.length !== getTransferInstructionDataDecoder().fixedSize) return false;
+        const { source, authority } = parseTransferInstruction(instruction).accounts;
+        return source.address === ata && authority.address === owner;
+      }
+      case TokenInstruction.TransferChecked: {
+        if (data.length !== getTransferCheckedInstructionDataDecoder().fixedSize) return false;
+        const {
+          source,
+          authority,
+          mint: checkedMint,
+        } = parseTransferCheckedInstruction(instruction).accounts;
+        return (
+          source.address === ata && authority.address === owner && checkedMint.address === mint
+        );
+      }
+      default:
+        return false;
+    }
+  } catch (error) {
+    // A malformed or unknown instruction cannot establish a funding shortfall.
+    if (isSolanaError(error)) return false;
+    throw error;
+  }
 }
 
 /** Only the input account in the vault's deposit instruction is the owner's to fund.
