@@ -285,10 +285,10 @@ function requestBodySection(body: ApiRequestBody): string[] {
 
 /** Describe each header once, listing statuses only when it applies to a subset. */
 function responseHeaderSection(responses: ApiResponse[]): string[] {
-  type Header = NonNullable<ApiResponse["headers"]>[number];
+  type Header = ApiResponse["headers"][number];
   const groups = new Map<string, { header: Header; statuses: string[] }>();
   for (const { headers, status } of responses) {
-    for (const header of headers ?? []) {
+    for (const header of headers) {
       // Keep distinct definitions of the same header separate.
       const key = JSON.stringify(header);
       const group = groups.get(key) ?? { header, statuses: [] };
@@ -298,7 +298,20 @@ function responseHeaderSection(responses: ApiResponse[]): string[] {
   }
   if (groups.size === 0) return [];
   const lines = ["## Response headers", ""];
+  const quota = new Set(["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]);
+  const uniformQuota = [...quota].every((name) =>
+    [...groups.values()].some(
+      ({ header, statuses }) => header.name === name && statuses.length === responses.length
+    )
+  );
+  if (uniformQuota) {
+    lines.push(
+      "See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.",
+      ""
+    );
+  }
   for (const { header, statuses } of groups.values()) {
+    if (uniformQuota && quota.has(header.name) && statuses.length === responses.length) continue;
     const scope =
       statuses.length === responses.length
         ? ""

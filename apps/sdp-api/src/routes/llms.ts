@@ -1,5 +1,5 @@
 import { renderLlmsTxt } from "@sdp/api-catalog/ai-discovery";
-import { resolveSdpDeploymentUrls, toDeploymentUrls } from "@sdp/types/site";
+import { toDeploymentUrls } from "@sdp/types/site";
 import { Hono } from "hono";
 import { publicRoute } from "@/middleware/require-action";
 import { createPublicOpenApiDocument, publicDocumentOptions } from "@/openapi/spec";
@@ -19,10 +19,7 @@ llms.get("/", publicRoute("AI discovery resource"), (c) => {
       audience: "api",
       document: createPublicOpenApiDocument(options),
     });
-    body = toDeploymentUrls(
-      text,
-      resolveSdpDeploymentUrls({ docsUrl: options.docsUrl, apiUrl: options.apiOrigin })
-    );
+    body = toDeploymentUrls(text, options.urls);
     bodies.set(key, body);
   }
   c.header("Content-Type", "text/plain; charset=utf-8");

@@ -189,6 +189,17 @@ describe("OpenAPI response headers", () => {
     }
   });
 
+  it("excludes key mismatches from replay while preserving stored signing refusals", () => {
+    const { paths } = createPublicOpenApiDocument({ releaseChannel: "stable" });
+    const update = paths["/v1/wallets/{walletId}"].patch?.responses;
+    expect(update?.["422"]).toBeDefined();
+    expect(update?.["422"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(update?.["200"]).toHaveProperty("headers.Idempotent-Replayed");
+    expect(paths["/v1/payments/transfers/execute"].post?.responses["422"]).toHaveProperty(
+      "headers.Idempotent-Replayed"
+    );
+  });
+
   it("distinguishes stored answers, record recovery, in-flight keys and rerunnable failures", () => {
     const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
     const replay = { "Idempotent-Replayed": { $ref: "#/components/headers/Idempotent-Replayed" } };
@@ -202,7 +213,11 @@ describe("OpenAPI response headers", () => {
     expect(deposit?.["202"]).not.toHaveProperty("headers.Retry-After");
     const transfer = paths["/v1/payments/transfers/execute"].post?.responses;
     expect(transfer?.["400"]).toMatchObject({ headers: replay });
-    expect(transfer?.["503"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(transfer?.["503"]).toMatchObject({ headers: { ...retry, ...replay } });
+    // Batch retries recover a successful response containing the batch's current state.
+    const batch = paths["/v1/payments/transfer-batches/execute"].post?.responses;
+    expect(batch?.["503"]).toMatchObject({ headers: retry });
+    expect(batch?.["503"]).not.toHaveProperty("headers.Idempotent-Replayed");
     const archive = paths["/v1/counterparties/{counterpartyId}"].delete?.responses;
     expect(archive?.["204"]).toMatchObject({ headers: replay });
     expect(archive?.["403"]).not.toHaveProperty("headers.Idempotent-Replayed");

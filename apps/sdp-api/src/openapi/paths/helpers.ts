@@ -37,8 +37,10 @@ export interface IdempotencyDocumentation {
    * from then on known statuses below 500 are stored: transfers and batches.
    */
   storesAnswerAfterRecord?: boolean;
-  /** Preserve the exact answer after an operation mutation commits. */
-  committedServerErrors?: "store";
+  /** The handler can return a stored 422 in addition to a pre-handler key mismatch. */
+  storesSigningRefusal?: true;
+  /** A committed operation stores its answer. A failed transfer recovers the status from its row. */
+  committedServerErrors?: "store" | "recover";
   /**
    * The route's authorize step marks a 5xx rerunnable when the custody
    * provider dedupes on the request id (`markIdempotencyRerunnable`,
@@ -66,6 +68,9 @@ function describeInterruptedRetry(mode: IdempotencyDocumentation): string {
 function describeServerErrorRetry(mode: IdempotencyDocumentation): string {
   if (mode.committedServerErrors === "store") {
     return "Retry a `5xx` with the same key. If the error replays, check the operation with `GET`.";
+  }
+  if (mode.committedServerErrors === "recover") {
+    return "Retry a `5xx` with the same key. A failed transfer can replay its recorded error status and code, including a `5xx`.";
   }
   if (mode.rerunsWhenProviderDedupes) {
     return "After a `5xx`, check for an existing wallet before retrying unless the provider deduplicates requests.";

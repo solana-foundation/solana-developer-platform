@@ -105,7 +105,9 @@ Reuse the same credential, path, query, body and key. Recipient order in
 a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 
 SDP sends `Idempotent-Replayed: true` only when it returns a saved response
-or recovers the answer from the original record. A replay can be an error.
+or recovers the answer from the original record. A saved signing refusal can
+replay. A `422 IDEMPOTENCY_KEY_REUSED` mismatch happens before the handler
+runs and never carries `Idempotent-Replayed`.
 For an in-flight key, `Retry-After` gives the minimum wait in whole seconds.
 
 | What happened | What to do |
@@ -154,9 +156,10 @@ read the current status with `GET`. A response recovered from the resource
 itself reflects its current state.
 
 - **Transfers and batches.** After a `5xx`, retry with the same key to recover
-  the record. A recorded failure such as `400 TRANSACTION_FAILED` or a signer
-  mismatch (`409`) replays the error. Only start a new payment after confirming
-  failure. Use `/retry` for failed batch recipients.
+  the record. A failed transfer can replay its recorded error code and status,
+  including `503`, with `Idempotent-Replayed: true`. A retry recovered from a
+  batch record returns the current batch. Only start a new payment after
+  confirming failure. Use `/retry` for failed batch recipients.
 - **Payment request cancellation.** After a `5xx`, retry with the same key.
 - **Other mutations.** Check the endpoint's retry rules. Some routes store
   the exact `5xx` after committing a change. A new key can repeat the change.

@@ -25,7 +25,11 @@ import {
   type SdpModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
-import { DEFAULT_SDP_API_URL, resolveSdpDeploymentUrls } from "@sdp/types/site";
+import {
+  DEFAULT_SDP_API_URL,
+  resolveSdpDeploymentUrls,
+  type SdpDeploymentUrls,
+} from "@sdp/types/site";
 import type { OpenAPIObject } from "openapi3-ts/oas30";
 import { z } from "zod";
 import {
@@ -129,8 +133,8 @@ export type PublicOpenApiDocumentOptions = {
    * development keeps localhost first and production as an alternative.
    */
   apiOrigin?: string;
-  /** The dashboard's docs base, including /docs. */
-  docsUrl?: string;
+  /** Resolved once for both the document and AI discovery. */
+  urls?: SdpDeploymentUrls;
 };
 
 /**
@@ -316,12 +320,12 @@ function createDocument({
   publicOnly,
   releaseChannel,
   apiOrigin,
-  docsUrl = resolveSdpDeploymentUrls({ apiUrl: apiOrigin }).docsUrl,
+  urls: { docsUrl },
 }: {
   publicOnly: boolean;
   releaseChannel?: SdpReleaseChannel;
   apiOrigin?: string;
-  docsUrl?: string;
+  urls: SdpDeploymentUrls;
 }): OpenAPIObject {
   const registry = new OpenAPIRegistry();
 
@@ -368,7 +372,7 @@ function createDocument({
 }
 
 export function createOpenApiDocument(): OpenAPIObject {
-  return createDocument({ publicOnly: false });
+  return createDocument({ publicOnly: false, urls: resolveSdpDeploymentUrls({}) });
 }
 
 function configuredOrigin(value?: string): string | undefined {
@@ -391,14 +395,19 @@ export function publicDocumentOptions(
   return {
     releaseChannel: resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
     apiOrigin,
-    docsUrl: frontend
-      ? `${frontend}/docs`
-      : resolveSdpDeploymentUrls({ apiUrl: apiOrigin }).docsUrl,
+    urls: resolveSdpDeploymentUrls({
+      apiUrl: apiOrigin,
+      docsUrl: frontend ? `${frontend}/docs` : undefined,
+    }),
   };
 }
 
 export function createPublicOpenApiDocument(options: PublicOpenApiDocumentOptions): OpenAPIObject {
-  return createDocument({ ...options, publicOnly: true });
+  return createDocument({
+    ...options,
+    publicOnly: true,
+    urls: options.urls ?? resolveSdpDeploymentUrls({ apiUrl: options.apiOrigin }),
+  });
 }
 
 /**

@@ -11,8 +11,10 @@ import { errorResponseSchema } from "./schemas/base";
 
 /** Refusals before commitment and rerunnable failures leave no answer to replay. */
 function canReplay(policy: IdempotencyDocumentation, status: number): boolean {
+  // A key mismatch is rejected before the handler can store a response.
+  if (status === 422) return policy.storesSigningRefusal === true;
   if (status >= 500) {
-    return policy.serverErrors === "store" || policy.committedServerErrors === "store";
+    return policy.serverErrors === "store" || policy.committedServerErrors !== undefined;
   }
   if (!isIdempotencyUnstoredStatus(status)) return true;
   // Transfers and batches can still fail after writing a record. Authentication,
@@ -45,7 +47,7 @@ export function registerResponseHeaders(registry: OpenAPIRegistry): void {
   }).ref;
   const replay = registry.registerComponent("headers", "Idempotent-Replayed", {
     description:
-      "Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.",
+      "Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.",
     schema: { type: "boolean", enum: [true] },
   }).ref;
 
@@ -64,17 +66,12 @@ export function registerResponseHeaders(registry: OpenAPIRegistry): void {
         throw new Error(`Cannot merge middleware headers into ${route.path} ${code}`);
       }
       const status = Number(code);
-      route.responses[code] = {
-        ...response,
-        headers: {
-          ...quota,
-          ...((status === 429 || status === 503 || (status === 409 && policy)) && {
-            "Retry-After": retry,
-          }),
-          ...(policy && canReplay(policy, status) && { "Idempotent-Replayed": replay }),
-          ...response.headers,
-        },
-      };
+      const headers: NonNullable<typeof response.headers> = { ...quota };
+      if (status === 429 || status === 503 || (status === 409 && policy)) {
+        headers["Retry-After"] = retry;
+      }
+      if (policy && canReplay(policy, status)) headers["Idempotent-Replayed"] = replay;
+      route.responses[code] = { ...response, headers: Object.assign(headers, response.headers) };
     }
   }
 }

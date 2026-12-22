@@ -564,7 +564,9 @@ Reuse the same credential, path, query, body and key. Recipient order in
 a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 
 SDP sends `Idempotent-Replayed: true` only when it returns a saved response
-or recovers the answer from the original record. A replay can be an error.
+or recovers the answer from the original record. A saved signing refusal can
+replay. A `422 IDEMPOTENCY_KEY_REUSED` mismatch happens before the handler
+runs and never carries `Idempotent-Replayed`.
 For an in-flight key, `Retry-After` gives the minimum wait in whole seconds.
 
 | What happened | What to do |
@@ -613,9 +615,10 @@ read the current status with `GET`. A response recovered from the resource
 itself reflects its current state.
 
 - **Transfers and batches.** After a `5xx`, retry with the same key to recover
-  the record. A recorded failure such as `400 TRANSACTION_FAILED` or a signer
-  mismatch (`409`) replays the error. Only start a new payment after confirming
-  failure. Use `/retry` for failed batch recipients.
+  the record. A failed transfer can replay its recorded error code and status,
+  including `503`, with `Idempotent-Replayed: true`. A retry recovered from a
+  batch record returns the current batch. Only start a new payment after
+  confirming failure. Use `/retry` for failed batch recipients.
 - **Payment request cancellation.** After a `5xx`, retry with the same key.
 - **Other mutations.** Check the endpoint's retry rules. Some routes store
   the exact `5xx` after committing a change. A new key can repeat the change.
@@ -3724,21 +3727,11 @@ Any of:
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -4000,17 +3993,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -4213,17 +4196,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -4435,21 +4408,11 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `422`, `500`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -4709,17 +4672,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -4978,21 +4931,11 @@ Update wallet request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -5268,17 +5211,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -5605,17 +5538,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -5827,17 +5750,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -6399,17 +6312,7 @@ Create token request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -6921,17 +6824,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -7146,17 +7039,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -7550,17 +7433,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -8024,17 +7897,7 @@ Update token request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -8574,17 +8437,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -8920,17 +8773,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -9206,17 +9049,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -9428,17 +9261,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -9856,17 +9679,7 @@ Direct token deployment request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -10178,17 +9991,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -10598,17 +10401,7 @@ Confirm a caller-signed deployment request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -10892,17 +10685,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -11229,17 +11012,7 @@ Mint request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -11590,17 +11363,7 @@ Mint request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -11975,17 +11738,7 @@ Burn request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -12331,17 +12084,7 @@ Burn request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -12723,17 +12466,7 @@ Seize (force transfer) request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -13093,17 +12826,7 @@ Seize (force transfer) request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -13485,17 +13208,7 @@ Force burn request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -13848,17 +13561,7 @@ Force burn request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -14185,17 +13888,7 @@ Pause token request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -14492,17 +14185,7 @@ Pause token request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -14759,17 +14442,7 @@ Freeze account request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -15020,17 +14693,7 @@ Unfreeze account request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -15262,17 +14925,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -15590,17 +15243,7 @@ Update authority request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -15937,17 +15580,7 @@ Update authority request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -16218,17 +15851,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -16451,17 +16074,7 @@ Add token allowlist entry request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -16638,17 +16251,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -16799,17 +16402,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -16938,17 +16531,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -17100,17 +16683,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -17427,17 +17000,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -17770,17 +17333,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -17994,17 +17547,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -18088,7 +17631,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Recorded failures below `500` replay the original error. Interrupted requests recover from the original record. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. A failed transfer can replay its recorded error status and code, including a `5xx`. Interrupted requests recover from the original record. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -18460,21 +18003,11 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `400`, `404`, `409`, `422`, `500`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -19040,17 +18573,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -19512,17 +19035,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -19843,17 +19356,7 @@ Estimate transaction chunking and fees for a transfer batch.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -20468,21 +19971,11 @@ Create an outbound transfer batch.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -21159,21 +20652,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -21516,17 +20999,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -22049,17 +21522,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -22500,21 +21963,11 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -22865,17 +22318,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -23267,21 +22710,11 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -23647,17 +23080,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -24018,21 +23441,11 @@ Optional precondition for activating a recurring payment.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -24392,21 +23805,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -25095,21 +24498,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -25542,21 +24935,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -25875,17 +25258,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -26185,21 +25558,11 @@ Create payment request payload.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -26499,17 +25862,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -26779,17 +26132,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -26972,17 +26315,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -27240,21 +26573,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -27566,21 +26889,11 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -27871,17 +27184,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -28176,17 +27479,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -28465,17 +27758,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -28757,21 +28040,11 @@ Updates mutable SDP subscription plan fields.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -29067,21 +28340,11 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -29361,17 +28624,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -29670,17 +28923,7 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -29977,17 +29220,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -30274,17 +29507,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -30685,17 +29908,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -30973,17 +30186,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -31275,17 +30478,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -31561,17 +30754,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -31860,17 +31043,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -32142,17 +31315,7 @@ Create an on-ramp quote. The response's `quote.deliveryMode` says whether to ope
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -32325,17 +31488,7 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -32573,17 +31726,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -32816,21 +31959,11 @@ Create counterparty request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -33054,17 +32187,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -33302,21 +32425,11 @@ Update counterparty request body. At least one field must be provided.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -33500,21 +32613,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `204`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `204`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -33890,17 +32993,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -34135,17 +33228,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -34408,21 +33491,11 @@ Create counterparty account request body.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `201`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -34730,17 +33803,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -34967,17 +34030,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -35235,21 +34288,11 @@ Update counterparty account request body. At least one field must be provided.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -35448,21 +34491,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `204`, `404`, `422`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `204`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -35623,17 +34656,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -35925,17 +34948,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -36688,17 +35701,7 @@ Create token + asset profile request body: the token-create fields plus the asse
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -37197,17 +36200,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -37519,17 +36512,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -37911,17 +36894,7 @@ Update asset profile request body. At least one field must be provided.
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -38250,17 +37223,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -38744,17 +37707,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -39316,17 +38269,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -39674,17 +38617,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -40458,21 +39391,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `422`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -41398,21 +40321,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `422`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -42290,17 +41203,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -43134,17 +42037,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -43955,21 +42848,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `422`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -44761,21 +43644,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `422`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -45580,21 +44453,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 ## Response headers
 
-- **`X-RateLimit-Limit`** · `integer` · min 1
-
-  Requests per window for the quota with the fewest requests left, or the quota that refused this request. Ties favor the smaller limit.
-
-- **`X-RateLimit-Remaining`** · `integer` · min 0
-
-  Estimated requests left for that quota after this request, rounded down.
-
-- **`X-RateLimit-Reset`** · `integer` · format `int64` · min 0
-
-  End of the reported quota's counting window in Unix seconds. A shared IP limit can last longer.
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `404`, `422`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too.
+  May appear on `200`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 

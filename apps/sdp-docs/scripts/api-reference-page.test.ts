@@ -172,17 +172,20 @@ const CREATE_WIDGET: ApiOperation = {
   },
   responses: [
     {
+      headers: [],
       status: "201",
       description: "Created it",
       body: { kind: "json", schema: WIDGET_SCHEMA, example: { data: { id: "wdg_1" } } },
     },
-    { status: "204", description: "No body", body: { kind: "empty" } },
+    { headers: [], status: "204", description: "No body", body: { kind: "empty" } },
     {
+      headers: [],
       status: "404",
       description: "Error",
       body: { kind: "json", schema: ERROR_SCHEMA, example: ERROR_EXAMPLE },
     },
     {
+      headers: [],
       status: "409",
       description: "Error",
       body: {
@@ -197,6 +200,24 @@ const CREATE_WIDGET: ApiOperation = {
 
 describe("renderOperation", () => {
   const markdown = renderOperation(CREATE_WIDGET);
+
+  it("links the shared quota headers once without repeating the definitions", () => {
+    const headers = ["Limit", "Remaining", "Reset"].map((suffix) => ({
+      name: `X-RateLimit-${suffix}`,
+      required: false,
+      description: "Shared quota definition.",
+      schema: schema({ type: "integer" }),
+    }));
+    const page = renderOperation({
+      ...CREATE_WIDGET,
+      responses: CREATE_WIDGET.responses.map((response) => ({ ...response, headers })),
+    });
+    assert.equal(
+      page.split("/docs/reference/conventions/rate-limits#reading-the-headers").length,
+      2
+    );
+    assert.ok(!page.includes("Shared quota definition."));
+  });
 
   it("lists a shared response header once with the applicable statuses", () => {
     const header = {
@@ -324,6 +345,7 @@ describe("renderOperation", () => {
       responses: [
         notFound,
         {
+          headers: [],
           status: "503",
           description: "Error",
           body: {
@@ -347,6 +369,7 @@ describe("renderOperation", () => {
       ...CREATE_WIDGET,
       responses: [
         {
+          headers: [],
           status: "200",
           description: "Widgets",
           body: {
@@ -473,6 +496,7 @@ describe("renderOperation", () => {
       responses: [
         ...CREATE_WIDGET.responses,
         {
+          headers: [],
           status: "422",
           description: "Request conflicts with the existing widget.",
           body: { kind: "json", schema: ERROR_SCHEMA, example: ERROR_EXAMPLE },
@@ -517,6 +541,7 @@ describe("the operation's fields on the page", () => {
     ...CREATE_WIDGET,
     responses: [
       {
+        headers: [],
         status: "200",
         description: "The widget",
         body: {
