@@ -382,17 +382,20 @@ type WalletListRead =
   | { status: "failed" }
   | { status: "read"; rows: readonly CustomerWalletRow[]; total: number };
 
-function walletListRead({
-  customers,
-  isCurrent,
-  error,
-}: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "isCurrent" | "error">): WalletListRead {
+function walletListRead(
+  view: EarnCustomerView,
+  {
+    customers,
+    isCurrent,
+    error,
+  }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "isCurrent" | "error">
+): WalletListRead {
   if (customers === undefined)
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
   return {
     status: "read",
-    rows: customers.customers.map(customerWalletRow),
+    rows: customers.customers.map((customer) => customerWalletRow(customer, view)),
     total: customers.total,
   };
 }
@@ -425,7 +428,7 @@ export function CustomersByWallet({
     },
     { refreshInterval }
   );
-  const read = walletListRead(customers);
+  const read = walletListRead(view, customers);
   const held = useHeldHeight(strategy !== undefined || query.search.trim() !== "");
   const total = read.status === "read" ? read.total : 0;
   const pageCount = Math.ceil(total / pageSize);

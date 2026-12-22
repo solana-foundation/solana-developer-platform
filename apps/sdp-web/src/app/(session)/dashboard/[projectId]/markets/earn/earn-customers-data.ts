@@ -207,11 +207,28 @@ export function customerStrategyRows(
   );
 }
 
-export function customerWalletRow(customer: EarnCustomer): CustomerWalletRow {
+function recordsInView(view: EarnCustomerView, history: EarnCustomer["history"]) {
+  switch (view) {
+    case "active":
+      return history.filter((record) => record.pending);
+    case "closed":
+    case "all":
+      return history;
+    default: {
+      const exhaustive: never = view;
+      throw new Error(`Unhandled customer view: ${String(exhaustive)}`);
+    }
+  }
+}
+
+export function customerWalletRow(
+  customer: EarnCustomer,
+  view: EarnCustomerView
+): CustomerWalletRow {
   const strategies = new Map<string, CustomerWalletStrategy>();
   for (const { provider, providerReference, label } of [
     ...customer.positions,
-    ...customer.history,
+    ...recordsInView(view, customer.history),
   ]) {
     const id = earnStrategyReferenceKey(provider, providerReference);
     if (!strategies.has(id)) strategies.set(id, { id, name: label });
