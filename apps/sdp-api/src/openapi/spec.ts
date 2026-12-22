@@ -32,6 +32,7 @@ import {
   API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import { routeActionKey } from "@/routes/route-actions";
 import { routeOwnerOf } from "@/routes/route-modules";
 import { registerAdminPaths } from "./paths/admin";
@@ -328,6 +329,7 @@ function createDocument({
       description: publicOnly
         ? [
             "Public OpenAPI spec generated from supported API schemas and routes. API versioning is path-based: /v1 is the current contract, and breaking changes are introduced under a new path major (for example /v2). The OpenAPI info.version tracks spec/document revision for the current path contract.",
+            "X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset (Unix seconds) describe the API quota with the fewest requests left after this request. Ties favor the smaller limit. On a quota rejection they describe the quota that refused the request. Wait at least Retry-After seconds before retrying.",
             "The edge can reject requests before the API runs. A 403, 404 or 429 can arrive without JSON or X-Request-ID. Report X-Cloud-Trace-Id when available.",
             `For a 429, follow [Handling a 429](${DEFAULT_SDP_DOCS_URL}/reference/conventions/rate-limits#handling-a-429) to decide which requests to pause and when to retry.`,
           ].join("\n\n")
@@ -411,6 +413,7 @@ export type PublicSurfaceManifest = {
     windowSeconds: number;
     perApiKey: number;
     unauthenticatedPerIp: number;
+    metered: { operation: string; actorMax: number; orgMax: number }[];
   };
 };
 
@@ -451,6 +454,13 @@ export function createPublicSurfaceManifest(
       windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
       perApiKey: API_KEY_MAX_REQUESTS,
       unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
+      metered: modules.has("earn")
+        ? Object.values(EARN_QUOTAS).map(({ operation, actorMax, orgMax }) => ({
+            operation,
+            actorMax,
+            orgMax,
+          }))
+        : [],
     },
   };
 }

@@ -5,6 +5,7 @@ import {
 import { errorResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
+import type { EarnQuota } from "@/routes/earn/quotas";
 import { errorResponses, jsonContent } from "./helpers";
 
 /** Preparation and submission both check the organization's declared jurisdiction. */
@@ -32,9 +33,12 @@ export const earnDepositConflictResponse = {
   ),
 };
 
-/** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
-export function earnErrorResponses(codes: number[]) {
+/** Describe the operation's metered quota alongside the general rate limit. */
+export function earnErrorResponses(codes: number[], quota?: EarnQuota) {
   const responses = errorResponses(errorResponseSchema, codes);
+  if (quota && codes.includes(429)) {
+    responses[429].description = `${quota.operation} have a combined limit of ${quota.actorMax} requests per minute per key or member and ${quota.orgMax} per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow \`Retry-After\`.`;
+  }
   if (codes.includes(501)) {
     responses[501] = {
       description: "The provider does not support this operation.",

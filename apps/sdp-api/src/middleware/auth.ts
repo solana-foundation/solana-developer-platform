@@ -37,6 +37,7 @@ import {
   apiKeyFloodGuardIdentifier,
   enforceRateLimit,
   InProcessRateLimiter,
+  reportRateLimit,
 } from "./rate-limit";
 
 const NODE_LAST_USED_WRITE_INTERVAL_MS = 5 * 60_000;
@@ -253,7 +254,10 @@ async function authenticateApiKeyRequest(c: Context<{ Bindings: Env }>): Promise
   assertNoCachedTerminalRefusal(refusalKey);
   // A key its own tier refused stays refused from memory until the limiter
   // would next admit it, with no Redis call or DB read (see the cache).
-  assertNotThrottled(refusalKey, (seconds) => c.header("Retry-After", seconds.toString()));
+  assertNotThrottled(refusalKey, (seconds, resetAtMs) => {
+    reportRateLimit(c, { admitted: false, limit: API_KEY_MAX_REQUESTS, remaining: 0, resetAtMs });
+    c.header("Retry-After", seconds.toString());
+  });
 
   // A flood guard per key and client IP before the row is read, at the
   // highest tier since the key's own is not known yet: a flooding credential,
@@ -278,7 +282,7 @@ async function authenticateApiKeyRequest(c: Context<{ Bindings: Env }>): Promise
   // The key's own limit, per key id. Only admitted requests count, so a client
   // above the limit still gets its limit's worth through.
   await enforceRateLimit(c, key.id, API_KEY_MAX_REQUESTS, {
-    onRefused: (admitAtMs) => rememberThrottled(refusalKey, admitAtMs),
+    onRefused: (admitAtMs, resetAtMs) => rememberThrottled(refusalKey, admitAtMs, resetAtMs),
   });
 
   recordOrganizationEntitlements(c, key.settings);

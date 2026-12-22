@@ -35,6 +35,7 @@ import {
   prepareEarnStrategyAction,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
 import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import {
@@ -331,7 +332,7 @@ operations.post(
       throw conflict("The current transaction must be reconciled before refreshing");
     }
     if (MOVEMENTS[record.operation.kind].kind === "start") {
-      await enforceMeteredQuota(c, { name: "earn-provider-read", actorMax: 60, orgMax: 240 });
+      await enforceMeteredQuota(c, EARN_QUOTAS.deposit);
     }
     const prepared = await prepareEarnStrategyAction(c, preparation, route);
     const evidence = proposalAttempt

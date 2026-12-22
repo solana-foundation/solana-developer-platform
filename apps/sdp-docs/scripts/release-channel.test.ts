@@ -28,6 +28,7 @@ const ALL: Pick<PublicSurface, "allModules" | "allRampProviders" | "rateLimits">
     windowSeconds: 60,
     perApiKey: 100,
     unauthenticatedPerIp: 20,
+    metered: [],
   },
 };
 
@@ -306,6 +307,23 @@ describe("docs follow the release channel", () => {
     assert.doesNotMatch(compiledText(PAGE, STABLE), /Issuance|Stripe/);
     assert.match(compiledText(PAGE, EXPERIMENTAL), /Issuance/);
     assert.match(compiledText(PAGE, EXPERIMENTAL), /Stripe/);
+  });
+
+  it("shows only the operation quotas the channel publishes", () => {
+    const source = "<MeteredQuotaTable />\n";
+    const surface: PublicSurface = {
+      ...EXPERIMENTAL,
+      rateLimits: {
+        ...EXPERIMENTAL.rateLimits,
+        metered: [{ operation: "Earn position reads", actorMax: 30, orgMax: 120 }],
+      },
+    };
+    assert.equal(expandDocsBlocks(source, "rate-limits.mdx", { surface: STABLE }).trim(), "");
+    assert.match(
+      expandDocsBlocks(source, "rate-limits.mdx", { surface }),
+      /Earn position reads \| 30 \| 120/
+    );
+    assert.match(compiledText(source, surface), /Earn position reads/);
   });
 
   it("indexes the blocks' rows for search", () => {

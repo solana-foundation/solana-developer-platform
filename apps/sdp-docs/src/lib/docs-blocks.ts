@@ -48,7 +48,8 @@ import { apiUrl, canonicalSite } from "./site";
  * - `<WalletCreateRetryTable />`: the custody providers whose wallet create
  *   dedupes on the request id, and for how long.
  * - `<ApiKeyGrantsTable />`: the actions an API key can be granted, by module.
- * - `<RateLimitTable />`: the API's rate limits, per API key tier and without a key.
+ * - `<RateLimitTable />`: the API's general limits with and without a key.
+ * - `<MeteredQuotaTable />`: additional actor and organization quotas on this channel.
  * - `<TutorialLinks />`: tutorials available on this build.
  * - `<ApiExample operation="..." />`: a request from the public reference and
  *   snippet model.
@@ -170,6 +171,24 @@ const BLOCKS = {
         ["No API key, per IP address", rateLimits.unauthenticatedPerIp.toLocaleString("en-US")],
       ]
     ),
+  MeteredQuotaTable: ({ rateLimits }) => {
+    if (rateLimits.metered.length === 0) return "";
+    return [
+      "Each row has a separate quota. Operations in the same row share both limits.",
+      table(
+        [
+          `Requests per ${windowLabel(rateLimits.windowSeconds)}`,
+          "Per key or member",
+          "Per organization",
+        ],
+        rateLimits.metered.map(({ operation, actorMax, orgMax }) => [
+          operation,
+          String(actorMax),
+          String(orgMax),
+        ])
+      ),
+    ].join("\n\n");
+  },
 } satisfies Record<string, (surface: PublicSurface) => string>;
 
 /** A rate limit window's length as a table heading reads it: `minute`, or `30 seconds`. */

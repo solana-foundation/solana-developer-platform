@@ -26,6 +26,7 @@ import {
   earnPositionsQuerySchema,
 } from "@/routes/earn/core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   depositRegionRefusal,
   earnDepositConflictResponse,
@@ -80,7 +81,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], EARN_QUOTAS.positions),
     },
   });
   registry.registerPath({
@@ -104,12 +105,15 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           )
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], EARN_QUOTAS.positions),
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
-    const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [401, 403, 404, 409, 422, 429, 500, 501, 503],
+      direction === "deposit" ? EARN_QUOTAS.deposit : undefined
+    );
     if (direction === "deposit") {
       errors[403].description = depositRegionRefusal;
       errors[409] = {

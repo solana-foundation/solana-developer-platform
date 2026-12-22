@@ -10,6 +10,7 @@ import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   dashboardOperationsListQuerySchema,
   emptyOperationBodySchema,
@@ -93,7 +94,10 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
-    const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      action === "refresh" ? EARN_QUOTAS.deposit : undefined
+    );
     if (action === "submit") {
       errors[400].description =
         "For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";

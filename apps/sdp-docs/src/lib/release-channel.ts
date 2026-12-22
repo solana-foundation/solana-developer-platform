@@ -44,6 +44,7 @@ export type PublicSurface = {
     windowSeconds: number;
     perApiKey: number;
     unauthenticatedPerIp: number;
+    metered: readonly { operation: string; actorMax: number; orgMax: number }[];
   };
 };
 
