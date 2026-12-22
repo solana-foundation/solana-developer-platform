@@ -17,6 +17,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ERROR_CODES } from "@/lib/errors";
+import { invalidFields } from "@/lib/field-errors";
 import {
   declaredIdempotency,
   declaredIdempotencyRecovery,
@@ -27,6 +28,11 @@ import {
   API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
+import {
+  earnDepositEligibilityQuerySchema,
+  earnPositionParamsSchema,
+} from "@/routes/earn/core/read-schemas";
+import { operationIdParamsSchema } from "@/routes/operations/schemas";
 import { routeOwnerOf } from "@/routes/route-modules";
 import { stableMutatingRouteSteps } from "@/test/helpers/route-owners";
 import {
@@ -124,6 +130,104 @@ function errorEnvelopeCodes(doc: OpenAPIObject): { status: string; codes: string
         : [];
     });
 }
+
+describe("OpenAPI response headers", () => {
+  it.each(SDP_RELEASE_CHANNEL_NAMES)("documents middleware responses on %s", (releaseChannel) => {
+    const doc = createPublicOpenApiDocument({ releaseChannel });
+    const headers = doc.components?.headers;
+    expect(headers?.["Idempotent-Replayed"]).toMatchObject({
+      schema: { type: "boolean", enum: [true] },
+    });
+    expect(headers?.["Retry-After"]).toMatchObject({
+      schema: { type: "integer", minimum: 1 },
+      description: expect.stringContaining("seconds"),
+    });
+    expect(headers?.["X-RateLimit-Reset"]).toMatchObject({
+      schema: { type: "integer", format: "int64" },
+      description: expect.stringContaining("Unix seconds"),
+    });
+    expect(headers?.["X-RateLimit-Limit"]).toMatchObject({ schema: { type: "integer" } });
+    expect(headers?.["X-RateLimit-Remaining"]).toMatchObject({
+      schema: { type: "integer", minimum: 0 },
+    });
+    expect(doc.paths["/v1/wallets"].post?.responses["201"]).toHaveProperty(
+      "headers.Idempotent-Replayed"
+    );
+    expect(doc.paths["/v1/wallets"].post?.responses["409"]).toHaveProperty("headers.Retry-After");
+
+    for (const [path, item] of Object.entries(doc.paths)) {
+      for (const method of OPERATION_METHODS) {
+        const operation = item[method];
+        if (!operation) continue;
+        const metered = !path.startsWith("/health") && !path.endsWith("/metadata.json");
+        const responses = operation.responses;
+        if (metered) {
+          expect(responses, path).toHaveProperty("429");
+          expect(responses, path).toHaveProperty("503");
+        }
+        for (const [status, response] of Object.entries<ResponseObject | ReferenceObject>(
+          responses
+        )) {
+          if ("$ref" in response) throw new Error(`Unexpected response reference at ${path}`);
+          const names = Object.keys(response.headers ?? {});
+          const where = `${method} ${path} ${status}`;
+          if (!metered) {
+            expect(names, where).toEqual([]);
+            continue;
+          }
+          for (const name of ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]) {
+            expect(response.headers?.[name], where).toEqual({
+              $ref: `#/components/headers/${name}`,
+            });
+          }
+          if (status === "429" || status === "503") {
+            expect(names, where).toContain("Retry-After");
+          }
+          if (method === "get") expect(names, where).not.toContain("Idempotent-Replayed");
+        }
+      }
+    }
+  });
+
+  it("excludes key mismatches from replay while preserving stored signing refusals", () => {
+    const { paths } = createPublicOpenApiDocument({ releaseChannel: "stable" });
+    const update = paths["/v1/wallets/{walletId}"].patch?.responses;
+    expect(update?.["422"]).toBeDefined();
+    expect(update?.["422"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(update?.["200"]).toHaveProperty("headers.Idempotent-Replayed");
+    expect(paths["/v1/payments/transfers/execute"].post?.responses["422"]).toHaveProperty(
+      "headers.Idempotent-Replayed"
+    );
+  });
+
+  it("distinguishes stored answers, record recovery, in-flight keys and rerunnable failures", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const replay = { "Idempotent-Replayed": { $ref: "#/components/headers/Idempotent-Replayed" } };
+    const retry = { "Retry-After": { $ref: "#/components/headers/Retry-After" } };
+    const deposit = paths["/v1/earn/deposit"].post?.responses;
+    for (const status of ["200", "202", "503"]) {
+      expect(deposit?.[status]).toMatchObject({ headers: replay });
+    }
+    expect(deposit?.["409"]).toMatchObject({ headers: retry });
+    expect(deposit?.["409"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(deposit?.["202"]).not.toHaveProperty("headers.Retry-After");
+    const transfer = paths["/v1/payments/transfers/execute"].post?.responses;
+    expect(transfer?.["400"]).toMatchObject({ headers: replay });
+    expect(transfer?.["503"]).toMatchObject({ headers: { ...retry, ...replay } });
+    // Batch retries recover a successful response containing the batch's current state.
+    const batch = paths["/v1/payments/transfer-batches/execute"].post?.responses;
+    expect(batch?.["503"]).toMatchObject({ headers: retry });
+    expect(batch?.["503"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    const archive = paths["/v1/counterparties/{counterpartyId}"].delete?.responses;
+    expect(archive?.["204"]).toMatchObject({ headers: replay });
+    expect(archive?.["403"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(archive?.["500"]).toMatchObject({ headers: replay });
+    // Issuance reads the key itself, outside idempotent().
+    const deploy = paths["/v1/issuance/tokens/{tokenId}/deploy/execute"].post?.responses;
+    expect(deploy?.["200"]).not.toHaveProperty("headers.Idempotent-Replayed");
+    expect(deploy?.["409"]).not.toHaveProperty("headers.Retry-After");
+  });
+});
 
 describe("OpenAPI spec", () => {
   it("keeps every endpoint description to one short paragraph", () => {
@@ -297,6 +401,7 @@ describe("OpenAPI spec", () => {
       .sort();
     expect(operations).toEqual(
       [
+        "PUT /v1/earn/customer-reference",
         "GET /v1/earn/deposit-eligibility",
         "GET /v1/earn/discovery",
         "GET /v1/earn/positions",
@@ -320,10 +425,67 @@ describe("OpenAPI spec", () => {
       if (!path.startsWith("/v1/earn") && !path.startsWith("/v1/operations")) continue;
       for (const method of OPERATION_METHODS) {
         if (!item[method]) continue;
-        expect(item[method]?.security, `${method} ${path}`).toEqual([
-          { apiKeyAuth: [] },
-          { clerkBearerAuth: [] },
-        ]);
+        expect(item[method]?.security, `${method} ${path}`).toEqual(
+          path === "/v1/earn/customer-reference"
+            ? [{ clerkBearerAuth: [] }]
+            : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
+        );
+      }
+    }
+  });
+
+  it("uses the actual ID length errors in Earn examples", () => {
+    const { paths } = createOpenApiDocument();
+    for (const [path, schema, input] of [
+      [
+        "/v1/earn/positions/{positionId}",
+        earnPositionParamsSchema,
+        { positionId: "p".repeat(1025) },
+      ],
+      ["/v1/operations/{operationId}", operationIdParamsSchema, { operationId: "o".repeat(257) }],
+      [
+        "/v1/earn/deposit-eligibility",
+        earnDepositEligibilityQuerySchema,
+        { strategyId: "strategy", walletId: "w".repeat(129) },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error(`Expected an oversized ID for ${path}`);
+      const { code, message, details } = invalidFields(parsed.error);
+      const response = paths[path].get?.responses["400"];
+      expect(getJsonSchema(response).example, path).toMatchObject({
+        error: { code, message, details },
+      });
+    }
+  });
+
+  it("documents field errors across public Earn reads, preparations and operations", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    for (const [path, item] of Object.entries(paths)) {
+      for (const method of OPERATION_METHODS) {
+        const operation = item[method];
+        if (!operation?.tags?.includes("Earn")) continue;
+        const schema = getJsonSchema(operation.responses["400"]);
+        const error = schema.properties?.error;
+        const field = error?.properties?.details?.properties?.errors?.items;
+        expect(field?.required, path).toEqual(["path", "reason", "message"]);
+        expect(schema.example, path).toMatchObject({
+          error: {
+            code: "BAD_REQUEST",
+            details: {
+              errors: [
+                {
+                  path: expect.any(String),
+                  reason: expect.any(String),
+                  message: expect.any(String),
+                },
+              ],
+            },
+          },
+        });
+        expect(field?.properties?.reason?.enum, path).toEqual(
+          expect.arrayContaining(["invalid_address", "invalid_signing_address"])
+        );
       }
     }
   });
@@ -866,12 +1028,24 @@ describe("OpenAPI spec", () => {
     }
   });
 
-  it("gives the docs the rate limits the API enforces, the same on every channel", () => {
+  it("publishes general limits everywhere and Earn budgets only on Earn channels", () => {
     for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
-      expect(createPublicSurfaceManifest(releaseChannel).rateLimits).toEqual({
+      const { modules, rateLimits } = createPublicSurfaceManifest(releaseChannel);
+      expect(rateLimits).toEqual({
         windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
         perApiKey: API_KEY_MAX_REQUESTS,
         unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
+        metered: modules.includes("earn")
+          ? [
+              { operation: expect.stringMatching(/position reads/), actorMax: 30, orgMax: 120 },
+              { operation: expect.stringMatching(/eligibility/), actorMax: 30, orgMax: 120 },
+              {
+                operation: expect.stringMatching(/deposit preparation and deposit refresh/),
+                actorMax: 60,
+                orgMax: 240,
+              },
+            ]
+          : [],
       });
     }
   });

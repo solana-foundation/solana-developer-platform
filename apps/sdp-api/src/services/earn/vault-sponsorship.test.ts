@@ -1,6 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { Address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import * as executionMode from "@/services/custody/execution-mode";
@@ -30,6 +30,8 @@ const MAINNET_KORA = {
   KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
 };
 
+const OWNER = address("CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM");
+
 function scope(env: Partial<Env> = {}) {
   return {
     env: {
@@ -41,6 +43,7 @@ function scope(env: Partial<Env> = {}) {
       organizationId: "org_1",
       projectId: "prj_1",
       walletId: "cwlt_1",
+      owner: OWNER,
       deadline: createVaultDeadline(),
       movement: "earn.deposit" as const,
       provider: "kamino" as const,
@@ -75,6 +78,62 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it.each(["earn.deposit", "earn.withdraw"] as const)(
+    "keeps embedded Kamino %s aligned across networks",
+    async (movement) => {
+      const { env, input } = scope(MAINNET_KORA);
+      const embedded = { ...input, walletId: null, movement };
+      for (const network of ["sandbox", "production"] as const) {
+        expect(await resolveIn(network, env, embedded)).toMatchObject({
+          kind: "sponsored",
+          sponsor: SPONSOR,
+        });
+        expect(await resolveIn(network, env, { ...embedded, swapLeg: true })).toEqual({
+          kind: "wallet-pays",
+        });
+        expect(
+          await resolveIn(
+            network,
+            { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" },
+            embedded
+          )
+        ).toEqual({ kind: "wallet-pays" });
+      }
+      expect(
+        await resolveIn(
+          "production",
+          { ...env, EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true" },
+          { ...embedded, swapLeg: true }
+        )
+      ).toMatchObject({ kind: "sponsored" });
+    }
+  );
+
+  it("isolates embedded sponsorship from custody and shares the project quota across owners", async () => {
+    const { env, input } = scope();
+    const embedded = { ...input, walletId: null };
+    expect(await resolveIn("sandbox", env, embedded)).toMatchObject({
+      kind: "sponsored",
+      sponsor: SPONSOR,
+    });
+    expect(executionMode.custodyWalletExecutionProfile).not.toHaveBeenCalled();
+    expect(resolveProjectSponsorshipScope).toHaveBeenCalledWith(env, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      actor: { type: "project", id: input.projectId },
+    });
+    expect(createSponsorshipFeePayment).toHaveBeenCalledWith(
+      env,
+      WALLET_SCOPE,
+      "earn.deposit",
+      { custodyWalletId: null },
+      null
+    );
+    expect(await resolveIn("sandbox", env, { ...embedded, owner: SPONSOR })).toEqual({
+      kind: "wallet-pays",
+    });
+  });
+
   it("checks provider packet allowances and caller fee payer addresses", () => {
     const provider = { kind: "provider-executed", additionalTransactionBytes: 204 };
     expect(vaultFeeModeSchema.parse(provider)).toEqual(provider);
@@ -113,6 +172,13 @@ describe("resolveVaultSponsorship", () => {
 
     expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
     expect(vaultRentPayer(fee)).toBe(SPONSOR);
+    expect(createSponsorshipFeePayment).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "earn.deposit",
+      { custodyWalletId: "cwlt_1" },
+      { provider: "veda", owner: OWNER }
+    );
   });
 
   it.each(["", "false", "0", "off", undefined])(
@@ -195,7 +261,8 @@ describe("resolveVaultSponsorship", () => {
         path.movement,
         {
           custodyWalletId: "cwlt_1",
-        }
+        },
+        null
       );
     }
   );
@@ -226,9 +293,13 @@ describe("resolveVaultSponsorship", () => {
           projectId: project.projectId,
           actor: project.actor,
         });
-        expect(createSponsorshipFeePayment).toHaveBeenLastCalledWith(env, project, input.movement, {
-          custodyWalletId: project.actor.id,
-        });
+        expect(createSponsorshipFeePayment).toHaveBeenLastCalledWith(
+          env,
+          project,
+          input.movement,
+          { custodyWalletId: project.actor.id },
+          null
+        );
       }
     });
     expect(createSponsorshipFeePayment).toHaveBeenCalledTimes(2);
@@ -247,9 +318,13 @@ describe("resolveVaultSponsorship", () => {
       projectId: "prj_1",
       actor: { type: "wallet", id: "cwlt_1" },
     });
-    expect(createSponsorshipFeePayment).toHaveBeenCalledWith(env, WALLET_SCOPE, "earn.deposit", {
-      custodyWalletId: "cwlt_1",
-    });
+    expect(createSponsorshipFeePayment).toHaveBeenCalledWith(
+      env,
+      WALLET_SCOPE,
+      "earn.deposit",
+      { custodyWalletId: "cwlt_1" },
+      null
+    );
   });
 
   it("bounds sponsor resolution with the caller's deadline", async () => {

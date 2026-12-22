@@ -339,7 +339,7 @@ function RedemptionSchedule({
 /**
  * The strategy's details as the design lists them, in two columns: where the project's holding
  * came from and its last transaction, then the catalogue's facts and the provider's terms. A fact
- * the provider does not publish reads Not published yet; Liquidity opens the redemption schedule
+ * the provider does not publish reads Not published; Liquidity opens the redemption schedule
  * and Deployed the allocation, where the composition snapshot reports them.
  */
 export function StrategyRecordDetails({

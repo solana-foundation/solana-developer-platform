@@ -14,7 +14,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
 import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
-import * as depositConsent from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-deposit-consent";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   DashboardPageTitleContext,
@@ -42,7 +41,7 @@ type Position = NonNullable<SummaryFixture["balances"]["positions"]>[number];
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
-  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox" }),
+  useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
   useCanWrite: () => mocks.canWrite,
 }));
 
@@ -298,6 +297,7 @@ function queuedRequest(
 }
 
 const mocks: {
+  environment: "sandbox" | "production";
   canWrite: boolean;
   summary: SummaryFixture;
   shelves: ShelvesFixture;
@@ -308,6 +308,7 @@ const mocks: {
   /** The operations an open section's review observes, by id. */
   observed: Set<string>;
 } = {
+  environment: "sandbox",
   canWrite: true,
   summary: summary(),
   shelves: shelves(),
@@ -318,6 +319,7 @@ const mocks: {
 };
 
 beforeEach(() => {
+  mocks.environment = "sandbox";
   mocks.canWrite = true;
   mocks.summary = summary();
   mocks.shelves = shelves();
@@ -331,15 +333,10 @@ beforeEach(() => {
     testEarnOperationsFeed({ operations: mocks.operations, ended: mocks.ended, ...mocks.feed })
   );
   // The sections open in place over reads of their own, answered here: the wallets a deposit
-  // pays from, its consent line, and the review's observation of what a section prepared. A
+  // pays from and the review's observation of what a section prepared. A
   // preparation never answers, so nothing past it runs.
   stubResizeObserver();
   stubFundingWallets(testFundingWallet("wallet-1", "Treasury", [testTokenBalance(USDC, "500")]));
-  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
-    status: "ready",
-    organization: "Acme",
-    country: "the United States",
-  });
   vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((operationId, initial) => {
     if (operationId !== undefined) mocks.observed.add(operationId);
     return {
@@ -471,7 +468,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Steakhouse USDC");
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     expect(screen.getByText("1,203.92")).toBeTruthy();
     expect(detail("Funded from").textContent).toBe("Treasury");
 
@@ -582,7 +579,10 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
     renderRecord();
 
-    expect(band().textContent).toContain("Open to deposits");
+    expect(band().textContent).toBe("Open to deposits");
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Deposit USDC directly.");
+    expect(questions).not.toMatch(/Jupiter|Pay with/);
     expect(screen.queryByText("Position")).toBeNull();
     expect(screen.getByText("6.2%")).toBeTruthy();
     expect(headerActions().queryByRole("button", { name: "Withdraw" })).toBeNull();
@@ -642,9 +642,9 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     for (const label of ["Curator", "Total deposits", "Deployed", "Share token", "Fees", "Audit"]) {
-      expect(detail(label).textContent).toBe("Not published yet");
+      expect(detail(label).textContent).toBe("Not published");
     }
-    expect(screen.getAllByText("Not published yet").length).toBeGreaterThan(6);
+    expect(screen.getAllByText("Not published").length).toBeGreaterThan(6);
     const body = document.querySelector("[data-strategy-record-body]")?.textContent ?? "";
     expect(body).not.toContain("—");
     expect(body).not.toMatch(/\b0(\.0+)?%/);
@@ -660,7 +660,7 @@ describe("EarnStrategyRecord", () => {
     expect(headerActions().queryAllByRole("button")).toHaveLength(0);
     const waiting = request("waiting");
     expect(waiting.textContent).toContain("Waiting for payment");
-    expect(waiting.textContent).toContain("Kamino pays it to Treasury. Nothing to do.");
+    expect(waiting.textContent).toContain("Awaiting payment from Kamino to Treasury.");
     expect(within(waiting).queryByRole("button")).toBeNull();
   });
 
@@ -671,7 +671,7 @@ describe("EarnStrategyRecord", () => {
 
     const waiting = request("waiting");
     expect(waiting.textContent).toContain("Waiting for payment");
-    expect(waiting.textContent).toContain("Kamino pays it to Treasury from Nov 20, 2026.");
+    expect(waiting.textContent).toContain("Kamino can pay Treasury starting Nov 20, 2026.");
     expect(within(waiting).queryByRole("button")).toBeNull();
   });
 
@@ -866,7 +866,7 @@ describe("EarnStrategyRecord", () => {
     expect(states).toEqual(["ready", "waiting"]);
   });
 
-  it("says why a strategy takes no deposits in the header, with nothing held", () => {
+  it("states a closed deposit status once and omits funding instructions with nothing held", () => {
     mocks.shelves = shelves({
       catalogueStrategies: [
         strategy({
@@ -878,8 +878,29 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     expect(headerActions().queryByRole("button", { name: "Deposit" })).toBeNull();
-    const reason = document.querySelector<HTMLElement>("[data-strategy-record-closed]");
-    expect(reason?.textContent).toContain("Not taking deposits");
+    // Keep the phone's action row at its loading height without showing a second status.
+    expect(
+      screen
+        .getByTestId("header-actions")
+        .querySelector('.invisible[aria-hidden="true"] .animate-pulse')
+    ).not.toBeNull();
+    expect(band().textContent).toBe("Not taking deposits");
+    expect(screen.getAllByText("Not taking deposits")).toHaveLength(1);
+    expect(screen.queryByText("Which stablecoins can I use?")).toBeNull();
+  });
+
+  it("keeps the closed reason alongside Withdraw when the band shows a position", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          capabilities: { deposit: false, withdraw: true, depositEligibilityOnboarding: null },
+        }),
+      ],
+    });
+    renderRecord();
+    expect(band().textContent).toBe("Active position");
+    expect(headerActions().getByText("Not taking deposits")).toBeTruthy();
+    expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
   });
 
   it("writes net principal below zero with a minus, never a dash", () => {
@@ -902,7 +923,7 @@ describe("EarnStrategyRecord", () => {
 
     expect(screen.getByText("1.99")).toBeTruthy();
     expect(detail("Deposited").textContent).toBe("2.00 USDC");
-    expect(detail("Net earnings").textContent).toBe("Updating");
+    expect(detail("Est. earnings").textContent).toBe("Updating");
     expect(screen.queryByText("Net change")).toBeNull();
     expect(screen.queryByRole("status", { name: "Updating balance…" })).toBeNull();
 
@@ -910,7 +931,7 @@ describe("EarnStrategyRecord", () => {
       balances: { ...balances, positionSummary: positionSummary(holding) },
     });
     view.rerender(recordElement());
-    expect(detail("Net earnings").textContent).toBe("Updating");
+    expect(detail("Est. earnings").textContent).toBe("Updating");
     expect(screen.getByRole("button", { name: /30 seconds/ })).toBeTruthy();
 
     const settled = { ...holding, tokenValue: "2.000001", earned: "0.000001" };
@@ -918,18 +939,18 @@ describe("EarnStrategyRecord", () => {
       balances: { positions: [position(settled)], positionSummary: positionSummary(settled) },
     });
     view.rerender(recordElement());
-    expect(detail("Net earnings").textContent).toBe("+<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("+<0.01 USDC");
     expect(screen.queryByText("Updating")).toBeNull();
     expect(screen.queryByRole("button", { name: /30 seconds/ })).toBeNull();
   });
 
-  it("keeps a sub-cent change signed under Net earnings, as <0.01", () => {
+  it("keeps a sub-cent change signed under Est. earnings, as <0.01", () => {
     const holding = { tokenValue: "1.999999", costBasis: "2", earned: "-0.000001" };
     mocks.summary = summary({
       balances: { positions: [position(holding)], positionSummary: positionSummary(holding) },
     });
     renderRecord();
-    expect(detail("Net earnings").textContent).toBe("−<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("−<0.01 USDC");
     expect(screen.getByRole("button", { name: /Fees, rounding/ })).toBeTruthy();
   });
 
@@ -951,9 +972,9 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText(/^−<0\.01 USDC net earnings since /)).toBeDefined();
-    expect(screen.getByText("+3.92 USDC net earnings.")).toBeDefined();
-    expect(detail("Net earnings").textContent).toBe("+3.92 USDC");
+    expect(screen.getByText(/^−<0\.01 USDC est\. earnings since /)).toBeDefined();
+    expect(screen.getByText("+3.92 USDC est. earnings.")).toBeDefined();
+    expect(detail("Est. earnings").textContent).toBe("+3.92 USDC");
   });
 
   it("holds the band while the feed reads again, then says a provider's settlement in words", () => {
@@ -963,7 +984,7 @@ describe("EarnStrategyRecord", () => {
     });
     mocks.summary = withheld;
     const view = renderRecord();
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
 
     // Only the feed tells which movement is under way, so while it reads the band holds its
     // place and the two withheld figures refresh, claiming no failed read.
@@ -979,7 +1000,7 @@ describe("EarnStrategyRecord", () => {
     };
     mocks.feed = {};
     view.rerender(recordElement());
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     expect(screen.getAllByText("Waiting for settlement")).toHaveLength(2);
   });
 
@@ -996,7 +1017,7 @@ describe("EarnStrategyRecord", () => {
     );
     renderRecord();
 
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     expect(screen.getAllByText("Could not read")).toHaveLength(2);
   });
 
@@ -1109,7 +1130,7 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByTestId("header-actions").childElementCount).toBe(0);
   });
 
-  it("links the provider's terms and promises no swap or payment date it cannot keep", () => {
+  it("links the provider's terms but omits funding instructions for a mainnet preview", () => {
     mocks.shelves = shelves({
       catalogueStrategies: [
         strategy({ hostCluster: "mainnet-beta", liquidityTerm: "delayed", redemptionDelayDays: 7 }),
@@ -1124,8 +1145,24 @@ describe("EarnStrategyRecord", () => {
     const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
     expect(questions).toContain("Kamino states a redemption delay of 7 days.");
     expect(questions).not.toContain("has not published when it pays");
-    expect(questions).toContain("USDC only, from a custody wallet that holds it.");
-    expect(questions).not.toMatch(/swap/i);
+    expect(questions).not.toContain("Which stablecoins can I use?");
+  });
+
+  it("explains conditional swap funding using the same direct mint as the picker", () => {
+    mocks.environment = "production";
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          hostCluster: "mainnet-beta",
+          depositMints: [requiredWellKnownMint("USDT", "mainnet-beta")],
+        }),
+      ],
+    });
+    renderRecord();
+
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Deposit USDT directly. If you see “Pay with”");
+    expect(questions).toContain("Jupiter swaps it to USDT in the same transaction.");
   });
 
   it("states Veda's share lock as a lock, never as when a withdrawal pays", () => {
@@ -1145,7 +1182,7 @@ describe("EarnStrategyRecord", () => {
     expect(detail("Liquidity").textContent).toBe("1-day share lock");
     const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
     expect(questions).toContain("Veda locks shares for 1 day after a deposit.");
-    expect(questions).toContain("Veda has not published when it pays a withdrawal.");
+    expect(questions).toContain("Withdrawal timing is unavailable for Veda.");
     expect(questions).not.toMatch(/redemption delay/i);
   });
 
@@ -1159,7 +1196,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     expect(screen.queryByText("Couldn't read this strategy")).toBeNull();
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
     expect(
       await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" })
@@ -1220,7 +1257,7 @@ describe("EarnStrategyRecord", () => {
     mocks.feed = {};
     view.rerender(recordElement());
     expectRecordShown();
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     expect(screen.getByText("1,203.92")).toBeTruthy();
     expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
     expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
@@ -1237,7 +1274,7 @@ describe("EarnStrategyRecord", () => {
     mocks.feed = { ...FEED_READING, error: new Error("Operation history unavailable") };
     view.rerender(recordElement());
     expectRecordShown();
-    expect(band().textContent).toContain("Active");
+    expect(band().textContent).toBe("Active position");
     expect(screen.getAllByText("Could not read")).toHaveLength(2);
   });
 

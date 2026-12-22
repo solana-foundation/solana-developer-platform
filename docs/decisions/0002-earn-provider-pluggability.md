@@ -840,7 +840,7 @@ So the exit now closes the account and returns the rent to whoever paid it:
 
 `isEarnVaultSponsorshipEnabled` requires `EARN_VAULT_FEE_SPONSORSHIP_ENABLED`
 and a Kora endpoint for the movement's cluster. On mainnet this covers direct
-Kamino custody deposits and withdrawals. Three additional flags default to off.
+Kamino custody deposits and withdrawals. Six additional flags default to off.
 
 - `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED` includes direct custody deposits and
   withdrawals for every admitted Jupiter Lend market.
@@ -848,6 +848,25 @@ Kamino custody deposits and withdrawals. Three additional flags default to off.
   Jupiter Lend when the Jupiter Lend flag is on.
 - `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` covers funding swaps into Kamino.
   Leave it off to keep Kamino swaps wallet-paid while rolling out Jupiter Lend.
+- `EARN_HASTRA_SPONSORSHIP_ENABLED` covers Hastra PRIME deposits and par
+  redemption requests and cancellations.
+- `EARN_PLUME_SPONSORSHIP_ENABLED` covers Plume deposits and redemptions. A
+  sponsored deposit requires the wallet's Plume share token account to exist
+  already (the builder refuses otherwise), so a fresh wallet creates it first.
+  The owner still pays LayerZero's native bridge fee on a redemption.
+- `EARN_VEDA_SPONSORSHIP_ENABLED` covers Veda deposits, direct withdrawals and
+  queued requests and cancellations.
+
+None of the last three covers a swap leg. A Veda first deposit, a Veda queue
+request and a Hastra par request charge the owner rent inside the provider's
+program, so the build prepends a System transfer of exactly that rent from the
+sponsor to the owner. Prod's mainnet Kora permits fee-payer transfers only with
+the Hastra or Veda program group. `resolveVaultSponsorship` grants the sponsor
+one prefund, naming the provider and the custody wallet, only for Veda and
+Hastra; before Kora signs, the sponsor waist
+(`services/sponsor-lamport-transfers.ts`) refuses any mainnet transaction with
+more than one such transfer, one on another movement or without a grant, one to
+any account but the granted owner, or one above 1,500,000 lamports.
 
 The sponsor pays the network fee and eligible account rent. Trading fees stay
 in the swap. SDP requests only approved Jupiter venues and checks the programs
@@ -1388,3 +1407,43 @@ it; the dashboard follows discovery's answer.
   that mirrors a production pick.
 - Exposure caps moved unchanged to
   `apps/sdp-api/src/services/earn/vault-exposure-caps.ts` (ADR 0004).
+
+## Embedded Earn sponsorship (PRO-1744)
+
+An owner-address deposit or withdrawal can request `sponsorFees: true`.
+The customer keeps signing authority and owns the position. The project
+opts in per preparation. Omission preserves owner payment or an explicit
+partner `feePayer`. A partner naming the Kora address still owes a fully
+signed transaction. A custody wallet keeps its existing provider policy.
+
+1. Embedded and custody requests share the existing cluster, provider,
+   movement and swap gates. Preparing a sponsored embedded action also
+   checks the managed budget switches before returning a signable quote.
+   Reuse the resolved sponsor for rent, simulation and fee payment.
+   Reject unavailable sponsorship without charging the owner.
+2. Submission binds the reviewed action and version to the stored build.
+   Verify the exact message including the blockhash, the owner's signature
+   and the empty sponsor slot. Save the owner authorization in
+   `operation_attempt_owner_signatures` atomically with queue acceptance.
+   Only a fully signed transaction has a transaction ID.
+3. The worker checks authority and expiry, verifies the saved authorization,
+   resolves the eligible payer again and requires the same address. Kora
+   co-signs through the existing sponsorship service. A disabled policy
+   at signing ends the operation with `SIGNING_REJECTED`. A policy read
+   failure remains retryable. Owners share one project quota. Managed
+   deployments apply the usual admission, budget reservation, rent policy
+   and reconciliation. Size the project budget for fees and account rent.
+4. Verify both signatures and the message before saving the broadcast bytes.
+   SDP sends through the normal Earn worker and records settlement against
+   the same operation. Retries reuse the signed attempt. A sponsor signature
+   does not change activity ownership. The wallet-broadcast scanner continues
+   to exclude sponsored builds.
+
+Apply the migration and upgrade workers before serving sponsored requests
+from the new API. Earlier revisions can keep using prepared wildcard
+queries on `operation_attempts` because its row type stays unchanged.
+
+For an immediate stop in managed deployments,
+use the existing sponsorship budget operator to disable the organization or
+project policy on the affected network. That stops new sponsorship across
+products in that scope. Already signed attempts can still land.

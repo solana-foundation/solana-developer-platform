@@ -7,6 +7,7 @@ import {
   earnShelfEntries,
   hasEarnDepositTvl,
   isComparableEarnTvlUsd,
+  isEarnTvlFigureExempt,
   isOnEarnShelf,
 } from "@sdp/types/earn-shelf";
 import {
@@ -77,8 +78,8 @@ export function earnShelfAdmission(row: ShelfAdmissionRow, nowMs = Date.now()): 
   ) {
     return "off_shelf";
   }
-  if (row.host_cluster === "devnet") {
-    // Devnet test vaults are exempt from the floor (`hasEarnDepositTvl`).
+  if (row.host_cluster === "devnet" || isEarnTvlFigureExempt(row.provider)) {
+    // Devnet test vaults and figure-exempt providers skip the TVL check (`hasEarnDepositTvl`).
     return "listed";
   }
   // A figure the stored schema could hold can be compared; every other stored
@@ -86,7 +87,11 @@ export function earnShelfAdmission(row: ShelfAdmissionRow, nowMs = Date.now()): 
   // figure says nothing about vault size — is no figure at all.
   if (!isComparableEarnTvlUsd(row.risk_metadata.tvlUsd)) return "missing_tvl";
   if (!areEarnFiguresFresh(row, nowMs)) return "stale_tvl";
-  return hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
+  return hasEarnDepositTvl({
+    hostCluster: row.host_cluster,
+    provider: row.provider,
+    riskMetadata: row.risk_metadata,
+  })
     ? "listed"
     : "low_tvl";
 }

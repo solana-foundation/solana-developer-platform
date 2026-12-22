@@ -5,6 +5,11 @@ description: Read positions, earnings and totals, including holdings opened outs
 ---
 
 Pass `ownerAddress` to `GET /v1/earn/positions` for one wallet's holdings.
+Both positions and [activity](#activity) accept any base58 Solana address
+that decodes to 32 bytes, including a program-derived address. A malformed
+address returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_address`. A valid address with no matches returns `200` and an empty list.
+
 These examples use `api` and `headers` from the [quickstart](/docs/earn/quickstart).
 
 <Tabs items={["TypeScript", "curl"]}>
@@ -179,3 +184,14 @@ narrow the list.
 Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See
 [activity filters](/docs/reference/api/earn/list-operations).
+
+### Reconcile customer and treasury activity
+
+For a treasury report, request positions with `sourceType=wallet` and
+use `scope=organization` on both [transactions](/docs/reference/api/payments/list-unified-transactions)
+and [transaction totals](/docs/reference/api/payments/summarize-unified-transactions).
+Use `scope=customers` for external owner movements across the project.
+Omitting the transaction scope includes all permitted rows, including
+older rows whose ownership is unknown. These filters apply before paging.
+The operations API still defaults to custody wallets. Pass `ownerAddress`
+for one customer's operations, including after a full exit. The dashboard also lists older Earn movements that predate operations.

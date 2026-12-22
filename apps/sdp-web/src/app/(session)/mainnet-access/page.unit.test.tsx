@@ -117,25 +117,42 @@ describe("mainnet request page", () => {
     expect(screen.queryByRole("link", { name: "Try the sandbox" })).toBeNull();
   });
 
-  it("says the request is in review once an admin has sent it", async () => {
-    loadAccess({
-      ...LOCKED,
-      state: "pending",
-      request: {
-        requestedAt: "2026-11-12T12:00:00.000Z",
-        requestedByUserId: "user_test_admin",
-        termsVersion: "2026-11-03",
-        notified: true,
-      },
-    });
-    state.sandboxOnBeta = true;
+  it.each([true, false])(
+    "shows a pending request when new requests are available: %s",
+    async (available) => {
+      loadAccess({
+        ...LOCKED,
+        available,
+        state: "pending",
+        request: {
+          requestedAt: "2026-11-12T12:00:00.000Z",
+          requestedByUserId: "user_test_admin",
+          termsVersion: "2026-11-03",
+          notified: true,
+        },
+      });
+      state.sandboxOnBeta = true;
 
+      await renderPage();
+
+      expect(
+        screen.getByText(
+          "Acme has requested mainnet access. You can try the sandbox while you wait."
+        )
+      ).toBeTruthy();
+      expect(screen.getByText("In review")).toBeTruthy();
+    }
+  );
+
+  it("reports a failed read once without claiming requests are closed", async () => {
+    loadAccess(LOCKED);
+    vi.mocked(mainnetLoad.loadMainnetAccess).mockResolvedValueOnce({ ok: false, error: "Offline" });
     await renderPage();
 
-    expect(
-      screen.getByText("Acme has requested mainnet access. You can try the sandbox while you wait.")
-    ).toBeTruthy();
-    expect(screen.getByText("In review")).toBeTruthy();
+    expect(mainnetLoad.loadMainnetAccess).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toContain("Offline");
+    expect(screen.queryByText(/requests aren't open/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Request mainnet access" })).toBeNull();
   });
 
   it("badges the product name Devnet on the hosted sandbox", async () => {

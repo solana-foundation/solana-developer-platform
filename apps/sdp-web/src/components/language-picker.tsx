@@ -7,7 +7,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@sdp/ui/dropdown-menu";
 import { LanguagesIcon } from "lucide-react";
@@ -56,10 +55,6 @@ export function LanguagePicker() {
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <p className="px-2 py-1.5 text-xs leading-4 text-text-extra-low">
-          {t("Shared.dashboardShell.moreLanguagesHint")}
-        </p>
       </DropdownMenuContent>
     </DropdownMenu>
   );

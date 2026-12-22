@@ -40,6 +40,8 @@ export interface EarnRuntimeEnvironment {
   WISDOMTREE_SANDBOX_API_KEY?: string;
   /** Read-only WisdomTree Fund Data key, independent of Connect OAuth. */
   WISDOMTREE_DATASPAN_API_KEY?: string;
+  /** Optional read-only Veda partner API key: mainnet vault TVL. */
+  VEDA_API_KEY?: string;
 }
 
 export interface EarnRuntimeContext {
@@ -356,6 +358,8 @@ export interface EarnVaultTransactionPlan {
   /** Already verified provider signatures bind this exact message. It cannot be recomposed. */
   providerTransaction?: {
     transactionBase64: string;
+    /** Lookup contents already read to verify this immutable message. */
+    resolvedLookupTables: Record<string, string[]>;
     additionalSigners: readonly string[];
     /** Conservative upper bound, proven against the managed pool after the build. */
     lastValidBlockHeight: string;
@@ -651,16 +655,32 @@ export type EarnVaultQueuedWithdrawalRequestLookup =
       request: EarnVaultQueuedWithdrawalRequest;
     };
 
-/**
- * Provider-neutral input for decoding one finalized transaction's queued-exit
- * lifecycle logs. The provider owns the trusted program/configuration used to
- * authenticate those logs; the reconciler supplies only durable request
- * identity and mint scales.
- */
+/** Finalized JSON receipt fields needed to identify log and inner instruction emitters. */
+export interface EarnVaultQueuedWithdrawalReceipt {
+  transaction: { message: { accountKeys: readonly string[] } };
+  meta: {
+    err: unknown;
+    logMessages?: readonly string[] | null;
+    loadedAddresses?: { writable: readonly string[]; readonly: readonly string[] };
+    innerInstructions?:
+      | readonly {
+          instructions: readonly { programIdIndex: number | bigint; data: string }[];
+        }[]
+      | null;
+  };
+}
+
+export interface EarnVaultQueuedWithdrawalLifecycleResult {
+  events: readonly EarnVaultQueuedWithdrawalLifecycleEvent[];
+  /** A missing event rules out a close only when all emission paths were readable. */
+  conclusive: boolean;
+}
+
 export interface EarnVaultQueuedWithdrawalLifecycleInput {
   providerReference: string;
   requestAddress: string;
-  logs: readonly string[] | null;
+  receipt: EarnVaultQueuedWithdrawalReceipt;
+  logsReadable: boolean;
   shareDecimals: number;
   assetDecimals: number;
 }
@@ -1005,8 +1025,6 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 export interface EarnDepositEligibilityInput {
   /** Only immediately before buildVaultDeposit, which checks its own destination. */
   phase?: "before_build";
-  /** API-resolved customer identity, never supplied directly by an API caller. */
-  customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */
   providerReference: string;
   /** The wallet whose deposit would settle — the address the provider must have verified. */
@@ -1032,7 +1050,6 @@ export interface EarnDepositEligibilityInput {
  * every permissionless vault.
  */
 export interface EarnDepositEligibilityProvider extends EarnVaultProvider {
-  readonly depositEligibilityCustomerScope?: { required: true; ineligibleReason: string };
   /**
    * Where a wallet this gate rejected goes to get approved: the issuer's own
    * KYC/KYB and wallet-whitelisting destination. Required, so a provider cannot
@@ -1106,14 +1123,14 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
     input: EarnVaultQueuedWithdrawalRequestInputByAddress
   ): Promise<EarnVaultQueuedWithdrawalRequestLookup>;
   /**
-   * Authenticate and decode finalized lifecycle logs using this provider's
+   * Authenticate and decode finalized lifecycle events using this provider's
    * own program/configuration. Required with the queue capability so the
    * durable reconciler never imports or branches on a concrete provider.
    */
   decodeQueuedWithdrawalLifecycleEvents(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalLifecycleInput
-  ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]>;
+  ): Promise<EarnVaultQueuedWithdrawalLifecycleResult>;
 }
 
 /**

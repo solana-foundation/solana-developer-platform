@@ -158,7 +158,6 @@ function SessionsSection({ user }: { user: UserResource }) {
 
   return (
     <RecordSection title={t("Shared.account.security.sessionsTitle")}>
-      <p className="text-meta text-secondary">{t("Shared.account.security.sessionsDescription")}</p>
       {sessions.error ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-body text-secondary">{t("Shared.account.security.sessionsFailed")}</p>

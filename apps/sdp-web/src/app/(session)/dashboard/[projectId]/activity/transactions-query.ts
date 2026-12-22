@@ -1,4 +1,5 @@
 import {
+  ACTIVITY_SCOPES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_STATUSES,
   type UnifiedTransactionModule,
@@ -10,6 +11,7 @@ export const TRANSACTION_PAGE_SIZES = [10, 25, 50, 100] as const;
 export const DEFAULT_TRANSACTION_PAGE_SIZE = 25;
 
 const rawFiltersSchema = z.object({
+  scope: z.enum(ACTIVITY_SCOPES).optional().catch(undefined),
   module: z.string().optional().catch(undefined),
   pageSize: z.coerce
     .number()
@@ -86,6 +88,7 @@ export function parseTransactionFilters(
 }
 
 const TRANSACTION_URL_PARAM_KEYS = [
+  "scope",
   "kind",
   "status",
   "custodyWalletId",
@@ -138,6 +141,7 @@ export function toTransactionsApiQuery(
 ): URLSearchParams {
   const query = new URLSearchParams({ limit: String(limit) });
   const values = {
+    scope: filters.scope ?? "organization",
     module: filters.module,
     kind: filters.kind,
     status: filters.status,

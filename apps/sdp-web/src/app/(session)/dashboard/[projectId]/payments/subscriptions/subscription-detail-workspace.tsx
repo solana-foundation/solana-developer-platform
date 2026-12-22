@@ -406,7 +406,6 @@ function CollectionsBlock({
         attempts={collectionAttempts}
         error={collectionAttemptsError}
         tokenLabelForMint={tokenLabelForMint}
-        pendingActivation={subscription.status === "pending_authorization"}
       />
       {collectionAttemptsError || (collectionAttemptsPage === 1 && pageCount === 1) ? null : (
         <ArrowPagination

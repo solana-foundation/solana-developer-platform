@@ -556,7 +556,6 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
-  const t = useTranslations();
   const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions, wallets, walletsError } = balances;
@@ -598,13 +597,8 @@ function EarnMarketsOverview({
           {hero === "loading" ? (
             <MarketsTilesSkeleton count={tiles.length} />
           ) : (
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0">
               <MarketsTiles tiles={tiles} />
-              {!dvp && canWrite ? (
-                <p className="text-meta text-secondary">
-                  {t("DashboardMarkets.overview.tradingUnavailable")}
-                </p>
-              ) : null}
             </div>
           )}
         </div>

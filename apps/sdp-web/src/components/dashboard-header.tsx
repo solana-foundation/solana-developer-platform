@@ -10,6 +10,10 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
 import {
+  scopedHref,
+  useActivityScope,
+} from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
+import {
   API_KEY_DETAIL_TABS,
   API_KEY_NEW_TABS,
 } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
@@ -267,6 +271,7 @@ export function HeaderBackAction({
   locked?: boolean;
 }) {
   const projectHref = useProjectHref();
+  const scope = useActivityScope();
   const content = (
     <>
       <ChevronLeftIcon className="size-4 block" />
@@ -292,7 +297,7 @@ export function HeaderBackAction({
   }
   return (
     <Link
-      href={projectHref(href)}
+      href={projectHref(href === ACTIVITY_HREF ? scopedHref(href, scope) : href)}
       className={cn(className, "text-secondary transition-colors hover:text-primary")}
     >
       {content}

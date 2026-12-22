@@ -38,7 +38,13 @@ import {
   updateSubscriptionPlanRequestSchema,
 } from "@/openapi/schemas/payments";
 import { walletBalancesQuerySchema } from "@/routes/payments/wallet-balances/schemas";
-import { DOCS_GROUP, declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
+import {
+  DOCS_GROUP,
+  declaredIdempotencyHeaders,
+  errorResponses,
+  type IdempotencyDocumentation,
+  jsonContent,
+} from "./helpers";
 import {
   createdPaymentRequestResponse,
   offrampCurrenciesResponse,
@@ -82,16 +88,27 @@ const synchronousWalletRequired =
 
 // Each matches the route's `idempotent()` step (ADR 0009); spec.test.ts checks.
 // Transfers and batches store any answer once their row is written.
-const movementKeyHeaders = declaredIdempotencyHeaders({
+const movementPolicy = {
   key: "required",
   serverErrors: "rerun",
   recovery: "record",
   storesAnswerAfterRecord: true,
+  storesSigningRefusal: true,
+} satisfies IdempotencyDocumentation;
+const transferKeyHeaders = declaredIdempotencyHeaders({
+  ...movementPolicy,
+  committedServerErrors: "recover",
 });
-const keyRequiredRerunHeaders = declaredIdempotencyHeaders({
+const batchKeyHeaders = declaredIdempotencyHeaders(movementPolicy);
+const recurringPolicy = {
   key: "required",
   serverErrors: "rerun",
   recovery: "record",
+} satisfies IdempotencyDocumentation;
+const keyRequiredRerunHeaders = declaredIdempotencyHeaders(recurringPolicy);
+const recurringSigningHeaders = declaredIdempotencyHeaders({
+  ...recurringPolicy,
+  storesSigningRefusal: true,
 });
 const keyAcceptedHeaders = declaredIdempotencyHeaders({
   key: "accepted",
@@ -163,7 +180,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: movementKeyHeaders,
+      headers: transferKeyHeaders,
       body: {
         required: true,
         content: jsonContent(createTransferRequestSchema),
@@ -265,7 +282,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Pays multiple recipients from one wallet in one or more provider-signed transactions. Check each recipient's status and [retry only failures](/docs/payments/send-payouts#recovering-from-a-partial-failure).",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: movementKeyHeaders,
+      headers: batchKeyHeaders,
       body: {
         required: true,
         content: jsonContent(createTransferBatchRequestSchema),
@@ -296,7 +313,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Resends only failed payments to the addresses recorded in the batch. Use a new key for each deliberate retry. Reuse that key if the response is lost.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: movementKeyHeaders,
+      headers: batchKeyHeaders,
       params: paymentTransferBatchIdParamsSchema,
     },
     responses: {
@@ -414,7 +431,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Updates a recurring payment. Changing an active schedule's terms, wallet, recipient or token replaces its on-chain subscription. Metadata and due dates update in place.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyRequiredRerunHeaders,
+      headers: recurringSigningHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
       body: {
         required: true,
@@ -445,7 +462,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Creates the on-chain plan and authorizes a pending recurring payment. Allow the token program's `Approve` instruction in the wallet policy for activation and collection.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyRequiredRerunHeaders,
+      headers: recurringSigningHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
       body: {
         required: false,
@@ -477,7 +494,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Permanently stops a pending, active or paused schedule. Pending schedules cancel off chain. Check `tokenApproval` to see whether another schedule still uses the approval.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyRequiredRerunHeaders,
+      headers: recurringSigningHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
     },
     responses: {
@@ -623,7 +640,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Starts a collection for a payment that's due. Track the returned transfer if it's still `processing`. The next due date advances only after confirmation.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyRequiredRerunHeaders,
+      headers: recurringSigningHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
     },
     responses: {

@@ -150,6 +150,12 @@ interface TransientTokenAccountPlan {
  * equality assertion: a lower live output makes the transfer fail, while a
  * higher output leaves a balance and makes the close fail. The whole composed
  * transaction rolls back in either case and callers rebuild at the new rate.
+ *
+ * The close refunds the owner, never a sponsor: Kora prices a close that pays
+ * its fee payer by reading the closed account's balance before signing, and
+ * this account exists only inside the transaction, so Kora refuses the sign
+ * with AccountNotFound. A sponsored plan instead has the owner return exactly
+ * the funded rent to the payer in a System transfer, so the sponsor nets zero.
  */
 export async function transientTokenAccountPlan(args: {
   runtime: HastraRuntime;
@@ -157,7 +163,6 @@ export async function transientTokenAccountPlan(args: {
   owner: Address;
   mint: Address;
   destination: Address;
-  refundTo: Address;
   amount: bigint;
 }): Promise<TransientTokenAccountPlan> {
   const rentLamports = await rentExemptMinimum(
@@ -191,7 +196,18 @@ export async function transientTokenAccountPlan(args: {
     ],
     settleInstructions: [
       transferClassicTokensInstruction(transient, args.destination, args.owner, args.amount),
-      closeClassicTokenAccountInstruction(transient, args.refundTo, args.owner),
+      closeClassicTokenAccountInstruction(transient, args.owner, args.owner),
+      ...(args.payer === args.owner
+        ? []
+        : [
+            planInstruction(
+              getTransferSolInstruction({
+                source: createNoopSigner(args.owner),
+                destination: args.payer,
+                amount: rentLamports,
+              })
+            ),
+          ]),
     ],
   };
 }

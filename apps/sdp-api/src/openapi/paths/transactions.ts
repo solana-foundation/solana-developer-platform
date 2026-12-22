@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DESCRIPTION_GATE } from "@/openapi/release-channel-values";
 import { errorResponseSchema } from "@/openapi/schemas/base";
 import {
+  dashboardTransactionsListResponseSchema,
   unifiedTransactionsListResponseSchema,
   unifiedTransactionsQuerySchema,
   unifiedTransactionsSummaryQuerySchema,
@@ -11,7 +12,6 @@ import {
 import { DOCS_GROUP, errorResponses, jsonContent } from "./helpers";
 import { PAYMENT_GROUPS } from "./payments";
 
-const responseSchema = z.object({ data: unifiedTransactionsListResponseSchema });
 const summaryResponseSchema = z.object({ data: unifiedTransactionsSummaryResponseSchema });
 
 const SUMMARY_DESCRIPTION =
@@ -26,7 +26,12 @@ function transactionListDescription(includeRamps: boolean): string {
     : description;
 }
 
-export function registerTransactionsPaths(registry: OpenAPIRegistry) {
+export function registerTransactionsPaths(registry: OpenAPIRegistry, publicOnly = false) {
+  const responseSchema = z.object({
+    data: publicOnly
+      ? unifiedTransactionsListResponseSchema
+      : dashboardTransactionsListResponseSchema,
+  });
   registry.registerPath({
     method: "get",
     path: "/v1/transactions",

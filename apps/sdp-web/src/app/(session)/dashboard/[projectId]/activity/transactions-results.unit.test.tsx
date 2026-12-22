@@ -23,6 +23,7 @@ import { stubMatchMedia } from "@/test/media-queries";
 import { required } from "@/test/required";
 import { FreshSWRCache } from "@/test/swr";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
+import type { PaymentTransferDetail } from "./transaction-detail.data";
 import { TransactionDetailWorkspace } from "./transaction-detail-workspace";
 import { enabledPaymentTransactionKinds } from "./transaction-modules";
 import type { TransactionsPageResult } from "./transactions-page.data";
@@ -30,6 +31,18 @@ import type { TransactionFilters } from "./transactions-query";
 import { TransactionsWorkspace } from "./transactions-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
+const flags = vi.hoisted(() => ({
+  earn: true,
+  markets: true,
+  payments: true,
+  custody: true,
+  issuance: true,
+}));
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
+  useOptionalDashboardWorkspace: () => ({ flags }),
+  useCanWrite: () => false,
+}));
 vi.mock("@/lib/use-solana-cluster", () => ({ useSolanaCluster: () => "devnet" }));
 
 const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
@@ -85,11 +98,16 @@ const EARN_LEGS: UnifiedTransaction[] = (["deposit", "withdraw"] as const).map((
   moduleStatus: "confirmed",
 }));
 
-function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
+function renderResults(
+  result: TransactionsPageResult,
+  filters: TransactionFilters,
+  lockedModule?: "payments"
+) {
   return render(
     <FreshSWRCache>
       <EnglishI18n>
         <TransactionsWorkspace
+          lockedModule={lockedModule}
           initialFilters={filters}
           initialResult={result}
           issuedTokensByMint={ISSUED_TOKENS}
@@ -103,13 +121,16 @@ function renderResults(result: TransactionsPageResult, filters: TransactionFilte
   );
 }
 
-function renderDetail(transaction: UnifiedTransaction) {
+function renderDetail(
+  transaction: UnifiedTransaction,
+  transfer: PaymentTransferDetail | null = null
+) {
   return render(
     <FreshSWRCache>
       <EnglishI18n>
         <TransactionDetailWorkspace
           transaction={transaction}
-          transfer={null}
+          transfer={transfer}
           issuedTokensByMint={ISSUED_TOKENS}
         />
       </EnglishI18n>
@@ -122,12 +143,12 @@ function rowOf(kind: string): HTMLTableRowElement {
   return required(screen.getByText(kind).closest("tr"));
 }
 
-/** The status, amount, contact and wallet cells of the row whose type reads `kind`. */
+/** The status, amount, detail and wallet cells of the row whose type reads `kind`. */
 function rowCells(kind: string) {
-  const [status, , amount, contact, wallet] = within(rowOf(kind))
+  const [status, , amount, detail, wallet] = within(rowOf(kind))
     .getAllByRole("cell")
     .map((cell) => cell.textContent);
-  return { status, amount, contact, wallet };
+  return { status, amount, detail, wallet };
 }
 
 beforeEach(() => {
@@ -145,12 +166,20 @@ afterEach(() => {
 
 describe("TransactionsResults", () => {
   it("shows a payment by its own status, with its token, contact and wallet named", () => {
-    renderResults({ transactions: [PAYMENT], nextCursor: null }, { cursors: [] });
+    renderResults(
+      { transactions: [PAYMENT], nextCursor: null },
+      { module: "payments", cursors: [] },
+      "payments"
+    );
+    expect(screen.getByRole("columnheader", { name: "Contact" })).toBeDefined();
 
+    expect(screen.getAllByRole("link", { name: "Acme Treasury" })[0].getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/payments/counterparty/cpty_test"
+    );
     expect(rowCells("Pay")).toEqual({
       status: "Confirmed",
       amount: "12.50 ACME",
-      contact: "Acme Treasury",
+      detail: "Acme Treasury",
       wallet: "Treasury",
     });
   });
@@ -161,28 +190,204 @@ describe("TransactionsResults", () => {
     expect(rowCells("Fund leg")).toEqual({
       status: "Pending",
       amount: "—",
-      contact: "—",
+      detail: "Delivery vs Payments",
       wallet: "—",
     });
   });
 
-  it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
-    renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
-
-    expect(rowOf("Earn deposit")).toBeDefined();
-    expect(rowOf("Earn withdrawal")).toBeDefined();
+  it("routes the sender, recipient and proof independently and keeps bank text local", () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const destination = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
+    const transfer: PaymentTransferDetail = {
+      id: PAYMENT.id,
+      custodyWalletId: PAYMENT.custodyWalletId,
+      providerWalletId: "provider",
+      status: "finalized",
+      signature: PAYMENT.signature,
+      rampsMemo: {},
+      direction: "outbound",
+      source: address,
+      destination,
+    };
+    renderDetail({ ...PAYMENT, activityWallet: { address } }, transfer);
+    expect(screen.getByRole("link", { name: "9WzDXw…AWWM" }).getAttribute("href")).toContain(
+      "/wallets/cwlt_test"
+    );
+    expect(screen.getByRole("link", { name: "7wypbX…goQ8" }).getAttribute("href")).toContain(
+      "/cpty_test"
+    );
+    expect(screen.getByRole("link", { name: "sig_pay" }).getAttribute("href")).toContain(
+      "/tx/sig_pay?cluster=devnet"
+    );
+    cleanup();
+    const bank = "bank_account_reference_123456";
+    renderDetail({ ...PAYMENT, counterpartyId: null }, { ...transfer, source: bank });
+    expect(screen.getByText(bank).closest("a")).toBeNull();
+    const explorer = screen.getByRole("link", { name: "7wypbX…goQ8" });
+    expect(explorer.getAttribute("href")).toContain(`/address/${destination}?cluster=devnet`);
+    expect(explorer.getAttribute("target")).toBe("_blank");
   });
 
-  it("opens a transaction's page from its row, by click or Enter", () => {
+  it.each(["onramp", "offramp"] as const)(
+    "opens the %s provider address in Explorer and the fiat recipient in Contacts",
+    (kind) => {
+      const wallet = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+      const provider = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
+      const inbound = kind === "onramp";
+      renderDetail(
+        { ...PAYMENT_WIRE, kind, activityWallet: { address: wallet } },
+        {
+          id: PAYMENT.id,
+          type: kind,
+          custodyWalletId: PAYMENT.custodyWalletId,
+          providerWalletId: "provider",
+          status: "finalized",
+          signature: PAYMENT.signature,
+          rampsMemo: {},
+          counterpartyDisplayName: "Acme Treasury",
+          direction: inbound ? "inbound" : "outbound",
+          source: inbound ? provider : wallet,
+          destination: inbound ? wallet : provider,
+        }
+      );
+      expect(screen.getByRole("link", { name: "7wypbX…goQ8" }).getAttribute("href")).toContain(
+        `/address/${provider}?cluster=devnet`
+      );
+      expect(screen.getByRole("link", { name: "Acme Treasury" }).getAttribute("href")).toContain(
+        "/payments/counterparty/cpty_test"
+      );
+      expect(screen.getByRole("link", { name: "9WzDXw…AWWM" }).getAttribute("href")).toContain(
+        "/wallets/cwlt_test"
+      );
+    }
+  );
+
+  it("prefers a wallet label, then the customer reference, then a shortened Solana address", () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const activityWallet = { address, externalId: "customer_12345" };
+    renderResults(
+      {
+        transactions: [
+          { ...PAYMENT, activityWallet: { address } },
+          { ...EARN_LEGS[0], activityWallet },
+          { ...EARN_LEGS[1], activityWallet: { address } },
+        ],
+        nextCursor: null,
+      },
+      { scope: "all", cursors: [] }
+    );
+    expect(rowCells("Pay").wallet).toBe("Treasury");
+    expect(rowCells("Deposit")).toMatchObject({ wallet: "customer_12345", detail: "Earn" });
+    expect(rowCells("Withdrawal").wallet).toBe("9WzDXw…AWWM");
+    for (const link of within(rowOf("Withdrawal")).getAllByRole("link", { name: "9WzDXw…AWWM" })) {
+      expect(link.closest("[title]")?.getAttribute("title")).toBe(address);
+    }
+    cleanup();
+    renderDetail({ ...PAYMENT, custodyWalletLabel: "  ", activityWallet: { address } });
+    expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();
+  });
+
+  it.each(["organization", "customers", "all"] as const)(
+    "shows Movement and module Type in global %s activity",
+    (scope) => {
+      const activityWallet = { address: "owner", externalId: "customer_12345" };
+      const rows = EARN_LEGS.map((leg) =>
+        scope === "organization"
+          ? { ...leg, custodyWalletLabel: "Treasury" }
+          : { ...leg, activityWallet }
+      );
+      renderResults(
+        {
+          transactions: scope === "customers" ? rows : [...rows, PAYMENT],
+          nextCursor: null,
+        },
+        { scope, cursors: [] }
+      );
+      expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+        "Status",
+        "Movement",
+        "Amount",
+        "Type",
+        "Wallet",
+        "Created",
+      ]);
+      expect(screen.queryByText("Acme Treasury")).toBeNull();
+      if (scope !== "customers") expect(rowCells("Pay").detail).toBe("Payments");
+      for (const kind of ["Deposit", "Withdrawal"]) {
+        const [, mobile, , type, wallet] = within(rowOf(kind)).getAllByRole("cell");
+        expect(type.textContent).toBe("Earn");
+        expect(wallet.textContent).toBe(scope === "organization" ? "Treasury" : "customer_12345");
+        expect(mobile.textContent).toContain("Earn");
+        expect(mobile.textContent).toContain(wallet.textContent);
+      }
+    }
+  );
+
+  it("gives the movement its own native link alongside the wallet and token links", () => {
     renderResults({ transactions: [PAYMENT, DVP_LEG], nextCursor: null }, { cursors: [] });
-
-    fireEvent.click(screen.getByText("Pay"));
-    expect(dashboardRouter.push).toHaveBeenLastCalledWith(`${TRANSACTIONS_PATH}/xfr_pay`);
-
-    fireEvent.keyDown(rowOf("Fund leg"), { key: "Enter" });
-    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+    expect(screen.getByRole("link", { name: "Pay" }).getAttribute("href")).toBe(
+      `${TRANSACTIONS_PATH}/xfr_pay`
+    );
+    expect(screen.getByRole("link", { name: "Fund leg" }).getAttribute("href")).toBe(
       `${TRANSACTIONS_PATH}/dvp_trade%3Afund%3Aa`
     );
+    expect(screen.getByRole("link", { name: "ACME" }).getAttribute("href")).toBe(
+      `/dashboard/prj_test_sandbox/issuance/${ISSUED_TOKEN.id}`
+    );
+    expect(document.querySelector("a a, a button, button a")).toBeNull();
+  });
+
+  it("keeps customer, custody, and copy actions separate in All", async () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const activityWallet = { address, externalId: "customer_12345" };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    renderResults(
+      {
+        transactions: [
+          { ...PAYMENT, activityWallet },
+          { ...EARN_LEGS[0], activityWallet },
+        ],
+        nextCursor: null,
+      },
+      { scope: "all", cursors: [] }
+    );
+    const earn = within(rowOf("Deposit"));
+    const links = earn.getAllByRole("link", { name: "customer_12345" });
+    expect(links).toHaveLength(2);
+    for (const link of links)
+      expect(link.getAttribute("href")).toBe(
+        `/dashboard/prj_test_sandbox/markets/earn?tab=customers&customers=all&customer=${address}`
+      );
+    expect(earn.getByRole("link", { name: "Deposit" }).getAttribute("href")).toContain(
+      "?scope=all"
+    );
+    expect(
+      within(rowOf("Pay")).getAllByRole("link", { name: "Treasury" })[0].getAttribute("href")
+    ).toBe("/dashboard/prj_test_sandbox/wallets/cwlt_test");
+    fireEvent.click(earn.getAllByRole("button", { name: /copy wallet address/i })[0]);
+    expect(writeText).toHaveBeenCalledWith(address);
+    expect(dashboardRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the customer label without a link when Earn is unavailable", () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    flags.earn = false;
+    try {
+      renderResults(
+        {
+          transactions: [
+            { ...EARN_LEGS[0], activityWallet: { address, externalId: "customer_12345" } },
+          ],
+          nextCursor: null,
+        },
+        { scope: "all", cursors: [] }
+      );
+      expect(rowCells("Deposit").wallet).toBe("customer_12345");
+      expect(screen.queryByRole("link", { name: "customer_12345" })).toBeNull();
+    } finally {
+      flags.earn = true;
+    }
   });
 
   it("reads the next page with the cursor the API returned, and puts it in the URL", async () => {
@@ -195,7 +400,7 @@ describe("TransactionsResults", () => {
 
     await waitFor(() =>
       expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-        "/api/dashboard/payments/transactions?limit=25&cursor=cursor_2",
+        "/api/dashboard/payments/transactions?limit=25&scope=organization&cursor=cursor_2",
       ])
     );
     expect(window.location.search).toBe("?cursor=cursor_2&cursors=cursor_2");
@@ -243,7 +448,11 @@ describe("TransactionsResults", () => {
       "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_test"
     );
     expect(screen.getByText("Outbound")).toBeDefined();
-    expect(operations).toHaveBeenCalledWith({ movementId: "earn_op_deposit", limit: 1 });
+    expect(operations).toHaveBeenCalledWith({
+      movementId: "earn_op_deposit",
+      limit: 1,
+      scope: "all",
+    });
   });
 
   it("calls a withdrawal's shares redeemed while its payout is unobserved", async () => {
@@ -304,7 +513,7 @@ describe("TransactionsResults", () => {
 
     await screen.findByRole("link", { name: "Test Vault" });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "4 shares redeemed in Test Vault"
+      "4.00 shares redeemed in Test Vault"
     );
   });
 
@@ -365,7 +574,7 @@ describe("TransactionsResults", () => {
     );
 
     await screen.findByRole("link", { name: "Test Vault" });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("4 shares in Test Vault");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("4.00 shares in Test Vault");
   });
 
   it("reads nothing from Earn for another module's row", () => {
@@ -402,12 +611,12 @@ describe("TransactionsResults", () => {
     expect(screen.getByText("Updating activity")).toBeDefined();
     expect(screen.queryByText("No transactions found")).toBeNull();
 
-    await waitFor(() => expect(screen.getAllByText("Acme Treasury").length).toBeGreaterThan(0), {
+    await waitFor(() => expect(rowCells("Pay").detail).toBe("Payments"), {
       timeout: 6_000,
     });
     expect(screen.queryByText("Updating activity")).toBeNull();
     expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-      "/api/dashboard/payments/transactions?limit=25",
+      "/api/dashboard/payments/transactions?limit=25&scope=organization",
     ]);
   }, 10_000);
 

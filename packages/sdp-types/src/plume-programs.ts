@@ -17,6 +17,27 @@ export const PLUME_PROGRAMS = {
   messageTransmitter: "CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC",
 } as const;
 
+/**
+ * Programs the OFT `send` reaches through LayerZero's endpoint: the send library, its fee
+ * quotes and the DVNs Plume's OApp configuration names. Kora checks inner instructions
+ * against its allowlist, so a sponsored redemption needs every one. Read from finalized
+ * mainnet nOPAL and nBND redemptions (2026-12-18); a DVN Plume adds later fails closed.
+ */
+export const PLUME_LAYERZERO_SEND_PROGRAMS = {
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  sendLibrary: "7a4WjyR8VZ7yZz5XJAKm39BUGn5iT9CKcv2pmG9tdXVH",
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  executor: "6doghB248px58JSSwG4qejQ46kFMW4AMj7vzJnWZHNZn",
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  priceFeed: "8ahPGPjEbpgGaZx2NV1iG5Shj7TDwvsjkEDcGWjt94TP",
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  dvnA: "HtEYV4xB4wvsj5fgTkcfuChYpvGYzgzwvNhgDZQNh7wW",
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  dvnB: "4Z436PCb83Ft9dMRtwZ2mK7ZQtqVhbFEC3BYna9qB7B9",
+  // biome-ignore lint/security/noSecrets: public LayerZero program address.
+  dvnC: "4fs6aL12L18K5giDy9Dgxgrb3aNRYiuRV2a7JPPj3e7F",
+} as const;
+
 const PLUME_MAINNET_BRIDGE_ACCOUNTS = {
   // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
   relayer: "0x7de01896d36bea9cf072ac64e41685418941d8be",

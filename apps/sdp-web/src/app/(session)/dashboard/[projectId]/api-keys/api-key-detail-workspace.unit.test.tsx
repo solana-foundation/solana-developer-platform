@@ -280,6 +280,16 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     }
   });
 
+  it("distinguishes wallet scope from signing grants and key limits from organization rules", () => {
+    const key = testApiKey({ grants: ["transfers.read"], walletScope: "all", allowedIps: null });
+    serveKey(key, noWrite, key);
+    renderKey(key);
+    switchTab("?tab=configuration");
+
+    expect(within(walletsSection()).getByText(/If this key has signing permissions/)).toBeTruthy();
+    expect(screen.getByText("No additional IP restrictions on this key")).toBeTruthy();
+  });
+
   it("saves Selected wallets with none picked once the last wallet is unticked", async () => {
     const restricted = testApiKey({ walletScope: "selected", walletIds: [TREASURY.id] });
     const fetchMock = serveKey(
@@ -295,6 +305,27 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     expect(
       within(walletsSection()).getByText("No wallet picked. This key signs with no wallet.")
     ).toBeTruthy();
+    await user.click(button("Save"));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(within(walletsSection()).getByText("This key signs with no wallet.")).toBeTruthy();
+    expect(sentDashboardWrites(fetchMock).map(({ body }) => body)).toEqual([
+      { walletScope: "selected", walletIds: [] },
+    ]);
+  });
+
+  it("saves No wallets for a key that lists a wallet as Selected with no wallet ids", async () => {
+    const restricted = testApiKey({ walletScope: "selected", walletIds: [TREASURY.id] });
+    const fetchMock = serveKey(
+      restricted,
+      () => dashboardDataResponse(200, { success: true }),
+      testApiKey({ walletScope: "selected", walletIds: [] })
+    );
+    const user = renderKey(restricted);
+    switchTab("?tab=configuration");
+
+    await user.click(within(walletsSection()).getByRole("button", { name: "Edit" }));
+    await user.click(within(walletsSection()).getByRole("radio", { name: /^No wallets/ }));
     await user.click(button("Save"));
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());

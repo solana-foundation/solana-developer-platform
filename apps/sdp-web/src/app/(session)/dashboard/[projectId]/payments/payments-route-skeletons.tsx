@@ -3,8 +3,11 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import type { ReactNode } from "react";
+import { ActivityScopeSkeleton } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope-skeleton";
+import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
 import { RECENT_DEPOSIT_COLUMN_WIDTHS } from "@/app/(session)/dashboard/[projectId]/payments/ramps/components/recent-deposit-columns";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import type { DashboardFlags } from "@/flags/dashboard";
 
 const TABLE_ROW_IDS = [
   "payments-loading-row-1",
@@ -140,8 +143,10 @@ function ListTableSkeleton({ variant }: { variant: ListSkeletonVariant }) {
 function ListPageSkeleton({
   layout,
   children,
+  showScope,
 }: {
   layout: ListSkeletonVariant;
+  showScope?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -150,6 +155,7 @@ function ListPageSkeleton({
       data-loading-layout={layout}
       aria-busy="true"
     >
+      {showScope && <ActivityScopeSkeleton />}
       <ListToolbarSkeleton />
       {children ?? <ListTableSkeleton variant={layout} />}
     </DashboardWorkspaceOverviewPanel>
@@ -517,9 +523,12 @@ export function TransactionsResultsSkeleton() {
   );
 }
 
-export function PaymentsTransactionsPageSkeleton() {
+export function PaymentsTransactionsPageSkeleton({ flags }: { flags?: DashboardFlags }) {
   return (
-    <ListPageSkeleton layout="activity">
+    <ListPageSkeleton
+      layout="activity"
+      showScope={flags && enabledTransactionModules(flags).includes("earn")}
+    >
       <TransactionsResultsSkeleton />
     </ListPageSkeleton>
   );

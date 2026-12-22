@@ -83,7 +83,6 @@ function EmptyDirectory() {
       <ListEmptyState
         hidesPageAction={canWrite}
         message={t("DashboardPayments.counterparty.noContacts")}
-        description={t("DashboardPayments.counterparty.noContactsDescription")}
         action={
           canWrite ? (
             <Button asChild size="sm">

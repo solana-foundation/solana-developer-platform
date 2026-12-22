@@ -1,4 +1,6 @@
 import {
+  EARN_TVL_FIGURE_EXEMPT_PROVIDERS,
+  EARN_TVL_FLOOR_EXEMPT_PROVIDERS,
   type EarnShelf,
   earnShelfEntries,
   earnShelfPredicates,
@@ -142,7 +144,13 @@ describe("earnShelfPredicates", () => {
 
 describe("mainnet deposit TVL policy", () => {
   it.each([10_000_000, 10_000_000.01, 50_000_000])("admits reported USD TVL %s", (tvlUsd) => {
-    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(true);
+    expect(
+      hasEarnDepositTvl({
+        hostCluster: "mainnet-beta",
+        provider: "kamino",
+        riskMetadata: { tvlUsd },
+      })
+    ).toBe(true);
   });
 
   it("admits a stored 9999999.9999999999 figure by rounding to the floor as a number", () => {
@@ -153,6 +161,7 @@ describe("mainnet deposit TVL policy", () => {
     expect(
       hasEarnDepositTvl({
         hostCluster: "mainnet-beta",
+        provider: "kamino",
         riskMetadata: { tvlUsd: Number("9999999.9999999999") },
       })
     ).toBe(true);
@@ -172,15 +181,56 @@ describe("mainnet deposit TVL policy", () => {
     Number.POSITIVE_INFINITY,
     1e30,
   ])("refuses unknown, malformed or insufficient mainnet USD TVL %j", (tvlUsd) => {
-    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(
-      false
-    );
+    expect(
+      hasEarnDepositTvl({
+        hostCluster: "mainnet-beta",
+        provider: "kamino",
+        riskMetadata: { tvlUsd },
+      })
+    ).toBe(false);
   });
 
   it("exempts devnet test vaults, including when TVL is absent or small", () => {
     for (const riskMetadata of [{}, { tvlUsd: 1 }]) {
-      expect(hasEarnDepositTvl({ hostCluster: "devnet", riskMetadata })).toBe(true);
+      expect(hasEarnDepositTvl({ hostCluster: "devnet", provider: "kamino", riskMetadata })).toBe(
+        true
+      );
     }
+  });
+
+  it("skips the whole TVL check for a figure-exempt provider", () => {
+    for (const tvlUsd of [undefined, null, -1, "10000000", 0, 6]) {
+      expect(
+        hasEarnDepositTvl({
+          hostCluster: "mainnet-beta",
+          provider: "veda",
+          riskMetadata: { tvlUsd },
+        })
+      ).toBe(true);
+    }
+    expect(EARN_TVL_FIGURE_EXEMPT_PROVIDERS).toEqual(["veda"]);
+  });
+
+  it("waives only the amount for an exempt provider: any valid non-negative figure admits", () => {
+    for (const tvlUsd of [0, 1, 9_999_999.99, 10_000_000]) {
+      expect(
+        hasEarnDepositTvl({
+          hostCluster: "mainnet-beta",
+          provider: "plume",
+          riskMetadata: { tvlUsd },
+        })
+      ).toBe(true);
+    }
+    for (const tvlUsd of [undefined, null, -1, "10000000", Number.NaN, 1e30]) {
+      expect(
+        hasEarnDepositTvl({
+          hostCluster: "mainnet-beta",
+          provider: "plume",
+          riskMetadata: { tvlUsd },
+        })
+      ).toBe(false);
+    }
+    expect(EARN_TVL_FLOOR_EXEMPT_PROVIDERS).toEqual(["plume"]);
   });
 
   it("compares only figures the stored schema could hold, so 1e30 is no figure at all", () => {

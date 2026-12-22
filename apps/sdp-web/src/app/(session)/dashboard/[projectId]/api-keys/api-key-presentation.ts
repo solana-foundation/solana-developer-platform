@@ -182,6 +182,9 @@ export function apiKeyWalletScopeSummary(
               : walletDisplayName(wallet),
         };
       });
+      if (names.length === 0) {
+        return { label: t("DashboardCustody.apiKeyWalletsNone"), names: null };
+      }
       const label =
         names.length === 1
           ? t("DashboardCustody.apiKeysPage.walletCountOne")
