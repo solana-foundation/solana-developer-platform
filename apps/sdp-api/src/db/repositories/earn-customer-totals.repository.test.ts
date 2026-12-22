@@ -1,5 +1,5 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import { OPERATION_NETWORK_FEE_KIND } from "@sdp/types/operations";
+import { type EarnTransactionFailureCode, OPERATION_NETWORK_FEE_KIND } from "@sdp/types/operations";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -464,7 +464,7 @@ describe("customer network fees", () => {
 
   it("counts a failure with no recorded fee only when a receipt showed it", async () => {
     // A failure never settles, so it counts on the day SDP saw it.
-    const failed = (code: string | null) => ({
+    const failed = (code: EarnTransactionFailureCode | null) => ({
       status: "failed",
       failure_code: code,
       failure_reason: "reason",

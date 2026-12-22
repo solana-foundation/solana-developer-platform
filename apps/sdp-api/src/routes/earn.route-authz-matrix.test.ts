@@ -84,7 +84,7 @@ function requestAsKey(
         ...(method === "GET" ? {} : { "Content-Type": "application/json" }),
         ...extraHeaders,
       },
-      ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+      body: method === "GET" ? undefined : JSON.stringify(body),
     },
     env
   );
