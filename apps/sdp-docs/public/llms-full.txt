@@ -2698,10 +2698,12 @@ SDP checks finalized transactions that land within 24 hours of preparation.
 It verifies the prepared message, the shares taken from the owner, and the
 payout to the owner before it records the withdrawal. Check
 `result.signature` and `result.settledAmount` on the same operation. The
-last scan and receipt retries can finish later. If the shares came from a
+last scan and receipt retries can finish later.
+
+If the shares came from a
 [deposit you broadcast](/docs/earn/deposits#broadcast-from-your-wallet) that
-SDP hasn't recorded yet, SDP records that deposit first. The withdrawal can
-complete a few minutes later.
+SDP hasn't recorded yet, SDP records that deposit first. That can delay the
+withdrawal's result by up to about 30 minutes.
 
 Save the signature and check it on Solana before retrying or refreshing the
 operation. Tracking is best effort. Use `/submit` for delayed withdrawals,

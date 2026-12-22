@@ -76,8 +76,9 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 Neither the cursor nor the lease wakes an execution worker.
 A full pass has searched through `owner_scan_until_slot` (0329), its head's
 slot. It only grows, and a pass the previous image finished leaves it behind.
-`waitsForEarlierDeposit` reuses the claim's eligibility, so only a deposit scan
-that can still run holds back a withdrawal from discovered shares.
+`waitsForEarlierDeposit` holds back a withdrawal from discovered shares while an
+earlier deposit is unrecorded: until its scan searches past the withdrawal, or,
+once submitted, until the worker records or fails it.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its

@@ -209,7 +209,15 @@ export async function observeOwnerTransactions(env: Env) {
   ) {
     if (built.movement_id !== null) return true;
     if (built.direction !== "withdrawal" || built.position_id !== null) return false;
-    return waitsForEarlierDeposit(db, scan, built, slot);
+    const waiting = await waitsForEarlierDeposit(db, scan, slot);
+    if (waiting)
+      logEvent("info", {
+        event: "sdp_api_earn_owner_withdrawal_waiting",
+        operation_id: scan.id,
+        environment: scan.environment,
+        provider: built.provider,
+      });
+    return waiting;
   }
 
   const results = await mapSettledWithConcurrency(scans, 8, async (scan) => {

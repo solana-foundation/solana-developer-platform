@@ -8,6 +8,7 @@ import {
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
 import { EARN_WITHDRAWAL_ROUTE_BY_ID } from "@sdp/types/earn-withdrawal-routes";
+import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
 import { EARN_ATOMIC_DEPOSIT_PROVIDERS } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
@@ -45,9 +46,9 @@ const preparedOwnerBuild = `(
  */
 const preparedOwnerTransaction = `${preparedOwnerBuild}
           AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
-/** An accepted submit hands the operation to the execution worker. */
-const unsubmitted = `NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
-                           AND a.execution_requested_at IS NOT NULL)`;
+/** Accepted by `/submit`, so its scan has stopped, and not recorded by the worker yet. */
+const unrecordedSubmission = `o.status <> 'prepared' AND b.status = 'active' AND b.movement_id IS NULL
+          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'`;
 
 /** The holdings CTE includes both claims on a wallet. A prepared build blocks
  * inference of an outside transfer. A matched or held receipt also withholds
@@ -112,7 +113,8 @@ export function claimOwnerTransactionScans(
           AND (o.claim_until IS NULL OR o.claim_until <= now())
           AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
           AND o.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
-          AND ${unsubmitted}
+          AND NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
+                           AND a.execution_requested_at IS NOT NULL)
         ORDER BY ${due}, o.id LIMIT 64 FOR UPDATE OF o SKIP LOCKED
      )
      UPDATE operations o SET
@@ -237,37 +239,39 @@ export async function advanceOwnerTransactionScans(
 }
 
 /**
- * A withdrawal prepared from discovered shares can spend a deposit whose scan
- * has not recorded it yet. Recorded first, it would import the holding with an
- * unknown cost basis. It waits while a deposit prepared before it, on the same
- * owner and vault, is unrecorded and its scan has not searched through the
- * withdrawal's landing slot: a deposit it spent landed first. Only scans that
- * can still run count, so an abandoned preparation holds it only until that
- * scan's next full pass, never for the 24-hour window.
+ * A withdrawal prepared from discovered shares can spend a deposit SDP has not
+ * recorded yet. Recorded first, it would import the holding with an unknown
+ * cost basis. It waits while a deposit prepared before it, on the same owner
+ * and vault, is unrecorded and its scan has not searched through the
+ * withdrawal's landing slot: a deposit it spent landed first. An abandoned
+ * preparation holds it only until that scan's next full pass, never for the
+ * 24-hour window. A submitted deposit is no longer scanned, so it holds the
+ * withdrawal until the worker records or fails it.
  */
 export async function waitsForEarlierDeposit(
   db: DatabaseExecutor,
   withdrawal: OwnerTransactionScan,
-  build: { provider: string; vault_address: string; created_at: string },
   landedSlot: bigint
 ) {
   const blocking = await db.queryOne(
-    `SELECT 1 FROM operations o
+    `SELECT 1 FROM earn_wallet_transactions landed
+       JOIN operations o ON o.organization_id = landed.organization_id
+        AND o.project_id = landed.project_id AND o.environment = landed.environment
        ${ownerTransactionJoin}
-      WHERE o.organization_id = ? AND o.project_id = ? AND o.environment = ?
-        AND o.kind = 'earn.deposit' AND ${preparedOwnerTransaction} AND ${unsubmitted}
-        AND b.owner_address = ? AND b.provider = ? AND b.vault_address = ?
-        AND ${preparedAt} < sdp_try_parse_timestamp(?)
+      WHERE landed.id = ? AND landed.organization_id = ? AND landed.project_id = ?
+        AND landed.environment = ?
+        AND o.kind = 'earn.deposit' AND o.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
+        AND ((${preparedOwnerTransaction}) OR (${unrecordedSubmission}))
+        AND b.owner_address = landed.owner_address AND b.provider = landed.provider
+        AND b.vault_address = landed.vault_address
+        AND ${preparedAt} < sdp_try_parse_timestamp(landed.created_at)
         AND (o.owner_scan_until_slot IS NULL OR o.owner_scan_until_slot < ?)
       LIMIT 1`,
     [
+      withdrawal.build_id,
       withdrawal.organization_id,
       withdrawal.project_id,
       withdrawal.environment,
-      withdrawal.owner_address,
-      build.provider,
-      build.vault_address,
-      build.created_at,
       landedSlot.toString(),
     ]
   );

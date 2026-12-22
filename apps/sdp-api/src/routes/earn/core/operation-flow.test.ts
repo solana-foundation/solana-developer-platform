@@ -1377,6 +1377,46 @@ describe("Earn customer balances", () => {
     });
   });
 
+  it("keeps waiting for a submitted deposit until the worker records it", async () => {
+    const db = getDb(env);
+    const deposit = await externalDeposit(false);
+    const withdrawal = await ownerWithdrawal(discoveredHolding());
+    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, deposit.entry]);
+    clusterRpc.answer("getTransaction", withdrawal.receipt);
+    const accepted = await request(
+      `operations/${deposit.operation.id}/submit`,
+      "POST",
+      action(deposit.operation, deposit.landed.signed),
+      "submitted-deposit"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+
+    // Accepted, but nothing is recorded until the worker runs. Its scan has stopped.
+    const events = vi.spyOn(moneyPathEvents, "logEvent");
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    expect(receiptReads()).toBe(0);
+    expect(events).toHaveBeenCalledWith(
+      "info",
+      expect.objectContaining({
+        event: "sdp_api_earn_owner_withdrawal_waiting",
+        operation_id: withdrawal.operation.id,
+      })
+    );
+
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+
+    await scanDue(withdrawal.operation.id, true);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 2 });
+    expect(await db.queryOne("SELECT cost_basis_known FROM earn_positions")).toEqual({
+      cost_basis_known: true,
+    });
+  });
+
   it("stops waiting for an unsigned deposit once its scan searches past the withdrawal", async () => {
     const db = getDb(env);
     const deposit = await externalDeposit(false);
