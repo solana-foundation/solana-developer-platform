@@ -33,6 +33,7 @@ import {
   earnPositionsQuerySchema,
 } from "./core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
+import { customerReferenceRoutes } from "./customer-reference";
 import { isEarnExitOrRead } from "./exits";
 
 export const earnRoutes = new Hono<{ Bindings: Env }>();
@@ -87,6 +88,7 @@ earn.get(
   meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
   getEarnPosition
 );
+earn.route("/customer-reference", customerReferenceRoutes);
 earn.post(
   "/deposit",
   requireAction("earn.execute"),

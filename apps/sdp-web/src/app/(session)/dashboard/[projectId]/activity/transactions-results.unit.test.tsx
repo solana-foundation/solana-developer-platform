@@ -85,11 +85,16 @@ const EARN_LEGS: UnifiedTransaction[] = (["deposit", "withdraw"] as const).map((
   moduleStatus: "confirmed",
 }));
 
-function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
+function renderResults(
+  result: TransactionsPageResult,
+  filters: TransactionFilters,
+  lockedModule?: "payments"
+) {
   return render(
     <FreshSWRCache>
       <EnglishI18n>
         <TransactionsWorkspace
+          lockedModule={lockedModule}
           initialFilters={filters}
           initialResult={result}
           issuedTokensByMint={ISSUED_TOKENS}
@@ -122,12 +127,12 @@ function rowOf(kind: string): HTMLTableRowElement {
   return required(screen.getByText(kind).closest("tr"));
 }
 
-/** The status, amount, contact and wallet cells of the row whose type reads `kind`. */
+/** The status, amount, detail and wallet cells of the row whose type reads `kind`. */
 function rowCells(kind: string) {
-  const [status, , amount, contact, wallet] = within(rowOf(kind))
+  const [status, , amount, detail, wallet] = within(rowOf(kind))
     .getAllByRole("cell")
     .map((cell) => cell.textContent);
-  return { status, amount, contact, wallet };
+  return { status, amount, detail, wallet };
 }
 
 beforeEach(() => {
@@ -145,12 +150,17 @@ afterEach(() => {
 
 describe("TransactionsResults", () => {
   it("shows a payment by its own status, with its token, contact and wallet named", () => {
-    renderResults({ transactions: [PAYMENT], nextCursor: null }, { cursors: [] });
+    renderResults(
+      { transactions: [PAYMENT], nextCursor: null },
+      { module: "payments", cursors: [] },
+      "payments"
+    );
+    expect(screen.getByRole("columnheader", { name: "Contact" })).toBeDefined();
 
     expect(rowCells("Pay")).toEqual({
       status: "Confirmed",
       amount: "12.50 ACME",
-      contact: "Acme Treasury",
+      detail: "Acme Treasury",
       wallet: "Treasury",
     });
   });
@@ -161,17 +171,69 @@ describe("TransactionsResults", () => {
     expect(rowCells("Fund leg")).toEqual({
       status: "Pending",
       amount: "—",
-      contact: "—",
+      detail: "Delivery vs Payments",
       wallet: "—",
     });
   });
 
-  it("names Earn rows as Earn movements, apart from a Payments deposit", () => {
-    renderResults({ transactions: [...EARN_LEGS], nextCursor: null }, { cursors: [] });
-
-    expect(rowOf("Earn deposit")).toBeDefined();
-    expect(rowOf("Earn withdrawal")).toBeDefined();
+  it("prefers a wallet label, then the customer reference, then a shortened Solana address", () => {
+    const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const activityWallet = { address, externalId: "customer_12345" };
+    renderResults(
+      {
+        transactions: [
+          { ...PAYMENT, activityWallet: { address } },
+          { ...EARN_LEGS[0], activityWallet },
+          { ...EARN_LEGS[1], activityWallet: { address } },
+        ],
+        nextCursor: null,
+      },
+      { scope: "all", cursors: [] }
+    );
+    expect(rowCells("Pay").wallet).toBe("Treasury");
+    expect(rowCells("Deposit")).toMatchObject({ wallet: "customer_12345", detail: "Earn" });
+    expect(rowCells("Withdrawal").wallet).toBe("9WzDXw…AWWM");
+    expect(within(rowOf("Withdrawal")).getByTitle(address)).toBeDefined();
+    cleanup();
+    renderDetail({ ...PAYMENT, custodyWalletLabel: "  ", activityWallet: { address } });
+    expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();
   });
+
+  it.each(["organization", "customers", "all"] as const)(
+    "shows Movement and module Type in global %s activity",
+    (scope) => {
+      const activityWallet = { address: "owner", externalId: "customer_12345" };
+      const rows = EARN_LEGS.map((leg) =>
+        scope === "organization"
+          ? { ...leg, custodyWalletLabel: "Treasury" }
+          : { ...leg, activityWallet }
+      );
+      renderResults(
+        {
+          transactions: scope === "customers" ? rows : [...rows, PAYMENT],
+          nextCursor: null,
+        },
+        { scope, cursors: [] }
+      );
+      expect(screen.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+        "Status",
+        "Movement",
+        "Amount",
+        "Type",
+        "Wallet",
+        "Created",
+      ]);
+      expect(screen.queryByText("Acme Treasury")).toBeNull();
+      if (scope !== "customers") expect(rowCells("Pay").detail).toBe("Payments");
+      for (const kind of ["Deposit", "Withdrawal"]) {
+        const [, mobile, , type, wallet] = within(rowOf(kind)).getAllByRole("cell");
+        expect(type.textContent).toBe("Earn");
+        expect(wallet.textContent).toBe(scope === "organization" ? "Treasury" : "customer_12345");
+        expect(mobile.textContent).toContain("Earn");
+        expect(mobile.textContent).toContain(wallet.textContent);
+      }
+    }
+  );
 
   it("opens a transaction's page from its row, by click or Enter", () => {
     renderResults({ transactions: [PAYMENT, DVP_LEG], nextCursor: null }, { cursors: [] });
@@ -195,7 +257,7 @@ describe("TransactionsResults", () => {
 
     await waitFor(() =>
       expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-        "/api/dashboard/payments/transactions?limit=25&cursor=cursor_2",
+        "/api/dashboard/payments/transactions?limit=25&scope=organization&cursor=cursor_2",
       ])
     );
     expect(window.location.search).toBe("?cursor=cursor_2&cursors=cursor_2");
@@ -243,7 +305,11 @@ describe("TransactionsResults", () => {
       "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_test"
     );
     expect(screen.getByText("Outbound")).toBeDefined();
-    expect(operations).toHaveBeenCalledWith({ movementId: "earn_op_deposit", limit: 1 });
+    expect(operations).toHaveBeenCalledWith({
+      movementId: "earn_op_deposit",
+      limit: 1,
+      scope: "all",
+    });
   });
 
   it("calls a withdrawal's shares redeemed while its payout is unobserved", async () => {
@@ -402,12 +468,12 @@ describe("TransactionsResults", () => {
     expect(screen.getByText("Updating activity")).toBeDefined();
     expect(screen.queryByText("No transactions found")).toBeNull();
 
-    await waitFor(() => expect(screen.getAllByText("Acme Treasury").length).toBeGreaterThan(0), {
+    await waitFor(() => expect(rowCells("Pay").detail).toBe("Payments"), {
       timeout: 6_000,
     });
     expect(screen.queryByText("Updating activity")).toBeNull();
     expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-      "/api/dashboard/payments/transactions?limit=25",
+      "/api/dashboard/payments/transactions?limit=25&scope=organization",
     ]);
   }, 10_000);
 

@@ -1783,6 +1783,16 @@ describe("durable operations repository", () => {
       allowedWalletIds: ["wallet_1"],
     });
     expect(visible.map((row) => row.operation.id)).toEqual([custody.record.operation.id]);
+    const filters = { before: null, limit: 10, allowedWalletIds: ["wallet_1"] };
+    const customers = await repository().list(scope, { ...filters, scope: "customers" });
+    expect(customers.map((row) => row.operation.id)).toEqual([ownerOperation.record.operation.id]);
+    const combined = await repository().list(scope, { ...filters, scope: "all" });
+    expect(combined.map((row) => row.operation.id).sort()).toEqual(
+      [custody.record.operation.id, ownerOperation.record.operation.id].sort()
+    );
+    expect(
+      await repository().list({ ...scope, projectId: "other" }, { ...filters, scope: "customers" })
+    ).toEqual([]);
     const owner = await repository().list(scope, {
       before: null,
       limit: 10,

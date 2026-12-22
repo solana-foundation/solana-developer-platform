@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("PaymentsActivityPanel", () => {
   it("reads Payments' rows with the URL's filters, whatever module the link names", async () => {
-    const url = `${PAYMENTS_PATH}?tab=activity&module=earn&status=failed`;
+    const url = `${PAYMENTS_PATH}?tab=activity&module=earn&scope=customers&cursor=old&status=failed`;
     setDashboardUrl(url, { projectId: "prj_test_sandbox" });
     setWindowPathname(url);
     const fetchMock = stubDashboardFetch(() =>
@@ -62,6 +62,8 @@ describe("PaymentsActivityPanel", () => {
     const read = new URL(sentDashboardRequests(fetchMock)[0]?.path ?? "", "https://dashboard.test");
     expect(read.pathname).toBe("/api/dashboard/payments/transactions");
     expect(read.searchParams.get("module")).toBe("payments");
+    expect(read.searchParams.has("cursor")).toBe(false);
+    expect(read.searchParams.get("scope")).toBe("organization");
     expect(read.searchParams.get("status")).toBe("failed");
     expect(await screen.findByText("No transactions found")).toBeDefined();
     expect(screen.getByRole("link", { name: "View all activity" }).getAttribute("href")).toBe(

@@ -86,6 +86,7 @@ export class OperationsService {
   async prepare(
     scope: OperationScope,
     input: {
+      externalId?: string;
       intent: OperationIntent;
       source: OperationSource;
       requestKey: string;
@@ -121,6 +122,7 @@ export class OperationsService {
         source: input.source,
         principal,
         requestKey,
+        externalId: input.externalId,
         fingerprint: input.fingerprint,
         prepared: input.prepared,
       },

@@ -1,4 +1,5 @@
 import { OPERATION_KINDS, operationStatusFilterSchema } from "@sdp/types/operations";
+import { ACTIVITY_SCOPES } from "@sdp/types/unified-transactions";
 import { z } from "zod";
 import { solanaAddressFilterSchema } from "@/routes/earn/schemas";
 
@@ -84,3 +85,27 @@ export const operationsListQuerySchema = z
     path: ["walletId"],
     message: "Choose walletId or ownerAddress",
   });
+
+/** Project-wide owner enumeration is confined to dashboard sessions. */
+export const dashboardOperationsListQuerySchema = operationsListQuerySchema
+  .safeExtend({
+    includeLegacy: z.literal("true").optional(),
+    scope: z
+      .enum(ACTIVITY_SCOPES)
+      .optional()
+      .describe("Dashboard only. Organization (default), customer or combined operation history."),
+  })
+  .refine(
+    (q) =>
+      !(q.scope === "customers" && q.walletId) && !(q.scope === "organization" && q.ownerAddress),
+    "Scope must match the selected source"
+  )
+  .refine(
+    (q) =>
+      !q.includeLegacy ||
+      (q.ownerAddress !== undefined &&
+        Object.keys(q).every((k) =>
+          ["ownerAddress", "includeLegacy", "limit", "cursor"].includes(k)
+        )),
+    "Legacy history requires only an owner address and pagination"
+  );
