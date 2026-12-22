@@ -92,7 +92,14 @@ export async function listEarnCustomerPage(
     ), wallet_facts AS (
       SELECT owner_address, true AS holds, false AS pending, opened_at FROM holdings
       UNION ALL SELECT owner_address, false, true, NULL FROM pending
-      UNION ALL SELECT owner_address, false, false, NULL FROM history
+      UNION ALL
+      SELECT history.owner_address, false, false,
+             CASE WHEN history.tracked
+                  THEN (SELECT sdp_parse_timestamp(p.created_at) FROM earn_positions p
+                         WHERE p.id = history.id)
+                  ELSE (SELECT r.prepared_at FROM earn_customer_routes r
+                         WHERE r.build_id = history.id) END
+        FROM history
     ), customers AS MATERIALIZED (
       SELECT owner_address,
              CASE WHEN bool_or(holds) OR bool_or(pending) THEN 'active' ELSE 'closed' END AS status,

@@ -4,7 +4,7 @@ import type {
   EarnCustomerStatus,
   EarnCustomersResponse,
 } from "@sdp/types/earn-core";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { listEarnCustomerPage } from "@/db/repositories/earn-customer-page.repository";
@@ -48,7 +48,6 @@ async function readEarnCustomers(
   query: z.output<typeof earnCustomersQuerySchema>
 ): Promise<EarnCustomersResponse> {
   const auth = getAuth(c);
-  if (auth.authType !== "clerk") throw forbidden("Dashboard session required");
   const projectId = requireProjectId(c);
   const { environment, cluster } = currentClusterScope();
   const scope = { organizationId: auth.organizationId, projectId, environment };
@@ -133,10 +132,16 @@ async function listEarnCustomers(c: ValidatedContext<{ query: typeof earnCustome
   return success(c, await readEarnCustomers(c, c.req.valid("query")));
 }
 
+const requireDashboardSession: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+  if (getAuth(c).authType !== "clerk") throw forbidden("Dashboard session required");
+  await next();
+};
+
 export const customersRoutes = new Hono<{ Bindings: Env }>();
 customersRoutes.get(
   "/",
   requireAction("earn.read"),
+  requireDashboardSession,
   validateQuery(earnCustomersQuerySchema, invalidFields),
   meteredQuota(EARN_QUOTAS.positions),
   listEarnCustomers

@@ -266,7 +266,7 @@ function tokenTotalOrder(left: EarnCoreTokenTotal, right: EarnCoreTokenTotal) {
   return compareWireStrings(left.tokenMint, right.tokenMint);
 }
 
-function compareWireStrings(left: string, right: string): number {
+export function compareWireStrings(left: string, right: string): number {
   if (left < right) return -1;
   if (left > right) return 1;
   return 0;
