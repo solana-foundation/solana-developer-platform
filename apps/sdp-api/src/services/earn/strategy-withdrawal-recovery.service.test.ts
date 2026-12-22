@@ -2,6 +2,11 @@ import type { EarnVaultQueuedWithdrawalRequest, EarnVaultTransactionPlan } from 
 import { HastraVaultDirectClient } from "@sdp/hastra/client";
 import { RpcTimeoutError, RpcUnavailableError } from "@sdp/rpc/errors";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalMechanism,
+} from "@sdp/types/earn";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
 import { blockhash } from "@solana/kit";
@@ -180,6 +185,12 @@ const cancel = (
     })
   );
 
+function nonCancellableStatuses(mechanism: EarnVaultWithdrawalMechanism) {
+  return EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES.filter(
+    (status) => status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism]
+  );
+}
+
 describe("cancelling an expired queued withdrawal", () => {
   it.each([
     { organization_id: "foreign" },
@@ -264,23 +275,17 @@ describe("cancelling an expired queued withdrawal", () => {
     ]);
   });
 
-  it.each([
-    "creating",
-    "pending",
-    "fulfillable",
-    "cancelling",
-    "fulfilled",
-    "cancelled",
-    "closed_or_unknown",
-    "failed",
-  ] as const)("refuses a queued request in %s before reading its provider", async (status) => {
-    await expect(cancel(request({ status }))).rejects.toMatchObject({
-      code: "CONFLICT",
-      details: { reason: "operation_not_cancellable" },
-    });
-    expect(mocks.build).not.toHaveBeenCalled();
-    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
-  });
+  it.each(nonCancellableStatuses("solver_queue"))(
+    "refuses a queued request in %s before reading its provider",
+    async (status) => {
+      await expect(cancel(request({ status }))).rejects.toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "operation_not_cancellable" },
+      });
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+    }
+  );
 
   const refused = { code: "CONFLICT", details: { reason: "operation_not_cancellable" } };
   it.each([
@@ -437,7 +442,7 @@ describe("cancelling a pending redemption", () => {
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
-  it.each(["creating", "fulfilled", "cancelled", "closed_or_unknown"] as const)(
+  it.each(nonCancellableStatuses("operator_redemption"))(
     "refuses a redemption in %s before reading its provider",
     async (status) => {
       await expect(cancelRedemption(redemption({ status }))).rejects.toMatchObject({

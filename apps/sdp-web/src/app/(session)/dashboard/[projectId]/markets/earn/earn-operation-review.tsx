@@ -419,6 +419,23 @@ export function EarnCancelNote({ operation }: { operation: Operation }) {
   );
 }
 
+function EarnReviewNote({ operation }: { operation: Operation }) {
+  const route = movementRecoveryRoute(operation);
+  switch (route) {
+    case "recover_expired_escrow":
+    case "release_current_redemption":
+      return <EarnCancelNote operation={operation} />;
+    case undefined: {
+      const description = reviewDescription(operation);
+      return description ? <p className="text-body text-secondary">{description}</p> : null;
+    }
+    default: {
+      const exhaustive: never = route;
+      throw new Error(`Unhandled recovery route: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /** Once an operation ends, its quote no longer applies. */
 function EarnReviewSummary({
   operation,
@@ -430,14 +447,9 @@ function EarnReviewSummary({
   shareMint: string | undefined;
 }) {
   if (isEarnOperationTerminal(operation)) return <EarnSettlement operation={operation} />;
-  const description = reviewDescription(operation);
   return (
     <>
-      {movementRecoveryRoute(operation) !== undefined ? (
-        <EarnCancelNote operation={operation} />
-      ) : description ? (
-        <p className="text-body text-secondary">{description}</p>
-      ) : null}
+      <EarnReviewNote operation={operation} />
       <EarnOperationTerms operation={operation} position={position} shareMint={shareMint} />
     </>
   );

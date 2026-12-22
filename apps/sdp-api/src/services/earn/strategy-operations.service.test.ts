@@ -9,7 +9,12 @@ import {
   buildTransactionMessage,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
-import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
+import { EARN_WITHDRAWAL_ROUTES } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
@@ -2046,32 +2051,29 @@ describe("operation settlement projection", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["operator_redemption", "creating", false],
-    ["operator_redemption", "pending", true],
-    ["operator_redemption", "closed_or_unknown", false],
-    ["solver_queue", "pending", false],
-    ["solver_queue", "fulfillable", false],
-    ["solver_queue", "expired_cancelable", true],
-    ["solver_queue", "cancelling", false],
-    ["solver_queue", "closed_or_unknown", false],
-  ] as const)("answers whether a %s request in %s can be cancelled: %s", async (...row) => {
-    const [mechanism, status, canCancel] = row;
-    queue(status, mechanism);
-    // The stored flag describes the preparation, which this withdrawal is long past.
-    claim.operation.canCancel = !canCancel;
-    const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
-    expect(projected).toMatchObject({ canCancel, cancelRequestedAt: null });
-  });
-
-  it.each([
-    ["solver_queue", "expired_cancelable"],
-    ["operator_redemption", "pending"],
-  ] as const)(
-    "offers no second cancellation while a %s request's own one is on its way",
-    async (...row) => {
-      const [mechanism, status] = row;
+  const mechanisms = EARN_WITHDRAWAL_ROUTES.filter((route) => route.purpose === "recovery").map(
+    (route) => route.takesBack
+  );
+  it.each(
+    mechanisms.flatMap((mechanism) =>
+      EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES.map((status) => ({ mechanism, status }))
+    )
+  )(
+    "checks whether a $mechanism request in $status can be cancelled",
+    async ({ mechanism, status }) => {
       queue(status, mechanism);
+      const canCancel = status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism];
+      // The stored flag describes the preparation, which this withdrawal is long past.
+      claim.operation.canCancel = !canCancel;
+      const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+      expect(projected).toMatchObject({ canCancel, cancelRequestedAt: null });
+    }
+  );
+
+  it.each(mechanisms)(
+    "offers no second cancellation while a %s request's own one is on its way",
+    async (mechanism) => {
+      queue(EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism], mechanism);
       const requestedAt = "2026-11-18T00:00:30.000Z";
       request = { ...request, cancel_requested_at: requestedAt };
       const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));

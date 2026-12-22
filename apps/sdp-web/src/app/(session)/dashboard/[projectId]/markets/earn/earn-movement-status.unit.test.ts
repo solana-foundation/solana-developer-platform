@@ -1,5 +1,6 @@
 import {
   isSdpProgressOperationStatus,
+  MOVEMENT_OPERATION_STATUSES,
   OPERATION_STATUSES,
   type Operation,
   SDP_PROGRESS_OPERATION_STATUSES,
@@ -273,15 +274,7 @@ describe("isEarnMovement", () => {
   it("leaves out a preparation nobody submitted and keeps everything after it", () => {
     expect(
       OPERATION_STATUSES.filter((status) => isEarnMovement(testEarnOperation({ status })))
-    ).toEqual([
-      "queued",
-      "awaiting_signature",
-      "submitted",
-      "settling",
-      "completed",
-      "failed",
-      "cancelled",
-    ]);
+    ).toEqual(MOVEMENT_OPERATION_STATUSES);
   });
 
   it("leaves out a cancellation, which its withdrawal's own row shows", () => {
