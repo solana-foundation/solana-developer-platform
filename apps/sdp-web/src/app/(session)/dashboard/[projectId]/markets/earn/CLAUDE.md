@@ -84,8 +84,9 @@ first, 25 a page. It shows the movement, amount, status, wallet and when it was
 created, in UTC as its header says, so everyone reads the same time off the list.
 Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
 face value, by its mint, with its token amount beneath, an estimate's and a
-request's included. A USDC line goes to a screen reader alone where the row's
-mark shows USDC; until a payout swap pays, its mark shows the token it leaves,
+request's included. The row's mark draws the token of that same amount
+(`movementTokenAmount`), so a USDC line goes to a screen reader alone where the
+mark shows USDC; until a payout swap pays, the mark shows the token it leaves,
 so its estimate writes out the one it pays. A withdrawal under way shows its
 route's quote marked Estimate, or Set when paid over what was requested where
 the provider quotes none. Once its provider request can no longer be paid, or

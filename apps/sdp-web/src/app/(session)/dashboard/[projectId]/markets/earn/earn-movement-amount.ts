@@ -2,13 +2,11 @@ import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { formatReviewTokenQuantity, formatUsd, tokenSymbol } from "./earn-format";
 import {
-  depositInputAmount,
   type EarnMovement,
   formatMovementTickerAmount,
   isEarnMovementInFlight,
   movementAmountSign,
   movementRecoveryRoute,
-  movementSettlement,
   movementTokenAmount,
 } from "./earn-movement-status";
 import { requestPastWaiting } from "./earn-withdrawal-recovery";
@@ -39,20 +37,6 @@ function isPayoutPending(operation: EarnMovement): boolean {
     isEarnMovementInFlight(operation) &&
     movementRecoveryRoute(operation) === undefined
   );
-}
-
-/**
- * The token amount a row states: the proven delivery of a completed movement, else what it asked
- * to move, a cancelled one's included. Shares, everything and an unproven delivery state none.
- */
-function statedTokenAmount(operation: EarnMovement): { mint: string; value: string } | undefined {
-  const { intent, status } = operation;
-  if (status === "completed") return movementTokenAmount(operation);
-  if (intent.kind === "earn.deposit") return depositInputAmount(operation);
-  if (movementRecoveryRoute(operation) || movementSettlement(operation) === "returned") {
-    return undefined;
-  }
-  return "mint" in intent.amount ? intent.amount : undefined;
 }
 
 /**
@@ -107,7 +91,7 @@ function requestedWithdrawalAmount(
 ): EarnMovementAmount {
   const { locale, t } = context;
   const requested = t("DashboardEarn.activity.requestedAmount");
-  const amount = statedTokenAmount(operation);
+  const amount = movementTokenAmount(operation);
   if (amount && isWellKnownUsdStableMint(amount.mint)) {
     return dollarAmount(amount, context, { certainty: requested });
   }
@@ -140,7 +124,7 @@ export function earnMovementAmount(
   }
   const { locale, t } = context;
   const ticker = formatMovementTickerAmount(operation, locale, t);
-  const amount = statedTokenAmount(operation);
+  const amount = movementTokenAmount(operation);
   if (!amount) return { figure: ticker };
   if (!isWellKnownUsdStableMint(amount.mint)) {
     return { figure: ticker, note: t("DashboardEarn.activity.noUsdPrice") };

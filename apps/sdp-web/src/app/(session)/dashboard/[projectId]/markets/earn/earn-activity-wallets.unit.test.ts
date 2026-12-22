@@ -8,7 +8,7 @@ import {
   pastedActivityWallet,
   rememberActivityOwners,
 } from "./earn-activity-wallets";
-import type { EarnFundingWallet } from "./earn-funding-wallets";
+import { custodyWalletName, type EarnFundingWallet } from "./earn-funding-wallets";
 
 const TREASURY = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
 const OPERATIONS = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
@@ -49,6 +49,13 @@ describe("earnActivityWalletOptions", () => {
       { value: "cwlt_ops", label: "7xKXtg…osgAsU", detail: undefined, keywords: OPERATIONS },
       { value: "cwlt_treasury", label: "Treasury", detail: "4Nd1mB…4gDB4T", keywords: TREASURY },
     ]);
+  });
+
+  it("names a custody wallet as its rows do", () => {
+    const byId = new Map(wallets.map((wallet) => [wallet.id, wallet]));
+    for (const { value, label } of options("organization")) {
+      expect(label).toBe(custodyWalletName(value, byId, "Not listed"));
+    }
   });
 
   it("offers each scope the wallets the API filters it by", () => {

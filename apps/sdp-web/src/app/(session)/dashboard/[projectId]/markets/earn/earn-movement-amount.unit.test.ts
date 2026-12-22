@@ -233,11 +233,6 @@ describe("earnMovementAmount", () => {
         note: "Estimate\n104.90 USDC",
       });
     }
-    // A failed deposit never landed, so its mark is the strategy's token, not the USDC it asked for.
-    expect(amountOf(deposit({ status: "failed" }), { markMint: PYUSD })).toEqual({
-      figure: "$250.00",
-      note: "250.00 USDC",
-    });
   });
 
   it("keeps a token with no USD price in its own units, and says so", () => {
@@ -272,26 +267,25 @@ describe("earnMovementAmount", () => {
 
   it("gives no dollars to returned shares, a recovery or an unproven delivery", () => {
     const shares = { mint: SHARES, value: "10" };
-    expect(
-      amountOf(
-        withdrawal(
-          { status: "cancelled", result: settled(shares, { settlementOutcome: "cancelled" }) },
-          { kind: "token", mint: USDC, value: "100" }
-        )
-      )
-    ).toEqual({ figure: "10.00 shares" });
+    const ask: Ask = { kind: "token", mint: USDC, value: "100" };
+    const returned = settled(shares, { settlementOutcome: "cancelled" });
+    expect(amountOf(withdrawal({ status: "cancelled", result: returned }, ask))).toEqual({
+      figure: "10.00 shares",
+    });
     const escrow = {
       ...noTerms,
       inputAmount: shares,
       estimate: shares,
       options: recovery("recover_expired_escrow"),
     };
-    expect(amountOf(withdrawal({ status: "settling", terms: escrow }))).toEqual({
+    expect(amountOf(withdrawal({ status: "settling", terms: escrow }, ask))).toEqual({
       figure: "10.00 shares",
     });
     const release = { ...noTerms, options: recovery("release_current_redemption") };
-    expect(amountOf(withdrawal({ status: "settling", terms: release }))).toEqual({ figure: "—" });
-    expect(amountOf(withdrawal({ result: settled(null) }))).toEqual({ figure: "—" });
+    expect(amountOf(withdrawal({ status: "settling", terms: release }, ask))).toEqual({
+      figure: "—",
+    });
+    expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual({ figure: "—" });
     expect(amountOf(deposit())).toEqual({ figure: "—" });
   });
 

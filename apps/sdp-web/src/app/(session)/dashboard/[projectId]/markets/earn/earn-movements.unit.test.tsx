@@ -482,6 +482,27 @@ describe("Activity rows", () => {
     expect(cell("estimated")?.textContent).toContain("99.87 USDC");
   });
 
+  it.each(["submitted", "failed", "cancelled"] as const)(
+    "marks a %s deposit with the token its amount is in, not the strategy's",
+    (status) => {
+      feed.operations = [
+        deposit("asked", status, {
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "treasury",
+            source: { walletId: "cwlt_treasury" },
+            amount: { mint: requiredWellKnownMint("USDG", "mainnet-beta"), value: "100" },
+          },
+        }),
+      ];
+      renderActivity();
+      expect(row("asked").querySelector("img")?.getAttribute("src")).toContain("usdg");
+      expect(within(row("asked")).getAllByRole("cell")[1]?.textContent).toMatch(
+        /^\$100\.00100\.00 USDG/
+      );
+    }
+  );
+
   it.each([
     ["fulfillable", "$25.80Estimate25.80 USDC", "Waiting for provider settlement"],
     ["expired_cancelable", "All holdingsRequested", "Shares ready"],
