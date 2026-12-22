@@ -402,6 +402,24 @@ describe("movement rows", () => {
     ).toBeUndefined();
   });
 
+  it("names what a cancelled movement asked to move, unless its shares came back", () => {
+    const ask = { kind: "token", mint: USDC, value: "100" } as const;
+    const cancelled = (outcome: "cancelled" | null) =>
+      movementTokenAmount(
+        withdrawal({
+          status: "cancelled",
+          intent: { kind: "earn.withdraw", positionId: "position-kamino", amount: ask },
+          result: result({ settlementOutcome: outcome }),
+        })
+      );
+    expect(movementTokenAmount(testEarnOperation({ status: "cancelled" }))).toEqual({
+      mint: USDC,
+      value: "250",
+    });
+    expect(cancelled(null)).toEqual(ask);
+    expect(cancelled("cancelled")).toBeUndefined();
+  });
+
   it("signs only a proven wallet debit or credit", () => {
     const delivered = result({
       settlementOutcome: "delivered",

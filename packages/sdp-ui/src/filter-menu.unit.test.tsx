@@ -309,14 +309,69 @@ describe("Filter section with its own search", () => {
     expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Wallet" }));
   });
 
-  it("reaches the sections from the menu's own search with the down arrow", async () => {
+  it("moves between the menu's own search and the sections with the arrows", async () => {
     setViewport(768);
     const user = userEvent.setup();
     render(<WalletFilter />);
     await user.click(screen.getByRole("button", { name: "Filter" }));
-    await user.type(screen.getByRole("textbox", { name: "Filter by…" }), "wal{ArrowDown}");
+    const search = screen.getByRole("textbox", { name: "Filter by…" });
+    await user.type(search, "wal{ArrowDown}");
     expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Wallet" }));
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(search);
   });
+
+  it("goes through every search field and choice in turn at phone width", async () => {
+    setViewport(390);
+    const user = userEvent.setup();
+    render(<WalletFilter />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const search = screen.getByRole("textbox", { name: "Filter by…" });
+    const stops = [
+      search,
+      ...["Any status", "Open", "Closed"].map((name) =>
+        screen.getByRole("menuitemradio", { name })
+      ),
+      screen.getByRole("textbox", { name: "Name or address" }),
+      ...["Any", /Treasury/, /Reserve/].map((name) => screen.getByRole("menuitemradio", { name })),
+    ];
+    await user.click(search);
+    for (const stop of stops.slice(1)) {
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(stop);
+    }
+    for (const stop of stops.slice(0, -1).reverse()) {
+      await user.keyboard("{ArrowUp}");
+      expect(document.activeElement).toBe(stop);
+    }
+  });
+
+  it.each(["Shift", "Alt", "Control", "Meta"])(
+    "leaves an arrow held with %s to the field, which may select text with it",
+    async (held) => {
+      const { field, user } = await openWallets();
+      await user.keyboard(`res{${held}>}{ArrowDown}{/${held}}`);
+      expect(document.activeElement).toBe(field);
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: /Reserve/ }));
+    }
+  );
+
+  // Safari ends the word before the Enter that accepts it, so there only the key's code says so.
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves the keys an input method is using to it: %o",
+    async (composing) => {
+      const { field, user } = await openWallets();
+      await user.keyboard("treasury");
+      for (const key of ["ArrowDown", "Enter"]) {
+        fireEvent.keyDown(field, { key, ...composing });
+        expect(document.activeElement).toBe(field);
+      }
+      expect(screen.getByText("any wallet")).toBeTruthy();
+      await user.keyboard("{Enter}");
+      expect(screen.getByText("wallet-1")).toBeTruthy();
+    }
+  );
 
   it("waits to be asked at phone width, where opening it would raise the keyboard", async () => {
     setViewport(390);

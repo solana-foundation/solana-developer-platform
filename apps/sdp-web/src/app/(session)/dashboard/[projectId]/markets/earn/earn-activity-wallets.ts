@@ -4,7 +4,7 @@ import type { FilterMenuSearchOption } from "@sdp/ui/filter-menu";
 import { isAddress } from "@solana/kit";
 import type { IdentityTarget } from "@/components/dashboard-identity";
 import { shortenMarketAddress } from "./earn-format";
-import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
+import { type EarnFundingWallet, fundingWalletName } from "./earn-funding-wallets";
 
 /** The customer wallets rows have named, by address, each with its external ID once read. */
 export type EarnActivityOwners = ReadonlyMap<string, string | undefined>;
@@ -88,10 +88,9 @@ export function earnActivityWalletOptions({
   const custody =
     scope === "customers"
       ? []
-      : (wallets ?? []).map((wallet) => {
-          const name = walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
-          return walletOption(wallet.id, name, wallet.publicKey);
-        });
+      : (wallets ?? []).map((wallet) =>
+          walletOption(wallet.id, fundingWalletName(wallet), wallet.publicKey)
+        );
   if (scope === "organization") return custody.sort(byName);
   const customers = new Map(owners);
   if (picked !== undefined && "ownerAddress" in earnActivityWallet(picked)) {

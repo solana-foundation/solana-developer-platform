@@ -424,16 +424,19 @@ export function depositInputAmount(operation: Pick<Operation, "intent" | "terms"
 }
 
 /**
- * An open request names its input. After settlement use only the proven token amount.
- * Returned shares and released redemptions are never a withdrawal payout.
+ * The token amount a movement names, and so the token its row's mark draws: what a completed one
+ * is proven to have moved, else what it asked to move, a cancelled one's included. Shares,
+ * everything and an unproven delivery name none, and returned shares and released redemptions are
+ * never a withdrawal payout.
  */
 export function movementTokenAmount(
-  operation: Pick<Operation, "intent" | "status" | "result" | "nextAction" | "terms">
+  operation: Operation
 ): { mint: string; value: string } | undefined {
   const { intent, status } = operation;
   if (intent.kind === "earn.withdraw" && movementRecoveryRoute(operation)) return undefined;
-  if (isSettlementOperationStatus(status)) return deliveredAmount(operation);
+  if (status === "completed") return deliveredAmount(operation);
   if (intent.kind === "earn.deposit") return depositInputAmount(operation);
+  if (movementSettlement(operation) === "returned") return undefined;
   return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
     ? intent.amount
     : undefined;

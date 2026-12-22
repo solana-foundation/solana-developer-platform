@@ -15,6 +15,7 @@ import { Badge, type BadgeVariant } from "./badge";
 import { cn } from "./cn";
 import { useUiTranslations } from "./i18n";
 import { Input } from "./input";
+import { isComposing } from "./is-composing";
 import { Label } from "./label";
 import { Modal } from "./modal";
 import { searchOptions } from "./option-search";
@@ -404,6 +405,7 @@ function ComboboxSearch({
           value={query}
           onChange={(e) => onQueryChange(e.currentTarget.value)}
           onKeyDown={(e) => {
+            if (isComposing(e)) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setActiveIndex((current) =>
