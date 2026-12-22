@@ -128,7 +128,7 @@ accounts, so it counts only the associated account: `shares` is its balance,
 frozen or not, and `withdrawableShares` the same balance unless frozen. A
 missing account is zero; one whose token owner was reassigned is zero, as the
 single read would not list it. The exit quote stays one per owner with a
-balance. Measured 2026-12-22 on 20 mainnet holders: 20 `getTokenAccountsByOwner`
+balance, eight at a time across the whole read. Measured 2026-12-22 on 20 mainnet holders: 20 `getTokenAccountsByOwner`
 per-owner reads became 1 `getMultipleAccounts`.
 
 Rent: deposits fund the USDY ATA from the owner (Jupiter's setup

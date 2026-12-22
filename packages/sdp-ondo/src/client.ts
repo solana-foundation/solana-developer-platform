@@ -105,6 +105,7 @@ function computeUnitLimitInstruction(units: number): EarnVaultInstruction {
 
 /** One reference deep: the position read never fans out unbounded. */
 const RPC_READ_TIMEOUT_MS = 30_000;
+const OWNER_QUOTE_CONCURRENCY = 8;
 
 interface OndoClusterConfig {
   cluster: SolanaCluster;
@@ -584,6 +585,7 @@ export class OndoVaultDirectClient
   ): Promise<EarnVaultOwnerPositionsRead> {
     if (input.holdings.length === 0) return { snapshots: [], failures: [] };
     const swapPort = this.resolveSwapPort(ctx);
+    const valued = boundedConcurrency(OWNER_QUOTE_CONCURRENCY);
     return this.withRuntime(
       ctx,
       "Reading Ondo positions",
@@ -608,12 +610,14 @@ export class OndoVaultDirectClient
               holding.owner,
               holding.providerReference
             );
-            return ondoPositionSnapshot(swapPort, runtime, config, {
-              owner: holding.owner,
-              reference: holding.providerReference,
-              atoms: account?.atoms ?? 0n,
-              withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
-            });
+            return valued(() =>
+              ondoPositionSnapshot(swapPort, runtime, config, {
+                owner: holding.owner,
+                reference: holding.providerReference,
+                atoms: account?.atoms ?? 0n,
+                withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
+              })
+            );
           },
         });
         return toOwnerPositionsRead(
@@ -689,6 +693,22 @@ export class OndoVaultDirectClient
       })
     );
   }
+}
+
+function boundedConcurrency(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async (task) => {
+    if (active < limit) active += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
 }
 
 async function rpcValues(
