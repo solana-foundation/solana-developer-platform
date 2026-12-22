@@ -3714,6 +3714,10 @@ Any of:
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -3721,6 +3725,18 @@ Any of:
 - **`503`** The provider may have created the wallet. Check `GET /v1/wallets` and the provider account before retrying, even if you reuse the key.
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -3964,9 +3980,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -4151,6 +4183,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -4158,6 +4194,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -4362,6 +4406,18 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `422`, `500`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -4603,6 +4659,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
@@ -4610,6 +4670,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`503`** The SOL balance is unavailable. Retry with `includeBalance=false` if you only need metadata.
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -4850,9 +4918,29 @@ Update wallet request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -5110,6 +5198,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -5117,6 +5209,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -5425,9 +5525,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -5621,9 +5737,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -6167,9 +6299,25 @@ Create token request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -6663,9 +6811,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -6862,9 +7026,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -7236,6 +7416,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -7243,6 +7427,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -7688,9 +7884,25 @@ Update token request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -8208,6 +8420,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -8215,6 +8431,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -8532,9 +8760,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -8792,9 +9036,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -8988,9 +9248,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -9082,7 +9358,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -9386,6 +9662,10 @@ Direct token deployment request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -9393,6 +9673,18 @@ Direct token deployment request body.
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -9682,6 +9974,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -9689,6 +9985,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -10076,6 +10384,10 @@ Confirm a caller-signed deployment request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -10083,6 +10395,18 @@ Confirm a caller-signed deployment request body.
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -10344,6 +10668,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -10351,6 +10679,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`502`** Bad Gateway
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -10659,9 +10999,25 @@ Mint request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -10808,7 +11164,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -10994,9 +11350,25 @@ Mint request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -11353,9 +11725,25 @@ Burn request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -11501,7 +11889,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -11683,9 +12071,25 @@ Burn request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -12049,9 +12453,25 @@ Seize (force transfer) request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -12203,7 +12623,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -12393,9 +12813,25 @@ Seize (force transfer) request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -12759,9 +13195,25 @@ Force burn request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -12910,7 +13362,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -13096,9 +13548,25 @@ Force burn request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -13241,7 +13709,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -13407,9 +13875,25 @@ Pause token request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -13522,7 +14006,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -13688,9 +14172,25 @@ Pause token request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -13803,7 +14303,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -13929,9 +14429,25 @@ Freeze account request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -14042,7 +14558,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -14164,9 +14680,25 @@ Unfreeze account request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -14380,9 +14912,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -14682,9 +15230,25 @@ Update authority request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -14827,7 +15391,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
-  Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
+  Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.
 
 ## Request body
 
@@ -15003,9 +15567,25 @@ Update authority request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -15258,9 +15838,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -15465,9 +16061,25 @@ Add token allowlist entry request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -15626,9 +16238,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -15761,9 +16389,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -15874,9 +16518,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -16010,9 +16670,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -16311,6 +16987,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -16318,6 +16998,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`503`** A balance read failed. SDP returns no partial totals or zero substitutes.
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -16644,6 +17332,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
   Same fields as `400`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -16850,6 +17546,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
   Same fields as `400`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -16928,7 +17632,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Recorded failures below `500` replay the original error. Interrupted requests recover from the original record. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. A failed transfer can replay its recorded error status and code, including a `5xx`. Interrupted requests recover from the original record. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -17282,6 +17986,10 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -17293,6 +18001,18 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `400`, `404`, `409`, `422`, `500`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -17840,6 +18560,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -17847,6 +18571,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -18290,9 +19022,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -18595,6 +19343,10 @@ Estimate transaction chunking and fees for a transfer batch.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -18602,6 +19354,14 @@ Estimate transaction chunking and fees for a transfer batch.
 - **`503`** For `ESTIMATE_NOT_AVAILABLE`, retry the estimate. SDP couldn't price every transaction.
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -19194,6 +19954,10 @@ Create an outbound transfer batch.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -19205,6 +19969,18 @@ Create an outbound transfer batch.
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -19859,6 +20635,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -19870,6 +20650,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `400`, `404`, `409`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -20194,9 +20986,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -20701,9 +21509,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -21126,6 +21950,10 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -21133,6 +21961,18 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -21465,9 +22305,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -21837,6 +22693,10 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -21848,6 +22708,18 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 - **`503`** After an interrupted edit, read the schedule before retrying with the same key. SDP resumes from the last recorded step. An unrecorded step may run again.
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -22195,9 +23067,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -22536,6 +23424,10 @@ Optional precondition for activating a recurring payment.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -22547,6 +23439,18 @@ Optional precondition for activating a recurring payment.
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -22884,6 +23788,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -22895,6 +23803,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -23561,6 +24481,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -23572,6 +24496,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `422`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -23982,6 +24918,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -23993,6 +24933,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -24293,9 +25245,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -24577,6 +25545,10 @@ Create payment request payload.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -24584,6 +25556,18 @@ Create payment request payload.
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -24865,9 +25849,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -25119,9 +26119,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -25286,9 +26302,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -25524,6 +26556,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -25535,6 +26571,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -25828,6 +26876,10 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -25835,6 +26887,18 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -26107,9 +27171,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -26386,6 +27466,10 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -26393,6 +27477,14 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -26653,9 +27745,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -26919,9 +28027,29 @@ Updates mutable SDP subscription plan fields.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -27199,9 +28327,29 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -27463,9 +28611,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -27746,6 +28910,10 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -27753,6 +28921,14 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -28031,6 +29207,10 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -28038,6 +29218,14 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -28306,6 +29494,10 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -28313,6 +29505,14 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -28695,6 +29895,10 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -28702,6 +29906,14 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -28961,9 +30173,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -29237,9 +30465,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -29497,9 +30741,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -29770,9 +31030,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -30038,6 +31314,14 @@ Create an on-ramp quote. The response's `quote.deliveryMode` says whether to ope
 
   Same fields as `400`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -30191,6 +31475,10 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -30198,6 +31486,14 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 - **`503`** The provider is unavailable for this project.
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -30417,9 +31713,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -30634,9 +31946,29 @@ Create counterparty request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -30842,9 +32174,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -31064,9 +32412,29 @@ Update counterparty request body. At least one field must be provided.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -31232,9 +32600,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `204`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -31592,9 +32980,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -31811,9 +33215,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -32058,9 +33478,29 @@ Create counterparty account request body.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `201`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -32350,6 +33790,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -32357,6 +33801,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 - **`503`** Service Unavailable
 
   Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -32565,9 +34017,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -32807,9 +34275,29 @@ Update counterparty account request body. At least one field must be provided.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -32990,9 +34478,29 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `204`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -33135,9 +34643,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -33411,9 +34935,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -34148,9 +35688,25 @@ Create token + asset profile request body: the token-create fields plus the asse
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -34631,9 +36187,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -34927,9 +36499,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -35293,9 +36881,25 @@ Update asset profile request body. At least one field must be provided.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -35606,9 +37210,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Same fields as `401`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `401`.
+
 - **`500`** Internal Server Error
 
   Same fields as `401`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -35906,7 +37526,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout minimum unless you send `slippageBps`.
 
-      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet`
+      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet-beta`
 
         The cluster the strategy runs on.
 
@@ -36085,6 +37705,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`503`** Service Unavailable
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -36628,7 +38256,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -36639,6 +38267,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`503`** Service Unavailable
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -36968,7 +38604,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -36979,6 +38615,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`503`** Service Unavailable
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -37710,7 +39354,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn deposit preparation and deposit refresh have a combined limit of 60 requests per minute per key or member and 240 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -37745,6 +39389,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`503`** SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -38664,6 +40320,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -39534,6 +41202,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -40360,6 +42036,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -41163,6 +42847,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
+
 ## Example request
 
 ```bash tab="cURL"
@@ -41911,7 +43607,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`429`** Too Many Requests
+- **`429`** Earn deposit preparation and deposit refresh have a combined limit of 60 requests per minute per key or member and 240 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -41946,6 +43642,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`503`** SDP couldn't verify eligibility or prepare the new terms.
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
@@ -42743,6 +44451,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 - **`503`** Service Unavailable
 
   Same fields as `401`.
+
+## Response headers
+
+See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
+- **`Idempotent-Replayed`** · `boolean` · always `true`
+
+  May appear on `200`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+
+- **`Retry-After`** · `integer` · min 1
+
+  May appear on `409`, `429`, `503`. Minimum wait in seconds for API quota refusals or transient outages. On keyed requests, also applies to `409 IDEMPOTENCY_KEY_IN_FLIGHT`. Edge responses can omit it.
 
 ## Example request
 
