@@ -490,7 +490,9 @@ A history record whose wallet is not in that membership (it appeared between
 the two statements) belongs to no view in that read. Deposits, withdrawals,
 earnings and `parIntermediatePositionCount` sum the member wallets' history and
 counted live holdings, with no extra RPC call; `customerHistory` still needs
-`includeOwnerAddresses`.
+`includeOwnerAddresses`. A watch names its strategy as a tracked holding
+does: the vault's saved title when one is active (`earnVaultTitleJoinSql`),
+then the stored build label, then the vault address.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
