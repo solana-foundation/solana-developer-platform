@@ -477,6 +477,14 @@ the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
+Two or more owners of one provider at the same minimum slot hydrate in one
+`readVaultPositionsForOwners` call when the provider has it
+(`supportsVaultOwnerBatchRead`); otherwise each owner is read on its own, as is
+every `discoverAll` read. The batched read counts each owner's associated share
+account plus staked shares, so shares in another token account of that mint
+appear only in a single-owner read. Holdings it reports as failed stay
+unavailable.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
