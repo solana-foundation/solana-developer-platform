@@ -17,7 +17,7 @@ export const earnCustomersQuerySchema = z
       .min(1)
       .max(128)
       .describe(
-        "With providerReference, only wallets with an open holding or a record in this strategy."
+        "With providerReference, only wallets with an open holding in this strategy or a record of it: a pending one under active, any under closed and all."
       )
       .optional(),
     providerReference: solanaAddressFilterSchema
