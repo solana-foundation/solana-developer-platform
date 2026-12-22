@@ -1,5 +1,6 @@
-import { SDP_TERMS } from "@sdp/types/mainnet-access";
+import { organizationTermsSchema, SDP_TERMS } from "@sdp/types/mainnet-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { app } from "@/index";
@@ -15,6 +16,7 @@ import { clearKVStores } from "@/test/mocks/kv";
 
 const ORGANIZATION_ID = TEST_SEEDED_API_KEY.organizationId;
 const VIEWER = { id: "usr_terms_viewer", email: "viewer@example.com" };
+const memberTermsSchema = z.object({ data: z.object({ terms: organizationTermsSchema }) });
 const ACCEPTANCE = { termsVersion: SDP_TERMS.version, acceptTerms: true };
 
 let adminToken: string;
@@ -39,8 +41,7 @@ async function terms(token = adminToken, bindings: typeof env = env) {
     bindings
   );
   expect(response.status).toBe(200);
-  const body = (await response.json()) as { data: { terms: unknown } };
-  return body.data.terms;
+  return memberTermsSchema.parse(await response.json()).data.terms;
 }
 
 function acceptances() {
