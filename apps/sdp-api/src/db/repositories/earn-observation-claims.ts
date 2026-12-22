@@ -19,6 +19,10 @@ export const EARN_RECOVERY_LEASE_SECONDS = 60;
 export const EARN_FAST_OBSERVATION_LEASE_SECONDS = 10;
 /** Shared transport failures retry without retiring otherwise healthy rows. */
 export const EARN_OBSERVATION_RETRY_MS = 5_000;
+/** Wait between checks of an open provider order: hourly once it is marked unreported. */
+export const EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL = `CASE
+              WHEN provider_data -> 'providerOrderUnreported' IS NULL THEN interval '1 minute'
+              ELSE interval '1 hour' END`;
 
 const tables = {
   movement: "earn_movements",

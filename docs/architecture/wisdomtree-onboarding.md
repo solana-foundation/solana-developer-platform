@@ -47,6 +47,7 @@ See the [deposit checks](#deposit-boundary-and-request-budget) for the exact
 rules.
 
 [audit]: https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/
+[by-hash]: https://docs.wisdomtreeconnect.com/connect/orders/by-hash
 [freeze]: https://solana.com/developers/docs/tokens/basics/freeze-account
 [on-receipt]: https://docs.wisdomtreeconnect.com/connect/orders/on-receipt
 [webhooks]: https://docs.wisdomtreeconnect.com/guides/webhooks.md
@@ -70,15 +71,44 @@ key covers:
   A 403 or 404 leaves settlement pending. Verify both a purchase and a
   redemption.
 
-**Before launch**, decide how SDP settles a deposit from a wallet registered
-under another Connect organization. Connect shows an order only to the
-organization the paying wallet belongs to. For any other wallet SDP gets a
-404, and the operation stays `settling` even after the shares arrive. Either
-register those wallets under SDP's organization, or confirm delivery from the
-finalized WTGXX credit on Solana.
+#### Orders Connect doesn't show
 
-Also before launch:
+Connect [shows an order][by-hash] only to the organization that registered the
+paying wallet and to a Moderator-Gateway with that organization as a client.
+For any other wallet SDP gets a 404, and the operation stays `settling` even
+after the shares arrive. The shares still count in the position and can be
+redeemed, but its earnings stay blank until the order completes.
 
+SDP leaves these orders open because Solana alone can't prove which order a
+delivery belongs to. A WTGXX credit names the wallet and the amount, never the
+payment. An equal purchase made outside SDP looks the same, so a stuck payment
+could read as delivered. Of the 19 WTGXX purchases on mainnet through
+2026-12-17, we could trace only 12 to a payment from the receiving wallet.
+Redemption payouts carry no reference either.
+
+If Connect still answers 404 a day after the payment finalizes, SDP marks the
+order unreported:
+
+- The operation says it is waiting for the provider to report the order.
+- SDP checks it hourly instead of every minute: 24 Connect requests a day
+  instead of 1,440, and still no Solana reads.
+- [Worker health](../ops/earn-worker-health.md) counts it in
+  `provider_unreported`, not as an overdue delivery.
+
+The mark settles nothing. Any other answer clears it, and once Connect shows
+the order, its status decides as usual. A 403 never sets the mark, because
+that is SDP's own access failing.
+
+**Before launch:**
+
+- Set SDP up as a Moderator-Gateway with each customer's organization as a
+  client, so SDP can see their orders. A business onboarded through SDP becomes
+  a client automatically. WisdomTree's [webhook guide][webhooks] mentions
+  mapping clients to a gateway but not how, so ask whether it can map a
+  customer that onboarded directly.
+- Add an sdp-infra alert on `provider_unreported`. Without it, nobody hears
+  about an order Connect never shows, including one WisdomTree never
+  delivered.
 - Verify the onboarding URL and wallet approval in each environment. The
   [Connect client](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
   uses `grant_type=password` and requests `read write`, because the onboarding

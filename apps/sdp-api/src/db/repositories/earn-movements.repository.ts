@@ -11,8 +11,10 @@ import {
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
 import {
+  type EarnProviderOrderUnreported,
   type EarnProviderSettlement,
   type EarnProviderSettlementHold,
+  earnProviderOrderUnreportedSchema,
   earnProviderSettlementHoldSchema,
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
@@ -30,6 +32,7 @@ import { conflict } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
+  EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
@@ -541,24 +544,33 @@ export interface EarnMovementsRepository {
    */
   advanceVaultMovement(input: AdvanceVaultMovementInput): Promise<EarnMovementRow | null>;
   /**
-   * Record irreversible Solana finality for a provider-order leg without
-   * claiming that the provider has economically settled it. Guarded to a
-   * confirmed vault row; null means a concurrent transition won first.
+   * Claim open provider orders due another check: a minute after the last one,
+   * or an hour once the order is marked unreported. An unreadable last check
+   * holds that row and lets the others proceed.
    */
   claimProviderOrderMovements(input: {
     environment: SdpEnvironment;
     providers: readonly string[];
     limit: number;
-    retryBefore: string;
   }): Promise<EarnMovementRow[]>;
   /** Park a confirmed provider obligation without asserting success or nonexecution. */
-  holdProviderOrderMovement(input: {
-    movementId: string;
-    organizationId: string;
-    projectId: string | null;
-    environment: SdpEnvironment;
-    hold: EarnProviderSettlementHold;
-  }): Promise<EarnMovementRow | null>;
+  holdProviderOrderMovement(
+    input: ProviderOrderKey & { hold: EarnProviderSettlementHold }
+  ): Promise<EarnMovementRow | null>;
+  /**
+   * Mark an open order the provider has not reported. It stays open and settles
+   * as before. Null when it settled, was held or already carries the mark.
+   */
+  markProviderOrderUnreported(
+    input: ProviderOrderKey & { unreported: EarnProviderOrderUnreported }
+  ): Promise<EarnMovementRow | null>;
+  /** Drop the unreported mark. Null when the order is no longer open or carries none. */
+  clearProviderOrderUnreported(input: ProviderOrderKey): Promise<EarnMovementRow | null>;
+  /**
+   * Record irreversible Solana finality for a provider-order leg without
+   * claiming that the provider has economically settled it. Guarded to a
+   * confirmed vault row; null means a concurrent transition won first.
+   */
   recordVaultMovementChainFinalization(input: {
     movementId: string;
     organizationId: string;
@@ -686,11 +698,20 @@ export interface PositionLedgerTotals {
    */
   openWithdrawalRequestCount: number;
   /**
-   * Movements and requests that changed at or after `changedSince`. Only
-   * financial transitions bump `updated_at`; scheduling and polling writes
+   * Movements and requests that changed at or after `changedSince`. Financial
+   * transitions bump `updated_at`, as do a provider order's hold and unreported
+   * mark, which change what its operation says; scheduling and polling writes
    * leave it alone.
    */
   recentChangeCount: number;
+}
+
+/** One tenant's provider order, as the settlement writers address it. */
+interface ProviderOrderKey {
+  movementId: string;
+  organizationId: string;
+  projectId: string | null;
+  environment: SdpEnvironment;
 }
 
 interface AdvanceVaultMovementInput {
@@ -1087,6 +1108,13 @@ const POSITION_COLUMNS_SQL = `${earnTitleColumnsSql("earn_positions")},
 const POSITION_LIST_READ_SQL = earnTitleListReadSql("earn_positions");
 const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
   COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
+
+/** One open provider order. Binds movement, organization, project and environment. */
+const OPEN_PROVIDER_ORDER_SQL = `id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
+          AND environment=? AND execution_model='vault_direct'
+          AND status='confirmed' AND chain_finalized_at IS NOT NULL
+          AND provider_data -> 'providerSettlementHold' IS NULL
+          AND provider_data -> 'providerSettlement' IS NULL`;
 
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
@@ -2217,12 +2245,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           AND status='confirmed' AND chain_finalized_at IS NOT NULL AND environment=?
           AND provider=ANY(?::text[])
           AND provider_data -> 'providerSettlementHold' IS NULL
-          AND (reconciliation_attempted_at IS NULL OR reconciliation_attempted_at < ?)
+          AND (reconciliation_attempted_at IS NULL
+            OR sdp_try_parse_timestamp(reconciliation_attempted_at)
+              + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL} <= now())
         ORDER BY COALESCE(reconciliation_attempted_at,created_at),id
         LIMIT ? FOR UPDATE SKIP LOCKED
       ) UPDATE earn_movements m SET reconciliation_attempted_at=sdp_iso_now()
         FROM candidates c WHERE m.id=c.id RETURNING m.*`)
-        .bind(input.environment, [...input.providers], input.retryBefore, input.limit)
+        .bind(input.environment, [...input.providers], input.limit)
         .all<Record<string, unknown>>();
       return rows.results.map(mapMovementRow);
     },
@@ -2233,11 +2263,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`UPDATE earn_movements
         SET provider_data=jsonb_set(provider_data, '{providerSettlementHold}', ?::jsonb),
             updated_at=sdp_iso_now()
-        WHERE id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
-          AND environment=? AND execution_model='vault_direct'
-          AND status='confirmed' AND chain_finalized_at IS NOT NULL
-          AND provider_data -> 'providerSettlementHold' IS NULL
-          AND provider_data -> 'providerSettlement' IS NULL
+        WHERE ${OPEN_PROVIDER_ORDER_SQL}
         RETURNING *`)
         .bind(
           JSON.stringify(hold),
@@ -2246,6 +2272,39 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           input.projectId,
           input.environment
         )
+        .first<Record<string, unknown>>();
+      return row ? mapMovementRow(row) : null;
+    },
+
+    async markProviderOrderUnreported(input) {
+      const unreported = earnProviderOrderUnreportedSchema.parse(input.unreported);
+      const row = await db
+        .prepare(`UPDATE earn_movements
+        SET provider_data=jsonb_set(provider_data, '{providerOrderUnreported}', ?::jsonb),
+            updated_at=sdp_iso_now()
+        WHERE ${OPEN_PROVIDER_ORDER_SQL}
+          AND provider_data -> 'providerOrderUnreported' IS NULL
+        RETURNING *`)
+        .bind(
+          JSON.stringify(unreported),
+          input.movementId,
+          input.organizationId,
+          input.projectId,
+          input.environment
+        )
+        .first<Record<string, unknown>>();
+      return row ? mapMovementRow(row) : null;
+    },
+
+    async clearProviderOrderUnreported(input) {
+      const row = await db
+        .prepare(`UPDATE earn_movements
+        SET provider_data=provider_data - 'providerOrderUnreported',
+            updated_at=sdp_iso_now()
+        WHERE ${OPEN_PROVIDER_ORDER_SQL}
+          AND provider_data -> 'providerOrderUnreported' IS NOT NULL
+        RETURNING *`)
+        .bind(input.movementId, input.organizationId, input.projectId, input.environment)
         .first<Record<string, unknown>>();
       return row ? mapMovementRow(row) : null;
     },

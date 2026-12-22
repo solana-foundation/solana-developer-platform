@@ -216,7 +216,18 @@ describe("Unified earn movement ledger (postgres)", () => {
   }
 
   describe("provider settlement accounting", () => {
-    it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
+    const claimInput = { environment: "sandbox" as const, providers: ["wisdomtree"], limit: 1 };
+
+    async function setLastCheck(movementId: string, age: string) {
+      await getDb(env).execute(
+        `UPDATE earn_movements
+            SET reconciliation_attempted_at = sdp_format_timestamp(now() - ?::interval) WHERE id = ?`,
+        [age, movementId]
+      );
+    }
+
+    /** A deposit whose source transaction is final and whose provider delivery is not. */
+    async function openOrder() {
       const { movement } = await ledger.createSignedVaultDepositIntent(
         intent({ provider: "wisdomtree" })
       );
@@ -232,18 +243,20 @@ describe("Unified earn movement ledger (postgres)", () => {
         movementId: movement.id,
         observedAt,
       });
-      const claimInput = {
-        environment: "sandbox" as const,
-        providers: ["wisdomtree"],
-        limit: 1,
-        retryBefore: new Date(Date.now() + 60_000).toISOString(),
-      };
-      expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
-      const holdInput = {
+      return {
+        movementId: movement.id,
         organizationId: ORG,
         projectId: PROJECT,
         environment: "sandbox" as const,
-        movementId: movement.id,
+      };
+    }
+
+    it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
+      const order = await openOrder();
+      const observedAt = new Date().toISOString();
+      expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
+      const holdInput = {
+        ...order,
         hold: {
           reason: "amount_mismatch" as const,
           message: "Provider amount differs from finalized receipt",
@@ -264,11 +277,12 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(held?.settled_at).toBeNull();
       expect(held?.provider_data.providerSettlementHold).toEqual(holdInput.hold);
       expect(await ledger.holdProviderOrderMovement(holdInput)).toBeNull();
+      await setLastCheck(order.movementId, "1 day");
       expect(await ledger.claimProviderOrderMovements(claimInput)).toEqual([]);
       expect(
         await ledger.advanceVaultMovement({
           organizationId: ORG,
-          movementId: movement.id,
+          movementId: order.movementId,
           toStatus: "finalized",
           confirmedAt: observedAt,
           settledAt: observedAt,
@@ -285,6 +299,75 @@ describe("Unified earn movement ledger (postgres)", () => {
           },
         })
       ).toBeNull();
+    });
+
+    it("marks and clears an unreported order once, only in its own scope", async () => {
+      const order = await openOrder();
+      await getDb(env).execute(
+        `UPDATE earn_movements SET provider_data = '{"kept":"yes"}'::jsonb WHERE id = ?`,
+        [order.movementId]
+      );
+      const unreported = { observedAt: "2026-12-22T00:00:00.000Z" };
+      const elsewhere = [
+        { ...order, organizationId: ORG_OTHER },
+        { ...order, projectId: "other-project" },
+        { ...order, environment: "production" as const },
+      ];
+      for (const other of elsewhere)
+        expect(await ledger.markProviderOrderUnreported({ ...other, unreported })).toBeNull();
+      expect(await ledger.markProviderOrderUnreported({ ...order, unreported })).toMatchObject({
+        status: "confirmed",
+        settled_at: null,
+        provider_data: { kept: "yes", providerOrderUnreported: unreported },
+      });
+      expect(await ledger.markProviderOrderUnreported({ ...order, unreported })).toBeNull();
+      for (const other of elsewhere)
+        expect(await ledger.clearProviderOrderUnreported(other)).toBeNull();
+      expect((await ledger.clearProviderOrderUnreported(order))?.provider_data).toEqual({
+        kept: "yes",
+      });
+      expect(await ledger.clearProviderOrderUnreported(order)).toBeNull();
+    });
+
+    it("leaves a held order to its hold", async () => {
+      const order = await openOrder();
+      const observedAt = new Date().toISOString();
+      await ledger.holdProviderOrderMovement({
+        ...order,
+        hold: { reason: "identity_mismatch", message: "Contradictory receipt", observedAt },
+      });
+      expect(
+        await ledger.markProviderOrderUnreported({ ...order, unreported: { observedAt } })
+      ).toBeNull();
+    });
+
+    it("checks an open order every minute, and an unreported one every hour", async () => {
+      const order = await openOrder();
+      const claimedAfter = async (age: string) => {
+        await setLastCheck(order.movementId, age);
+        return (await ledger.claimProviderOrderMovements(claimInput)).length;
+      };
+      expect(await claimedAfter("30 seconds")).toBe(0);
+      expect(await claimedAfter("61 seconds")).toBe(1);
+      await ledger.markProviderOrderUnreported({
+        ...order,
+        unreported: { observedAt: new Date().toISOString() },
+      });
+      expect(await claimedAfter("55 minutes")).toBe(0);
+      expect(await claimedAfter("61 minutes")).toBe(1);
+      await ledger.clearProviderOrderUnreported(order);
+      expect(await claimedAfter("61 seconds")).toBe(1);
+    });
+
+    it("holds an order whose last check is unreadable and still claims the others", async () => {
+      const unreadable = await openOrder();
+      const readable = await openOrder();
+      await getDb(env).execute(
+        "UPDATE earn_movements SET reconciliation_attempted_at = 'unreadable' WHERE id = ?",
+        [unreadable.movementId]
+      );
+      const claimed = await ledger.claimProviderOrderMovements({ ...claimInput, limit: 2 });
+      expect(claimed.map((row) => row.id)).toEqual([readable.movementId]);
     });
 
     it("records a cancelled redemption as returned shares with zero payout", async () => {

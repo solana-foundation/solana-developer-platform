@@ -95,6 +95,7 @@ or reported refund doesn't prove delivery.
 | While `settling` | What to do |
 | --- | --- |
 | Missing order, delivery hash, chain history, balances or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Order still missing a day after the opening transfer finalized | Don't resubmit. SDP now checks every hour, so poll less often. `nextAction.reason` says the provider hasn't reported the order. Assets already delivered stay usable in the owner's wallet. |
 | Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
 | `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 

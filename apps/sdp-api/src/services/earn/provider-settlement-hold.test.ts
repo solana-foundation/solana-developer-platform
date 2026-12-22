@@ -1,4 +1,7 @@
-import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
+import {
+  providerOrderUnreportedFromData,
+  providerSettlementHoldFromData,
+} from "@sdp/types/earn-provider-orders";
 import { describe, expect, it } from "vitest";
 
 describe("persisted provider settlement holds", () => {
@@ -19,4 +22,20 @@ describe("persisted provider settlement holds", () => {
   ])("rejects malformed present hold %j", (hold) => {
     expect(() => providerSettlementHoldFromData({ providerSettlementHold: hold })).toThrow();
   });
+});
+
+describe("persisted unreported marks", () => {
+  it("distinguishes an absent mark from a valid mark", () => {
+    expect(providerOrderUnreportedFromData({})).toBeNull();
+    const unreported = { observedAt: "2026-12-22T00:00:00.000Z" };
+    expect(providerOrderUnreportedFromData({ providerOrderUnreported: unreported })).toEqual(
+      unreported
+    );
+  });
+  it.each([null, {}, { observedAt: "bad" }, { observedAt: "2026-12-22T00:00:00.000Z", by: "x" }])(
+    "rejects malformed present mark %j",
+    (mark) => {
+      expect(() => providerOrderUnreportedFromData({ providerOrderUnreported: mark })).toThrow();
+    }
+  );
 });

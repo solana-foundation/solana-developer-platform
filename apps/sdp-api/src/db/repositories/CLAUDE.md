@@ -335,7 +335,11 @@ queued obligations. Keep the missing-valuation predicate aligned with
 ledger scan. A failed query must not publish healthy zeros. Provider settlement
 holds leave the provider poll/delivery queues and appear in `provider_hold` with
 a persistent `held_count`. A malformed present hold throws; it never reads as
-an absent hold or authorizes automatic settlement.
+an absent hold or authorizes automatic settlement. An order marked
+`providerOrderUnreported` leaves `provider_delivery` for `provider_unreported`
+and stays in `provider_poll`. The claim and `provider_poll` share
+`EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL`, so an hourly check never reads as
+late.
 
 ## Ramps: status pull queue
 

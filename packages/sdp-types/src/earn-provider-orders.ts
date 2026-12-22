@@ -44,6 +44,13 @@ export const earnProviderSettlementHoldSchema = z.strictObject({
 });
 export type EarnProviderSettlementHold = z.infer<typeof earnProviderSettlementHoldSchema>;
 
+/**
+ * The provider had not reported this order a day after its source transaction finalized.
+ * It claims neither delivery nor failure, and clears once the provider reports the order.
+ */
+export const earnProviderOrderUnreportedSchema = z.strictObject({ observedAt: z.iso.datetime() });
+export type EarnProviderOrderUnreported = z.infer<typeof earnProviderOrderUnreportedSchema>;
+
 /** Provider-read diagnostics carry no credentials or raw response payload. */
 export const earnProviderSettlementObservationSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("not_visible"), httpStatus: z.literal([403, 404]) }),
@@ -63,6 +70,14 @@ export function providerSettlementHoldFromData(
 ): EarnProviderSettlementHold | null {
   if (!Object.hasOwn(data, "providerSettlementHold")) return null;
   return earnProviderSettlementHoldSchema.parse(data.providerSettlementHold);
+}
+
+/** Read the unreported mark from the movement's open provider metadata. */
+export function providerOrderUnreportedFromData(
+  data: Record<string, unknown>
+): EarnProviderOrderUnreported | null {
+  if (!Object.hasOwn(data, "providerOrderUnreported")) return null;
+  return earnProviderOrderUnreportedSchema.parse(data.providerOrderUnreported);
 }
 
 export const EARN_PROVIDER_REDEMPTION_MODES = ["standard", "instant"] as const;

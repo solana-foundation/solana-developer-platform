@@ -6,7 +6,10 @@ import {
 import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
-import { EARN_OBSERVATION_PREDICATES } from "./earn-observation-claims";
+import {
+  EARN_OBSERVATION_PREDICATES,
+  EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
+} from "./earn-observation-claims";
 import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-redemption-release.repository";
 
 /** All values describe outstanding durable work; the snapshot never claims or changes it. */
@@ -18,12 +21,16 @@ export interface EarnRecoveryHealth {
   unreadable_timestamp_count: number;
 }
 
-const DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
+/** How long a delivery without a recorded deadline may take before it is overdue. */
+export const DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
 
 /**
  * One database round trip per minute, over active partial-index subsets only.
  * Provider delivery without a recorded deadline gets 24 elapsed hours before
  * investigation. Keep protocol deadlines in epoch seconds to preserve their range.
+ *
+ * An order its provider has not reported by then moves from `provider_delivery`
+ * to `provider_unreported`, a count: SDP cannot tell whether it was delivered.
  */
 export async function readEarnRecoveryHealth(
   db: DatabaseClient,
@@ -73,11 +80,11 @@ export async function readEarnRecoveryHealth(
         AND ${EARN_OBSERVATION_PREDICATES.withdrawal_action}
         AND (item.observation_claim_until IS NULL OR item.observation_claim_until <= now())
       UNION ALL
-      SELECT 'provider_poll', EXTRACT(EPOCH FROM MIN(due.instant)) + 60,
-        COUNT(*) - COUNT(due.instant)
+      SELECT 'provider_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM earn_movements
       CROSS JOIN LATERAL (VALUES (
         sdp_try_parse_timestamp(COALESCE(reconciliation_attempted_at, chain_finalized_at))
+          + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL}
       )) AS due(instant)
       WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
@@ -91,6 +98,7 @@ export async function readEarnRecoveryHealth(
       WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NULL
+        AND provider_data -> 'providerOrderUnreported' IS NULL
       UNION ALL
       SELECT 'queued_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM earn_vault_withdrawal_requests request
@@ -134,8 +142,14 @@ export async function readEarnRecoveryHealth(
       SELECT 'provider_hold', 0, COUNT(*) AS held_count, 0
       FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
-        AND provider_data -> 'providerSettlementHold' IS NOT NULL`,
-    Array.from({ length: 10 }, () => environment)
+        AND provider_data -> 'providerSettlementHold' IS NOT NULL
+      UNION ALL
+      SELECT 'provider_unreported', 0, COUNT(*), 0
+      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
+        AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
+        AND provider_data -> 'providerSettlementHold' IS NULL
+        AND provider_data -> 'providerOrderUnreported' IS NOT NULL`,
+    Array.from({ length: 11 }, () => environment)
   );
   return rows.map((row) => ({
     queue: row.queue,
