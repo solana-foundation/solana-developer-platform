@@ -759,7 +759,7 @@
       "heldMore": "Mais {count} estratégias",
       "available": "disponível",
       "netEarnings": "ganhos líquidos",
-      "earnedCaption": "Os ganhos estimados são de {amount}. Em cada posição aberta, contamos apenas a parcela financiada via SDP desde o último resgate total.",
+      "earnedCaption": "Os ganhos líquidos são {amount}. Somamos as retiradas liquidadas ao valor das posições abertas e subtraímos os depósitos liquidados. Taxas, arredondamentos e variações no valor das cotas podem reduzir o resultado.",
       "earnedUnavailable": "Aparece quando os ganhos de cada posição aberta forem conhecidos",
       "actionsLabel": "Coloque seu dinheiro para render",
       "depositTile": "Depositar em uma estratégia",
@@ -786,7 +786,6 @@
       "movementsFailed": "Não foi possível ler a atividade recente."
     },
     "customers": {
-      "earnedCaption": "Os ganhos acumulados estimados dos depósitos via SDP são de {amount}, incluindo as posições encerradas.",
       "customerWallets": "Wallets de clientes",
       "customerWalletsHint": "Assim que seu projeto preparar um depósito, exibimos o saldo completo da Wallet nessa estratégia, mesmo que o proprietário nunca assine. Isso inclui depósitos anteriores e depósitos fora da SDP.",
       "openPositions": "Posições abertas",

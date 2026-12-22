@@ -766,7 +766,7 @@
       "heldMore": "{count} estrategias más",
       "available": "disponible",
       "netEarnings": "ganancias netas",
-      "earnedCaption": "Las ganancias estimadas son de {amount}. En cada posición abierta, solo contamos la parte financiada a través de SDP desde el último retiro total.",
+      "earnedCaption": "Las ganancias netas son {amount}. Sumamos los retiros liquidados al valor de las posiciones abiertas y restamos los depósitos liquidados. Las tarifas, los redondeos y los cambios en el valor de las participaciones pueden reducir el resultado.",
       "earnedUnavailable": "Se muestra cuando se conocen las ganancias de cada posición abierta",
       "actionsLabel": "Pon tu dinero a trabajar",
       "depositTile": "Depositar en una estrategia",
@@ -793,7 +793,6 @@
       "movementsFailed": "No se pudo leer la actividad reciente."
     },
     "customers": {
-      "earnedCaption": "Las ganancias históricas estimadas de los depósitos a través de SDP son de {amount}, incluidas las posiciones cerradas.",
       "customerWallets": "Wallets de clientes",
       "customerWalletsHint": "Cuando tu proyecto prepara un depósito, mostramos el saldo completo de la Wallet en esa estrategia, incluso si el propietario nunca firma. Esto incluye depósitos anteriores y depósitos fuera de SDP.",
       "openPositions": "Posiciones abiertas",

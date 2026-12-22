@@ -16,7 +16,7 @@ import type {
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
-import { hasSiblingExposure, replayPosition } from "./position-attribution";
+import { replayPosition, requiresSharedReplay } from "./position-attribution";
 
 /**
  * A holding's settled principal as two unsigned ledger sums in its deposit
@@ -76,7 +76,8 @@ export function settledPrincipal(
   return {
     tokenDecimals: token.decimals,
     events: totals.events,
-    sharedHolding: totals.sharedHolding || totals.siblingEvents.some(hasSiblingExposure),
+    sharedHolding:
+      totals.sharedHolding || requiresSharedReplay(totals.events, totals.siblingEvents),
     preparedOwnerTransaction: totals.preparedOwnerTransaction,
     changedNearLiveRead: totals.recentChangeCount > 0,
   };

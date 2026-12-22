@@ -3,9 +3,15 @@ import { getDb } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { app } from "@/index";
 import { generateSfApiKey } from "@/lib/api-key-format";
+import { getAuth } from "@/lib/auth";
 import { rateLimited } from "@/lib/errors";
 import * as organizationAccess from "@/lib/organization-access";
-import { apiKeyFloodGuardFallback, authMiddleware, optionalAuth } from "@/middleware/auth";
+import {
+  apiKeyFloodGuardFallback,
+  authMiddleware,
+  optionalAuth,
+  unifiedAuthMiddleware,
+} from "@/middleware/auth";
 import {
   ANONYMOUS_MAX_REQUESTS,
   API_KEY_MAX_REQUESTS,
@@ -128,16 +134,23 @@ describe("Rate limiting", () => {
       expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(2);
     });
 
-    it("refuses a key its limit refused from memory, with no row read", async () => {
+    it("keeps the key's reset time on a cached refusal even if it can retry sooner", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, keyCounter, 100);
+      // The previous four requests weigh less than one just after second 45.
+      await seedRateLimit(env, keyCounter, 4, 1);
+      await seedRateLimit(env, keyCounter, 99);
       expect((await keyedRequest()).status).toBe(429);
       const read = vi.spyOn(organizationAccess, "authorizeApiKey");
 
       const res = await keyedRequest();
 
       expect(res.status).toBe(429);
-      expect(res.headers.get("Retry-After")).not.toBeNull();
+      expect(res.headers.get("X-RateLimit-Limit")).toBe("100");
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("0");
+      expect(res.headers.get("X-RateLimit-Reset")).toBe("1767225660");
+      expect(res.headers.get("Retry-After")).toBe("16");
       expect(read).not.toHaveBeenCalled();
       expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(1);
       read.mockRestore();
@@ -204,13 +217,31 @@ describe("Rate limiting", () => {
       expect(body.error.code).toBe("RATE_LIMITED");
     });
 
-    it("does not cap keyed requests at the anonymous limit", async () => {
+    it("shares the authenticated key and its quota across Bearer scheme casings", async () => {
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, TEST_CLIENT_IP, 20);
+      await seedRateLimit(env, TEST_CLIENT_IP, ANONYMOUS_MAX_REQUESTS);
+      const mini = middlewareTestApp("store");
+      mini.use("*", skipRateLimitPaths(), unifiedAuthMiddleware());
+      mini.get("/v1/identity", (c) => c.json({ keyId: getAuth(c).apiKeyId }));
 
-      const res = await keyedRequest();
+      const schemes = ["Bearer", "bearer", "BEARER", "bEaReR"];
+      for (const scheme of schemes) {
+        const res = await mini.request(
+          "/v1/identity",
+          {
+            headers: {
+              Authorization: `${scheme} ${TEST_API_KEY.raw}`,
+              "x-forwarded-for": TEST_CLIENT_IP,
+            },
+          },
+          env
+        );
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ keyId: keyCounter });
+      }
 
-      expect(res.status).not.toBe(429);
+      expect(await readRateLimitCount(env, keyCounter)).toBe(schemes.length);
+      expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(schemes.length);
     });
 
     it("caps /pay at the anonymous limit when it presents an API key", async () => {
@@ -350,6 +381,24 @@ describe("Rate limiting", () => {
         },
       });
     });
+  });
+
+  it("keeps the reset time of the tighter quota across different windows", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
+    const mini = middlewareTestApp("store");
+    mini.get("/resource", async (c) => {
+      await enforceRateLimit(c, "minute", 2);
+      await enforceRateLimit(c, "hour", 10, { windowMs: 3_600_000 });
+      return c.text("ok");
+    });
+
+    const res = await mini.request("/resource", {}, env);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-RateLimit-Limit")).toBe("2");
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("1");
+    expect(res.headers.get("X-RateLimit-Reset")).toBe("1767225660");
   });
 
   describe("storage failure semantics", () => {

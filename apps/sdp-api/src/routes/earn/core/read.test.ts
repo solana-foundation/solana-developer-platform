@@ -2984,6 +2984,55 @@ describe("Earn position earnings", () => {
     });
   });
 
+  it("retains a shared outflow after the other claim burns the remaining shares", async () => {
+    const walletId = await seedWallet();
+    const reference = "shared-then-exclusive";
+    const deposit = { reference, sharesOut: "100", deposit: "100" };
+    const custody = await seedSettledHistory({ ...deposit, walletId });
+    const owner = await seedSettledHistory({ ...deposit, walletId: null });
+    nextHolding("100", "100");
+    expect(
+      (await readPositions("?includeSummary=true")).summary?.totalsByToken[0]?.earned
+    ).toBeNull();
+    const observation = await getDb(env).queryOne<{ position_id: string }>(
+      "SELECT position_id FROM earn_position_observations WHERE position_id IN (?,?)",
+      [custody, owner]
+    );
+    if (!observation) throw new Error("Missing shared observation");
+    const remaining = observation.position_id;
+    const exiting = remaining === custody ? owner : custody;
+    const movementId = await signExit({
+      reference,
+      positionId: exiting,
+      walletId: exiting === custody ? walletId : null,
+      shares: "100",
+    });
+    await ledger().advanceVaultMovement({
+      movementId,
+      organizationId: tenant.org.id,
+      toStatus: "finalized",
+      confirmedAt: SETTLED_AT,
+      settledAt: SETTLED_AT,
+      tokenAmountSettled: "100",
+      sharesBefore: "100",
+      receiptSlot: "201",
+    });
+    await backdateLedger(exiting);
+    // The wallet refilled outside SDP. The first 100 shares left without a known payout.
+    nextHolding("100", "120");
+    expect(await (await get(`positions/${remaining}`)).json()).toMatchObject({
+      data: { tokenValue: "120", costBasis: null, earned: null },
+    });
+    nextHolding("100", "120");
+    const result = await readPositions("?includeSummary=true");
+    expect(result.byId(remaining)).toMatchObject({ costBasis: null, earned: null });
+    expect(result.summary?.totalsByToken[0]).toMatchObject({
+      tokenValue: "120",
+      costBasis: null,
+      earned: null,
+    });
+  });
+
   it("withholds earned when a deposit settles during the live read", async () => {
     const walletId = await seedWallet();
     const id = await seedSettledHistory({

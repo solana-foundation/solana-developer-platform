@@ -456,9 +456,39 @@ function replayLedger(events: readonly PositionAccountingEvent[], allowMissingLa
 
 /** An unverifiable sibling cannot grant this claim exclusive ownership.
  * Only units still attributed to SDP matter, including returned intermediate units. */
-export function hasSiblingExposure(events: readonly PositionAccountingEvent[]): boolean {
+function hasSiblingExposure(events: readonly PositionAccountingEvent[]): boolean {
   const ledger = replayLedger(events, false);
   return ledger === null || ledger.ambiguous || ledger.hasExposure();
+}
+
+/** A nonzero observation belongs to the physical holding, even when it was
+ * stored under one claim and the other claim has since exited. Before using
+ * one ledger alone, verify that the full history prices this period and
+ * assigns it the same remaining units. A verified zero needs no split. */
+export function requiresSharedReplay(
+  own: readonly PositionAccountingEvent[],
+  siblings: readonly PositionAccountingEvent[][]
+): boolean {
+  if (!siblings.length) return false;
+  if (siblings.some(hasSiblingExposure)) return true;
+  const history = [...own, ...siblings.flat()];
+  if (
+    !history.some(
+      (event) =>
+        event.kind === "balance" &&
+        (compare(event.shares, "0") > 0 || compare(event.intermediateAmount, "0") > 0)
+    )
+  )
+    return false;
+
+  const combined = replayLedger(history, false);
+  if (!combined || combined.ambiguous || !combined.period.known) return true;
+  const individual = replayLedger(own, false);
+  return (
+    !individual ||
+    compare(individual.shares.sdp, combined.shares.sdp) !== 0 ||
+    compare(individual.intermediate.sdp, combined.intermediate.sdp) !== 0
+  );
 }
 
 export function replayPosition(

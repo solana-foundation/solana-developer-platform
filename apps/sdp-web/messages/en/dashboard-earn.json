@@ -1437,7 +1437,11 @@
       "errorTitle": "Activity could not be loaded",
       "errorDescription": "Refresh to try again.",
       "readFailed": "Not all activity for this filter could be read. Refresh to try again.",
-      "olderFailed": "Older activity could not be read. Try again."
+      "olderFailed": "Older activity could not be read. Try again.",
+      "emptyOrganizationLine": "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "emptyCustomersLine": "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "emptyAllLine": "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "viewStrategies": "View strategies"
     },
     "needsYou": {
       "title": "Needs action",

@@ -1,5 +1,8 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { VedaVaultDirectClient } from "@sdp/veda/client";
+import { getBase58Encoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
@@ -9,13 +12,17 @@ import {
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import {
+  enableCorroboratingTestRpc,
+  installClusterRpcResponder,
+  type JsonRpcResult,
+} from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { recordSignedWalletQueuedRequest } from "./vault-queued-withdraw.service";
 import {
   assertClosingIdentity,
   currentRedemptionCycle,
-  findClosingEventInHistoryPage,
+  findClosingEvent,
   findClosingParEventInHistoryPage,
   nextQueuedWithdrawalCheckAt,
   projectClosingEvent,
@@ -649,6 +656,211 @@ describe("queued withdrawal reconciliation", () => {
     ]);
   });
 
+  function offlineVeda() {
+    const unexpected = async (): Promise<never> => {
+      throw new Error("Receipt decoding must stay offline");
+    };
+    return new VedaVaultDirectClient(unexpected, unexpected);
+  }
+
+  // USDC PRIME on Dec 18. Keep the actual Anchor event bytes and vary the emitter.
+  const queueProgram = "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh";
+  const solverEventData =
+    "TDnKDSh5uyn9oBkmxuWioZskQoV3DvqY6i2Y2dvfTVs1UeXNLYgfa2iH4iuB8XWHigPuJRJe4XLJ2uBcuuAbom2iBTfEFNh2bEyJSgLuVRTP7mLDnRhCLZ5Ny7M4zgRjzBAoMri7xshBAMdVdef8mAG71TAetbsK65sjkGCdBhiCWGsbPzVxpcysz3GRjABGVw6ZExnJyVM41oAxKsuXryYVType4mYVAGY4jjkYPajyhH8WF8PyrFa3cdosBWSaRCMjkBngk4pwVj5Avs5axRHxgKN5D1n6uXcqsNXaRgkRLaoBJx5437tcisSis";
+
+  function solverRequest() {
+    return request({
+      environment: "production",
+      vault_address: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
+      request_address: "23yErkGLvhCD5HY1f9B7YhPnvFQpE8pKt1jp8TrhYWkY",
+      owner_address: "DuaUxzjWuXb4thmBFcFwxawyCRjkyjwcQs6RsVcE5Mtt",
+      token_mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      nonce: "0",
+      shares: "0.998522",
+      quoted_assets: "0.999999",
+    });
+  }
+
+  it("projects a finalized Veda solver CPI even when no lifecycle logs exist", async () => {
+    const signature =
+      "5PSYHmCid31V6RCnkKPs5svG3YbQJmbpCey9acdDE1XkKS9Ub8niDCFd5psZnmKrbNkXK3u99eFUDvvwKeKY6rgT";
+    const program = queueProgram;
+    const foreign = "11111111111111111111111111111111";
+    const current = solverRequest();
+    const client = offlineVeda();
+    const eventLog =
+      "Program data: " +
+      Buffer.from(getBase58Encoder().encode(solverEventData)).subarray(8).toString("base64");
+    const lookup = (
+      emitter: string,
+      logMessages: string[] | null = null,
+      payload: string | null = solverEventData
+    ) => {
+      clusterRpc.answer("getSignaturesForAddress", [{ signature, err: null }]);
+      clusterRpc.answer("getTransaction", {
+        transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
+        meta: {
+          err: null,
+          logMessages,
+          loadedAddresses: { writable: [], readonly: [emitter] },
+          innerInstructions:
+            payload === null ? null : [{ instructions: [{ programIdIndex: 1, data: payload }] }],
+        },
+      });
+      return runInClusterScope({ projectId: null, environment: current.environment }, () =>
+        findClosingEvent(env, createClusterRpc(), current, client)
+      );
+    };
+    await expect(
+      lookup(foreign, [
+        `Program ${program} invoke [1]`,
+        `Program ${foreign} invoke [2]`,
+        eventLog,
+        `Program ${foreign} success`,
+        `Program ${program} success`,
+      ])
+    ).resolves.toBeNull();
+    await expect(lookup(program, [], `1${solverEventData}`)).resolves.toBeNull();
+    await expect(lookup(foreign)).rejects.toThrow(/no readable finalized receipt/);
+    await expect(
+      lookup(
+        program,
+        [`Program ${program} invoke [1]`, eventLog, `Program ${program} success`],
+        null
+      )
+    ).resolves.toMatchObject({ event: { kind: "withdrawalFulfilled", assetsPaid: "0.999999" } });
+    const closing = await lookup(program);
+    if (!closing) throw new Error("No solver fulfillment");
+    assertClosingIdentity(current, closing.event);
+    const ledger = fakeLedger(current);
+    await projectClosingEvent(ledger, current, closing);
+    expect(ledger.advanceRequest).toHaveBeenCalledTimes(1);
+    expect(ledger.advanceRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "fulfilled",
+        closingSignature: signature,
+        assetsPaid: "0.999999",
+        nonce: "0",
+      })
+    );
+  });
+
+  function closedSolverHistory() {
+    const current = solverRequest();
+    const ledger = fakeLedger(current);
+    const client = offlineVeda();
+    provider.client = {
+      readQueuedWithdrawalRequest: vi.fn().mockResolvedValue({
+        requestAddress: current.request_address,
+        status: "closedOrUnknown",
+        request: null,
+      }),
+      decodeQueuedWithdrawalLifecycleEvents:
+        client.decodeQueuedWithdrawalLifecycleEvents.bind(client),
+    };
+    const sweep = () =>
+      runInClusterScope({ projectId: null, environment: current.environment }, () =>
+        reconcileAction(env, ledger, action({ environment: current.environment }), null, {
+          rpc: createClusterRpc({ corroborateFinalizedReceipts: true }),
+          currentHeight: 2n,
+        })
+      );
+    return { current, ledger, sweep };
+  }
+
+  it.each<{ name: string; fields: Record<string, JsonRpcResult> }>([
+    {
+      name: "an unresolved lookup-table program",
+      fields: {
+        innerInstructions: [
+          { index: 0, instructions: [{ programIdIndex: 1, accounts: [], data: solverEventData }] },
+        ],
+      },
+    },
+    { name: "null inner instructions", fields: { innerInstructions: null } },
+    { name: "omitted inner instructions", fields: {} },
+    { name: "truncated logs", fields: { innerInstructions: [], logMessages: ["Log truncated"] } },
+  ])("never records an absent create from solver history with $name", async ({ fields }) => {
+    const { current, ledger, sweep } = closedSolverHistory();
+    const receipt = historicalTransaction(1_700_000_000, null, "closing");
+    const message = {
+      ...receipt.transaction.message,
+      accountKeys: [PAR_REQUEST_ADDRESS],
+      addressTableLookups: [
+        { accountKey: current.vault_address, writableIndexes: [], readonlyIndexes: [0] },
+      ],
+    };
+    clusterRpc.answer("getSignaturesForAddress", [{ signature: "closing", err: null, slot: 123 }]);
+    clusterRpc.respond("getTransaction", ({ params }) => ({
+      result:
+        params[0] === "closing"
+          ? {
+              ...receipt,
+              transaction: { ...receipt.transaction, message },
+              meta: { ...receipt.meta, ...fields },
+            }
+          : null,
+    }));
+    await expect(sweep()).rejects.toThrow(/no readable finalized/);
+    await expect(sweep()).rejects.toThrow(/no readable finalized/);
+    expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+    expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 8, 1_000])(
+    "settles a solver fill after %i newer signatures with incomplete evidence",
+    async (count) => {
+      const { ledger, sweep } = closedSolverHistory();
+      // Fill a whole page without issuing 1,000 receipt reads.
+      const newer = Array.from({ length: count }, (_, i) => ({
+        signature: `newer-${i}`,
+        err: count === 1_000 && i > 0 ? "AccountInUse" : null,
+        slot: 124,
+      }));
+      const fill = { signature: "fill", err: null, slot: 123 };
+      clusterRpc.respond("getSignaturesForAddress", ({ params }) => {
+        if (count < 1_000) return { result: [...newer, fill] };
+        const options = params[1];
+        return {
+          result: options && typeof options === "object" && "before" in options ? [fill] : newer,
+        };
+      });
+      clusterRpc.respond("getTransaction", ({ params }) => {
+        const signature = String(params[0]);
+        if (signature === action().signature || signature === "newer-1") return { result: null };
+        if (signature === "newer-2") {
+          return { error: { code: -32603, message: "Receipt unavailable" } };
+        }
+        const receipt = historicalTransaction(1_700_000_000, null, signature);
+        if (signature !== fill.signature) return { result: receipt };
+        return {
+          result: {
+            ...receipt,
+            meta: {
+              ...receipt.meta,
+              loadedAddresses: { writable: [], readonly: [queueProgram] },
+              innerInstructions: [
+                {
+                  index: 0,
+                  instructions: [{ programIdIndex: 0, accounts: [], data: solverEventData }],
+                },
+              ],
+            },
+          },
+        };
+      });
+      await expect(sweep()).resolves.toBe("advanced");
+      expect(ledger.advanceRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toStatus: "fulfilled",
+          closingSignature: "fill",
+          assetsPaid: "0.999999",
+        })
+      );
+      expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+    }
+  );
+
   it("decodes closing history with bounded parallel transaction reads", async () => {
     let active = 0;
     let maxActive = 0;
@@ -661,29 +873,35 @@ describe("queued withdrawal reconciliation", () => {
           active -= 1;
           return {
             transaction: { signatures: [signature] },
-            meta: { err: null, logMessages: [signature] },
+            meta: { err: null, logMessages: [signature], innerInstructions: [] },
           };
         },
       })),
-      getSignaturesForAddress: vi.fn(),
+      getSignaturesForAddress: vi.fn(() => ({ send: async () => history })),
     };
     const client = {
       decodeQueuedWithdrawalLifecycleEvents: vi.fn(
-        async (_ctx: unknown, input: { logs: readonly string[] }) =>
-          input.logs[0] === "history-9"
-            ? [
-                {
-                  kind: "withdrawalFulfilled",
-                  requestAddress: REQUEST_ADDRESS,
-                  owner: OWNER,
-                  nonce: "7",
-                  assetMint: TOKEN_MINT,
-                  sharesBurned: "10",
-                  assetsPaid: "9.8",
-                  fulfilledAt: "1700000200",
-                },
-              ]
-            : []
+        async (
+          _ctx: unknown,
+          input: { receipt: { meta: { logMessages: readonly string[] } } }
+        ) => ({
+          conclusive: true,
+          events:
+            input.receipt.meta.logMessages[0] === "history-9"
+              ? [
+                  {
+                    kind: "withdrawalFulfilled",
+                    requestAddress: PAR_REQUEST_ADDRESS,
+                    owner: OWNER,
+                    nonce: "7",
+                    assetMint: TOKEN_MINT,
+                    sharesBurned: "10",
+                    assetsPaid: "9.8",
+                    fulfilledAt: "1700000200",
+                  },
+                ]
+              : [],
+        })
       ),
     };
     const history = Array.from({ length: 12 }, (_, index) => ({
@@ -692,7 +910,12 @@ describe("queued withdrawal reconciliation", () => {
     }));
 
     await expect(
-      findClosingEventInHistoryPage(env, rpc as never, request(), client as never, history)
+      findClosingEvent(
+        env,
+        rpc as never,
+        request({ request_address: PAR_REQUEST_ADDRESS }),
+        client as never
+      )
     ).resolves.toMatchObject({ signature: "history-9" });
     expect(maxActive).toBe(8);
     expect(rpc.getTransaction).toHaveBeenCalledTimes(12);
@@ -813,7 +1036,9 @@ describe("queued withdrawal reconciliation", () => {
         } else {
           provider.client = {
             readQueuedWithdrawalRequest: vi.fn().mockResolvedValue(lookup),
-            decodeQueuedWithdrawalLifecycleEvents: vi.fn().mockResolvedValue([]),
+            decodeQueuedWithdrawalLifecycleEvents: vi
+              .fn()
+              .mockResolvedValue({ events: [], conclusive: true }),
           };
         }
         return current;
@@ -988,20 +1213,23 @@ describe("queued withdrawal reconciliation", () => {
         } else {
           provider.client = {
             readQueuedWithdrawalRequest: vi.fn().mockResolvedValue(closed),
-            decodeQueuedWithdrawalLifecycleEvents: vi.fn().mockResolvedValue([
-              {
-                kind: "withdrawalRequested",
-                requestAddress: current.request_address,
-                owner: OWNER,
-                nonce: "7",
-                assetMint: TOKEN_MINT,
-                shares: "10",
-                assets: "9.8",
-                creationTimestamp: "1700000000",
-                maturityTimestamp: "1700000060",
-                deadlineTimestamp: "1700000120",
-              },
-            ]),
+            decodeQueuedWithdrawalLifecycleEvents: vi.fn().mockResolvedValue({
+              conclusive: true,
+              events: [
+                {
+                  kind: "withdrawalRequested",
+                  requestAddress: current.request_address,
+                  owner: OWNER,
+                  nonce: "7",
+                  assetMint: TOKEN_MINT,
+                  shares: "10",
+                  assets: "9.8",
+                  creationTimestamp: "1700000000",
+                  maturityTimestamp: "1700000060",
+                  deadlineTimestamp: "1700000120",
+                },
+              ],
+            }),
           };
         }
         const rpc = absentHistory();
@@ -1148,20 +1376,23 @@ describe("queued withdrawal reconciliation", () => {
   it("dispatches finalized lifecycle decoding through a non-Veda provider capability", async () => {
     const current = request({ provider: "upshift" });
     const ledger = fakeLedger(current);
-    const decodeQueuedWithdrawalLifecycleEvents = vi.fn().mockResolvedValue([
-      {
-        kind: "withdrawalRequested",
-        requestAddress: REQUEST_ADDRESS,
-        owner: OWNER,
-        assetMint: TOKEN_MINT,
-        nonce: "7",
-        shares: "10",
-        assets: "9.8",
-        creationTimestamp: "1700000001",
-        maturityTimestamp: "1700000061",
-        deadlineTimestamp: "1700000121",
-      },
-    ]);
+    const decodeQueuedWithdrawalLifecycleEvents = vi.fn().mockResolvedValue({
+      conclusive: true,
+      events: [
+        {
+          kind: "withdrawalRequested",
+          requestAddress: REQUEST_ADDRESS,
+          owner: OWNER,
+          assetMint: TOKEN_MINT,
+          nonce: "7",
+          shares: "10",
+          assets: "9.8",
+          creationTimestamp: "1700000001",
+          maturityTimestamp: "1700000061",
+          deadlineTimestamp: "1700000121",
+        },
+      ],
+    });
     provider.client = { decodeQueuedWithdrawalLifecycleEvents };
     const rpc = {
       getTransaction: vi.fn().mockReturnValue({
@@ -1191,7 +1422,10 @@ describe("queued withdrawal reconciliation", () => {
       {
         providerReference: VAULT,
         requestAddress: REQUEST_ADDRESS,
-        logs: ["provider-owned lifecycle log"],
+        logsReadable: true,
+        receipt: expect.objectContaining({
+          meta: { err: null, logMessages: ["provider-owned lifecycle log"] },
+        }),
         shareDecimals: 6,
         assetDecimals: 6,
       }
@@ -1405,6 +1639,23 @@ describe("queued withdrawal reconciliation", () => {
         fulfilledAt: "2027-01-15T08:03:20.000Z",
       })
     );
+  });
+
+  it("does not skip truncated logs on a reusable par request", async () => {
+    const receipt = historicalTransaction(1_700_000_000, null, "truncated");
+    clusterRpc.answer("getTransaction", {
+      ...receipt,
+      meta: { ...receipt.meta, logMessages: ["Log truncated"] },
+    });
+    const client = { decodeParRedemptionLifecycleEvents: vi.fn() };
+    await expect(
+      inSandboxScope(() =>
+        findClosingParEventInHistoryPage(env, createClusterRpc(), parRequest(), client, [
+          { signature: "truncated", err: null },
+        ])
+      )
+    ).rejects.toThrow(/no readable finalized lifecycle/);
+    expect(client.decodeParRedemptionLifecycleEvents).not.toHaveBeenCalled();
   });
 
   it("decodes par closing history with bounded parallel transaction reads", async () => {

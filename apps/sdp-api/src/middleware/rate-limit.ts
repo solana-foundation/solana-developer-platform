@@ -1,6 +1,7 @@
 import type { Context, Next } from "hono";
 import { routePath } from "hono/route";
 import { presentsApiKey } from "@/lib/api-key-format";
+import { extractBearerToken, looksLikeJwt } from "@/lib/bearer-token";
 import { BoundedLruMap } from "@/lib/bounded-lru";
 import { verifyClerkJwtForRequest } from "@/lib/clerk-token";
 import { getClientIp } from "@/lib/client-ip";
@@ -105,33 +106,6 @@ export const CLERK_USER_MAX_REQUESTS = 600;
  */
 function getWindowKey(identifier: string, windowStart: number): string {
   return `ratelimit:${identifier}:${windowStart}`;
-}
-
-/**
- * Extracts the token from a `Bearer <token>` Authorization header.
- *
- * @param c - Request context.
- * @returns The token without the Bearer prefix, or null when the header is
- *   absent or uses another scheme.
- */
-function extractBearerToken(c: Context<{ Bindings: Env }>): string | null {
-  const authHeader = c.req.header("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return null;
-  }
-
-  return authHeader.slice(7);
-}
-
-/**
- * Checks whether a token has the three-segment shape of a JWT. Shape only —
- * no verification.
- *
- * @param token - Bearer token to inspect.
- * @returns True when the token has exactly three dot-separated segments.
- */
-function looksLikeJwt(token: string): boolean {
-  return token.split(".").length === 3;
 }
 
 /**
@@ -323,42 +297,30 @@ export const payLinkStatusFallback = new InProcessRateLimiter(
 );
 
 /**
- * Enforces an approximate sliding-window rate limit for the identifier.
- *
- * Time is bucketed into fixed RATE_LIMIT_WINDOW_MS windows. The trailing
- * window ending "now" covers all of the current bucket plus a slice of the
- * previous one, so the request count is estimated as
- * `current + previous * (1 - elapsed/windowMs)` — the previous bucket's
- * requests are assumed uniformly spread, and only the fraction still inside
- * the trailing window is counted. This closes the fixed-window boundary hole
- * (a full burst just before the boundary plus another just after) at the cost
- * of two counter reads instead of one true log of timestamps.
- *
- * Side effects: sets the X-RateLimit-Limit/-Remaining/-Reset response headers
- * (Remaining reserves one slot for the in-flight request), and on admission
- * increments the current bucket's counter with a 2x-window TTL so it survives
- * long enough to serve as the next bucket's "previous". Rejected requests do
- * not increment the counter.
- *
- * Storage failure semantics are chosen per call site: by default a failed
- * counter read/write logs and fails open, keeping cheap traffic flowing
- * through a KV outage. Costly or side-effecting operations pass
- * `failClosed: true`, which turns a missing KV binding or a storage error
- * into a 503 — an unmetered request to a paid upstream is worse than a
- * refused one.
- *
- * @param c - Request context; c.var.kv must be populated by kvStoreMiddleware.
- * @param identifier - Counter scope: client IP for anonymous traffic, API key
- *   id for keyed traffic.
- * @param maxRequests - Maximum admitted requests per window; the auth
- *   middleware passes API_KEY_MAX_REQUESTS.
- * @param options - failClosed: reject with 503 instead of admitting when the
- *   counter store is unavailable.
- * @returns Resolves once the request is admitted and the counter incremented.
- * @throws AppError RATE_LIMITED (429) with a Retry-After header when the
- *   estimated count has reached maxRequests; AppError SERVICE_UNAVAILABLE
- *   (503) when failClosed is set and the counter store is unavailable.
+ * Keep all three headers on the quota with the fewest requests left. A refusal
+ * always wins, even if an earlier check admitted its last request.
  */
+export function reportRateLimit(
+  c: Context<{ Bindings: Env }>,
+  quota: { admitted: boolean; limit: number; remaining: number; resetAtMs: number }
+): void {
+  const previous = c.get("reportedRateLimit");
+  const { admitted, limit, remaining, resetAtMs } = quota;
+  if (
+    admitted &&
+    previous &&
+    (previous.remaining < remaining ||
+      (previous.remaining === remaining && previous.limit <= limit))
+  ) {
+    return;
+  }
+
+  c.set("reportedRateLimit", { limit, remaining });
+  c.header("X-RateLimit-Limit", String(limit));
+  c.header("X-RateLimit-Remaining", String(remaining));
+  c.header("X-RateLimit-Reset", String(Math.ceil(resetAtMs / 1000)));
+}
+
 /**
  * The earliest instant a refused identifier could be admitted, assuming no
  * other admission meanwhile (another one only pushes it later). The estimate
@@ -384,6 +346,42 @@ export function nextAdmissionAt(input: {
   return Math.min(windowEnd, windowStart + Math.max(0, Math.floor(elapsed) + 1));
 }
 
+/**
+ * Enforces an approximate sliding-window rate limit for the identifier.
+ *
+ * Time is bucketed into fixed RATE_LIMIT_WINDOW_MS windows. The trailing
+ * window ending "now" covers all of the current bucket plus a slice of the
+ * previous one, so the request count is estimated as
+ * `current + previous * (1 - elapsed/windowMs)` — the previous bucket's
+ * requests are assumed uniformly spread, and only the fraction still inside
+ * the trailing window is counted. This closes the fixed-window boundary hole
+ * (a full burst just before the boundary plus another just after) at the cost
+ * of two counter reads instead of one true log of timestamps.
+ *
+ * On admission, the store increments the current counter with a 2x-window
+ * TTL so it survives as the next window's previous bucket. Report the
+ * remaining requests after that charge if this is the tightest quota.
+ * A refusal reports this quota without incrementing its counter.
+ *
+ * Storage failure semantics are chosen per call site: by default a failed
+ * counter read/write logs and fails open, keeping cheap traffic flowing
+ * through a KV outage. Costly or side-effecting operations pass
+ * `failClosed: true`, which turns a missing KV binding or a storage error
+ * into a 503 — an unmetered request to a paid upstream is worse than a
+ * refused one.
+ *
+ * @param c - Request context; c.var.kv must be populated by kvStoreMiddleware.
+ * @param identifier - Counter scope: client IP for anonymous traffic, API key
+ *   id for keyed traffic.
+ * @param maxRequests - Maximum admitted requests per window; the auth
+ *   middleware passes API_KEY_MAX_REQUESTS.
+ * @param options - failClosed: reject with 503 instead of admitting when the
+ *   counter store is unavailable.
+ * @returns Resolves once the request is admitted and the counter incremented.
+ * @throws AppError RATE_LIMITED (429) with a Retry-After header when the
+ *   estimated count has reached maxRequests; AppError SERVICE_UNAVAILABLE
+ *   (503) when failClosed is set and the counter store is unavailable.
+ */
 export async function enforceRateLimit(
   c: Context<{ Bindings: Env }>,
   identifier: string,
@@ -396,10 +394,10 @@ export async function enforceRateLimit(
     fallback?: InProcessRateLimiter;
     /**
      * Told, on a refusal the counter store decided, the earliest instant this
-     * identifier could be admitted again: refused requests are not counted,
-     * so only the previous window's weight decaying can admit it.
+     * identifier could be admitted again and the end of the current bucket,
+     * so a cached refusal can report the same reset time.
      */
-    onRefused?: (admitAtMs: number) => void;
+    onRefused?: (admitAtMs: number, resetAtMs: number) => void;
   } = {}
 ): Promise<void> {
   const kv = c.var.kv?.rateLimits;
@@ -451,16 +449,19 @@ export async function enforceRateLimit(
 
   const estimatedCount = admission.current + admission.previous * previousWeight;
 
-  c.header("X-RateLimit-Limit", maxRequests.toString());
-  c.header(
-    "X-RateLimit-Remaining",
-    Math.max(0, Math.floor(maxRequests - estimatedCount)).toString()
-  );
   const windowEndMs = windowStart + windowMs;
-  c.header("X-RateLimit-Reset", Math.ceil(windowEndMs / 1000).toString());
+  reportRateLimit(c, {
+    admitted: admission.admitted,
+    limit: maxRequests,
+    remaining: Math.max(0, Math.floor(maxRequests - estimatedCount)),
+    resetAtMs: windowEndMs,
+  });
 
   if (!admission.admitted) {
-    options.onRefused?.(nextAdmissionAt({ maxRequests, windowStart, windowMs, admission }));
+    options.onRefused?.(
+      nextAdmissionAt({ maxRequests, windowStart, windowMs, admission }),
+      windowEndMs
+    );
     const retryAfter = Math.max(1, Math.ceil((windowEndMs - now) / 1000));
     c.header("Retry-After", retryAfter.toString());
     getLogger().warn(
@@ -510,7 +511,7 @@ export function skipRateLimitPaths(...paths: string[]) {
     }
 
     const authenticatedPath = matchesFreePath(c.req.path, AUTHENTICATED_PATHS);
-    const bearerToken = extractBearerToken(c);
+    const bearerToken = extractBearerToken(c.req.header("Authorization"));
     if (
       authenticatedPath &&
       bearerToken &&

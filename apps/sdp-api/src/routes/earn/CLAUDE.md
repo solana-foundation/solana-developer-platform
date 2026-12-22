@@ -275,7 +275,7 @@ independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at 
 
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
-1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+1290 bytes full and 1205 compact. Queued actions (request, recovery, release)
 re-bind the same provider plan, so nothing is re-read, and a plan without lookup
 tables is sized before any RPC, so the retry costs no round trip. One still too
 large refuses before signing with `400` `details.reason: transaction_too_large`
@@ -482,7 +482,9 @@ external discoveries. Deduplicate by organization, environment and physical
 holding across list and detail reads. Never log wallet identifiers.
 
 When custody and address claims share a balance, record the combined change
-on one stable claim so the next summary can replay it. Both hydration and
+on one stable claim so the next summary can replay it. A sibling exit
+alone cannot make that balance exclusive. Check the combined history for
+unpriced outflows and matching ownership before replaying one claim. Both hydration and
 settlement close a tracked row only with a versioned zero. The close saves
 that zero in the same transaction if hydration skipped it. If a write
 fails or loses a race, keep the row visible for the next list or detail read.
