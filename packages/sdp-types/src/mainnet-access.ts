@@ -91,6 +91,11 @@ export const SDP_TERMS: {
 /** Where an admin accepts the current terms for their organization; the updated-terms email links it. */
 export const ACCEPT_TERMS_PATH = "/accept-terms";
 
+/** {@link ACCEPT_TERMS_PATH} for one Clerk organization, which the page makes active first. */
+export function acceptTermsHref(clerkOrganizationId: string): string {
+  return `${ACCEPT_TERMS_PATH}?${new URLSearchParams({ organization: clerkOrganizationId })}`;
+}
+
 /** Where the caller's organization stands with the current terms, on `GET /v1/members/me`. */
 export const organizationTermsSchema = z.object({
   /** The version the API holds current, `SDP_TERMS.version`. */

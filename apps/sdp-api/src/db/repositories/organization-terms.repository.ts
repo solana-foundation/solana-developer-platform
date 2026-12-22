@@ -8,7 +8,7 @@ export async function hasAcceptedTerms(
 ): Promise<boolean> {
   const row = await db.queryOne(
     `SELECT 1 FROM organization_terms_acceptances
-      WHERE organization_id = ? AND terms_version = ?`,
+      WHERE organization_id = ? AND terms_version = ? AND status = 'accepted'`,
     [organizationId, termsVersion]
   );
   return row !== null;

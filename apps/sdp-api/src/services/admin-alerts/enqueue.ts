@@ -821,6 +821,7 @@ const termsNoticeOrganizationSchema = z.object({
   id: z.string(),
   name: z.string(),
   settings: z.string().nullable(),
+  clerk_organization_id: z.string(),
 });
 
 /**
@@ -829,12 +830,17 @@ const termsNoticeOrganizationSchema = z.object({
  */
 async function organizationsOwingTerms(env: Env, db: DatabaseExecutor) {
   const rows = await db.queryMany<Record<string, unknown>>(
-    `SELECT o.id, o.name, o.settings
+    `SELECT o.id, o.name, o.settings, clerk.provider_org_id AS clerk_organization_id
        FROM organizations o
+       JOIN LATERAL (
+         SELECT i.provider_org_id FROM auth_organization_identities i
+          WHERE i.organization_id = o.id AND i.provider = 'clerk'
+          ORDER BY i.created_at DESC LIMIT 1
+       ) clerk ON TRUE
       WHERE o.status = 'active'
         AND NOT EXISTS (
           SELECT 1 FROM organization_terms_acceptances a
-           WHERE a.organization_id = o.id AND a.terms_version = ?
+           WHERE a.organization_id = o.id AND a.terms_version = ? AND a.status = 'accepted'
         )
       ORDER BY o.id`,
     [SDP_TERMS.version]
@@ -898,6 +904,7 @@ export async function runTermsNotice(
             actor: null,
             subject: null,
             termsVersion: SDP_TERMS.version,
+            clerkOrganizationId: organization.clerk_organization_id,
           },
           occurredAt: new Date().toISOString(),
         },

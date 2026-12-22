@@ -157,7 +157,8 @@
     "askAdminTitle": "An Admin needs to accept the Terms of Use",
     "askAdminBody": "Ask an Admin of {organization} to sign in and accept the current terms. You can use the dashboard after that. API keys keep working.",
     "readTerms": "Read the terms",
-    "checkAgain": "Check again"
+    "checkAgain": "Check again",
+    "openingOrganization": "Opening your organization"
   },
   "mainnetAccess": {
     "title": "Mainnet",

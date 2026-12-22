@@ -12,27 +12,7 @@ export type DashboardFlagEntities = {
   user?: {
     email: string;
   };
-  /** The Clerk organization the session is in. */
-  organization?: {
-    id: string;
-  };
 };
-
-/**
- * What a targeting rule can match for a session. The organization comes from Clerk's own claims,
- * so a rule on it holds for a session whose token carries no `email`.
- *
- * @returns The entities the session resolves to.
- */
-export function sessionFlagEntities(session: {
-  email: string | null;
-  organizationId: string | null;
-}): DashboardFlagEntities {
-  return {
-    ...(session.email ? { user: { email: session.email } } : {}),
-    ...(session.organizationId ? { organization: { id: session.organizationId } } : {}),
-  };
-}
 
 /** Reads a flag's non-Vercel default from an optional env var override; the dashboard wins on Vercel deploys. Mirrors sdp-api's isTruthyFlag vocabulary so shared vars parse identically on both sides. */
 function flagDefault(envVar: string, fallback: boolean): boolean {
@@ -147,7 +127,7 @@ export function defineDashboardFlags({
     identify,
     defaultValue: flagDefault("SDP_FLAG_TERMS_ACCEPTANCE_GATE", false),
     description:
-      "Hold the dashboard behind the current Terms of Use until an admin accepts them for the organization. Keep the rule that turns it off for the canary organization (docs/ops/terms-of-use.md).",
+      "Hold the dashboard behind the current Terms of Use until an admin accepts them for the organization.",
     options: [
       { value: false, label: "Not enforced" },
       { value: true, label: "Acceptance required" },

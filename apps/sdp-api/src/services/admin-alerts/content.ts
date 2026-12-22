@@ -14,7 +14,7 @@ import {
   CUSTODY_PROVIDERS,
   type CustodyProvider,
 } from "@sdp/types/custody";
-import { ACCEPT_TERMS_PATH } from "@sdp/types/mainnet-access";
+import { acceptTermsHref } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
@@ -159,6 +159,8 @@ export const adminAlertDetailsSchema = z.object({
   flow: z.enum(CUSTODY_POLICY_FLOWS).optional(),
   /** The version a `terms_updated` alert asks the organization to accept. */
   termsVersion: z.string().optional(),
+  /** The Clerk organization a `terms_updated` email's link opens. */
+  clerkOrganizationId: z.string().optional(),
 });
 
 export type AdminAlertDetails = z.infer<typeof adminAlertDetailsSchema>;
@@ -178,7 +180,10 @@ const policyAlertDetailsSchema = adminAlertDetailsSchema.extend({
   flow: z.enum(CUSTODY_POLICY_FLOWS),
 });
 
-const termsAlertDetailsSchema = adminAlertDetailsSchema.extend({ termsVersion: z.string() });
+const termsAlertDetailsSchema = adminAlertDetailsSchema.extend({
+  termsVersion: z.string(),
+  clerkOrganizationId: z.string(),
+});
 
 type PolicyAlertDetails = z.infer<typeof policyAlertDetailsSchema>;
 
@@ -562,7 +567,10 @@ function termsUpdatedEmail(
         { label: "Organization", value: organization },
         { label: "Terms version", value: details.termsVersion },
       ],
-      action: { label: "Review and accept", url: `${dashboardOrigin}${ACCEPT_TERMS_PATH}` },
+      action: {
+        label: "Review and accept",
+        url: `${dashboardOrigin}${acceptTermsHref(details.clerkOrganizationId)}`,
+      },
       note: `One admin accepts for the whole organization. Your API keys keep working in the meantime. You get this email because you're an admin of ${organization}.`,
     },
   };

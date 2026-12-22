@@ -16,7 +16,6 @@ import { clearKVStores } from "@/test/mocks/kv";
 const ORGANIZATION_ID = TEST_SEEDED_API_KEY.organizationId;
 const VIEWER = { id: "usr_terms_viewer", email: "viewer@example.com" };
 const ACCEPTANCE = { termsVersion: SDP_TERMS.version, acceptTerms: true };
-const MAINNET_ONLY = { ...env, SDP_ALLOW_SANDBOX_PROJECTS: "false" };
 
 let adminToken: string;
 let viewerToken: string;
@@ -47,6 +46,13 @@ async function terms(token = adminToken, bindings: typeof env = env) {
 function acceptances() {
   return getDb(env).queryMany(
     "SELECT terms_version, accepted_by_user_id FROM organization_terms_acceptances WHERE organization_id = ?",
+    [ORGANIZATION_ID]
+  );
+}
+
+function acceptanceAudits() {
+  return getDb(env).queryMany(
+    "SELECT id FROM audit_logs WHERE organization_id = ? AND metadata::text LIKE '%terms_accepted%'",
     [ORGANIZATION_ID]
   );
 }
@@ -107,11 +113,7 @@ describe("Terms of Use acceptance", () => {
     expect(await acceptances()).toEqual([
       { terms_version: SDP_TERMS.version, accepted_by_user_id: TEST_USER.id },
     ]);
-    const audited = await getDb(env).queryMany(
-      "SELECT id FROM audit_logs WHERE organization_id = ? AND metadata::text LIKE '%terms_accepted%'",
-      [ORGANIZATION_ID]
-    );
-    expect(audited).toHaveLength(1);
+    expect(await acceptanceAudits()).toHaveLength(1);
   });
 
   it("refuses a non-admin, another organization, an older version and a missing consent", async () => {
@@ -120,6 +122,23 @@ describe("Terms of Use acceptance", () => {
     expect((await accept({ ...ACCEPTANCE, termsVersion: "2026-11-03" })).status).toBe(409);
     expect((await accept({ termsVersion: SDP_TERMS.version })).status).toBe(400);
     expect(await acceptances()).toEqual([]);
+  });
+
+  it("keeps neither the acceptance nor its audit entry when the audit write fails", async () => {
+    const db = getDb(env);
+    await db.execute(`ALTER TABLE audit_logs ADD CONSTRAINT test_fail_terms_audit
+      CHECK (metadata::text NOT LIKE '%terms_accepted%') NOT VALID`);
+    try {
+      expect((await accept(ACCEPTANCE)).status).toBe(500);
+    } finally {
+      await db.execute("ALTER TABLE audit_logs DROP CONSTRAINT test_fail_terms_audit");
+    }
+    expect(await acceptances()).toEqual([]);
+    expect(await acceptanceAudits()).toEqual([]);
+    expect(await terms()).toMatchObject({ acceptanceRequired: true });
+
+    expect((await accept(ACCEPTANCE)).status).toBe(200);
+    expect(await acceptanceAudits()).toHaveLength(1);
   });
 
   it("asks again when only an earlier version was accepted", async () => {
@@ -132,8 +151,10 @@ describe("Terms of Use acceptance", () => {
   });
 
   it("asks nothing of an organization still waiting for mainnet on a mainnet-only deployment", async () => {
-    expect(await terms(adminToken, MAINNET_ONLY)).toMatchObject({ acceptanceRequired: false });
-    expect(await notice("terms-check", MAINNET_ONLY)).toMatchObject({ organizations: 0 });
+    // Copied here because seeding the members adds the Clerk issuer to `env`.
+    const mainnetOnly = { ...env, SDP_ALLOW_SANDBOX_PROJECTS: "false" };
+    expect(await terms(adminToken, mainnetOnly)).toMatchObject({ acceptanceRequired: false });
+    expect(await notice("terms-check", mainnetOnly)).toMatchObject({ organizations: 0 });
   });
 });
 
@@ -165,7 +186,9 @@ describe("updated terms email", () => {
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toContain(TEST_USER.email);
     expect(bodies[0]).toContain("Accept the updated SDP Terms of Use for Acme Pay");
-    expect(bodies[0]).toContain("https://dashboard.example.com/accept-terms");
+    expect(bodies[0]).toContain(
+      `https://dashboard.example.com/accept-terms?organization=clerk_org_${ORGANIZATION_ID}`
+    );
   });
 
   it("leaves out an organization that already accepted", async () => {

@@ -8,7 +8,7 @@ import { I18nProvider } from "@/i18n/provider";
 import * as dashboardFetchModule from "@/lib/dashboard-fetch";
 import * as sdpApi from "@/lib/sdp-api";
 
-const mocks = vi.hoisted(() => ({ refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ refresh: vi.fn(), signOut: vi.fn() }));
 
 vi.mock("next/navigation", async () => ({
   ...(await import("@/test/next-navigation")),
@@ -16,7 +16,10 @@ vi.mock("next/navigation", async () => ({
 }));
 vi.mock("next/headers", () => import("@/test/next-headers"));
 vi.mock("@/flags", () => ({ betaLabel: async () => false }));
-vi.mock("@/components/account-actions", () => ({ AccountActions: () => null }));
+vi.mock("@clerk/nextjs", () => ({
+  OrganizationSwitcher: () => <button type="button">Switch organization</button>,
+  useClerk: () => ({ signOut: mocks.signOut }),
+}));
 
 import { TermsAcceptanceScreen } from "./terms-acceptance-screen";
 
@@ -25,6 +28,7 @@ async function renderAs(role: OrganizationRole) {
   vi.spyOn(sdpApi, "requestOrganizationOwingTerms").mockResolvedValue("org_sdp");
   vi.spyOn(sdpApi, "createOrgSdpApiClient").mockResolvedValue({
     request: vi.fn(),
+    // SAFETY: the screen reads only the organization, and parses it.
     fetch: async <T,>() => ({ name: "Acme Pay" }) as T,
   });
   render(
@@ -41,7 +45,7 @@ describe("terms acceptance screen", () => {
   it("records an admin's acceptance of the version shown, then renders the page again", async () => {
     const send = vi
       .spyOn(dashboardFetchModule, "dashboardFetch")
-      .mockResolvedValue({ ok: true, data: {} } as never);
+      .mockResolvedValue({ ok: true, status: 200, data: {} });
     await renderAs("admin");
 
     const accept = screen.getByRole("button", { name: /^Accept and continue/ });
@@ -61,7 +65,9 @@ describe("terms acceptance screen", () => {
     vi.spyOn(dashboardFetchModule, "dashboardFetch").mockResolvedValue({
       ok: false,
       error: "The terms changed",
-    } as never);
+      status: 409,
+      body: null,
+    });
     await renderAs("admin");
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: /^Accept and continue/ }));
@@ -78,4 +84,15 @@ describe("terms acceptance screen", () => {
       expect(screen.queryByRole("checkbox")).toBeNull();
     }
   );
+
+  it("leaves switching organization and signing out as the only ways off it", async () => {
+    await renderAs("admin");
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Switch organization",
+      "Sign out",
+      "Accept and continue",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(mocks.signOut).toHaveBeenCalledWith({ redirectUrl: "/" });
+  });
 });
