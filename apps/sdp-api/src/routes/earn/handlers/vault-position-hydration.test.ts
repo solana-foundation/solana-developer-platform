@@ -1,5 +1,6 @@
 import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type {
+  EarnRuntimeContext,
   EarnVaultOwnerPositionsInput,
   EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
@@ -254,7 +255,7 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
       fail: (error: Error) => void;
     }> = [];
     mocks.readVaultPositions.mockImplementation(
-      (_ctx: unknown, input: EarnVaultPositionInput) =>
+      (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) =>
         new Promise<EarnVaultPositionSnapshot[]>((resolve, reject) => {
           pending.push({
             input,
@@ -435,7 +436,7 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
   it("runs every provider read under the caller's rows floor", async () => {
     const floors: Array<number | undefined> = [];
     mocks.readVaultPositions.mockImplementation(
-      async (_ctx: unknown, input: EarnVaultPositionInput) => {
+      async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) => {
         floors.push(readFloor());
         return input.providerReferences.map((reference) => snapshot(input.owner, reference));
       }
@@ -566,7 +567,7 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
       };
       const rpc = createRpcFromTransport(transport, { wrapTransport: withRpcReadContext });
       mocks.readVaultPositions.mockImplementation(
-        async (_ctx: unknown, input: EarnVaultPositionInput) => {
+        async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) => {
           await getAccountInfo(rpc, input.owner as Address);
           return input.providerReferences.map((reference) => snapshot(input.owner, reference));
         }
@@ -616,11 +617,11 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     vi.clearAllMocks();
     mocks.resolveClient.mockReturnValue(batchClient);
     mocks.readVaultPositions.mockImplementation(
-      async (_ctx: unknown, input: EarnVaultPositionInput) =>
+      async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) =>
         input.providerReferences.map((reference) => snapshot(input.owner, reference))
     );
     mocks.readVaultPositionsForOwners.mockImplementation(
-      async (_ctx: unknown, input: EarnVaultOwnerPositionsInput) => answerHoldings(input)
+      async (_ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) => answerHoldings(input)
     );
   });
 
@@ -670,7 +671,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
 
   it("resolves each provider's client once per hydration, on one deadline, for every job it plans", async () => {
     mocks.readVaultPositions.mockImplementation(
-      async (_ctx: unknown, input: EarnVaultPositionInput) => {
+      async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) => {
         const request = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
         observeRpcRead(request, { result: { context: { slot: 300 } } });
         return input.providerReferences.map((reference) => snapshot(input.owner, reference));
@@ -703,7 +704,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     const reads: Array<{ holdings: unknown; minimumSlot: number | undefined; request: unknown }> =
       [];
     mocks.readVaultPositionsForOwners.mockImplementation(
-      async (_ctx: unknown, input: EarnVaultOwnerPositionsInput) => {
+      async (_ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) => {
         const request = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
         reads.push({ holdings: input.holdings, minimumSlot: currentMinimumRpcSlot(), request });
         observeRpcRead(request, { result: { context: { slot: 300 } } });
@@ -812,7 +813,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
   it("shares one batched read between overlapping hydrations of the same holdings, never another set", async () => {
     const pending: Array<{ input: EarnVaultOwnerPositionsInput; release: () => void }> = [];
     mocks.readVaultPositionsForOwners.mockImplementation(
-      (_ctx: unknown, input: EarnVaultOwnerPositionsInput) =>
+      (_ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) =>
         new Promise<EarnVaultOwnerPositionsRead>((resolve) => {
           pending.push({ input, release: () => resolve(answerHoldings(input)) });
         })

@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { SigningError } from "@sdp/custody/signing";
-import type { EarnVaultOwnerBatchProvider, EarnVaultOwnerPositionsInput } from "@sdp/earn/types";
+import type {
+  EarnRuntimeContext,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+} from "@sdp/earn/types";
 import * as kaminoReceipts from "@sdp/kamino/deposit-receipt";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentMinimumRpcSlot, observeRpcRead, prepareRpcRead } from "@sdp/rpc/read-context";
@@ -2292,23 +2296,25 @@ describe("Earn customer balances", () => {
        FROM earn_customer_routes`,
       [second]
     );
-    const readForOwners = vi.fn(async (_ctx: unknown, input: EarnVaultOwnerPositionsInput) => {
-      const read = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
-      observeRpcRead(read, { result: { context: { slot } } });
-      return {
-        snapshots: input.holdings.map(({ owner: holder, providerReference }) => ({
-          owner: holder,
-          providerReference,
-          tokenMint: TOKEN,
-          shareMint: SHARE,
-          cluster: "devnet" as const,
-          shares: balance,
-          withdrawableShares: balance,
-          tokenValue: balance,
-        })),
-        failures: [],
-      };
-    });
+    const readForOwners = vi.fn(
+      async (_ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) => {
+        const read = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
+        observeRpcRead(read, { result: { context: { slot } } });
+        return {
+          snapshots: input.holdings.map(({ owner: holder, providerReference }) => ({
+            owner: holder,
+            providerReference,
+            tokenMint: TOKEN,
+            shareMint: SHARE,
+            cluster: "devnet" as const,
+            shares: balance,
+            withdrawableShares: balance,
+            tokenValue: balance,
+          })),
+          failures: [],
+        };
+      }
+    );
     const client: Partial<EarnVaultOwnerBatchProvider> = {
       buildVaultDeposit: vi.fn(),
       readVaultPositions: mocks.readPositions,
