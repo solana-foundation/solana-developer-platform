@@ -1,4 +1,4 @@
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { supportsVaultOwnerBatchRead } from "@sdp/earn/capabilities";
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
@@ -32,7 +32,12 @@ if (args.cluster !== "mainnet-beta" && args.cluster !== "devnet") {
 if (args.reference && !args.provider) throw new Error("--reference needs --provider");
 const cluster: SolanaCluster = args.cluster;
 const holderLimit = Number.parseInt(args.holders, 10);
-const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
+const jupiterSwapApiKey = process.env.JUPITER_SWAP_API_KEY;
+const env: Env = {
+  ENVIRONMENT: "development",
+  API_VERSION: "v1",
+  ...(jupiterSwapApiKey ? { JUPITER_SWAP_API_KEY: jupiterSwapApiKey } : {}),
+};
 
 interface Holder {
   owner: string;
@@ -156,16 +161,15 @@ async function verify(provider: string, providerReference: string): Promise<void
       verdict = snapshot ? "single-unreadable" : "unreadable";
     } else if (!snapshot) {
       verdict = "BATCH-FAILED";
-    } else if (
-      single.value.shares === snapshot.shares &&
-      single.value.withdrawableShares === snapshot.withdrawableShares
-    ) {
-      verdict =
-        (single.value.tokenValue === undefined) === (snapshot.tokenValue === undefined)
-          ? "match"
-          : "VALUE-MISSING";
     } else {
-      verdict = heldInAssociatedAccount ? "MISMATCH" : "outside-associated-account";
+      const { tokenValue: singleValue, ...singleFields } = single.value;
+      const { tokenValue: batchedValue, ...batchedFields } = snapshot;
+      if (isDeepStrictEqual(singleFields, batchedFields)) {
+        verdict =
+          (singleValue === undefined) === (batchedValue === undefined) ? "match" : "VALUE-MISSING";
+      } else {
+        verdict = heldInAssociatedAccount ? "MISMATCH" : "outside-associated-account";
+      }
     }
     tally.set(verdict, (tally.get(verdict) ?? 0) + 1);
     if (verdict === verdict.toUpperCase()) process.exitCode = 1;

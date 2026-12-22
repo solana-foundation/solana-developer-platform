@@ -395,8 +395,10 @@ Check it against the single-owner read on real holders, read-only:
 pnpm --filter @sdp/api verify:earn-owner-batch --cluster mainnet-beta --provider <id>
 ```
 
-It reads the largest holders of each shelf strategy both ways, compares shares
-and values, and prints each read's request count. `--reference` checks a
+It reads the largest holders of each shelf strategy both ways, compares every
+field but the value (which must be present in both or neither; set
+`JUPITER_SWAP_API_KEY` to read a swap-quoted value), and prints each read's
+request count. `--reference` checks a
 strategy off the shelf, `--owners a,b` names the wallets, and `--cluster devnet`
 checks the sandbox shelf. It exits nonzero on a mismatch or a shelf provider
 with no multi-owner read. A holder reported as `outside-associated-account`
