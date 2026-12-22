@@ -761,10 +761,6 @@
       "errorDescription": "Làm mới để thử lại.",
       "readFailed": "Không đọc được toàn bộ hoạt động cho bộ lọc này. Làm mới để thử lại.",
       "olderFailed": "Không đọc được hoạt động cũ hơn. Thử lại.",
-      "emptyOrganizationLine": "Sau khi tổ chức của bạn nạp vào một strategy, các khoản nạp và rút của tổ chức sẽ hiển thị ở đây.",
-      "emptyCustomersLine": "Sau khi bạn chuẩn bị khoản nạp cho wallet của khách hàng, các khoản nạp và rút của wallet đó sẽ hiển thị ở đây.",
-      "emptyAllLine": "Sau khi tổ chức của bạn hoặc một khách hàng nạp vào một strategy, mỗi movement sẽ hiển thị ở đây.",
-      "viewStrategies": "Xem chiến lược",
       "openTransaction": "Mở {movement}"
     },
     "needsYou": {

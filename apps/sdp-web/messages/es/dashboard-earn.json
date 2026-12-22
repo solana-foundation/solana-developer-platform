@@ -1706,10 +1706,6 @@
       "errorDescription": "Actualiza para volver a intentarlo.",
       "readFailed": "No se pudo leer toda la actividad para este filtro. Actualiza para volver a intentarlo.",
       "olderFailed": "No se pudo leer la actividad más antigua. Inténtalo de nuevo.",
-      "emptyOrganizationLine": "Después de que tu organización deposite en una estrategia, sus depósitos y retiros aparecerán aquí.",
-      "emptyCustomersLine": "Después de preparar un depósito para la Wallet de un cliente, sus depósitos y retiros aparecerán aquí.",
-      "emptyAllLine": "Después de que tu organización o un cliente deposite en una estrategia, cada movimiento aparecerá aquí.",
-      "viewStrategies": "Ver estrategias",
       "openTransaction": "Abrir {movement}"
     },
     "needsYou": {
