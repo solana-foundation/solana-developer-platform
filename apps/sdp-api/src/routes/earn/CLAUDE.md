@@ -483,7 +483,9 @@ Two or more owners of one provider at the same minimum slot hydrate in one
 every `discoverAll` read. The batched read counts each owner's associated share
 account plus staked shares, so shares in another token account of that mint
 appear only in a single-owner read. Holdings it reports as failed stay
-unavailable.
+unavailable. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
+reads on a strategy's largest holders and prints their request counts; the
+provider guide's "Add a multi-owner position read" has the recipe.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

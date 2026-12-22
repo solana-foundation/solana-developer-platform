@@ -1,3 +1,4 @@
+import { toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { KaminoEarnClient } from "@sdp/earn/providers/kamino/client";
 import type {
   EarnProvenRpcResolver,
@@ -369,8 +370,7 @@ export class KaminoVaultDirectClient
     input: EarnVaultOwnerPositionsInput
   ): Promise<EarnVaultOwnerPositionsRead> {
     return this.withRuntime(ctx, "Reading vault positions", async (runtime, assertActive) => {
-      const read: EarnVaultOwnerPositionsRead = { snapshots: [], failures: [] };
-      if (input.holdings.length === 0) return read;
+      if (input.holdings.length === 0) return { snapshots: [], failures: [] };
 
       const slot = await createKaminoReadRpc(runtime.rpcUrl).getSlot().send();
       assertActive();
@@ -385,22 +385,17 @@ export class KaminoVaultDirectClient
         },
         assertActive
       );
-      results.forEach((result, index) => {
-        if (result.status === "fulfilled") {
-          read.snapshots.push(toEarnVaultPositionSnapshot(result.value));
-        } else {
-          const { owner, providerReference } = input.holdings[index];
-          read.failures.push({ owner, providerReference, cause: result.reason });
-        }
-      });
-      if (read.snapshots.length === 0) {
-        throw new SdpKaminoError(
-          "VAULT_UNREADABLE",
-          `Kamino could not read any of ${input.holdings.length} requested vault positions.`,
-          { cause: read.failures[0]?.cause }
-        );
-      }
-      return read;
+      return toOwnerPositionsRead(
+        input.holdings,
+        results,
+        toEarnVaultPositionSnapshot,
+        (cause) =>
+          new SdpKaminoError(
+            "VAULT_UNREADABLE",
+            `Kamino could not read any of ${input.holdings.length} requested vault positions.`,
+            { cause }
+          )
+      );
     });
   }
 }

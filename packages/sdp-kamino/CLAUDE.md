@@ -303,7 +303,12 @@ shares and never a second token account of the share mint; an owner with
 neither reads as zero. A failed owner request rejects only its own holdings.
 Single-owner reads, builds and quotes still list every share account. Devnet,
 2026-12-22: 59 wallets in one farm vault went from 150 requests and 6.3 s to 5
-requests and 1.3 s, shares and values identical.
+requests and 1.3 s, shares and values identical. Mainnet, same day
+(`verify:earn-owner-batch`): the 20 largest holders of each of the five shelf
+vaults went from 50-58 requests and about 3.4 s to 4 requests and 0.7 s; 93 of
+100 read identically and the other 7 hold their shares outside the associated
+account. The chunking, concurrency and failure isolation are
+`readOwnerHoldings` (`@sdp/earn/owner-batch-read`), shared with every provider.
 
 `createKaminoReadRpc` keeps one transport per endpoint that shares identical
 in-flight requests, so owners hydrated together read the slot, a vault and

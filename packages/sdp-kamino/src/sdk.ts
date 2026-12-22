@@ -11,6 +11,7 @@ import {
   getFarmUserStatePDA,
   getUserSharesInTokensStakedInFarm,
 } from "@kamino-finance/klend-sdk/dist/classes/farm_utils.js";
+import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
 import { formatDecimalAmount, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { type Address, address, getBase64Encoder, type Instruction } from "@solana/kit";
@@ -1276,24 +1277,9 @@ function positionFromShares(
 }
 
 interface OwnerHolding extends BoundHolding {
-  index: number;
   owner: Address;
   shareAccount: Address;
-}
-
-function ownerAccountChunks(holdings: readonly OwnerHolding[]): OwnerHolding[][] {
-  const chunks: OwnerHolding[][] = [];
-  let accounts = MAX_ACCOUNTS_PER_REQUEST;
-  for (const holding of holdings) {
-    const added = 1 + holding.farmStates.length;
-    if (accounts + added > MAX_ACCOUNTS_PER_REQUEST) {
-      chunks.push([]);
-      accounts = 0;
-    }
-    chunks.at(-1)?.push(holding);
-    accounts += added;
-  }
-  return chunks;
+  accounts: readonly string[];
 }
 
 export async function readKaminoPositionsForOwners(
@@ -1303,7 +1289,6 @@ export async function readKaminoPositionsForOwners(
 ): Promise<Array<PromiseSettledResult<KaminoPosition>>> {
   assertActive();
   const rpc = createKaminoReadRpc(runtime.rpcUrl);
-  const settled = new Map<number, PromiseSettledResult<KaminoPosition>>();
   const vaultAddresses = new Map<string, Address>();
   const vaultReads = new Map<string, PromiseSettledResult<Omit<BoundHolding, "farmStates">>>();
   for (const reference of new Set(input.holdings.map((holding) => holding.vault))) {
@@ -1335,97 +1320,67 @@ export async function readKaminoPositionsForOwners(
     })
   );
 
-  const holdings = (
-    await Promise.all(
-      input.holdings.map(async (holding, index): Promise<OwnerHolding[]> => {
-        try {
-          const vaultRead = vaultReads.get(holding.vault);
-          if (vaultRead === undefined) throw new Error("Kamino vault was not read");
-          if (vaultRead.status === "rejected") throw vaultRead.reason;
-          const owner = address(holding.owner);
-          const [shareAccount] = await findAssociatedTokenPda({
-            owner,
-            mint: vaultRead.value.bound.assetIdentity.shareMint,
-            tokenProgram: TOKEN_PROGRAM_ADDRESS,
-          });
-          const farmStates = await Promise.all(
-            vaultRead.value.farms.map(async (farm) =>
-              String(await getFarmUserStatePDA(rpc as Kit2, owner as Kit2, farm as Kit2))
-            )
-          );
-          return [{ ...vaultRead.value, index, owner, shareAccount, farmStates }];
-        } catch (reason) {
-          settled.set(index, { status: "rejected", reason });
-          return [];
-        }
-      })
+  const reserves = readAccountBatch(
+    rpc,
+    [...vaultReads.values()].flatMap((read) =>
+      read.status === "fulfilled"
+        ? vaultReserves(read.value.bound.client, read.value.bound.state)
+        : []
     )
-  ).flat();
-  assertActive();
-
-  const chunks = ownerAccountChunks(holdings);
-  const [reserves, chunkReads] = await Promise.all([
-    readAccountBatch(
-      rpc,
-      [...vaultReads.values()].flatMap((read) =>
-        read.status === "fulfilled"
-          ? vaultReserves(read.value.bound.client, read.value.bound.state)
-          : []
-      )
-    ).catch(failedBatch),
-    mapSettledWithConcurrency(chunks, KAMINO_POSITION_READ_CONCURRENCY, assertActive, (chunk) =>
-      readAccountBatch(
-        rpc,
-        chunk.flatMap((holding) => [holding.shareAccount, ...holding.farmStates])
-      )
-    ),
-  ]);
-  assertActive();
-
+  ).catch(failedBatch);
   const rates = new Map<Address, Promise<Decimal | undefined>>();
   const tokensPerShare = (holding: OwnerHolding): Promise<Decimal | undefined> => {
     const known = rates.get(holding.vault);
     if (known) return known;
-    const rate = vaultTokensPerShare(runtime, holding, input.slot, reserves.rpc);
+    const rate = reserves.then((batch) =>
+      vaultTokensPerShare(runtime, holding, input.slot, batch.rpc)
+    );
     rates.set(holding.vault, rate);
     return rate;
   };
-  await Promise.all(
-    chunks.flatMap((chunk, chunkIndex) =>
-      chunk.map(async (holding) => {
-        try {
-          const read = chunkReads[chunkIndex];
-          if (read === undefined) {
-            throw vaultUnreadable(holding.vault, runtime.cluster, "share account was not read");
-          }
-          if (read.status === "rejected") throw read.reason;
-          const shareAccount = listedShareAccount(
-            read.value.account(holding.shareAccount),
-            holding.owner,
-            holding.bound.assetIdentity.shareMint
-          );
-          const value = positionFromShares(
-            holding,
-            holding.owner,
-            shareAccount?.amount ?? 0n,
-            await stakedFarmShares(holding, read.value.rpc, holding.owner),
-            await tokensPerShare(holding)
-          );
-          settled.set(holding.index, { status: "fulfilled", value });
-        } catch (reason) {
-          settled.set(holding.index, { status: "rejected", reason });
-        }
-      })
-    )
-  );
 
-  return input.holdings.map(
-    (_, index) =>
-      settled.get(index) ?? {
-        status: "rejected",
-        reason: new Error("Kamino position was not read"),
-      }
-  );
+  return readOwnerHoldings({
+    holdings: input.holdings,
+    assertActive,
+    derive: async (holding): Promise<OwnerHolding> => {
+      const vaultRead = vaultReads.get(holding.vault);
+      if (vaultRead === undefined) throw new Error("Kamino vault was not read");
+      if (vaultRead.status === "rejected") throw vaultRead.reason;
+      const owner = address(holding.owner);
+      const [shareAccount] = await findAssociatedTokenPda({
+        owner,
+        mint: vaultRead.value.bound.assetIdentity.shareMint,
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+      });
+      const farmStates = await Promise.all(
+        vaultRead.value.farms.map(async (farm) =>
+          String(await getFarmUserStatePDA(rpc as Kit2, owner as Kit2, farm as Kit2))
+        )
+      );
+      return {
+        ...vaultRead.value,
+        owner,
+        shareAccount,
+        farmStates,
+        accounts: [shareAccount, ...farmStates],
+      };
+    },
+    fetch: (accounts) => readAccountBatch(rpc, accounts),
+    read: async (holding, batch) => {
+      const shareAccount = listedShareAccount(
+        batch.account(holding.shareAccount),
+        holding.owner,
+        holding.bound.assetIdentity.shareMint
+      );
+      return positionFromShares(
+        holding,
+        holding.owner,
+        shareAccount?.amount ?? 0n,
+        await stakedFarmShares(holding, batch.rpc, holding.owner),
+        await tokensPerShare(holding)
+      );
+    },
+  });
 }
 
 /**
