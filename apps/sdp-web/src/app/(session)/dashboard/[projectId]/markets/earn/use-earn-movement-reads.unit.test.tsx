@@ -54,8 +54,6 @@ function renderHistory(filter: EarnMovementHistoryFilter = FILTER) {
         <SWRConfig
           value={{
             ...DASHBOARD_SWR_CONFIG,
-            focusThrottleInterval: 0,
-            dedupingInterval: 0,
             provider: () => cache,
           }}
         >
@@ -75,22 +73,81 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
+// Move past the dashboard's focus throttle and request deduplication windows.
+async function returnToTab() {
+  await act(() => vi.advanceTimersByTimeAsync(16_000));
+  fireEvent.focus(window);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
+
 describe("useEarnMovementHistory paging", () => {
+  it.each(["customers", "all"] as const)(
+    "refreshes %s on focus after a failed Load more and a manual refresh",
+    async (scope) => {
+      vi.useFakeTimers();
+      const older = Promise.withResolvers<OperationsPage>();
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockReturnValueOnce(older.promise)
+        .mockResolvedValueOnce(NEWEST)
+        .mockResolvedValue(REFRESHED);
+      const { result } = renderHistory({ ...FILTER, scope });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      let loading: Promise<void> | undefined;
+      act(() => {
+        loading = result.current.history.loadMore();
+      });
+      await returnToTab();
+      expect(read).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        older.reject(new Error("offline"));
+        await loading;
+      });
+      expect(result.current.history.olderFailed).toBe(true);
+
+      await act(() => result.current.refresh());
+      expect(result.current.history.olderFailed).toBe(false);
+      expect(read).toHaveBeenCalledTimes(3);
+      await returnToTab();
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(result.current.history.operations?.[0].id).toBe("deposit-new");
+    }
+  );
+
+  it.each(["customers", "all"] as const)(
+    "refreshes %s on focus after Load more fails without a manual refresh",
+    async (scope) => {
+      vi.useFakeTimers();
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(REFRESHED);
+      const { result } = renderHistory({ ...FILTER, scope });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => result.current.history.loadMore());
+      expect(result.current.history.olderFailed).toBe(true);
+
+      await returnToTab();
+      expect(result.current.history.olderFailed).toBe(false);
+      expect(result.current.history.operations?.[0].id).toBe("deposit-new");
+    }
+  );
+
   it.each(["customers", "all"] as const)(
     "keeps older %s pages on focus until an explicit refresh",
     async (scope) => {
+      vi.useFakeTimers();
       read.mockResolvedValueOnce(NEWEST).mockResolvedValueOnce(OLDER).mockResolvedValue(REFRESHED);
       const { result } = renderHistory({ ...FILTER, scope });
-      await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+      await act(() => vi.advanceTimersByTimeAsync(0));
       await act(() => result.current.history.loadMore());
       expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
-      await act(async () => {
-        fireEvent.focus(window);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
+      await returnToTab();
       expect(read).toHaveBeenCalledTimes(2);
       expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
       await act(() => result.current.refresh());
