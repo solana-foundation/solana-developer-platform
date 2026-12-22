@@ -1,6 +1,6 @@
 import type { EarnVaultQueuedWithdrawalRequest, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { HastraVaultDirectClient } from "@sdp/hastra/client";
-import { RpcUnavailableError } from "@sdp/rpc/errors";
+import { RpcTimeoutError, RpcUnavailableError } from "@sdp/rpc/errors";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
@@ -423,12 +423,16 @@ describe("cancelling a pending redemption", () => {
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
-  it("answers 503 while the redemption's own history can't be read", async () => {
-    mocks.cycle.mockRejectedValue(
+  it.each([
+    [
+      "isn't final yet",
       new RpcUnavailableError("upstream_unavailable", "No finalized evidence yet", {
         cluster: "devnet",
-      })
-    );
+      }),
+    ],
+    ["took too long to read", new RpcTimeoutError(2_000)],
+  ])("answers 503 while the redemption's own history %s", async (_, failure) => {
+    mocks.cycle.mockRejectedValue(failure);
     await expect(cancelRedemption()).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });

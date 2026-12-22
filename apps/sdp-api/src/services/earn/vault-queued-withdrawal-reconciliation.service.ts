@@ -6,7 +6,7 @@ import type {
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawProvider,
 } from "@sdp/earn/types";
-import { RpcUnavailableError } from "@sdp/rpc/errors";
+import { RpcTimeoutError, RpcUnavailableError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
@@ -60,6 +60,8 @@ const PENDING_REQUEST_MAX_POLL_MS = 15 * 60_000;
 const CLOSING_HISTORY_PAGE_SIZE = 1_000;
 const CLOSING_HISTORY_MAX_PAGES = 10;
 const CLOSING_HISTORY_LOOKUP_CONCURRENCY = 8;
+/** How long `currentRedemptionCycle` may take, every read it makes included. */
+const REDEMPTION_CYCLE_TIMEOUT_MS = 2_000;
 
 type QueueLedger = EarnVaultWithdrawalRequestsRepository;
 type RequestedLifecycleEvent = Extract<
@@ -1566,18 +1568,29 @@ export async function currentRedemptionCycle(
   amount: string
 ): Promise<{ signature: string; createdAt: string; amount: string; mint: string } | null> {
   const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
-  const abortSignal = AbortSignal.timeout(2000);
+  const abortSignal = AbortSignal.timeout(REDEMPTION_CYCLE_TIMEOUT_MS);
+  // Typed like any RPC deadline, so a slow node answers a retryable 503 and never a 500.
+  const inTime = <T>(read: Promise<T>): Promise<T> =>
+    read.catch((cause: unknown) => {
+      throw abortSignal.aborted
+        ? new RpcTimeoutError(REDEMPTION_CYCLE_TIMEOUT_MS, { cause })
+        : cause;
+    });
   // Check a small, bounded slice before exposing an effect. A busy address
   // with no readable creation in that slice needs a fresh review later.
-  const history = await rpc
-    .getSignaturesForAddress(address(request.request_address), {
-      commitment: "confirmed",
-      limit: 16,
-    })
-    .send({ abortSignal });
+  const history = await inTime(
+    rpc
+      .getSignaturesForAddress(address(request.request_address), {
+        commitment: "confirmed",
+        limit: 16,
+      })
+      .send({ abortSignal })
+  );
   for (const entry of history) {
     if (entry.err !== null) continue;
-    const observation = await transactionObservation(rpc, entry.signature, undefined, abortSignal);
+    const observation = await inTime(
+      transactionObservation(rpc, entry.signature, undefined, abortSignal)
+    );
     if (
       !observation?.logs?.length ||
       observation.blockTime === null ||

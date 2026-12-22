@@ -1,6 +1,7 @@
+import { RpcTimeoutError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   type EarnVaultWithdrawalRequestActionRow,
@@ -283,6 +284,29 @@ describe("queued withdrawal reconciliation", () => {
       message: expect.stringContaining("complete finalized creation evidence"),
     });
   });
+
+  it.each(["getSignaturesForAddress", "getTransaction"])(
+    "types a redemption check cut off in %s as an RPC timeout, which a caller can retry",
+    async (slowRead) => {
+      const limit = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+      onTestFinished(() => timeout.mockRestore());
+      clusterRpc.answer("getSignaturesForAddress", [{ signature: "latest", slot: 123, err: null }]);
+      clusterRpc.respond(slowRead, () => {
+        const elapsed = new DOMException(
+          "The operation was aborted due to timeout",
+          "TimeoutError"
+        );
+        limit.abort(elapsed);
+        throw elapsed;
+      });
+      const client = { decodeParRedemptionLifecycleEvents: vi.fn() };
+      await expect(
+        inSandboxScope(() => currentRedemptionCycle(env, client, parRequest(), OWNER, "3"))
+      ).rejects.toBeInstanceOf(RpcTimeoutError);
+      expect(client.decodeParRedemptionLifecycleEvents).not.toHaveBeenCalled();
+    }
+  );
 
   describe.each([true, false])("late par submissions with own lease held: %s", (leaseHeld) => {
     it.each([
