@@ -104,11 +104,11 @@ export function CustomerWalletAddress({
   const feedback = label === undefined ? undefined : t(label);
 
   return (
-    <span className={cn("flex min-w-0 items-center gap-1", className)}>
+    <span className={cn("flex min-w-[14ch] items-center gap-1", className)}>
       <button
         type="button"
         onClick={() => pushSearchParams({ customer: address })}
-        className="min-w-0 text-left tabular-nums decoration-border-strong hover:decoration-current"
+        className="min-w-[10ch] text-left tabular-nums decoration-border-strong hover:decoration-current"
         title={reference ? `${reference} (${address})` : address}
         aria-label={reference ? `${reference} (${address})` : address}
       >

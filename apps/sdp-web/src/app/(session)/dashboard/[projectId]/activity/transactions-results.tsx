@@ -280,6 +280,7 @@ export function TransactionsTable({
                       </span>
                       {/* Two mints can share a symbol: mark the one that isn't well known. */}
                       <UnknownMintBadge
+                        className="relative z-10"
                         mint={transaction.token}
                         issued={Boolean(resolved?.tokenId)}
                         receiptToken={Boolean(
@@ -303,7 +304,7 @@ export function TransactionsTable({
                     PAYMENTS_TABLE_CELL,
                     "hidden max-w-44 truncate text-secondary md:table-cell"
                   )}
-                  title={transaction.activityWallet?.address ?? wallet ?? undefined}
+                  title={transaction.activityWallet ? undefined : (wallet ?? undefined)}
                 >
                   {walletLink ?? <span className="text-tertiary">—</span>}
                 </TableCell>

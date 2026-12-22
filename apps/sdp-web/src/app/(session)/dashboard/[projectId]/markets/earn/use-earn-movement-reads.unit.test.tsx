@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+
 import { act, cleanup, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { useEarnOperations } from "@/lib/earn-operations";
 import { testEarnOperation } from "@/test/earn-operations";
 import type { EarnMovementHistoryFilter } from "./earn-movement-list";
 import { isEarnFilteredMovementKey } from "./earn-query-key";
@@ -84,6 +86,42 @@ async function returnToTab() {
 }
 
 describe("useEarnMovementHistory paging", () => {
+  it.each(["customers", "all"] as const)(
+    "discards unmounted %s pages on a refresh from Strategies",
+    async (scope) => {
+      const cache = new Map();
+      const filter = { ...FILTER, scope };
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockResolvedValueOnce(OLDER)
+        .mockResolvedValue({ operations: [], nextCursor: null });
+      const first = renderHistory(filter, cache);
+      await waitFor(() => expect(first.result.current.history.operations).toHaveLength(30));
+      await act(() => first.result.current.history.loadMore());
+      expect(first.result.current.history.operations).toHaveLength(31);
+      first.unmount();
+
+      const stamp = renderHook(() => useEarnOperations(), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
+            {children}
+          </SWRConfig>
+        ),
+      });
+      await waitFor(() => expect(stamp.result.current.operations).toBeDefined());
+      await act(() => stamp.result.current.refresh());
+      stamp.unmount();
+
+      read.mockResolvedValue(REFRESHED);
+      const back = renderHistory(filter, cache);
+      await waitFor(() =>
+        expect(back.result.current.history.operations?.[0].id).toBe("deposit-new")
+      );
+      expect(back.result.current.history.hasMore).toBe(true);
+      expect(idsOf(back.result.current.history.operations)).not.toContain("deposit-older");
+    }
+  );
+
   it.each(["customers", "all"] as const)(
     "refreshes %s on focus after a failed Load more and a manual refresh",
     async (scope) => {

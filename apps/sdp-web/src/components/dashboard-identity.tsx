@@ -5,6 +5,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { z } from "zod";
 import { walletHref } from "@/app/(session)/dashboard/[projectId]/activity/transaction-module-hrefs";
+import { TRANSACTION_MODULE_ENABLED } from "@/app/(session)/dashboard/[projectId]/activity/transaction-modules";
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { EntityLink } from "@/components/entity-link";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -70,13 +71,13 @@ function RecordLink({ target, children }: { target: RecordTarget; children: Reac
   const href = useProjectHref();
   const flags = useOptionalDashboardWorkspace()?.flags;
   if (!flags) return children;
-  const earn = flags.markets && flags.earn;
+  const earn = TRANSACTION_MODULE_ENABLED.earn(flags);
   const available = {
     customer: earn,
     wallet: flags.custody,
-    contact: flags.payments,
+    contact: TRANSACTION_MODULE_ENABLED.payments(flags),
     strategy: earn,
-    token: flags.issuance,
+    token: TRANSACTION_MODULE_ENABLED.issuance(flags),
   } satisfies Record<RecordTarget["kind"], boolean>;
   if (!available[target.kind]) return children;
   return (
@@ -104,9 +105,10 @@ export function DashboardIdentity({
   children: ReactNode;
   copyAddress?: string;
 }) {
+  const address = copyAddress ?? ("address" in target ? target.address : undefined);
   return (
     <span
-      title={typeof children === "string" ? children : undefined}
+      title={address ?? (typeof children === "string" ? children : undefined)}
       className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1 align-middle"
     >
       <IdentityLabel target={target}>{children}</IdentityLabel>

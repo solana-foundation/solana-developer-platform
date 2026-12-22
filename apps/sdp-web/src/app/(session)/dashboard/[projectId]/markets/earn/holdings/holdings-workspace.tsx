@@ -160,7 +160,7 @@ export function EarnHoldingsWorkspace({
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
   // newest page. The stamp spins until every read has settled.
   const refreshHoldings = async () => {
-    if (view === "movements") replaceDashboardSearchParams({ activityPage: null });
+    replaceDashboardSearchParams({ activityPage: null });
     await Promise.allSettled([
       refreshHoldingsBalances(),
       shelf.refresh(),
@@ -216,6 +216,7 @@ export function EarnHoldingsWorkspace({
           onReview={openReview}
           positions={positions}
           shelf={shelf.strategies}
+          shelfFailed={Boolean(shelf.error)}
           strategies={catalogueStrategies}
           wallets={activeWallets}
         />

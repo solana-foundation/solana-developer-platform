@@ -16,7 +16,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { z } from "zod";
 import {
   ActivityScopePicker,
@@ -43,6 +43,7 @@ import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
 import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
+import { useUrlSearchInput } from "@/lib/use-url-search-input";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
 import {
   EARN_MOVEMENTS_PAGE_SIZE,
@@ -266,6 +267,8 @@ function EarnActivityToolbar({
           label: t("DashboardEarn.activity.clearSearch"),
           onClear: () => onQueryChange({ search: "" }),
         }}
+        // Flush before navigation can unmount the field during the debounce.
+        onBlur={() => replaceDashboardSearchParams({ activitySearch: query.search })}
         onChange={(event) => onQueryChange({ search: event.target.value })}
         placeholder={t("DashboardEarn.activity.search")}
         value={query.search}
@@ -395,11 +398,6 @@ function EarnActivityRowView({
   useEffect(() => {
     if (!linked) return;
     anchorRef.current?.scrollIntoView({ block: "center" });
-    // Shown: the link is spent, so switching back to Activity later does not mark the row again.
-    replaceDashboardSearchParams({
-      ...activityParams({ search: "" }),
-      [EARN_MOVEMENT_PARAM]: null,
-    });
   }, [linked]);
   const { operation } = row;
   const target = earnRowTarget(row, useActivityScope());
@@ -761,6 +759,7 @@ export interface EarnMovementsProps {
   positions?: readonly EarnVaultPosition[];
   /** The project's own shelf: the strategies the Filter offers. */
   shelf?: readonly Pick<EarnStrategy, "id" | "name">[];
+  shelfFailed?: boolean;
   /** Every strategy the workspace read, to name a row and open its record. */
   strategies?: readonly EarnStrategy[];
   /** The custody wallets, to name a row's wallet. */
@@ -889,12 +888,37 @@ function activityParams(query: EarnMovementQuery) {
   };
 }
 
-function activityQuery(params: URLSearchParams): EarnMovementQuery {
+function pageParam(page: number) {
+  return page > 1 ? String(page) : null;
+}
+
+function useActivityQuery(shelf: EarnMovementsProps["shelf"]) {
+  const { searchParams } = useDashboardUrlState();
+  const landing = searchParams.has(EARN_MOVEMENT_PARAM);
+  const search = useUrlSearchInput("activitySearch", 250, (raw) => (landing ? "" : raw));
+  const strategy = searchParams.get("activityStrategy");
+  const strategyId = shelf?.find(({ id }) => id === strategy)?.id;
+  const invalidStrategy = strategy !== null && shelf !== undefined && !strategyId;
+  const query: EarnMovementQuery = landing
+    ? { search: "" }
+    : {
+        kind: OPERATION_KINDS.find((kind) => kind === searchParams.get("activityKind")),
+        word: EARN_MOVEMENT_WORDS.find((word) => word === searchParams.get("activityStatus")),
+        strategyId,
+        search: search.value,
+      };
+  const requested = Number(searchParams.get("activityPage"));
+  const initialPage =
+    !landing && !invalidStrategy && Number.isSafeInteger(requested) && requested > 1
+      ? requested
+      : 1;
   return {
-    kind: OPERATION_KINDS.find((kind) => kind === params.get("activityKind")),
-    word: EARN_MOVEMENT_WORDS.find((word) => word === params.get("activityStatus")),
-    strategyId: params.get("activityStrategy") || undefined,
-    search: params.get("activitySearch") ?? "",
+    query,
+    search,
+    initialPage,
+    landing,
+    invalidStrategy,
+    waitingForShelf: Boolean(strategy) && shelf === undefined && !landing,
   };
 }
 
@@ -923,7 +947,7 @@ export function EarnMovements(props: EarnMovementsProps) {
           })
         }
       />
-      <ScopedMovements key={scope} {...props} />
+      <ScopedMovements key={`${scope}:${props.link.movementId ?? ""}`} {...props} />
     </div>
   );
 }
@@ -932,6 +956,7 @@ function ScopedMovements({
   onReview,
   positions,
   shelf,
+  shelfFailed,
   strategies,
   wallets,
 }: EarnMovementsProps) {
@@ -939,17 +964,8 @@ function ScopedMovements({
   const locale = useLocale();
   const treasury = useActivityScope() === "organization";
   const feed = useEarnOperations();
-  const { searchParams } = useDashboardUrlState();
-  const initialPage = Number(searchParams.get("activityPage"));
-  const [query, setQuery] = useState<EarnMovementQuery>(() =>
-    link.movementId ? { search: "" } : activityQuery(searchParams)
-  );
-  // A newer link lands on an unfiltered list.
-  const [queriedFor, setQueriedFor] = useState(link.movementId);
-  if (link.movementId !== queriedFor) {
-    setQueriedFor(link.movementId);
-    if (link.movementId !== null) setQuery({ search: "" });
-  }
+  const { query, search, initialPage, landing, invalidStrategy, waitingForShelf } =
+    useActivityQuery(shelf);
   const { reads, history, listed, filterFailed, filterLoading } = useEarnActivityRows(
     feed,
     query,
@@ -964,25 +980,36 @@ function ScopedMovements({
       )
       .map(({ operation }) => operation.id)
   );
-  // A refresh goes back to the newest rows. A link lands on its row's page once; paging away
-  // later is the reader's. Until the reset above applies, the list is still the old filter's, so
-  // the landing waits for it.
+  const ready =
+    !filterLoading &&
+    !filterFailed &&
+    !waitingForShelf &&
+    (!treasury || feed.operations !== undefined);
   const { page, pageCount, visible, setPage, reset } = usePagedList(
     listed,
     EARN_MOVEMENTS_PAGE_SIZE,
     {
-      initialPage:
-        !link.movementId && Number.isSafeInteger(initialPage) && initialPage > 1 ? initialPage : 1,
+      initialPage,
+      clampRequest: ready,
       restart: feed.refreshes,
       landing: {
         key: link.movementId,
-        index:
-          link.movementId === queriedFor
-            ? listed.findIndex(({ operation }) => linkedIds.has(operation.id))
-            : -1,
+        index: listed.findIndex(({ operation }) => linkedIds.has(operation.id)),
       },
     }
   );
+
+  // Synchronize the browser entry with the page actually shown. A spent movement
+  // stays highlighted, but returning to its row must never clear later filters.
+  const landed = landing && visible.some(({ operation }) => linkedIds.has(operation.id));
+  useEffect(() => {
+    if (!ready || (landing && !landed)) return;
+    replaceDashboardSearchParams({
+      ...(landed ? { ...activityParams({ search: "" }), [EARN_MOVEMENT_PARAM]: null } : {}),
+      ...(invalidStrategy ? { activityStrategy: null } : {}),
+      activityPage: pageParam(page),
+    });
+  }, [ready, landing, landed, invalidStrategy, page]);
 
   const strategyOptions = useMemo(() => {
     const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
@@ -990,18 +1017,31 @@ function ScopedMovements({
     return [...byId.values()].sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, shelf]);
 
-  if (treasury && feed.operations === undefined && !feed.error) return <EarnMovementsSkeleton />;
+  // Don't present unfiltered rows while a restored strategy is being checked.
+  if (waitingForShelf && shelfFailed) {
+    return <Callout variant="warning">{t("DashboardEarn.activity.readFailed")}</Callout>;
+  }
+  if (waitingForShelf || (treasury && feed.operations === undefined && !feed.error)) {
+    return <EarnMovementsSkeleton />;
+  }
 
-  const applyQuery = (next: EarnMovementQuery) => {
-    setQuery(next);
+  const changeQuery = (change: Partial<EarnMovementQuery>) => {
     reset();
-    replaceDashboardSearchParams(activityParams(next));
+    if (change.search !== undefined) {
+      if (change.search === "") search.clear();
+      else search.update(change.search);
+      return;
+    }
+    replaceDashboardSearchParams(activityParams({ ...query, ...change }));
   };
-  const changeQuery = (change: Partial<EarnMovementQuery>) => applyQuery({ ...query, ...change });
-  const clearQuery = () => applyQuery({ search: "" });
+  const clearQuery = () => {
+    search.update("");
+    reset();
+    replaceDashboardSearchParams(activityParams({ search: "" }));
+  };
   const changePage = (next: number) => {
     setPage(next);
-    replaceDashboardSearchParams({ activityPage: next > 1 ? String(next) : null });
+    replaceDashboardSearchParams({ activityPage: pageParam(next) });
   };
   const older = earnActivityOlder(reads, query, history, feed);
   const queryActive = isEarnMovementQueryActive(query);

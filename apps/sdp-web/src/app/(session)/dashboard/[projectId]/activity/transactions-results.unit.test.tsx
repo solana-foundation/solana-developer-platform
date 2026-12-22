@@ -245,7 +245,9 @@ describe("TransactionsResults", () => {
     expect(rowCells("Pay").wallet).toBe("Treasury");
     expect(rowCells("Deposit")).toMatchObject({ wallet: "customer_12345", detail: "Earn" });
     expect(rowCells("Withdrawal").wallet).toBe("9WzDXw…AWWM");
-    expect(within(rowOf("Withdrawal")).getByTitle(address)).toBeDefined();
+    for (const link of within(rowOf("Withdrawal")).getAllByRole("link", { name: "9WzDXw…AWWM" })) {
+      expect(link.closest("[title]")?.getAttribute("title")).toBe(address);
+    }
     cleanup();
     renderDetail({ ...PAYMENT, custodyWalletLabel: "  ", activityWallet: { address } });
     expect(screen.getByText("9WzDXw…AWWM")).toBeDefined();

@@ -16,6 +16,8 @@ const NO_LANDING: PagedListLanding = { key: null, index: -1 };
 export interface PagedListTurns {
   /** Page to restore on mount, clamped to the loaded items. */
   initialPage?: number;
+  /** Forget an out-of-range requested page once the initial results are available. */
+  clampRequest?: boolean;
   /** Back to the first page whenever this changes, such as a refresh count. */
   restart?: number;
   /** A row to turn to, once per key, as soon as the list holds it. */
@@ -35,9 +37,17 @@ export interface PagedListTurns {
 export function usePagedList<T>(
   items: readonly T[],
   pageSize: number,
-  { initialPage = 1, restart, landing: { key, index } = NO_LANDING }: PagedListTurns = {}
+  {
+    initialPage = 1,
+    clampRequest = false,
+    restart,
+    landing: { key, index } = NO_LANDING,
+  }: PagedListTurns = {}
 ) {
   const [requestedPage, setPage] = useState(initialPage);
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+  if (clampRequest && requestedPage !== page) setPage(page);
   // Seeded with the current value, so a list mounted after a restart stays where it opens.
   const [restartedFor, setRestartedFor] = useState(restart);
   if (restart !== restartedFor) {
@@ -50,8 +60,6 @@ export function usePagedList<T>(
     setLandedFor(key);
     if (key !== null) setPage(Math.floor(index / pageSize) + 1);
   }
-  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
-  const page = Math.min(requestedPage, pageCount);
   const visible = items.slice((page - 1) * pageSize, page * pageSize);
   return { page, pageCount, visible, setPage, reset: () => setPage(1) };
 }
