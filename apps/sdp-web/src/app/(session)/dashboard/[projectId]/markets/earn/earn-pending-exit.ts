@@ -134,10 +134,24 @@ export function pendingExitAmount(withdrawal: Operation): Operation["terms"]["es
   return estimate && asked?.mint === estimate.mint ? asked : estimate;
 }
 
+/**
+ * What its provider is set to pay: the amount SDP observed on the request, else what the route
+ * quoted. Only a settled amount proves a payout.
+ *
+ * @param withdrawal - An operation from the shared feed.
+ * @returns The amount, null while its provider sets it as it pays.
+ */
+export function pendingExitQuote({
+  result,
+  terms,
+}: Pick<Operation, "result" | "terms">): Operation["terms"]["estimate"] {
+  return result?.requestAmount ?? terms.estimate;
+}
+
 /** What it counts for: unknown once it closed with no outcome yet, since it may be paid already. */
 function pendingValue(withdrawal: Operation): string | undefined {
   if (withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown") return undefined;
-  return withdrawal.result?.requestAmount?.value ?? withdrawal.terms.estimate?.value;
+  return pendingExitQuote(withdrawal)?.value;
 }
 
 /**

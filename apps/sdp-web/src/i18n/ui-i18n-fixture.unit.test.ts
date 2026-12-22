@@ -5,7 +5,7 @@ import { englishSourceMessages } from "./locales/en";
 import { translate } from "./translate";
 
 // Every placeholder a primitive's label uses, so templated labels compare filled in.
-const SAMPLE_VALUES = { count: 3, field: "Start date", page: 2, pageCount: 5 };
+const SAMPLE_VALUES = { count: 3, field: "Start date", option: "Treasury", page: 2, pageCount: 5 };
 
 describe("@sdp/ui's English test labels", () => {
   // The primitives' own suites render with a copy of these labels; the dashboard renders the

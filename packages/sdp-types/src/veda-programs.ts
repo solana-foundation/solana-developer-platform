@@ -1,4 +1,4 @@
-import type { EarnDepositTokenSymbol } from "./earn";
+import type { EarnDepositTokenSymbol, EarnStrategySourceKind } from "./earn";
 import { type SolanaCluster, type WellKnownTokenSymbol, wellKnownMint } from "./well-known-tokens";
 
 /**
@@ -78,6 +78,9 @@ export const VEDA_DEPOSIT_TOKEN_SYMBOLS = [
  * chain. Names are provider-supplied; asset selection is pinned per vault so
  * adding OUSD never makes a multi-asset vault's deposit or position ambiguous.
  *
+ * Veda confirmed both PRIME strategies provide managed exposure to Figure
+ * PRIME. Pin the yield source per vault so future vaults declare their own.
+ *
  * The asset is pinned by SYMBOL and resolved through the well-known token
  * catalogue, per the code standards: a mint address is written exactly once,
  * in `WELL_KNOWN_TOKENS`, and these pins read it from there.
@@ -85,6 +88,7 @@ export const VEDA_DEPOSIT_TOKEN_SYMBOLS = [
 const VEDA_MAINNET_VAULT_IDENTITIES = [
   {
     name: "USDC PRIME",
+    sourceKind: "rwa",
     assetSymbol: "USDC",
     // biome-ignore lint/security/noSecrets: public vault state account.
     vaultStateAddress: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
@@ -94,6 +98,7 @@ const VEDA_MAINNET_VAULT_IDENTITIES = [
   },
   {
     name: "OUSD PRIME",
+    sourceKind: "rwa",
     assetSymbol: "OUSD",
     // biome-ignore lint/security/noSecrets: public vault state account.
     vaultStateAddress: "r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC",
@@ -103,6 +108,7 @@ const VEDA_MAINNET_VAULT_IDENTITIES = [
   },
 ] as const satisfies readonly {
   name: string;
+  sourceKind: EarnStrategySourceKind;
   assetSymbol: WellKnownTokenSymbol;
   vaultStateAddress: string;
   vaultId: number;

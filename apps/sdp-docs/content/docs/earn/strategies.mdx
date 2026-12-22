@@ -35,6 +35,11 @@ lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
+`sourceKind` describes where the yield comes from. On mainnet,
+`provider=veda&sourceKind=rwa` returns USDC PRIME and OUSD PRIME. Both
+vaults provide exposure to Figure PRIME. The devnet Test Vault uses
+`sourceKind=defi`.
+
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
