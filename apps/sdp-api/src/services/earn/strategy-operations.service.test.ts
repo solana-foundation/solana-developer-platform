@@ -862,6 +862,7 @@ describe("asynchronous operation execution", () => {
           attemptId: claim.attempt.id,
           organizationId: scope.organizationId,
           lamports: "5000",
+          feePayer: owner,
           blockTime,
         });
         expect(rpc.calls).toHaveLength(0);

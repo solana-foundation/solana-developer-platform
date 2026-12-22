@@ -674,6 +674,19 @@ describe("network fees", () => {
     }
   );
 
+  it("settles without a fee when another account paid, as a custody review can accept", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    const landed = receipt(movement);
+    const accountKeys = [SHARE, ...landed.accountKeys.slice(1)];
+    getTransaction.mockResolvedValue({ ...landed, accountKeys });
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized" });
+    expect(await fees()).toEqual([]);
+  });
+
   it("records a failure that only history still shows after the blockhash expired", async () => {
     const movement = await seedSubmittedDeposit();
     getSignatureStatuses.mockResolvedValue([null]);

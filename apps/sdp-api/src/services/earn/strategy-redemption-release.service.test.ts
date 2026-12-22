@@ -338,7 +338,11 @@ describe("current Hastra redemption release", () => {
           slot: 110,
           blockTime: 1_800_000_100,
           transaction: {
-            message: { accountKeys: [], instructions: [], recentBlockhash: usdc },
+            message: {
+              accountKeys: [build.owner_address],
+              instructions: [],
+              recentBlockhash: usdc,
+            },
             signatures: [claim.attempt.signature],
           },
           meta: {
@@ -359,6 +363,7 @@ describe("current Hastra redemption release", () => {
           attemptId: claim.attempt.id,
           organizationId: scope.organizationId,
           lamports: "5000",
+          feePayer: build.owner_address,
           blockTime: "1800000100",
         });
         // One read, sent to both independent providers.

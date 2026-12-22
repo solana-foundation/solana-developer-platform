@@ -36,8 +36,9 @@ interface FinalizedReleaseTransaction {
   signature: string | null;
   executionResultKnown: boolean;
   error: unknown | null;
-  /** Unset on the custody lane, which records its own receipt's fee. */
+  /** Both unset on the custody lane, which records its own receipt's fee. */
   fee?: bigint;
+  accountKeys?: readonly string[];
   logs: readonly string[] | null;
   blockTime: string | null;
 }
@@ -96,6 +97,7 @@ export async function readFinalizedTransaction(
         executionResultKnown: transaction.meta?.err !== undefined,
         error: transaction.meta?.err ?? null,
         fee: transaction.meta?.fee,
+        accountKeys: transaction.transaction.message.accountKeys,
         logs: transaction.meta?.logMessages ?? null,
         blockTime: transaction.blockTime?.toString() ?? null,
       };
@@ -352,10 +354,11 @@ export async function advanceCurrentRedemptionRelease(
   }
   if (transaction.signature !== claim.attempt.signature || !transaction.executionResultKnown)
     return update("settling");
+  const { fee, accountKeys, blockTime } = transaction;
   await recordNetworkFee(
     env,
     { id: claim.attempt.id, organizationId: scope.organizationId },
-    transaction
+    { fee, accountKeys, blockTime }
   );
   // A finalized error proves no instruction effects survived. The terminal
   // operation transition releases the PDA fence in the same DB transaction.

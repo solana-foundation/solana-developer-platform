@@ -1599,13 +1599,11 @@ describe("audited custody resolution", () => {
       });
       expect(rpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(0);
       await expect(resolve(acknowledged)).resolves.toMatchObject({ status: "settling" });
-      const accepted = await input.repository.get(review.attemptId);
-      expect(accepted).toMatchObject({
+      expect(await input.repository.get(review.attemptId)).toMatchObject({
         verification_status: "verified",
         verified_transaction: wire,
+        finalized_context: { feeLamports: "5000" },
       });
-      // The review can accept another payer, but never keeps that fee as the wallet's.
-      expect(accepted?.finalized_context?.feeLamports).toBe(changedPayer ? undefined : "5000");
       expect(await holds()).toEqual({ reserved: true, leased: true });
       const entries = await audit();
       expect(entries).toMatchObject([{ metadata: { ...landed, decision: "landed" } }]);

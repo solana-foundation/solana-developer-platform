@@ -10,6 +10,8 @@ interface LandedAttempt {
 
 interface FeeReceipt {
   fee?: bigint | string;
+  /** In message order. The network charges the first one. */
+  accountKeys: readonly string[] | undefined;
   blockTime?: bigint | number | string | null;
 }
 
@@ -59,6 +61,7 @@ async function writeNetworkFee(
       attemptId: attempt.id,
       organizationId: attempt.organizationId,
       lamports,
+      feePayer: receipt.accountKeys?.[0] ?? null,
       blockTime: receipt.blockTime?.toString() ?? null,
     });
     return true;

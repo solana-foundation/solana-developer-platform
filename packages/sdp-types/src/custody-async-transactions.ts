@@ -109,7 +109,7 @@ export const custodyFinalizedContextSchema = z.object({
   logs: z.array(z.string()).optional(),
   slot: z.string().regex(/^\d+$/),
   blockTime: z.string().regex(/^\d+$/).nullable(),
-  /** What the wallet paid. Absent when another account paid, or verified before the fee was kept. */
+  /** What the network charged the fee payer. Absent when verified before the fee was kept. */
   feeLamports: z.string().regex(/^\d+$/).optional(),
 });
 export type CustodyFinalizedContext = z.infer<typeof custodyFinalizedContextSchema>;

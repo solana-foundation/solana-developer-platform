@@ -64,6 +64,7 @@ const landed = (overrides: Partial<LandedNetworkFee> = {}): LandedNetworkFee => 
   attemptId: ATTEMPT,
   organizationId: scope.organizationId,
   lamports: "5000",
+  feePayer: OWNER,
   blockTime: "1700000000",
   ...overrides,
 });
@@ -82,7 +83,7 @@ describe("network fees", () => {
     { feeMode: "sponsored", feePayer: PAYER, paidBy: PAYER },
   ] as const)("records who paid a $feeMode fee", async ({ feeMode, feePayer, paidBy }) => {
     await seedDirectAttempt({ feeMode, feePayer });
-    expect(await insertNetworkFee(getDb(env), landed())).toBe(1);
+    expect(await insertNetworkFee(getDb(env), landed({ feePayer: paidBy }))).toBe(1);
     expect(await fees()).toEqual([
       {
         attempt_id: ATTEMPT,
@@ -96,6 +97,16 @@ describe("network fees", () => {
         landed_at: new Date(LANDED),
       },
     ]);
+  });
+
+  it.each([
+    { build: "self-paid", feePayer: null, charged: PAYER },
+    { build: "sponsored", feePayer: PAYER, charged: OWNER },
+    { build: "self-paid", feePayer: null, charged: null },
+  ])("records nothing when a $build build was charged to $charged", async (paid) => {
+    await seedDirectAttempt({ feePayer: paid.feePayer });
+    expect(await insertNetworkFee(getDb(env), landed({ feePayer: paid.charged }))).toBe(0);
+    expect(await fees()).toEqual([]);
   });
 
   it("names no owner for a custody wallet, so Treasury fees never count as a customer's", async () => {
@@ -144,7 +155,7 @@ describe("network fees", () => {
       id: ATTEMPT,
       buildRef: { kind: "earn.queued_transaction", id: "queued-build" },
     });
-    await insertNetworkFee(getDb(env), landed());
+    await insertNetworkFee(getDb(env), landed({ feePayer: PAYER }));
     expect(await fees()).toMatchObject([
       { owner_address: OWNER, fee_mode: "sponsored", fee_payer: PAYER, lamports: 5_000 },
     ]);

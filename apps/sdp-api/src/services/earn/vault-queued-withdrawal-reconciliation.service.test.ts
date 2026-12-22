@@ -188,7 +188,7 @@ function historicalTransaction(
     slot: 123,
     blockTime,
     transaction: {
-      message: { accountKeys: [], instructions: [], recentBlockhash: PAR_REQUEST_ADDRESS },
+      message: { accountKeys: [OWNER], instructions: [], recentBlockhash: PAR_REQUEST_ADDRESS },
       signatures: [signature],
     },
     meta: {
@@ -209,6 +209,7 @@ const recordedFee = {
   attemptId: "request-key",
   organizationId: "org_test",
   lamports: "5000",
+  feePayer: OWNER,
   blockTime: "1700000000",
 };
 
@@ -996,7 +997,7 @@ describe("queued withdrawal reconciliation", () => {
         const rpc = absentHistory();
         rpc.getTransaction.mockReturnValue({
           send: vi.fn().mockResolvedValue({
-            transaction: { signatures: [action().signature] },
+            transaction: { message: { accountKeys: [OWNER] }, signatures: [action().signature] },
             blockTime: 1_700_000_000,
             meta: { err: null, fee: 5_000n, logMessages: ["authenticated creation"] },
           }),
