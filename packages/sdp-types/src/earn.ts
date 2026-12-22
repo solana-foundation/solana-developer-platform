@@ -855,6 +855,15 @@ export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
   solver_queue: "expired_cancelable",
 } as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
 
+/**
+ * A solver cancellation attempt can precede its action row in either state.
+ * For a closed escrow, only the matching finalized signature can recover it.
+ */
+export const EARN_SOLVER_CANCEL_ATTEMPT_REQUEST_STATUSES = [
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue,
+  "cancelled",
+] as const satisfies readonly EarnVaultWithdrawalRequestStatus[];
+
 /** Requests that never change again: paid, cancelled, or never landed. */
 export const EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES = [
   "fulfilled",

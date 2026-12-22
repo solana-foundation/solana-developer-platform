@@ -6,6 +6,7 @@ import {
   EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES,
   EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  EARN_SOLVER_CANCEL_ATTEMPT_REQUEST_STATUSES,
   EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_VAULT_WITHDRAWAL_ACTION_TRANSITIONS,
   EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
@@ -92,7 +93,7 @@ function cancelRequestedAtSql(excludeAttempt = false) {
       JOIN earn_wallet_withdrawal_request_transactions build
         ON build.id = operation.build_ref ->> 'id'
         AND build.organization_id = operation.organization_id
-      WHERE earn_vault_withdrawal_requests.status IN ('${EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue}', 'cancelled')
+      WHERE earn_vault_withdrawal_requests.status IN (${sqlLiteralList(EARN_SOLVER_CANCEL_ATTEMPT_REQUEST_STATUSES)})
         AND operation.build_ref ->> 'kind' = 'earn.queued_transaction'
         AND attempt.organization_id = operation.organization_id
         AND attempt.project_id = operation.project_id
