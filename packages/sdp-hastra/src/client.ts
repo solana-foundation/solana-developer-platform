@@ -904,7 +904,10 @@ export class HastraVaultDirectClient
         const [requestWire, userWyldsWire] = requestRead.value;
         const account = openRequestAccount(decodeRpcAccount(requestWire ?? null, request));
         if (!account) {
-          throw new SdpHastraError("REDEMPTION_REFUSED", "The Hastra request is already closed.");
+          throw new SdpHastraError(
+            "WITHDRAWAL_REQUEST_NOT_FOUND",
+            "The Hastra request is already closed."
+          );
         }
         const decoded = await decodeRedemptionRequest(account, config, request);
         if (decoded.owner !== owner) {

@@ -6,8 +6,14 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { testEarnOperation } from "@/test/earn-operations";
+import {
+  testEarnOperation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+  testWithdrawalBeingCancelled,
+} from "@/test/earn-operations";
 import { useEarnVaultPositions } from "./earn-data";
+import { earnVaultHoldingValue } from "./earn-vault-holding";
 
 const position: EarnVaultPosition = {
   id: "position",
@@ -98,6 +104,197 @@ afterEach(() => {
 });
 
 describe("shared vault position reads", () => {
+  const empty = { ...position, id: "position-1", tokenValue: "0", shares: "0" };
+  it.each([
+    ["shares", testUnpaidWithdrawal(), { ...empty, tokenValue: "100", shares: "95" }],
+    [
+      "wYLDS",
+      testPendingWithdrawal(),
+      {
+        ...empty,
+        parIntermediate: {
+          mint: "wylds",
+          amount: "100",
+          withdrawableAmount: "100",
+          tokenValue: "100",
+        },
+      },
+    ],
+  ] as const)(
+    "never double counts returned %s while cancellation settles",
+    async (_, withdrawal, returned) => {
+      const { requests } = stubPositionReads();
+      const cancelling = testWithdrawalBeingCancelled(withdrawal, { status: "settling" });
+      const { result, rerender } = renderHook((feed) => useEarnVaultPositions(feed), {
+        wrapper,
+        initialProps: [...cancelling],
+      });
+      const value = () => earnVaultHoldingValue(result.current.positions?.[0] ?? {});
+      const refresh = async (index: number) => {
+        await act(async () => {
+          const updated = result.current.refresh();
+          requests[index]?.answer(200, [returned, position]);
+          await updated;
+        });
+      };
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await act(async () => requests[0]?.answer(200, [returned, position]));
+      expect(result.current.positions).toHaveLength(2);
+      expect(value()).toBeUndefined();
+      expect(earnVaultHoldingValue(result.current.positions?.[1] ?? {})).toBe("10");
+      await refresh(1);
+      expect(value()).toBeUndefined();
+      expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+      rerender([]);
+      await refresh(2);
+      expect(value()).toBe("100");
+    }
+  );
+
+  it.each([
+    ["Veda", testUnpaidWithdrawal(), { ...empty, tokenValue: "100", shares: "95" }],
+    [
+      "Hastra",
+      testPendingWithdrawal(),
+      {
+        ...empty,
+        parIntermediate: {
+          mint: "wylds",
+          amount: "100",
+          withdrawableAmount: "100",
+          tokenValue: "100",
+        },
+      },
+    ],
+  ] as const)(
+    "discards a %s wallet read that overlaps cancellation",
+    async (_, withdrawal, returned) => {
+      const { requests } = stubPositionReads();
+      const { result, rerender } = renderHook((feed) => useEarnVaultPositions(feed), {
+        wrapper,
+        initialProps: [withdrawal],
+      });
+      const value = () => earnVaultHoldingValue(result.current.positions?.[0] ?? {});
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await act(async () => requests[0]?.answer(200, [empty]));
+      expect(value()).toBe("100");
+      const refresh = result.current.refresh();
+      rerender(testWithdrawalBeingCancelled(withdrawal, { status: "settling" }));
+      await act(async () => {
+        requests[1]?.answer(200, [returned]);
+        await refresh;
+      });
+      expect(value()).toBe("100");
+      await waitFor(() => expect(requests).toHaveLength(3));
+      await act(async () => requests[2]?.answer(200, [returned]));
+      expect(value()).toBe("100");
+      expect(result.current.positions?.[0]?.shares).toBe("0");
+      rerender([]);
+      await act(async () => {
+        const updated = result.current.refresh();
+        requests[3]?.answer(200, [returned]);
+        await updated;
+      });
+      expect(value()).toBe("100");
+    }
+  );
+
+  it("keeps a failed feed refresh from establishing a doubled baseline", async () => {
+    const { requests } = stubPositionReads();
+    const withdrawal = testUnpaidWithdrawal();
+    const feed = [withdrawal];
+    const { result, rerender } = renderHook(
+      (unavailable) => useEarnVaultPositions(feed, unavailable),
+      { wrapper, initialProps: false }
+    );
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () => requests[0]?.answer(200, [empty]));
+    rerender(true);
+    await act(async () => {
+      const updated = result.current.refresh();
+      requests[1]?.answer(200, [{ ...empty, tokenValue: "100", shares: "95" }]);
+      await updated;
+    });
+    expect(earnVaultHoldingValue(result.current.positions?.[0] ?? {})).toBe("100");
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+    rerender(false);
+    await waitFor(() => expect(requests).toHaveLength(3));
+    await act(async () => requests[2]?.answer(200, [empty]));
+    expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  });
+
+  it.each(["wallet", "feed"])(
+    "rereads an overlapping withdrawal when the %s answers first",
+    async (first) => {
+      const { requests } = stubPositionReads();
+      const feed = [testUnpaidWithdrawal()];
+      const { result, rerender } = renderHook(
+        (loaded) => useEarnVaultPositions(loaded ? feed : undefined),
+        { wrapper, initialProps: false }
+      );
+      await waitFor(() => expect(requests).toHaveLength(1));
+      if (first === "feed") rerender(true);
+      await act(async () =>
+        requests[0]?.answer(200, [{ ...empty, tokenValue: "100", shares: "95" }, position])
+      );
+      if (first === "wallet") rerender(true);
+      const value = () => earnVaultHoldingValue(result.current.positions?.[0] ?? {});
+      expect(value()).toBeUndefined();
+      expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+      expect(earnVaultHoldingValue(result.current.positions?.[1] ?? {})).toBe("10");
+
+      await waitFor(() => expect(requests).toHaveLength(2));
+      await act(async () => requests[1]?.answer(200, [empty, position]));
+      expect(value()).toBe("100");
+      expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+      expect(requests).toHaveLength(2);
+    }
+  );
+
+  it("withholds the total when the cancellation feed arrives after the wallet", async () => {
+    const { requests } = stubPositionReads();
+    const cancelling = testWithdrawalBeingCancelled(testPendingWithdrawal(), {
+      status: "settling",
+    });
+    const { result, rerender } = renderHook(
+      (loaded) => useEarnVaultPositions(loaded ? cancelling : undefined),
+      {
+        wrapper,
+        initialProps: false,
+      }
+    );
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () =>
+      requests[0]?.answer(200, [{ ...empty, tokenValue: "100", shares: "95" }])
+    );
+    expect(result.current.positions).toHaveLength(1);
+    rerender(true);
+    expect(earnVaultHoldingValue(result.current.positions?.[0] ?? {})).toBeUndefined();
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+  });
+
+  it("keeps a trusted pre-cancellation balance when the wallet updates before the feed", async () => {
+    const { requests } = stubPositionReads();
+    const withdrawal = testUnpaidWithdrawal();
+    const { result, rerender } = renderHook((feed) => useEarnVaultPositions(feed), {
+      wrapper,
+      initialProps: [withdrawal],
+    });
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () => requests[0]?.answer(200, [empty]));
+    const value = () => earnVaultHoldingValue(result.current.positions?.[0] ?? {});
+    expect(value()).toBe("100");
+    rerender(testWithdrawalBeingCancelled(withdrawal, { status: "settling" }));
+    await act(async () => {
+      const updated = result.current.refresh();
+      requests[1]?.answer(200, [{ ...empty, tokenValue: "100", shares: "95" }]);
+      await updated;
+    });
+    expect(value()).toBe("100");
+    expect(result.current.positions?.[0]?.shares).toBe("0");
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+  });
+
   it("joins the poll and identical refreshes onto one in-flight read", async () => {
     const { fetchMock, requests } = stubPositionReads();
     const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });

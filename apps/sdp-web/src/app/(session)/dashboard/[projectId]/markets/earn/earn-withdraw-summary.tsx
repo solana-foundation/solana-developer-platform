@@ -21,9 +21,8 @@ import {
 
 /**
  * What a withdrawal section's summary says, route by route: an instant exit's proceeds, its
- * tolerance and the least it accepts; a delayed exit's amount, the discount it takes and when
- * payment can start and the shares can come back; a recovery's shares; and, while a route is
- * still to be chosen, only where the money stands. Each route's rows are their own component,
+ * tolerance and the least it accepts, or a delayed exit's amount, the discount it takes, when
+ * payment can start and when it can be cancelled. Each kind's rows are their own component,
  * picked by the prepared option (`withdrawSummaryKind`).
  */
 
@@ -51,10 +50,8 @@ interface SummaryProps {
 }
 
 const SUMMARIES = {
-  choice: ChoiceSummary,
   instant: InstantSummary,
   delayed: DelayedSummary,
-  recovery: RecoverySummary,
   quoted: QuotedSummary,
 } as const satisfies Record<WithdrawSummaryKind, (props: SummaryProps) => ReactNode>;
 
@@ -76,14 +73,11 @@ export function EarnWithdrawSummary({
       </>
     );
   }
-  const kind = withdrawSummaryKind(operation);
-  const Summary = SUMMARIES[kind];
+  const Summary = SUMMARIES[withdrawSummaryKind(operation)];
   const input = operation.terms.inputAmount;
-  const showShares =
-    kind !== "choice" && kind !== "recovery" && input?.mint === props.position.shareMint;
   return (
     <>
-      {showShares ? <WithdrawalShares value={input.value} /> : null}
+      {input?.mint === props.position.shareMint ? <WithdrawalShares value={input.value} /> : null}
       <Summary operation={operation} {...props} />
     </>
   );
@@ -113,16 +107,6 @@ function PaidToRow({ position, walletName }: Pick<SummaryProps, "position" | "wa
 function preparedTolerance(operation: Operation, locale: string): string | undefined {
   const bps = operation.intent.kind === "earn.withdraw" ? operation.intent.slippageBps : undefined;
   return bps === undefined ? undefined : formatBasisPoints(bps, locale);
-}
-
-/** A route still to be chosen: only the wallet the money stands in; the routes say the rest. */
-function ChoiceSummary({ position, walletName }: SummaryProps) {
-  const t = useTranslations();
-  return (
-    <DetailRow fit="wrap" label={t("DashboardEarn.core.from")}>
-      {walletName(position.custodyWalletId)}
-    </DetailRow>
-  );
 }
 
 /**
@@ -205,7 +189,7 @@ function UtcDate({ iso }: { iso: string | null }) {
 /**
  * A delayed exit: what it pays, the discount a solver takes where the route has one, the least it
  * accepts where the quote states one, when payment can start and, for a route whose request can
- * lapse, when the shares can come back. Then where it pays and the fees.
+ * lapse, when it can be cancelled. Then where it pays and the fees.
  */
 function DelayedSummary(props: SummaryProps) {
   const t = useTranslations();
@@ -217,11 +201,11 @@ function DelayedSummary(props: SummaryProps) {
   // The route's amount is already net of a solver's discount.
   const receive = operation.terms.estimate ?? option.amount;
   const dates = withdrawalDates(operation, option, now);
-  // Only a request that can lapse returns its shares: the solver queue's, with its fill window.
+  // Only a request that can lapse waits to be cancelled: the solver queue's, with its fill window.
   const lapses =
     earnWithdrawalRouteOf(option)?.id === "solver_queue" ||
     option.fillWindowSeconds !== undefined ||
-    operation.result?.withdrawalRequest !== undefined;
+    operation.result?.withdrawalRequest?.sharesRecoverableAfter != null;
   return (
     <>
       <DetailRow fit="figure" label={t("DashboardEarn.core.estimate")}>
@@ -251,32 +235,12 @@ function DelayedSummary(props: SummaryProps) {
         <UtcDate iso={dates.paymentCanStartAt} />
       </DetailRow>
       {lapses ? (
-        <DetailRow fit="wrap" label={t("DashboardEarn.core.getSharesBackAfter")}>
+        <DetailRow fit="wrap" label={t("DashboardEarn.core.canCancelAfter")}>
           <UtcDate iso={dates.sharesRecoverableAfter} />
         </DetailRow>
       ) : null}
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
       <EarnOperationCosts operation={operation} position={props.position} />
-    </>
-  );
-}
-
-/** A recovery: the shares it returns and the wallet they go back to, then the fees. */
-function RecoverySummary({ operation, position, strategy, walletName }: SummaryProps) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const back = preparedWithdrawalOption(operation)?.amount ?? operation.terms.estimate;
-  return (
-    <>
-      {back ? (
-        <DetailRow fit="figure" label={t("DashboardEarn.core.youGetBack")}>
-          {formatReviewAmount(back, strategy.shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
-      <DetailRow fit="wrap" label={t("DashboardEarn.core.returnedTo")}>
-        {walletName(position.custodyWalletId)}
-      </DetailRow>
-      <EarnOperationCosts operation={operation} position={position} />
     </>
   );
 }

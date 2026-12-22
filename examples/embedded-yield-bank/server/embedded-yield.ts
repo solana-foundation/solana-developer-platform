@@ -302,14 +302,3 @@ export async function cancelCoreOperation(id: string, idempotencyKey: string) {
   await getOwnedOperation(client, id, (await getDemoSigner()).address);
   return client.cancelOperation(id, idempotencyKey);
 }
-
-/** Preparing a selected route or replacement terms never requests a signature. */
-export async function refreshCoreOperation(
-  id: string,
-  action: { actionId: string; version: number; optionId?: string },
-  idempotencyKey: string
-) {
-  const client = new EmbeddedYieldClient(getConfig());
-  await getOwnedOperation(client, id, (await getDemoSigner()).address);
-  return client.refreshOperation(id, action, idempotencyKey);
-}

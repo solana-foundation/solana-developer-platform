@@ -175,7 +175,7 @@ export async function reserveAsyncEscrowRecovery(
     [buildId, scope.organizationId, scope.projectId, scope.environment]
   );
   if (held !== 1)
-    throw conflict("Withdrawal recovery is unavailable or already reserved", {
+    throw conflict("This withdrawal is already being cancelled, paid or closed", {
       reason: "queued_withdrawal_lease_unavailable",
     });
 }

@@ -20,7 +20,7 @@ import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
 const MEASURE = "max-w-[32em]";
 
 /**
- * Inline deposit or withdrawal. The summary sits beside the fields from 42rem up
+ * Inline deposit, withdrawal or cancellation. The summary sits beside the fields from 42rem up
  * and stacks below them on narrower screens. Once SDP accepts the submission,
  * the section closes and a toast tracks progress (`use-earn-submission-handoff.ts`).
  *
@@ -47,7 +47,7 @@ export function EarnActionSection({
   note,
   framed = false,
 }: {
-  kind: "deposit" | "withdraw";
+  kind: "deposit" | "withdraw" | "cancel";
   title: string;
   headingRef?: Ref<HTMLHeadingElement>;
   fields: ReactNode;

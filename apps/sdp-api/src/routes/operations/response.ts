@@ -6,6 +6,7 @@ import {
   type OperationFeature,
   type OperationResponse,
   operationFeatures,
+  readableOperationNextActionSchema,
   splitOperationQuote,
   withAdvertisedKeys,
 } from "@sdp/types/operations";
@@ -17,9 +18,7 @@ import type { AppContext } from "@/routes/earn/context";
 import type { Env } from "@/types/env";
 
 /**
- * The optional fields a dashboard request advertises it reads. Strict readers reject unknown
- * keys, so a tab that doesn't advertise `payout-terms` or `payout-movement` gets the operation
- * without those fields, as before.
+ * Older dashboard tabs reject unknown fields. Only send fields the tab advertises.
  */
 function advertised(c: Context<{ Bindings: Env }>): OperationFeature[] {
   return operationFeatures(c.req.header(OPERATION_FEATURES_HEADER));
@@ -29,7 +28,8 @@ function advertised(c: Context<{ Bindings: Env }>): OperationFeature[] {
 function readsEveryField(features: readonly OperationFeature[]): boolean {
   return (
     features.includes(OPERATION_FEATURES.payoutTerms) &&
-    features.includes(OPERATION_FEATURES.payoutMovement)
+    features.includes(OPERATION_FEATURES.payoutMovement) &&
+    features.includes(OPERATION_FEATURES.requestAmount)
   );
 }
 
@@ -48,10 +48,8 @@ function dashboardOperation(
 /**
  * The API ships before web. Older tabs reject unknown terms and the previous
  * proxy forwards them unchanged. Omit hidden fields before idempotency stores
- * the dashboard response so a rollback can replay it verbatim. A tab that
- * advertises `payout-terms` gets the payout swap's fields, and one that advertises
- * `payout-movement` gets a queued withdrawal's `result.movementId`. API keys have
- * their own replay principal and always receive the available inline quote.
+ * the dashboard response so a rollback can replay it. API keys have their
+ * own replay principal and always receive the available inline quote.
  */
 export function operationSuccess(
   c: AppContext,
@@ -77,10 +75,11 @@ export function operationSuccess(
 }
 
 /**
- * A stored operation, read only as far as where the payout swap's fields sit: everything else
+ * A stored operation, read only where optional fields sit. Everything else
  * passes through untouched, so a body stored by an older or newer revision still replays.
  */
 const storedOperationSchema = z.looseObject({
+  nextAction: z.unknown().optional(),
   intent: z.looseObject({}),
   terms: z.looseObject({}),
   result: z.looseObject({}).nullable(),
@@ -97,15 +96,20 @@ const storedOperationsPageSchema = z.looseObject({
 });
 
 /**
- * The stored body a retry replays, in the format this request asks for. A dashboard response
- * stored for a tab that advertised `payout-terms` or `payout-movement` keeps those fields; a
- * retry from a tab that no longer does (a rollback, a reload into older code) gets them removed, as
- * {@link operationSuccess} would. The idempotency key and its stored outcome are unchanged.
- * A body that isn't a stored operation response replays as it was.
+ * Strip fields the retrying tab cannot read, as operationSuccess would.
+ * Preserve the stored outcome and any unrelated response.
  */
 export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string): string {
   const features = advertised(c);
-  if (getAuth(c).authType !== "clerk" || readsEveryField(features)) return body;
+  const filter = getAuth(c).authType === "clerk" && !readsEveryField(features);
+  // A pre-upgrade success can outlive the route-choice action. Keep other
+  // stored bodies byte-for-byte when no dashboard projection is required.
+  if (!filter && !body.includes("select_option")) return body;
+  function project(operation: z.infer<typeof storedOperationSchema>) {
+    const action = readableOperationNextActionSchema.safeParse(operation.nextAction);
+    const current = action.success ? { ...operation, nextAction: action.data } : operation;
+    return filter ? withAdvertisedKeys(current, features) : current;
+  }
   let json: unknown;
   try {
     json = JSON.parse(body);
@@ -117,7 +121,7 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
     const { data } = answer.data;
     return JSON.stringify({
       ...answer.data,
-      data: { ...data, operation: withAdvertisedKeys(data.operation, features) },
+      data: { ...data, operation: project(data.operation) },
     });
   }
   const page = storedOperationsPageSchema.safeParse(json);
@@ -127,7 +131,7 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
       ...page.data,
       data: {
         ...data,
-        operations: data.operations.map((operation) => withAdvertisedKeys(operation, features)),
+        operations: data.operations.map(project),
       },
     });
   }

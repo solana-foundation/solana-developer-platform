@@ -53,7 +53,7 @@ interface OverviewDashboardProps {
   onRefresh: () => void;
   actions: Pick<
     DashboardController,
-    "confirming" | "prepare" | "chooseRoute" | "discard" | "confirm"
+    "confirming" | "prepare" | "discard" | "confirm"
   >;
 }
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EarnVaultQueuedWithdrawalRequestPlan } from "@sdp/earn/types";
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
+import { HastraVaultDirectClient } from "@sdp/hastra/client";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
@@ -25,7 +26,7 @@ import {
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import {
-  buildCurrentRedemptionRelease,
+  buildWalletQueuedWithdrawalCancel,
   buildWalletQueuedWithdrawalRequest,
 } from "./vault-queued-withdraw.service";
 import * as reconciliation from "./vault-queued-withdrawal-reconciliation.service";
@@ -63,7 +64,7 @@ const SPONSORED: VaultFeeMode = {
   sponsor: SPONSOR,
   feePayment: { providerId: "test", ...paymasterCalls },
 };
-/** The operator-redemption request a release names, from the same custody wallet. */
+/** The operator redemption a cancellation takes back, from the same custody wallet. */
 const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   id: "earn_vault_withdrawal_request_packet_size",
   organization_id: ACTOR.organizationId,
@@ -93,7 +94,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   deadline_timestamp: null,
   client_request_id: "packet_size_request",
   idempotency_fingerprint: "packet_size_fingerprint",
-  creation_signature: null,
+  creation_signature: "creation",
   cancel_signature: null,
   closing_signature: null,
   assets_paid: null,
@@ -121,18 +122,19 @@ function spyOnCollaborators() {
     withdrawalRepositories,
     "createPostgresEarnVaultWithdrawalRequestsRepository"
   ).mockReturnValue(repository);
-  const client = new VedaVaultDirectClient(
-    async () => {
-      throw new Error("Unexpected provider RPC lookup");
-    },
-    async () => {
-      throw new Error("Unexpected provider execution");
-    }
-  );
+  const unexpected = async () => {
+    throw new Error("Unexpected provider execution");
+  };
+  const client = new VedaVaultDirectClient(unexpected, unexpected);
+  const operator = new HastraVaultDirectClient(unexpected, unexpected, () => {
+    throw new Error("Unexpected provider swap");
+  });
   vi.spyOn(executionRegistry, "resolveVaultQueuedWithdrawClient").mockReturnValue(client);
+  vi.spyOn(executionRegistry, "resolveVaultParRedemptionClient").mockReturnValue(operator);
   return {
     quote: vi.spyOn(client, "quoteQueuedWithdrawal"),
     build: vi.spyOn(client, "buildQueuedWithdrawalRequest"),
+    buildRedemptionCancel: vi.spyOn(operator, "buildParRedemptionCancel"),
     createWalletTransaction: vi.mocked(vi.spyOn(repository, "createWalletTransaction"), {
       partial: true,
     }),
@@ -334,21 +336,21 @@ describe("sponsored queued withdrawal packet size", () => {
     }
   );
 
-  it("binds a redemption release the same way, compact when the full binding doesn't fit", async () => {
+  it("binds a cancellation the same way, compact when the full binding doesn't fit", async () => {
     vi.spyOn(reconciliation, "currentRedemptionCycle").mockResolvedValue({
       signature: "creation",
       amount: "1",
       mint: "wylds",
       createdAt: "2026-12-01T00:00:00.000Z",
     });
-    // The release binds whatever plan its provider built, so the request plan
+    // The cancellation binds whatever plan its provider built, so the request plan
     // stands in for one past the limit with the full cancel binding.
+    mocks.buildRedemptionCancel.mockResolvedValue({ ...PLAN, redemptionAmount: "1" });
     await inScope(() =>
-      buildCurrentRedemptionRelease(env, {
+      buildWalletQueuedWithdrawalCancel(env, {
         actor: ACTOR,
         position: { ...POSITION, provider: "hastra", custodyWalletId: CUSTODY_WALLET },
         request: REDEMPTION_REQUEST,
-        plan: { ...PLAN, redemptionAmount: "1" },
         custodyWalletId: CUSTODY_WALLET,
         fee: SPONSORED,
       })
