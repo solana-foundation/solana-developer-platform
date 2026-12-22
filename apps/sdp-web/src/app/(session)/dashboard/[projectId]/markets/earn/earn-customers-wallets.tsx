@@ -356,9 +356,12 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
 export function useCustomerWalletList(view: EarnCustomerView) {
   const [query, setQuery] = useState<WalletQuery>({ search: "", strategyId: null });
   const [pageSize, setPageSize] = useState<number>(WALLET_PAGE_SIZES[0]);
-  const search = useDebounce(query.search.trim(), SEARCH_DEBOUNCE_MS);
+  const typed = query.search.trim();
+  const settled = useDebounce(typed, SEARCH_DEBOUNCE_MS);
+  const search = typed === "" ? "" : settled;
   const scope = JSON.stringify([view, query.strategyId, search, pageSize]);
   const [paging, setPaging] = useState({ scope, page: 1 });
+  if (paging.scope !== scope) setPaging({ scope, page: 1 });
   const page = paging.scope === scope ? paging.page : 1;
   return {
     view,
@@ -432,6 +435,11 @@ export function CustomersByWallet({
   const held = useHeldHeight(strategy !== undefined || query.search.trim() !== "");
   const total = read.status === "read" ? read.total : 0;
   const pageCount = Math.ceil(total / pageSize);
+  const lastPage = Math.max(pageCount, 1);
+  const pastLastPage = read.status === "read" && customers.isCurrent && page > lastPage;
+  useEffect(() => {
+    if (pastLastPage) setPage(lastPage);
+  }, [pastLastPage, lastPage, setPage]);
 
   return (
     <>
