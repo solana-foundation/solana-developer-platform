@@ -158,6 +158,28 @@ describe("buildApiReference", () => {
     });
   }
 
+  it("keeps field errors and named preparation refusals in the published reference", () => {
+    const reference = apiReferenceSchema.parse(
+      buildApiReference(createPublicOpenApiDocument({ releaseChannel: "experimental" }))
+    );
+    const earn = reference.families.find((family) => family.name === "Earn");
+    for (const [path, reason] of [
+      ["/v1/earn/deposit", "insufficient_token_balance"],
+      ["/v1/earn/withdraw", "withdrawal_limit_exceeded"],
+    ] as const) {
+      const operation = earn?.operations.find((candidate) => candidate.path === path);
+      const response = operation?.responses.find((candidate) => candidate.status === "400");
+      expect(response?.body).toMatchObject({
+        kind: "json",
+        example: { error: { details: { errors: [{ path: "amount.value" }] } } },
+        examples: {
+          balance: { value: { error: { details: { reason } } } },
+          fees: { value: { error: { details: { reason: "insufficient_sol" } } } },
+        },
+      });
+    }
+  });
+
   it("renders the Earn action's responses through its module release channel", () => {
     const document = createPublicOpenApiDocument({ releaseChannel: "experimental" });
     expect(document.paths["/v1/earn/deposit"]).toBeDefined();

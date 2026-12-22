@@ -61,6 +61,7 @@ confirms that the transaction never landed.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the signing wallet's address as `source.ownerAddress`.
+   For `400 BAD_REQUEST`, use the [preparation reason](/docs/earn/api-overview#preparation-errors) to choose the next step.
    If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
    wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
    changes before retrying.

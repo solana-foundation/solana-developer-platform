@@ -391,26 +391,37 @@ function sampleFences(operation: ApiOperation): string[] {
 }
 
 function exampleResponseFences(responses: ApiResponse[]): string[] {
-  const successes = responses.filter(
-    (response) => response.status.startsWith("2") && response.body.kind !== "empty"
-  );
   const specificError = responses.find(
     (response) =>
       !response.status.startsWith("2") &&
       response.description !== GENERIC_ERROR_DESCRIPTION &&
       response.body.kind !== "empty"
   );
-  const selected = [...successes, ...(specificError ? [specificError] : [])];
+  const selected = responses.filter(
+    (response) =>
+      response.body.kind === "json" &&
+      (response.status.startsWith("2") ||
+        response === specificError ||
+        response.body.examples !== undefined)
+  );
   if (selected.length === 0) {
     const first = responses.find((response) => response.body.kind !== "empty");
     if (first) selected.push(first);
   }
   return selected.flatMap((response) => {
     if (response.body.kind === "empty") return [];
-    return [
-      fence("json", `tab="${response.status}"`, JSON.stringify(response.body.example, null, 2)),
+    const tab = (label: string, value: JsonValue) => [
+      fence("json", `tab="${label}"`, JSON.stringify(value, null, 2)),
       "",
     ];
+    const lines = tab(response.status, response.body.example);
+    if (response.body.examples) {
+      for (const [name, { value }] of Object.entries(response.body.examples)) {
+        const label = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+        lines.push(...tab(`${response.status} ${label}`, value));
+      }
+    }
+    return lines;
   });
 }
 

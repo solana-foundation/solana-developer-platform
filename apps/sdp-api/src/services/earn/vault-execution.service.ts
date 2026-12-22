@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { EarnVaultAssetIdentity, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type {
+  EarnVaultAssetIdentity,
+  EarnVaultDepositSource,
+  EarnVaultTransactionPlan,
+} from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
@@ -44,6 +48,7 @@ import { z } from "zod";
 import { invalidField } from "@/lib/field-errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
+import { depositFundingFailure } from "./vault-deposit-funding";
 import {
   describeVaultSimulationError,
   type VaultSimulationVerdict,
@@ -774,6 +779,9 @@ export async function simulateVaultPlan(
      * plan fits it.
      */
     allowedVersion?: SdpTransactionVersion;
+    /** Only a deposit can attribute a failed input transfer to the funding wallet. */
+    fundingMint?: string;
+    depositSource?: EarnVaultDepositSource;
     /** Provider CPI targets for the final sponsored funding swap. */
     sponsoredSwapPrograms?: readonly string[];
     /** Tables this preparation already read; shared across its retries. */
@@ -922,23 +930,39 @@ export async function simulateVaultPlan(
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: true,
-        ...(input.sponsoredSwapPrograms && { innerInstructions: true }),
+        ...((input.fundingMint || input.sponsoredSwapPrograms) && { innerInstructions: true }),
       })
       .send()
   );
 
+  const innerInstructions =
+    "innerInstructions" in result.value ? result.value.innerInstructions : null;
   if (result.value.err) {
     // Logs sharpen the verdict: `Custom: 1` alone is unreadable, while the
     // failing program's own log line says "insufficient lamports" outright.
     const logs = result.value.logs ?? [];
-    return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
+    const verdict = describeVaultSimulationError(result.value.err, input.fee, logs);
+    const funding = await depositFundingFailure({
+      verdict,
+      cause: result.value.err,
+      logs,
+      fundingMint: input.fundingMint,
+      owner: input.owner,
+      depositSource:
+        input.fundingMint === input.expectedAssetIdentity.depositTokenMint
+          ? input.depositSource
+          : undefined,
+      transaction: compiled.transaction,
+      lookupTables,
+      innerInstructions,
+    });
+    return failedSimulation({ ...verdict, ...funding }, logs);
   }
   if (input.sponsoredSwapPrograms) {
     assertSponsoredSwapPrograms({
       transaction: compiled.transaction,
       lookupTables,
-      innerInstructions:
-        "innerInstructions" in result.value ? result.value.innerInstructions : null,
+      innerInstructions,
       providerPrograms: input.sponsoredSwapPrograms,
       depositTokenMint: input.expectedAssetIdentity.depositTokenMint,
     });

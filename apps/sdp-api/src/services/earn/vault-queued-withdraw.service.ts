@@ -66,8 +66,8 @@ import {
   findClosingParEventInHistoryPage,
 } from "./vault-queued-withdrawal-reconciliation.service";
 import {
-  isVaultProviderRefusal,
   rethrowVaultProviderFailure,
+  vaultProviderRefusal,
   withdrawalNotCancellable,
   withdrawalTooLargeRefusal,
 } from "./vault-refusals";
@@ -430,11 +430,11 @@ async function compileWalletPlan(input: {
       fee,
       allowedVersion: input.allowedTransactionVersion,
     });
-    if (!simulation.ok)
-      throw badRequest(
-        `Asynchronous withdrawal simulation failed: ${simulation.error}`,
-        rawSimulationDetails(simulation.raw)
-      );
+    if (!simulation.ok) {
+      const message = `Asynchronous withdrawal simulation failed: ${simulation.error}`;
+      if (simulation.fault === "sponsor") throw internalError(message);
+      throw badRequest(message, rawSimulationDetails(simulation.raw, simulation.refusal));
+    }
     return compileUnsignedVaultTransaction({
       deadline,
       expectedAssetIdentity,
@@ -654,7 +654,8 @@ export async function buildWalletQueuedWithdrawalCancel(
     throw withdrawalNotCancellable();
   const prove = request.mechanism === "solver_queue" ? proveExpiredEscrow : provePendingRedemption;
   const { plan, evidence } = await prove(env, request).catch((cause) => {
-    if (isVaultProviderRefusal(cause)) throw withdrawalNotCancellable(cause.message);
+    const refusal = vaultProviderRefusal(cause);
+    if (refusal) throw withdrawalNotCancellable(refusal.message);
     return rethrowVaultProviderFailure(cause);
   });
   const { environment, cluster } = currentClusterScope();

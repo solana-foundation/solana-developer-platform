@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
-import { EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS } from "@sdp/types/earn";
+import {
+  DEPOSIT_CAP_EXCEEDED,
+  EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS,
+} from "@sdp/types/earn";
 import { isVedaDepositMint } from "@sdp/types/veda-programs";
 import {
   type Address,
@@ -1895,6 +1898,12 @@ export function mapVedaSdkError(
         { cause }
       );
     case "INVALID_AMOUNT":
+      if (cause.context.issue === DEPOSIT_CAP_EXCEEDED)
+        return new SdpVedaError("DEPOSIT_LIMIT_EXCEEDED", message, { cause });
+      // The pinned SDK gives this live position check no issue code. Match only
+      // its exact withdrawal error. A changed sentence stays an invalid amount.
+      if (refusalCode === "WITHDRAW_REFUSED" && cause.message === "Insufficient share balance")
+        return new SdpVedaError("WITHDRAWAL_LIMIT_EXCEEDED", message, { cause });
       // `issue` present means the vault refused the request (paused, capped,
       // asset disabled, insufficient balance); absent means the number itself
       // was unusable.

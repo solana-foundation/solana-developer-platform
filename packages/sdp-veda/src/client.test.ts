@@ -6,7 +6,7 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type { EarnVaultOperationRunner } from "@sdp/earn/types";
-import type { VedaDeployment } from "@sdp/types/veda-programs";
+import { type VedaDeployment, vedaDeployment } from "@sdp/types/veda-programs";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -236,6 +236,16 @@ describe("buildVaultDeposit", () => {
       { rentPayer?: string },
     ];
     expect(String(built.rentPayer)).toBe(SPONSOR);
+  });
+
+  it("identifies the SPL deposit source on each cluster", () => {
+    for (const cluster of ["devnet", "mainnet-beta"] as const) {
+      expect(client.depositSource(cluster)).toEqual({
+        programAddress: vedaDeployment(cluster)?.vaultProgramAddress,
+        name: "user_ata",
+        slot: 5,
+      });
+    }
   });
 
   it("serializes the plan into the dependency-free Earn contract", async () => {

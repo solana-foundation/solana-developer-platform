@@ -31,6 +31,8 @@ import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  earnPreparationExamples,
+  preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
@@ -120,10 +122,10 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       direction === "deposit" ? EARN_QUOTAS.deposit : undefined
     );
     errors[400].description +=
-      " For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it.";
+      " For `invalid_signing_address`, use a signing wallet. Omit `feePayer` for `transaction_too_large`.";
     if (direction === "deposit") {
       errors[400].description +=
-        " Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.";
+        " Check `source.ownerAddress`, `amount.mint`, precision and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `insufficient_token_balance`, fund `details.mint` (including `missing_token_account`). For `deposit_limit_exceeded`, deposit less.";
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
@@ -133,12 +135,13 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
     } else {
       errors[400].description +=
-        " Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (" +
+        " For `withdrawal_limit_exceeded`, reduce the amount. Keep intermediate mints unchanged. For shares or tokens, consider [all shares](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, check `details.routes`. For `payout_swap_unavailable`, withdraw the deposit token. Check `details.cause` (" +
         EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
         ").";
       errors[503].description =
         "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
     }
+    errors[400].description += preparationRefusals;
     registry.registerPath({
       ...common,
       method: "post",
@@ -189,6 +192,15 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           content: jsonContent(response),
         },
         ...errors,
+        400: {
+          ...errors[400],
+          content: {
+            "application/json": {
+              ...errors[400].content["application/json"],
+              examples: earnPreparationExamples(direction),
+            },
+          },
+        },
       },
     });
   }

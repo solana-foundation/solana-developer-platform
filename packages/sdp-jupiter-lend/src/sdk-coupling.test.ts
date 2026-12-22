@@ -455,6 +455,27 @@ describe.each(JUPITER_LEND_MARKETS)("$symbol lending", (admitted) => {
     }
   );
 
+  it("binds missing deposit account errors to the owner's asset ATA in the SDK plan", async () => {
+    const vault = client();
+    expect(vault.depositSource("devnet")).toBeUndefined();
+    const source = vault.depositSource(admitted.cluster);
+    if (!source) throw new Error("Missing Jupiter Lend deposit source");
+    expect(source.name).toBe("depositor_token_account");
+    const plan = await vault.buildVaultDeposit(runtime, {
+      providerReference: admitted.assetMint,
+      owner: newcomer.toBase58(),
+      amount: "1",
+      minSharesOut: "0.8",
+    });
+    const instruction = plan.instructions.at(-1);
+    expect(instruction?.programAddress).toBe(source.programAddress);
+    expect(instruction?.accounts[source.slot]).toEqual({
+      address: ata(newcomer, ASSET).toBase58(),
+      role: 1,
+    });
+    expect(requests.map((request) => request.params[0])).toEqual([ata(newcomer, SHARE).toBase58()]);
+  });
+
   it("quotes the registered deposit after both liquidity floors", async () => {
     // At 1.200000412345 the program credits 8 raw units for 10 atoms, then
     // 9 asset atoms, which mint 8 shares. Converting 10 directly predicts 9.
