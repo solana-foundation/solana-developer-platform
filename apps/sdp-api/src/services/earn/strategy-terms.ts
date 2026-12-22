@@ -6,9 +6,10 @@ import {
   parseDecimalAmount,
   TokenAmountError,
 } from "@sdp/solana/amount";
-import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
+import { EARN_PREPARATION_REFUSAL, EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { AppError, badRequest } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 
 /** Check the requested token amount before exposure arithmetic or conversion to shares. */
 export function assertStrategyTokenAmount(
@@ -20,17 +21,29 @@ export function assertStrategyTokenAmount(
     // Catalogue sync admits only known deposit tokens. Older positions can
     // still exit using their live value and the share mint's actual scale.
     if (direction === "withdraw") return;
-    throw badRequest("This strategy's deposit token is unsupported.");
+    throw invalidField(
+      "amount.mint",
+      "invalid_value",
+      "This strategy's deposit token is unsupported."
+    );
   }
   try {
     acceptTokenAmount(amount.value, token.decimals, { positive: true });
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
     if (error.reason === "too_precise")
-      throw badRequest(`${token.symbol} supports up to ${token.decimals} decimal places.`);
+      throw invalidField(
+        "amount.value",
+        error.reason,
+        `${token.symbol} supports up to ${token.decimals} decimal places.`
+      );
     if (error.reason === "out_of_range")
-      throw badRequest(`This amount is too large for ${token.symbol}.`);
-    throw badRequest(error.message);
+      throw invalidField(
+        "amount.value",
+        error.reason,
+        `This amount is too large for ${token.symbol}.`
+      );
+    throw invalidField("amount.value", "invalid_value", error.message);
   }
 }
 
@@ -76,8 +89,13 @@ export function strategySharesForTokenAmount(input: {
       throw badRequest("Withdrawal token amount is out of range or has unsupported precision");
     throw error;
   }
-  if (value <= 0n || amount <= 0n || amount > value)
-    throw badRequest("Withdrawal exceeds the live strategy token value");
+  if (value <= 0n || amount <= 0n)
+    throw badRequest("Withdrawal and position values must be positive");
+  if (amount > value)
+    throw badRequest(
+      "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+      { reason: EARN_PREPARATION_REFUSAL.withdrawalLimit }
+    );
   const shares = parseDecimalAmount(input.shares, input.shareDecimals);
   const units = (shares * amount) / value;
   if (units <= 0n) throw badRequest("Withdrawal is smaller than one strategy share unit");

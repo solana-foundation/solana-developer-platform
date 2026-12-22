@@ -1,8 +1,4 @@
-import {
-  type CustomerLedger,
-  type EarnCorePositionSummary,
-  LIVE_READ_LEDGER_MARGIN_MS,
-} from "@sdp/types/earn-core";
+import type { CustomerLedger, EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { DatabaseExecutor } from "@/db/client";
 import { listCustomerHistory } from "@/db/repositories/earn-customer-routes.repository";
 import type {
@@ -10,42 +6,52 @@ import type {
   EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type { OperationScope } from "@/db/repositories/operations.repository";
+import { type HydratedEarnPage, persistPositionRead } from "./position-hydration";
 import {
-  type HydratedVaultPositionValue,
-  hydratedHoldingTokenValue,
-} from "@/routes/earn/handlers/vault-position-hydration";
-import { earnedFigures, holdingPrincipal, settledPrincipal } from "./position-ledger";
+  positionPrincipalOf,
+  readSettledPrincipals,
+  replayHolding,
+  settledPrincipal,
+} from "./position-ledger";
 
 /** A single ledger aggregation for current and historical positions. No provider reads for history. */
 export async function customerHistory(
   db: DatabaseExecutor,
-  repo: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
+  repo: Pick<
+    EarnMovementsRepository,
+    | "aggregatePositionLedgers"
+    | "recordExternalDetections"
+    | "recordPositionObservations"
+    | "closeVaultPositionIfEmpty"
+  >,
   scope: OperationScope,
   current: readonly EarnPositionRow[],
-  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  page: HydratedEarnPage,
   liveReadStartedAt: number
 ) {
+  const { live } = page;
   const rows = await listCustomerHistory(db, scope);
-  const totals = await repo.aggregatePositionLedgers({
-    ...scope,
-    positionIds: [
-      ...new Set(
-        [
-          ...current.filter((row) => row.cost_basis_known !== false),
-          ...rows.filter((row) => row.tracked),
-        ].map((row) => row.id)
-      ),
-    ],
-    changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
-  });
-  const principal = (row: Pick<EarnPositionRow, "id" | "cost_basis_known">) =>
-    row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id));
-  const principals = new Map(current.map((row) => [row.id, principal(row)]));
+  const ledgerRead = await readSettledPrincipals(
+    repo,
+    scope,
+    current,
+    liveReadStartedAt,
+    live,
+    rows.filter((row) => row.tracked).map((row) => row.id)
+  );
+  const { principals, closedPositionIds } = await persistPositionRead(repo, ledgerRead, page);
   const positions: CustomerLedger[] = rows.map((row) => {
-    const ledger = row.tracked ? totals.get(row.id) : undefined;
+    const ledger = row.tracked ? ledgerRead.totals.get(row.id) : undefined;
     const value = live.get(row.id);
     const closed = row.closed_at !== null && value === undefined;
-    const reconciled = holdingPrincipal([principal(row)], closed ? "0" : value?.shares);
+    // The dashboard shows cumulative yield across re-entries. Only a
+    // recorded closure can supply a zero when there is no live snapshot.
+    const closedClaim =
+      closed && row.cost_basis_known ? settledPrincipal(ledger, row.token_mint) : null;
+    const reconciled = closedClaim
+      ? replayHolding([closedClaim], { shares: "0", withdrawableShares: "0", tokenValue: "0" })
+          .principal
+      : value && positionPrincipalOf(principals, row.id);
     return {
       id: row.id,
       tracked: row.tracked,
@@ -59,7 +65,7 @@ export async function customerHistory(
           ? ledger.finalizedDeposits
           : null,
       withdrawals: ledger?.unvaluedWithdrawalCount === 0 ? ledger.finalizedWithdrawals : null,
-      earned: earnedFigures(reconciled, closed ? "0" : hydratedHoldingTokenValue(value)).earned,
+      earned: reconciled?.attribution?.lifetimeEarned ?? null,
       pending:
         ledger !== undefined &&
         (ledger.unsettledMovementCount > 0 || ledger.openWithdrawalRequestCount > 0),
@@ -83,5 +89,5 @@ export async function customerHistory(
     positions,
     references: Object.fromEntries(refs.map((row) => [row.owner_address, row.external_id])),
   };
-  return { principals, history };
+  return { principals, history, closedPositionIds };
 }

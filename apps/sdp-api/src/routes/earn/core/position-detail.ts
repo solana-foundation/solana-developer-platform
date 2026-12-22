@@ -16,7 +16,6 @@ import { internalError, notFound, providerUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
-import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
@@ -32,10 +31,11 @@ import { discoveredEarnPositionRow } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
+  persistPositionRead,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { readSettledPrincipals, settledPrincipalOf } from "./position-ledger";
-import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
+import { positionPrincipalOf, readSettledPrincipals } from "./position-ledger";
+import type { earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
   if (!positionId.startsWith(DISCOVERED_EARN_POSITION_PREFIX)) return null;
@@ -151,25 +151,31 @@ export async function readEarnPosition(
     position: { id: row.id, provider: row.provider, providerReference: row.vault_address },
   });
   const liveReadStartedAt = Date.now();
-  const { holdings, live, closedPositionIds } = await hydrateEarnPositionRows(c, [row], addresses, {
+  const page = await hydrateEarnPositionRows(c, [row], addresses, {
     sourceType: row.custody_wallet_id ? "wallet" : "address",
     discoveredIds: discovered ? new Set([row.id]) : undefined,
     minimumSlotByPositionId: balanceContext?.minimumSlotByPositionId,
   });
+  const { holdings, live } = page;
   const holding = holdings[0];
   if (!holding) throw internalError("Earn position is missing its instrument identity");
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
   // The ledger reads after the live read, as the list's does.
-  const [principals, current] = await Promise.all([
-    readSettledPrincipals(
-      repository,
-      { organizationId: row.organization_id, environment: row.environment },
-      [row],
-      liveReadStartedAt
-    ),
-    readPersistedClosure(repository, row, holding, closedPositionIds.has(row.id)),
-  ]);
+  const ledgerRead = await readSettledPrincipals(
+    repository,
+    { organizationId: row.organization_id, environment: row.environment },
+    [row],
+    liveReadStartedAt,
+    live
+  );
+  const { principals, closedPositionIds } = await persistPositionRead(repository, ledgerRead, page);
+  const current = await readPersistedClosure(
+    repository,
+    row,
+    holding,
+    closedPositionIds.has(row.id)
+  );
   const position = projectEarnCorePosition(row, current, value, {
     discovered,
     feeSponsored: isEarnPositionFeeSponsored(
@@ -178,7 +184,7 @@ export async function readEarnPosition(
       wallets.find((wallet) => wallet.id === row.custody_wallet_id)
     ),
     strategyIds: earnStrategyIdsByInstrument(strategies),
-    principal: settledPrincipalOf(principals, row.id),
+    principal: positionPrincipalOf(principals, row.id),
   });
   await attachPayoutSuggestions(c.env, [position], [{ row, discovered }]);
   if (balanceContext) {
@@ -193,8 +199,11 @@ export async function readEarnPosition(
 
 /** GET /v1/earn/positions/{positionId}. */
 export async function getEarnPosition(
-  c: ValidatedContext<{ param: typeof earnPositionParamsSchema }>
+  c: ValidatedContext<{
+    param: typeof earnPositionParamsSchema;
+    query: typeof earnPositionQuerySchema;
+  }>
 ) {
   const { positionId } = c.req.valid("param");
-  return success(c, await readEarnPosition(c, positionId, parseQuery(c, earnPositionQuerySchema)));
+  return success(c, await readEarnPosition(c, positionId, c.req.valid("query")));
 }

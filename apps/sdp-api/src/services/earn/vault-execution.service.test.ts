@@ -8,7 +8,9 @@ import {
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
 } from "@sdp/types/jupiter-lend-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
-import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
+import { KAMINO_DEVNET_KVAULT_PROGRAM_ID } from "@sdp/types/kamino-programs";
+import { vedaDeployment } from "@sdp/types/veda-programs";
+import { GENESIS_HASH_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
   type Address,
@@ -17,16 +19,25 @@ import {
   createNoopSigner,
   generateKeyPairSigner,
   getAddressDecoder,
+  getBase58Decoder,
+  getBase58Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import {
+  findAssociatedTokenPda,
+  getTransferCheckedInstruction,
+  getTransferInstruction,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
+import { custodyTransactionSummary } from "./transaction-summary";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
@@ -470,8 +481,32 @@ describe("vault execution validation", () => {
         statusCode: 400,
         code: "BAD_REQUEST",
         message: expect.stringContaining(field),
+        details: { errors: [{ path: field, reason: "invalid_signing_address" }] },
       });
       expect(factory.createClusterRpc).not.toHaveBeenCalled();
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["caller-provided", "sponsored"] as const)(
+    "rejects an invoked owner even with a %s fee payer",
+    async (kind) => {
+      const owner = address("11111111111111111111111111111111");
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: planForOwner(owner),
+          owner,
+          fee:
+            kind === "sponsored"
+              ? { kind, sponsor: feePayerAddress, feePayment: feePayment() }
+              : { kind, feePayer: feePayerAddress },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
+      });
       expect(simulateSend).not.toHaveBeenCalled();
     }
   );
@@ -507,6 +542,215 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
+  const veda = vedaDeployment("devnet");
+  if (!veda) throw new Error("Missing Veda devnet deployment");
+  describe.each([
+    {
+      provider: "kamino",
+      program: KAMINO_DEVNET_KVAULT_PROGRAM_ID,
+      name: "user_token_ata",
+      slot: 6,
+    },
+    { provider: "veda", program: veda.vaultProgramAddress, name: "user_ata", slot: 5 },
+    {
+      provider: "jupiter_lend",
+      program: JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"],
+      name: "depositor_token_account",
+      slot: 1,
+    },
+  ])("$provider deposit funding", ({ provider, program, name, slot }) => {
+    const mint = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
+    const source = async () =>
+      (
+        await findAssociatedTokenPda({
+          owner: ownerAddress,
+          mint,
+          tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        })
+      )[0];
+    async function simulate(ata: Address, fundingMint: string = mint) {
+      const accounts: EarnVaultTransactionPlan["instructions"][number]["accounts"] = Array.from(
+        { length: Math.max(5, slot + 1) },
+        () => ({ address: TOKEN_PROGRAM_ADDRESS, role: AccountRole.READONLY })
+      );
+      accounts[0] = { address: ownerAddress, role: AccountRole.WRITABLE_SIGNER };
+      accounts[2] = { address: feePayerAddress, role: AccountRole.WRITABLE };
+      accounts[3] = { address: mint, role: AccountRole.READONLY };
+      accounts[slot] = { address: ata, role: AccountRole.WRITABLE };
+      const assetIdentity = { ...plan.assetIdentity, depositTokenMint: mint };
+      return simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: assetIdentity,
+        fundingMint,
+        depositSource: { programAddress: program, name, slot },
+        plan: {
+          ...plan,
+          assetIdentity,
+          instructions: [{ programAddress: program, accounts, data: "" }],
+        },
+        owner: ownerAddress,
+        fee: { kind: "wallet-pays" },
+      });
+    }
+    it("requires the named missing input, correct mint and derived owner account", async () => {
+      const missing = (account: string) => ({
+        value: {
+          err: { InstructionError: [0, { Custom: 3012 }] },
+          logs: [
+            `Program ${program} invoke [1]`,
+            `Program log: AnchorError caused by account: ${account}. Error Code: AccountNotInitialized. Error Number: 3012. Error Message: Uninitialized.`,
+          ],
+        },
+      });
+      const ata = await source();
+      simulateSend.mockResolvedValue(missing(name));
+      await expect(simulate(ata)).resolves.toMatchObject({
+        ok: false,
+        refusal: { reason: "insufficient_token_balance", mint, cause: "missing_token_account" },
+        error: expect.stringContaining("Send USDC"),
+      });
+      await expect(simulate(feePayerAddress)).resolves.not.toHaveProperty("refusal");
+      await expect(
+        simulate(ata, WELL_KNOWN_TOKENS.USDG.mints.devnet.address)
+      ).resolves.not.toHaveProperty("refusal");
+      simulateSend.mockResolvedValue(missing("user_shares_ata"));
+      await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+    });
+
+    it.each(["transfer", "transferChecked"] as const)(
+      "recognizes the owner's jsonParsed %s only on the failed funding leg",
+      async (type) => {
+        const ata = await source();
+        const info = {
+          source: ata,
+          destination: feePayerAddress,
+          authority: ownerAddress,
+          ...(type === "transfer"
+            ? { amount: "10" }
+            : { mint, tokenAmount: { amount: "10", decimals: 6, uiAmountString: "0.00001" } }),
+        };
+        const transfer = {
+          program: "spl-token",
+          programId: TOKEN_PROGRAM_ADDRESS,
+          parsed: { type, info },
+          stackHeight: 2n,
+        };
+        const failure = `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`;
+        const response = (instruction: unknown, logs: string[]) => ({
+          value: {
+            err: { InstructionError: [0n, { Custom: 1n }] },
+            logs,
+            innerInstructions: [{ index: 0n, instructions: [{ programId: program }, instruction] }],
+          },
+        });
+        simulateSend.mockResolvedValue(response(transfer, [failure]));
+        await expect(simulate(ata)).resolves.toMatchObject({
+          ok: false,
+          refusal: { reason: "insufficient_token_balance", mint },
+        });
+        expect(simulateSend).toHaveBeenCalledTimes(1);
+        for (const invalid of [
+          { ...transfer, programId: program },
+          { ...transfer, parsed: { type: "burn", info } },
+          { ...transfer, parsed: { type, info: { ...info, source: feePayerAddress } } },
+          { ...transfer, parsed: { type, info: { ...info, authority: feePayerAddress } } },
+          {
+            ...transfer,
+            parsed: { type: "transferChecked", info: { ...info, mint: feePayerAddress } },
+          },
+        ]) {
+          simulateSend.mockResolvedValue(response(invalid, [failure]));
+          await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+        }
+        simulateSend.mockResolvedValue(response(transfer, []));
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
+    );
+
+    it("checks the failed transfer's source before blaming the owner", async () => {
+      const ata = await source();
+      const checked = provider === "veda";
+      const fields = { source: ata, mint, destination: feePayerAddress, authority: ownerAddress };
+      function build(input: {
+        source: Address;
+        mint: Address;
+        destination: Address;
+        authority: Address;
+      }) {
+        const instruction = checked
+          ? getTransferCheckedInstruction({ ...input, amount: 10n, decimals: 6 })
+          : getTransferInstruction({ ...input, amount: 10n });
+        return {
+          accounts: instruction.accounts.map((meta) => meta.address),
+          data: getBase58Decoder().decode(instruction.data),
+        };
+      }
+      const valid = build(fields);
+      const logs = [
+        `Program ${program} invoke [1]`,
+        `Program ${TOKEN_PROGRAM_ADDRESS} invoke [2]`,
+        "Program log: Error: insufficient funds",
+        `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`,
+      ];
+      const transfer = ({ accounts, data }: typeof valid) => {
+        simulateSend.mockImplementationOnce(async () => {
+          const wire = simulatedWire.at(-1);
+          if (!wire) throw new Error("Expected simulation wire");
+          const tx = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
+          const keys = getCompiledTransactionMessageDecoder().decode(
+            tx.messageBytes
+          ).staticAccounts;
+          return {
+            value: {
+              err: { InstructionError: [0, { Custom: 1 }] },
+              logs,
+              innerInstructions: [
+                {
+                  index: 0,
+                  instructions: [
+                    {
+                      programIdIndex: keys.indexOf(TOKEN_PROGRAM_ADDRESS),
+                      accounts: accounts.map((key) => {
+                        const index = keys.indexOf(key);
+                        return index === -1 ? keys.length : index;
+                      }),
+                      data,
+                    },
+                  ],
+                },
+              ],
+            },
+          };
+        });
+      };
+      transfer(valid);
+      await expect(simulate(ata)).resolves.toMatchObject({
+        ok: false,
+        refusal: { reason: "insufficient_token_balance", mint },
+      });
+      expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBe(true);
+      expect(simulateSend).toHaveBeenCalledTimes(1);
+      const bytes = getBase58Encoder().encode(valid.data);
+      for (const invalid of [
+        build({ ...fields, source: mint }),
+        build({ ...fields, authority: mint }),
+        build({ ...fields, destination: SYSTEM_PROGRAM_ADDRESS }),
+        { ...valid, accounts: valid.accounts.slice(0, -1) },
+        { ...valid, data: "0-invalid-base58" },
+        { ...valid, data: getBase58Decoder().decode(bytes.slice(0, -1)) },
+        { ...valid, data: getBase58Decoder().decode(Uint8Array.from([...bytes, 0])) },
+        ...(checked ? [build({ ...fields, mint: ata })] : []),
+      ]) {
+        transfer(invalid);
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
+      simulateSend.mockResolvedValue({
+        value: { err: { InstructionError: [0, { Custom: 1 }] }, logs },
+      });
+      await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+    });
+  });
+
   it("preserves a standalone amount refusal and its raw program error", async () => {
     const err = { InstructionError: [1, { Custom: 7026 }] };
     const logs = [
@@ -526,6 +770,7 @@ describe("vault execution validation", () => {
       ok: false,
       fault: "caller",
       standalone: true,
+      refusal: { reason: "provider_refused" },
       error: "This deposit is below the vault minimum.",
       raw: JSON.stringify(err),
       logs,
@@ -940,6 +1185,27 @@ describe("vault lookup-table reads", () => {
             feePayer: ownerPays ? undefined : payer,
             prepared: simulation.prepared,
           });
+          if (kind !== "caller-provided") {
+            const review = inSandbox(custodyTransactionSummary)({
+              ...unsigned,
+              walletId: "cwlt_deposit",
+              providerExecuted: kind === "provider-executed",
+              feeMode: ownerPays ? "wallet" : "sponsored",
+            });
+            expect(review.feePayer).toBe(payer);
+            expect(review.feeKind).toBe(ownerPays ? "network_wallet" : "network_sponsored");
+            expect(review.instructions).toMatchObject([
+              {
+                programAddress: SYSTEM_PROGRAM_ADDRESS,
+                accounts: [
+                  { address: ownerAddress, signer: true, writable: ownerPays },
+                  ...accounts.map((address) => ({ address, signer: false, writable: false })),
+                ],
+                dataLength: dataBytes,
+              },
+              { name: "Memo", accounts: [] },
+            ]);
+          }
           expect(lookupTableSend).toHaveBeenCalledTimes(reads);
           expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
           const transaction = getTransactionDecoder().decode(unsigned.bytes);
@@ -1007,6 +1273,46 @@ describe("vault lookup-table reads", () => {
     // The instruction must reference the loaded address, after all static accounts.
     expect(message.instructions[0]?.accountIndices).toEqual([message.staticAccounts.length]);
   });
+});
+
+it("labels the Kamino deposit only for its program and leaves opaque calls reviewable", () => {
+  // Anchor deposit of 100 USDC. The same discriminator alone is insufficient to label a call.
+  const data = Buffer.from("f223c68952e1f2b600e1f50500000000", "hex").toString("base64");
+  const deposit = {
+    ...plan,
+    instructions: [KAMINO_DEVNET_KVAULT_PROGRAM_ID, JUPITER_AGGREGATOR_PROGRAM_ID].map(
+      (programAddress) => ({
+        programAddress,
+        data,
+        accounts: [{ address: ownerAddress, role: AccountRole.WRITABLE_SIGNER }],
+      })
+    ),
+  };
+  const unsigned = compileUnsignedVaultTransaction({
+    deadline: createVaultDeadline(),
+    expectedAssetIdentity: deposit.assetIdentity,
+    plan: deposit,
+    owner: ownerAddress,
+    prepared: {
+      plan: deposit,
+      version: 0,
+      lookupTables: {},
+      blockhash,
+      lastValidBlockHeight: 100n,
+    },
+  });
+  const review = inSandbox(custodyTransactionSummary)({
+    ...unsigned,
+    walletId: "cwlt_kamino",
+    providerExecuted: true,
+    feeMode: "wallet",
+  });
+  expect(review.instructions).toMatchObject([
+    { name: "deposit", programAddress: KAMINO_DEVNET_KVAULT_PROGRAM_ID, dataLength: 16 },
+    { name: null, programAddress: JUPITER_AGGREGATOR_PROGRAM_ID, dataLength: 16 },
+  ]);
+  expect(review.instructions[0]?.dataSha256).toBe(review.instructions[1]?.dataSha256);
+  expect(JSON.stringify(review)).not.toContain(data);
 });
 
 describe("v1 vault transactions", () => {
@@ -1099,6 +1405,16 @@ describe("v1 vault transactions", () => {
       getTransactionDecoder().decode(unsigned.bytes).messageBytes
     );
     expect(message.version).toBe(1);
+    const review = inSandbox(custodyTransactionSummary)({
+      ...unsigned,
+      walletId: "cwlt_v1",
+      providerExecuted: false,
+      feeMode: "sponsored",
+    });
+    expect(review.feePayer).toBe(feePayerAddress);
+    expect(review.instructions).toMatchObject([
+      { programAddress: SYSTEM_PROGRAM_ADDRESS, dataLength: 1300 },
+    ]);
   });
 
   it("carries the limits its own simulation measured into the compiled v1 message", async () => {

@@ -15,6 +15,7 @@ export type SdpKaminoErrorCode = VaultProviderErrorCodeOf<
   | "VAULT_UNREADABLE"
   | "PROGRAM_MISMATCH"
   | "DEPOSIT_REFUSED"
+  | "WITHDRAWAL_LIMIT_EXCEEDED"
   | "WITHDRAW_REFUSED"
 >;
 

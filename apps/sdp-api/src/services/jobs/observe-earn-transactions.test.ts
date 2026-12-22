@@ -217,20 +217,23 @@ function finalized() {
 function queuedEvents(
   request: Awaited<ReturnType<typeof seedQueuedAction>>["request"]
 ): Awaited<ReturnType<EarnVaultQueuedWithdrawProvider["decodeQueuedWithdrawalLifecycleEvents"]>> {
-  return [
-    {
-      kind: "withdrawalRequested",
-      requestAddress: request.request_address,
-      owner: request.owner_address,
-      assetMint: request.token_mint,
-      nonce: "7",
-      shares: "1",
-      assets: "1",
-      creationTimestamp: "1700000000",
-      maturityTimestamp: "4000000000",
-      deadlineTimestamp: "4000000060",
-    },
-  ];
+  return {
+    conclusive: true,
+    events: [
+      {
+        kind: "withdrawalRequested",
+        requestAddress: request.request_address,
+        owner: request.owner_address,
+        assetMint: request.token_mint,
+        nonce: "7",
+        shares: "1",
+        assets: "1",
+        creationTimestamp: "1700000000",
+        maturityTimestamp: "4000000000",
+        deadlineTimestamp: "4000000060",
+      },
+    ],
+  };
 }
 
 function answerQueuedTransaction(onRead?: () => void) {
@@ -656,9 +659,10 @@ describe("shared Earn transaction observation", () => {
     const queued = await seedQueuedAction();
     finalized();
     answerQueuedTransaction();
-    decodeEvents.mockResolvedValue([
-      { ...queuedEvents(queued.request)[0], owner: "foreign-owner" },
-    ]);
+    decodeEvents.mockResolvedValue({
+      conclusive: true,
+      events: [{ ...queuedEvents(queued.request).events[0], owner: "foreign-owner" }],
+    });
     await expect(observe()).rejects.toThrow("could not be observed");
     expect(
       await getDb(env).queryOne(
@@ -736,9 +740,10 @@ describe("shared Earn transaction observation", () => {
     );
     finalized();
     answerQueuedTransaction();
-    decodeEvents.mockResolvedValue([
-      { ...queuedEvents(recent.request)[0], owner: "foreign-owner" },
-    ]);
+    decodeEvents.mockResolvedValue({
+      conclusive: true,
+      events: [{ ...queuedEvents(recent.request).events[0], owner: "foreign-owner" }],
+    });
     await expect(observe()).rejects.toThrow("could not be observed");
     const delays = await getDb(env).queryMany<{ id: string; seconds: number }>(
       "SELECT id, EXTRACT(EPOCH FROM (observation_due_at - now()))::float AS seconds FROM earn_vault_withdrawal_request_actions WHERE id = ANY(?::text[])",

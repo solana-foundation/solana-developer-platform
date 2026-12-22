@@ -210,7 +210,7 @@ export class PlumeVaultDirectClient
     const rpc = createClusterRpc();
     const state = await readPlumeVault(rpc, vault, input.owner, depositMint);
     if (state.shares < value.atoms)
-      throw new SdpPlumeError("WITHDRAW_REFUSED", "Insufficient Plume shares");
+      throw new SdpPlumeError("WITHDRAWAL_LIMIT_EXCEEDED", "Insufficient Plume shares");
     const feePayer = input.rentPayer === undefined ? input.owner : input.rentPayer;
     const tx = await this.build(
       mode === "standard" ? vault.standardRedemptionBuildPath : "/solana/nest/redeem/build-tx",

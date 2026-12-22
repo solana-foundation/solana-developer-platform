@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { EarnVaultAssetIdentity, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type {
+  EarnVaultAssetIdentity,
+  EarnVaultDepositSource,
+  EarnVaultTransactionPlan,
+} from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
@@ -14,6 +18,7 @@ import {
   MAX_V1_TRANSACTION_ACCOUNTS,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
+import { assertNever } from "@sdp/types/payments";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
@@ -40,9 +45,10 @@ import {
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { z } from "zod";
-import { badRequest } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
+import { depositFundingFailure } from "./vault-deposit-funding";
 import {
   describeVaultSimulationError,
   type VaultSimulationVerdict,
@@ -78,8 +84,8 @@ export function vaultRequestMemo(kind: VaultMemoKind, requestId: string, compact
   // program key included) and the compact one 66. A second fee-payer signer
   // (a caller's partner wallet, or SDP's sponsor with its rent prefund) can
   // push a plan that fits with the owner paying past Solana's 1232-byte
-  // limit: a sponsored first Veda queue request is 1248 bytes with the full
-  // binding and 1163 with the compact one. Preserve the idempotency binding in
+  // limit: a sponsored first Veda queue request is 1290 bytes with the full
+  // binding and 1205 with the compact one. Preserve the idempotency binding in
   // a short cryptographic form when a caller explicitly asks for the compact
   // retry: 132 bits remains far beyond the collision budget for transaction
   // intents.
@@ -486,12 +492,33 @@ function validatedVaultFeePayer(
   fee: VaultFeeMode
 ): Address {
   const payer = vaultRentPayer(fee) ?? owner;
-  if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
-  if (plan.instructions.some((instruction) => instruction.programAddress === payer)) {
-    throw badRequest(
-      payer === owner
-        ? "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
-        : "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+  switch (fee.kind) {
+    case "provider-executed":
+      return payer;
+    case "wallet-pays":
+    case "sponsored":
+    case "caller-provided":
+      break;
+    default:
+      return assertNever(fee);
+  }
+  // A sponsored external wallet still signs as owner.
+  if (plan.instructions.some((instruction) => instruction.programAddress === owner)) {
+    throw invalidField(
+      "source.ownerAddress",
+      "invalid_signing_address",
+      "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
+    );
+  }
+  if (
+    fee.kind === "caller-provided" &&
+    payer !== owner &&
+    plan.instructions.some((instruction) => instruction.programAddress === payer)
+  ) {
+    throw invalidField(
+      "feePayer",
+      "invalid_signing_address",
+      "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
     );
   }
   return payer;
@@ -557,6 +584,8 @@ export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecution
 }
 
 export interface UnsignedVaultTransaction {
+  /** Reuse the simulated addresses to review the final wire message without another RPC. */
+  lookupTables: AddressesByLookupTableAddress;
   /**
    * Wire bytes awaiting owner and any fee-payer signatures. Required provider
    * signatures are already verified and preserved on their exact message.
@@ -588,7 +617,11 @@ export function compileUnsignedVaultTransaction(
     const bytes = Uint8Array.from(
       Buffer.from(input.plan.providerTransaction.transactionBase64, "base64")
     );
-    return { bytes, lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight };
+    return {
+      bytes,
+      lookupTables: input.prepared.lookupTables,
+      lastValidBlockHeight: input.plan.providerTransaction.lastValidBlockHeight,
+    };
   }
   if (input.prepared.plan !== input.plan) {
     throw new Error("Vault execution preparation belongs to a different plan");
@@ -626,7 +659,7 @@ export function compileUnsignedVaultTransaction(
   }
   assertVaultTransactionFits(transaction, feePayer === undefined ? false : "caller-provided");
   const bytes = new Uint8Array(getTransactionEncoder().encode(transaction));
-  return { bytes, lastValidBlockHeight: String(lastValidBlockHeight) };
+  return { bytes, lookupTables, lastValidBlockHeight: String(lastValidBlockHeight) };
 }
 
 /**
@@ -746,6 +779,9 @@ export async function simulateVaultPlan(
      * plan fits it.
      */
     allowedVersion?: SdpTransactionVersion;
+    /** Only a deposit can attribute a failed input transfer to the funding wallet. */
+    fundingMint?: string;
+    depositSource?: EarnVaultDepositSource;
     /** Provider CPI targets for the final sponsored funding swap. */
     sponsoredSwapPrograms?: readonly string[];
     /** Tables this preparation already read; shared across its retries. */
@@ -799,7 +835,11 @@ export async function simulateVaultPlan(
       ok: true,
       prepared: {
         plan: input.plan,
-        lookupTables: {},
+        lookupTables: Object.fromEntries(
+          Object.entries(input.plan.providerTransaction.resolvedLookupTables).map(
+            ([key, entries]) => [address(key), entries.map((entry) => address(entry))]
+          )
+        ),
         // Unused: the provider's bytes are handed out as the provider built them.
         version: 0,
         blockhash: parseBlockhash(compiled.lifetimeToken),
@@ -890,23 +930,39 @@ export async function simulateVaultPlan(
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: true,
-        ...(input.sponsoredSwapPrograms && { innerInstructions: true }),
+        ...((input.fundingMint || input.sponsoredSwapPrograms) && { innerInstructions: true }),
       })
       .send()
   );
 
+  const innerInstructions =
+    "innerInstructions" in result.value ? result.value.innerInstructions : null;
   if (result.value.err) {
     // Logs sharpen the verdict: `Custom: 1` alone is unreadable, while the
     // failing program's own log line says "insufficient lamports" outright.
     const logs = result.value.logs ?? [];
-    return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
+    const verdict = describeVaultSimulationError(result.value.err, input.fee, logs);
+    const funding = await depositFundingFailure({
+      verdict,
+      cause: result.value.err,
+      logs,
+      fundingMint: input.fundingMint,
+      owner: input.owner,
+      depositSource:
+        input.fundingMint === input.expectedAssetIdentity.depositTokenMint
+          ? input.depositSource
+          : undefined,
+      transaction: compiled.transaction,
+      lookupTables,
+      innerInstructions,
+    });
+    return failedSimulation({ ...verdict, ...funding }, logs);
   }
   if (input.sponsoredSwapPrograms) {
     assertSponsoredSwapPrograms({
       transaction: compiled.transaction,
       lookupTables,
-      innerInstructions:
-        "innerInstructions" in result.value ? result.value.innerInstructions : null,
+      innerInstructions,
       providerPrograms: input.sponsoredSwapPrograms,
       depositTokenMint: input.expectedAssetIdentity.depositTokenMint,
     });

@@ -93,6 +93,7 @@ const OWNER_POSITION = "earn_position_par_intermediate_external";
 const CUSTODY_REQUEST = "ParIntermediateCustodyRequest11111111111";
 const OWNER_REQUEST = "ParIntermediateExternalRequest1111111111";
 const terms = { mechanism: "operator_redemption", intermediateAmount: "2000" } as const;
+const scale = { shareDecimals: 9, assetDecimals: 6 };
 
 function heldIntermediatePlan(requestAddress: string, shares = "0") {
   return {
@@ -174,16 +175,6 @@ beforeEach(async () => {
   await seed();
   vi.clearAllMocks();
   clusterRpc.respond("getTransaction", () => ({ result: null }));
-  quoteParRedemption.mockResolvedValue({
-    shares: "0",
-    shareDecimals: 6,
-    intermediateMint: WYLDS_MINT,
-    intermediateAmount: "2000",
-    assetMint: USDC_MINT,
-    assets: "2000",
-    assetDecimals: 6,
-    blockingIssues: [],
-  });
   resolveVaultSponsorship.mockResolvedValue({ kind: "wallet-pays" });
   simulateVaultPlan.mockResolvedValue({ ok: true, prepared: {} });
   custodySigner.mockResolvedValue(createNoopSigner(address(WALLET_ADDRESS)));
@@ -200,6 +191,36 @@ beforeEach(async () => {
 });
 
 describe("a par request over held intermediate", () => {
+  it("keeps the fee payer on a queued refusal and never asks the owner to refill a sponsor", async () => {
+    buildParRedemptionRequest.mockResolvedValue(heldIntermediatePlan(OWNER_REQUEST));
+    const prepare = () =>
+      buildWalletQueuedWithdrawalRequest(env, {
+        actor: { organizationId: ORG, projectId: PROJECT, userId: USER },
+        position: position(OWNER_POSITION, OWNER_ADDRESS, null),
+        terms,
+        scale,
+      });
+    const refusal = { reason: "insufficient_sol", payer: "owner" };
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      fault: "caller",
+      error: "Fund the owner.",
+      refusal,
+      raw: "InsufficientFundsForFee",
+    });
+    await expect(prepare()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      details: { ...refusal, simulation: "InsufficientFundsForFee" },
+    });
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      fault: "sponsor",
+      error: "Sponsor unavailable.",
+    });
+    await expect(prepare()).rejects.toMatchObject({ statusCode: 500 });
+    expect(compileUnsignedVaultTransaction).not.toHaveBeenCalled();
+  });
+
   it("requires the operation worker fence before consuming an asynchronous queue build", async () => {
     const actor = { organizationId: ORG, projectId: PROJECT, userId: USER };
     buildParRedemptionRequest.mockResolvedValue(heldIntermediatePlan(OWNER_REQUEST));
@@ -207,6 +228,7 @@ describe("a par request over held intermediate", () => {
       actor,
       position: position(OWNER_POSITION, OWNER_ADDRESS, null),
       terms,
+      scale,
     });
     await expect(
       inProjectScope(service.submitWalletQueuedWithdrawalAction)(env, {
@@ -272,6 +294,7 @@ describe("a par request over held intermediate", () => {
           custodyWalletId ?? null
         ),
         terms,
+        scale,
         custodyWalletId,
         discoveredStrategyId: strategy.id,
       });
@@ -358,6 +381,7 @@ describe("a par request over held intermediate", () => {
       position: position(CUSTODY_POSITION, WALLET_ADDRESS, WALLET_ROW_ID),
       custodyWalletId: WALLET_ROW_ID,
       terms,
+      scale,
     });
     expect(custodySigner).not.toHaveBeenCalled();
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
@@ -369,15 +393,17 @@ describe("a par request over held intermediate", () => {
       clientRequestId: "par-intermediate-custody-key",
     });
 
-    const source = { providerReference: PRIME_MINT, intermediateAmount: "2000" };
-    expect(quoteParRedemption).toHaveBeenCalledWith(expect.anything(), source);
+    expect(quoteParRedemption).not.toHaveBeenCalled();
     expect(buildParRedemptionRequest).toHaveBeenCalledWith(expect.anything(), {
-      ...source,
+      providerReference: PRIME_MINT,
+      intermediateAmount: "2000",
       owner: WALLET_ADDRESS,
     });
     expect(result.request).toMatchObject({
       mechanism: "operator_redemption",
       shares: "0",
+      share_decimals: 9,
+      asset_decimals: 6,
       intermediate_mint: WYLDS_MINT,
       intermediate_amount: "2000",
       idempotency_fingerprint: buildEarnVaultParRedemptionFingerprint({
@@ -399,6 +425,7 @@ describe("a par request over held intermediate", () => {
         position: position(CUSTODY_POSITION, WALLET_ADDRESS, WALLET_ROW_ID),
         custodyWalletId: WALLET_ROW_ID,
         terms,
+        scale,
       })
     ).rejects.toThrow(/changed the position asset identity or the requested amount/);
     expect(custodySigner).not.toHaveBeenCalled();
@@ -417,6 +444,7 @@ describe("a par request over held intermediate", () => {
       actor,
       position: position(OWNER_POSITION, OWNER_ADDRESS, null),
       terms,
+      scale,
     });
     expect(built).toMatchObject({
       action: "request",
@@ -457,6 +485,7 @@ describe("a par request over held intermediate", () => {
       actor,
       position: position(OWNER_POSITION, OWNER_ADDRESS, null),
       terms,
+      scale,
     });
     readConfirmedBlockHeight.mockResolvedValue(99999n);
 
@@ -484,6 +513,7 @@ describe("a par request over held intermediate", () => {
       actor,
       position: position(OWNER_POSITION, OWNER_ADDRESS, null),
       terms,
+      scale,
     });
     const input = {
       actor,

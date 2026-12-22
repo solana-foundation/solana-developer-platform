@@ -13,9 +13,11 @@ import {
   type ApiSchema,
   type ApiSchemaType,
   type ApiVariant,
+  apiResponseExamplesSchema,
 } from "@sdp/api-catalog/reference";
 import { ACTIONS, type Action, isApiKeyGrantableAction } from "@sdp/types/actions";
 import type {
+  HeaderObject,
   OpenAPIObject,
   OperationObject,
   ParameterObject,
@@ -26,6 +28,7 @@ import type {
 import { z } from "zod";
 import { AppError, type ErrorCode, missingAction } from "@/lib/errors";
 import {
+  dereference,
   dereferenceParameter,
   dereferenceRequestBody,
   dereferenceResponse,
@@ -513,33 +516,56 @@ function toApiResponses(
         throw new Error(`${where}: the API reference renders numeric statuses, not ${status}`);
       }
       const response = dereferenceResponse(input, document);
+      const headers = Object.entries(response.headers ?? {}).map(([name, header]) => {
+        const resolved = dereference<HeaderObject>(header, "headers", document);
+        const location = `${where} ${status} header ${name}`;
+        if (!resolved.schema) throw new Error(`${location} needs a schema`);
+        return {
+          name,
+          required: resolved.required ?? false,
+          description: resolved.description ?? null,
+          schema: toApiSchema(resolved.schema, document, location),
+        };
+      });
+      const metadata = { status, description: response.description, headers };
       const contentTypes = Object.keys(response.content ?? {});
       if (contentTypes.length === 0) {
-        return { status, description: response.description, body: { kind: "empty" } };
+        return { ...metadata, body: { kind: "empty" } };
       }
-      const schema = response.content?.["application/json"]?.schema;
+      const media = response.content?.["application/json"];
+      const schema = media?.schema;
       if (contentTypes.length !== 1 || schema === undefined) {
         throw new Error(`${where} ${status}: the API reference renders only JSON responses`);
       }
       const resolved = dereferenceSchema(schema, document);
-      const example = /^[45]/.test(status)
-        ? errorExample(
-            resolved,
-            status,
-            action,
-            takesIdempotencyKey,
-            document,
-            `${where} ${status}`
-          )
-        : jsonValueSchema.parse(sampleFromSchema(resolved, document));
+      const sample = (source: SchemaObject) =>
+        /^[45]/.test(status)
+          ? errorExample(
+              source,
+              status,
+              action,
+              takesIdempotencyKey,
+              document,
+              `${where} ${status}`
+            )
+          : jsonValueSchema.parse(sampleFromSchema(source, document));
+      const example = sample(resolved);
+      const examples =
+        media?.examples === undefined ? undefined : apiResponseExamplesSchema.parse(media.examples);
+      // Named error examples must satisfy the same status and code checks as the schema example.
+      if (examples) {
+        for (const entry of Object.values(examples)) {
+          entry.value = sample({ ...resolved, example: entry.value });
+        }
+      }
       const body = toApiSchema(resolved, document, `${where} ${status}`);
       return {
-        status,
-        description: response.description,
+        ...metadata,
         body: {
           kind: "json",
           schema: envelopeCodes(resolved, document) === null ? body : withoutErrorCodes(body),
           example,
+          ...(examples && { examples }),
         },
       };
     })

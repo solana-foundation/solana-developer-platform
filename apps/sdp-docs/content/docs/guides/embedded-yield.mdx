@@ -50,16 +50,18 @@ The customer still owns the position and signs each action.
    `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
    co-signs and broadcasts. Poll the operation for the result.
 
-**Keep the original blockhash.** If it expires before submission, prepare
-again with a new idempotency key and have the customer review and sign again.
-If submission timed out, retry with the same body and key. Check the original
-operation before starting over to avoid moving funds twice.
+**Keep the original blockhash.** If it expires before you send anything,
+prepare again with a new idempotency key and have the customer sign again.
+If submission timed out, retry with the same body and key. After `202`,
+keep polling. A [failed operation with `TRANSACTION_EXPIRED`](/docs/earn/integration-details#transaction-expiry)
+confirms that the transaction never landed.
 
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the signing wallet's address as `source.ownerAddress`.
+   For `400 BAD_REQUEST`, use the [preparation reason](/docs/earn/api-overview#preparation-errors) to choose the next step.
    If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
    wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
    changes before retrying.
@@ -77,6 +79,12 @@ operation before starting over to avoid moving funds twice.
 For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
 keep the SDP memo intact and save the signature. Tracking can take longer or
 miss a deposit. Check the signature before retrying.
+
+For customer earnings, use the position's `earned` estimate. The wallet can
+also hold shares acquired elsewhere. SDP splits withdrawals proportionally
+and starts a new earnings period after a full exit. See
+[Balances and earnings](/docs/earn/balances#earnings-from-sdp-deposits)
+for the limits of balance observations.
 
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
@@ -154,3 +162,11 @@ Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.
 A balance can include funds deposited outside SDP. Estimated earnings
 are unavailable when SDP cannot reconcile the balance with its records.
+
+If SDP can't save a balance change, show the live balance and leave earnings
+unavailable until a later read returns an estimate.
+
+If shares leave without a known payout, a new deposit after a full exit
+starts a fresh [earnings period](/docs/earn/balances). Use `periodStartedAt`
+for that date when `costBasis` is available. SDP omits the date while
+`costBasis` is null. Lifetime earnings remain unknown.

@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { addDecimalAmounts } from "@sdp/payments/decimal";
-import { readStamp, withMinimumRpcSlot, withReadFloor } from "@sdp/rpc/read-context";
+import {
+  captureRpcReadSlots,
+  type RpcReadSlots,
+  readStamp,
+  withMinimumRpcSlot,
+  withReadFloor,
+} from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { isDecimalString } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
@@ -41,7 +47,10 @@ export function markVaultPositionRowsRead(): number {
  */
 const inFlightVaultPositionReads = new Map<
   string,
-  { read: Promise<VaultPositionRead>; startedAt: number }
+  {
+    read: Promise<{ value: VaultPositionRead; slots: RpcReadSlots | undefined }>;
+    startedAt: number;
+  }
 >();
 
 /**
@@ -58,12 +67,15 @@ function sharedVaultPositionRead(
   rowsReadAt: number,
   deadline: VaultDeadline,
   read: () => Promise<VaultPositionRead>
-): Promise<VaultPositionRead> {
+) {
   const existing = inFlightVaultPositionReads.get(key);
   if (existing && existing.startedAt >= rowsReadAt) {
     return deadline.run("vault position read", () => existing.read);
   }
-  const entry = { startedAt: rowsReadAt, read: withReadFloor(rowsReadAt, read) };
+  const entry = {
+    startedAt: rowsReadAt,
+    read: withReadFloor(rowsReadAt, () => captureRpcReadSlots(read)),
+  };
   if (!existing && inFlightVaultPositionReads.size >= MAX_IN_FLIGHT_VAULT_POSITION_READS) {
     return entry.read;
   }
@@ -98,6 +110,8 @@ export interface HydratableVaultPosition {
 }
 
 export interface HydratedVaultPositionValue {
+  /** Internal evidence only. Never expose bank slots in the position response. */
+  slots?: RpcReadSlots;
   shares: string;
   withdrawableShares: string;
   tokenValue: string | undefined;
@@ -242,7 +256,10 @@ export async function hydrateVaultPositions(
           };
           // The whole scoped read is shared, never the inner one: a joiner's
           // own minimum-slot scope would observe no RPC context and fail.
-          const { snapshots, partialFailure } = await sharedVaultPositionRead(
+          const {
+            value: { snapshots, partialFailure },
+            slots,
+          } = await sharedVaultPositionRead(
             JSON.stringify([
               environment,
               rpcEndpointIdentity(cluster),
@@ -296,6 +313,7 @@ export async function hydrateVaultPositions(
               }
               matched = true;
               live.set(trusted.id, {
+                slots,
                 shares: snapshot.shares,
                 withdrawableShares: snapshot.withdrawableShares,
                 tokenValue: snapshot.tokenValue,

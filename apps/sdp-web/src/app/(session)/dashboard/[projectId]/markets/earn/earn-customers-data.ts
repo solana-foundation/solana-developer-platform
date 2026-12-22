@@ -195,6 +195,7 @@ function combineWallets([address, scopes]: [string, CustomerWalletRow[]]): Custo
   if (scopes.length === 1 && first) return first;
   return {
     address,
+    reference: first?.reference,
     strategies: largestFirst(scopes, () => 0).flatMap((scope) => scope.strategies),
     positionCount: countWalletPositions(scopes),
     holding: addHoldings(scopes.map((scope) => scope.holding)),
@@ -360,14 +361,13 @@ export function customerPortfolio(summary: EarnCorePositionSummary, view: Custom
   const grouped = new Map<string, CustomerWalletRow[]>();
   for (const row of strategies.values())
     for (const wallet of row.wallets) {
+      // The strategy preview and the combined wallet list share this project's identity.
+      wallet.reference = summary.customerHistory?.references[wallet.address];
       const group = grouped.get(wallet.address) ?? [];
       group.push(wallet);
       grouped.set(wallet.address, group);
     }
-  const wallets = largestFirst(Array.from(grouped, combineWallets), byAddress).map((wallet) => ({
-    ...wallet,
-    reference: summary.customerHistory?.references[wallet.address],
-  }));
+  const wallets = largestFirst(Array.from(grouped, combineWallets), byAddress);
   return {
     ...active,
     strategies: [...strategies.values()],

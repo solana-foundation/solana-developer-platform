@@ -10,10 +10,12 @@ import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { StatusText } from "@sdp/ui/status-text";
+import { isAddress } from "@solana/kit";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { useCursorPagination } from "@/app/(session)/dashboard/[projectId]/activity/use-cursor-pagination";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import { RecordBlock } from "@/components/refresh-record";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -55,7 +57,25 @@ function legacyMovementStatus(
   }
 }
 
-function CustomerOperations({ address, records }: { address: string; records: CustomerLedger[] }) {
+function CustomerOperations({
+  address,
+  records,
+  strategyIds,
+}: {
+  address: string;
+  records: CustomerLedger[];
+  strategyIds: ReadonlyMap<string, string>;
+}) {
+  function strategyLabel(positionId: string | null | undefined) {
+    const record = records.find((record) => record.id === positionId);
+    if (!record) return null;
+    const id = strategyIds.get(earnStrategyReferenceKey(record.provider, record.providerReference));
+    return id ? (
+      <DashboardIdentity target={{ kind: "strategy", id }}>{record.label}</DashboardIdentity>
+    ) : (
+      record.label
+    );
+  }
   const project = useProjectId();
   const [page, setPage] = useState<{ cursor?: string; cursors: string[] }>({ cursors: [] });
   const { cursor } = page;
@@ -93,7 +113,7 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
         {rows?.length === 0 && <p>{t("DashboardEarn.core.noOperationsTitle")}</p>}
         {rows?.map((op) => {
           if ("direction" in op) {
-            const strategy = records.find((record) => record.id === op.positionId)?.label;
+            const strategy = strategyLabel(op.positionId);
             const status = legacyMovementStatus(op.status, t);
             return (
               <div key={op.id} className="grid gap-2 py-3 text-body sm:grid-cols-3">
@@ -132,7 +152,7 @@ function CustomerOperations({ address, records }: { address: string; records: Cu
           const positionId =
             op.result?.positionId ??
             (op.intent.kind === "earn.withdraw" ? op.intent.positionId : undefined);
-          const strategy = records.find((record) => record.id === positionId)?.label;
+          const strategy = strategyLabel(positionId);
           const title = t(
             op.kind === "earn.deposit"
               ? "DashboardMarkets.customers.deposit"
@@ -205,6 +225,12 @@ export function CustomerDetail({
     active?.holding === undefined && Boolean(active || portfolio.hasIncompleteWallets);
   const figures = customerFigures(summary, new Set([address]), definitions, locale, incomplete);
   const stats = useCustomerStats(figures);
+  const strategyIds = new Map(
+    definitions?.map((row) => [
+      earnStrategyReferenceKey(row.provider, row.providerReference),
+      row.id,
+    ])
+  );
   const strategies = new Map<
     string,
     { name: string; holding: CustomerHolding; state: "active" | "closed" | "pending" }
@@ -246,19 +272,27 @@ export function CustomerDetail({
           {t("DashboardMarkets.customers.back")}
         </Button>
       </div>
-      {strategies.size === 0 ? (
-        <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>
-      ) : (
-        <>
-          <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
-            <p className="break-all">{address}</p>
+      {isAddress(address) ? (
+        <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
+          <p className="break-all">
+            <DashboardIdentity target={{ kind: "address", address }} copyAddress={address}>
+              {address}
+            </DashboardIdentity>
+          </p>
+          {strategies.size > 0 && (
             <CustomerReference
               address={address}
               history={summary.customerHistory}
               state={referenceState}
               onChange={setReferenceState}
             />
-          </RecordBlock>
+          )}
+        </RecordBlock>
+      ) : (
+        <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>
+      )}
+      {strategies.size > 0 && (
+        <>
           <EarnSummary
             label={t("DashboardMarkets.overview.inStrategies")}
             hint={t("DashboardMarkets.customers.dollarHint")}
@@ -289,18 +323,36 @@ export function CustomerDetail({
           </div>
           <RecordBlock title={t("DashboardMarkets.customers.strategies")}>
             <ul className="divide-y divide-border-subtle">
-              {Array.from(strategies, ([id, row]) => (
-                <li key={id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
-                  <span>
-                    {row.name} · {t(`DashboardMarkets.customers.${row.state}`)}
-                  </span>
-                  <span className="tabular-nums">{walletHoldings(row.holding, locale)}</span>
-                </li>
-              ))}
+              {Array.from(strategies, ([id, row]) => {
+                const strategyId = strategyIds.get(id);
+                return (
+                  <li key={id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
+                    <span>
+                      {strategyId ? (
+                        <DashboardIdentity target={{ kind: "strategy", id: strategyId }}>
+                          {row.name}
+                        </DashboardIdentity>
+                      ) : (
+                        row.name
+                      )}{" "}
+                      · {t(`DashboardMarkets.customers.${row.state}`)}
+                    </span>
+                    <span className="tabular-nums">{walletHoldings(row.holding, locale)}</span>
+                  </li>
+                );
+              })}
             </ul>
           </RecordBlock>
-          <CustomerOperations key={address} address={address} records={records} />
         </>
+      )}
+      {/* An operation can precede the first settled position. */}
+      {isAddress(address) && (
+        <CustomerOperations
+          key={address}
+          address={address}
+          records={records}
+          strategyIds={strategyIds}
+        />
       )}
     </>
   );

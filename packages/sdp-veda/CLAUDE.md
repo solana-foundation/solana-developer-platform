@@ -102,12 +102,15 @@ the vault allows it and the queue only when it doesn't, labelled `delayed`, or
 when the caller names it (ADR 0013); it never substitutes one for the other
 on an outage.
 
-Durable single-request and open-request reads use `finalized` commitment.
-Reconciliation preserves their nonce, quote, and timing as landed terms, so a
-confirmed fork must not establish those facts. Previews and transaction
-builders continue to use `confirmed` commitment. A missing finalized request
-is not proof of payout or cancellation; the API requires a matching finalized
-lifecycle event.
+Durable reads use `finalized` commitment for nonce, quote and timing. Previews
+and builds use `confirmed`. A closed request alone cannot establish settlement.
+Pass the finalized JSON receipt to the SDK's `parseTransactionLifecycleEvents`
+with only the configured queue program. Requests appear in logs, but solver
+fills can appear only in Anchor event CPIs. Keep the inner instructions and
+loaded addresses so the SDK can resolve the emitting program. The decoder
+marks a receipt conclusive for absence only with complete logs and resolvable
+inner programs. An incomplete receipt cannot hide a verified close elsewhere
+in finalized history.
 
 ## Slippage protection is never invented
 
@@ -175,7 +178,7 @@ they need an explicit asset identity before admitting multiple deposit assets.
 Veda's `buildDeposit`/`buildWithdraw`/`buildRequestWithdrawal` create associated token accounts
 idempotently (owner's share account + vault's asset account on the way in,
 owner's asset account on the way out) with the OWNER as funding payer — the
-SDK's `DepositInput` carries no payer knob at all (0.1.0-alpha.1). Left alone
+SDK's `DepositInput` carries no payer knob at all (0.1.0). Left alone
 that re-creates the exact split `vault-sponsorship.ts` exists to prevent: Kora
 sponsors the fee while a zero-SOL custody wallet still cannot make a first
 deposit. Measured in smoky 2026-09-02 as `Custom:1` at instruction 0 — the
@@ -183,11 +186,21 @@ System program's "insufficient lamports" inside the share-ATA create.
 
 `rentPayer` is therefore honored in `src/rent.ts` by swapping the funding
 account (index 0) on the ATA program's `Create`/`CreateIdempotent`
-instructions to the sponsor. One account changes; order, count and
-protected-group adjacency are untouched, and `RecoverNested` is never
-rewritten (its index 0 is not a payer). The sponsor signs nothing new: it is
+instructions to the sponsor. One account changes; order and protected-group
+adjacency are untouched, and `RecoverNested` is never rewritten (its index 0
+is not a payer). The sponsor signs nothing new: it is
 already the fee payer, and Solana dedupes account keys, so the paymaster's one
 `signAsFeePayer` covers both roles.
+
+A sponsored plan also DROPS the create of every account that already exists.
+On chain that create is a no-op, but Kora charges the fee payer full rent for
+each idempotent create it funds, against mainnet's 3,000,000-lamport
+`max_allowed_lamports`. The two creates the SDK always emits put every
+sponsored deposit and queue request over it, so Kora refused to sign them
+(reproduced 2026-12-22, Kora v3.1.0 with prod's policy). Existence is one
+batched read (`initializedAccounts`), sent only for a sponsored plan and beside
+the rent read when there is one; an address that only holds lamports is still
+created. Wallet-paid plans keep the SDK's creates, which cost the owner nothing.
 
 The deposit build also reads the share ATA's existence (`src/accounts.ts`, from
 the build's batched read) and reports `createsShareAccount`, so the API's
@@ -214,7 +227,9 @@ Instant withdrawals deliberately skip the prefund: the withdraw instruction read
 same PDA, but a wallet can only redeem shares it deposited, so the record
 always exists by exit time.
 
-A queued request has two analogous program-internal creates: the 120-byte
+The SDK creates the holder and queue asset token accounts idempotently.
+For sponsored requests the sponsor pays the rent of the missing ones directly. The queue also
+creates two accounts through its program, the 120-byte
 request account every time and the 16-byte per-user nonce account on the first
 request. `src/queue-rent.ts` recognizes the exact queue instruction
 discriminators and committed account positions. A sponsored build reads both
@@ -379,14 +394,15 @@ the real SDK over devnet accounts recorded in `src/fixtures/`, each phase at its
 own slot, with outputs equal to what the pre-change code returned from the same
 bytes. `devnet-position-read.json`: one holder 8 cold and 2 warm, two
 concurrent holders 9 and 3. `devnet-deposit-withdraw.json` (absent accounts
-recorded as `null`): deposit quote 3 then 2, deposit build 2, sponsored first
-deposit 3, exit quote 3 (first per window), exit build 2.
+recorded as `null`): deposit quote 3 then 2, deposit build 2, sponsored
+deposit 3 (was 2), sponsored first deposit 4 (was 3, same round trips), exit
+quote 3 (first per window), exit build 2, sponsored exit build 3 (was 2).
 `devnet-queued-withdrawal.json`: options 8 cold and 2 warm, preview 3 then 2,
-request build 2, sponsored first request 4, finalized request read 9 cold and 2
+request build 2, sponsored first request 5 (was 4, same round trips), finalized request read 9 cold and 2
 warm. A change that adds a request fails it; change the pinned counts only with
 the before/after stated. The sponsored first request also pins its compiled
-size, 1097 bytes before SDP's memo: the 1232-byte packet has room for the
-compact binding (66), not the full one (151); see
+size. The 1139-byte plan fits the 1232-byte packet with the 66-byte compact
+binding. The full binding takes 151 bytes. See
 `apps/sdp-api/src/routes/earn/CLAUDE.md`.
 
 `sdk.smoke.test.ts` is an env-gated live-RPC diagnostic, skipped when unset. It takes its deployment from the environment
@@ -400,7 +416,7 @@ and runs independently for every configured vault (both PRIME vaults on mainnet)
 deposits, waits through the share lock, requests an exit for all deposited shares,
 proves shares reached queue escrow, proves early cancellation is refused, warps
 past the deadline, cancels, and proves the shares and escrow balance return. It
-also retains both transaction signatures, fetches their finalized logs, and
+also retains both transaction signatures, fetches their finalized receipts, and
 requires production `parseVedaWithdrawalLifecycleEvents` to decode the matching
 requested and cancelled events that the API reconciler trusts.
 

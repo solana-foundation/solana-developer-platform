@@ -808,6 +808,7 @@ describe("Earn queued withdrawal repository", () => {
     const failed = await repository.failActionAndRecoverRequest({
       actionId: first.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_FAILED",
       failureReason: "simulation rejected",
     });
     expect(failed).toMatchObject({
@@ -860,6 +861,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "missing history",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -907,6 +909,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "missing history",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -938,6 +941,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "corroborated absence",
       })
     ).resolves.toMatchObject({ request: { status: "failed" } });
@@ -975,10 +979,15 @@ describe("Earn queued withdrawal repository", () => {
         .bind(created.action.id)
         .run();
       await expect(repository.observeExpiredUnknownSignature(evidence)).resolves.toBe("repeat");
-      await repository.failActionAndRecoverRequest({
+      const failed = await repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "corroborated expiry",
+      });
+      expect(failed).toMatchObject({
+        action: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
+        request: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
       });
       await expect(repository.observeExpiredUnknownSignature(evidence)).resolves.toBe("gone");
       const retry = requestInput({ requestAddress: created.request.request_address });
@@ -1043,6 +1052,7 @@ describe("Earn queued withdrawal repository", () => {
         repository.failActionAndRecoverRequest({
           actionId: created.action.id,
           organizationId: ORG,
+          failureCode: "TRANSACTION_FAILED",
           failureReason: "injected request update failure",
         })
       ).rejects.toThrow(/test_queued_atomic_create_failure/i);
@@ -1706,6 +1716,7 @@ describe("Earn queued withdrawal repository", () => {
     const retryable = await repository.failActionAndRecoverRequest({
       actionId: cancelling.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_EXPIRED",
       failureReason: "blockhash expired",
       nonce: "8",
       creationTimestamp: "1700000000",
@@ -1714,9 +1725,14 @@ describe("Earn queued withdrawal repository", () => {
       deadlineTimestamp: "1700000121",
     });
     expect(retryable).toMatchObject({
-      action: { status: "failed", failure_reason: "blockhash expired" },
+      action: {
+        status: "failed",
+        failure_code: "TRANSACTION_EXPIRED",
+        failure_reason: "blockhash expired",
+      },
       request: {
         status: "expired_cancelable",
+        failure_code: null,
         nonce: "8",
         quoted_assets: "9.8",
         maturity_timestamp: "1700000061",
@@ -2167,11 +2183,12 @@ describe("Earn queued withdrawal repository", () => {
     const recovered = await repository.failActionAndRecoverRequest({
       actionId: firstCancel.action.id,
       organizationId: ORG,
+      failureCode: "TRANSACTION_EXPIRED",
       failureReason: "blockhash expired",
     });
     expect(recovered).toMatchObject({
-      action: { status: "failed" },
-      request: { status: "pending", mechanism: "operator_redemption" },
+      action: { status: "failed", failure_code: "TRANSACTION_EXPIRED" },
+      request: { status: "pending", mechanism: "operator_redemption", failure_code: null },
     });
 
     const secondCancel = await repository.createSignedCancel({
@@ -2290,6 +2307,7 @@ describe("Earn queued withdrawal repository", () => {
         repository.failActionAndRecoverRequest({
           actionId: cancelling.action.id,
           organizationId: ORG,
+          failureCode: "TRANSACTION_FAILED",
           failureReason: "injected request update failure",
           nonce: "8",
         })
@@ -2353,6 +2371,7 @@ describe("Earn queued withdrawal repository", () => {
       const result = await repository.failActionAndRecoverRequest({
         actionId: cancelling.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "cancel signature lost a terminal race",
       });
       expect(result).toMatchObject({
@@ -2760,6 +2779,7 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "conflicting observation",
       })
     ).rejects.toThrow(/changed before action failure recovery/);
@@ -2796,11 +2816,12 @@ describe("Earn queued withdrawal repository", () => {
       repository.failActionAndRecoverRequest({
         actionId: created.action.id,
         organizationId: ORG,
+        failureCode: "TRANSACTION_FAILED",
         failureReason: "finalized program rejection",
       })
     ).resolves.toMatchObject({
-      action: { status: "failed" },
-      request: { status: "failed" },
+      action: { status: "failed", failure_code: "TRANSACTION_FAILED" },
+      request: { status: "failed", failure_code: "TRANSACTION_FAILED" },
     });
   });
 
@@ -2956,7 +2977,49 @@ describe("Earn queued withdrawal repository", () => {
     });
   });
 
-  it("keeps an operator redemption's burned shares out of the share ledger after a cancel", async () => {
+  it("records late creation evidence without reopening a settled request", async () => {
+    const { request } = await createRequest();
+    const identity = { withdrawalRequestId: request.id, organizationId: ORG };
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "pending",
+      creationTimestamp: "1800000000",
+    });
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "cancelled",
+      closingSignature: `cancel-${request.id}`,
+      cancelledAt: "2026-09-18T01:00:00.000Z",
+    });
+    for (const closingSignature of ["unrelated", `cancel-${request.id}`]) {
+      await repository.advanceRequest({
+        ...identity,
+        toStatus: "cancelled",
+        closingSignature,
+        closingSlot: closingSignature === "unrelated" ? "42" : "9007199254740995",
+        cancelledAt: "2026-09-18T01:00:00.000Z",
+      });
+    }
+    for (const evidence of [
+      { receiptSlot: "9007199254740993" },
+      { unitsBefore: "100" },
+      { unitsBefore: "80" },
+    ]) {
+      expect(
+        await repository.advanceRequest({ ...identity, toStatus: "pending", ...evidence })
+      ).toBeNull();
+    }
+    expect((await positionLedgers([POSITION])).get(POSITION)?.events).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        before: "100",
+        slot: "9007199254740993",
+        closingSlot: "9007199254740995",
+      })
+    );
+  });
+
+  it("distinguishes a cancelled share escrow from an intermediate redemption in replay", async () => {
     const ledger = await fundCustodyPosition("100");
     const deposit = await getDb(env)
       .prepare("SELECT id FROM earn_movements WHERE position_id = ? AND direction = 'deposit'")
@@ -2970,8 +3033,7 @@ describe("Earn queued withdrawal repository", () => {
         sharesOut: "100",
       })
     ).toBe(true);
-    const settledShares = async () =>
-      (await positionLedgers([POSITION])).get(POSITION)?.settledShares;
+    const events = async () => (await positionLedgers([POSITION])).get(POSITION)?.events;
     const landThenCancel = async (overrides: Partial<CreateSignedQueuedWithdrawalRequestInput>) => {
       const { request } = await createRequest(overrides);
       await repository.advanceRequest({
@@ -2979,6 +3041,7 @@ describe("Earn queued withdrawal repository", () => {
         organizationId: ORG,
         toStatus: "pending",
         creationTimestamp: "1800000000",
+        unitsBefore: "100",
       });
       await repository.advanceRequest({
         withdrawalRequestId: request.id,
@@ -2988,11 +3051,20 @@ describe("Earn queued withdrawal repository", () => {
         cancelledAt: "2026-09-18T01:00:00.000Z",
       });
     };
-    expect(await settledShares()).toBe("100");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({ kind: "deposit", shares: "100" })
+    );
 
     // A solver queue escrows its shares, so the cancel hands them back.
     await landThenCancel({ shares: "10" });
-    expect(await settledShares()).toBe("100");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        shares: "10",
+        intermediateMint: null,
+        intermediateAmount: null,
+      })
+    );
 
     // Hastra burns PRIME into the intermediate when the request lands, so the
     // cancel hands back the intermediate and the shares stay gone.
@@ -3007,7 +3079,15 @@ describe("Earn queued withdrawal repository", () => {
       maturityTimestamp: null,
       deadlineTimestamp: null,
     });
-    expect(await settledShares()).toBe("60");
+    expect(await events()).toContainEqual(
+      expect.objectContaining({
+        kind: "cancelled",
+        shares: "40",
+        before: "100",
+        intermediateMint: INTERMEDIATE_MINT,
+        intermediateAmount: "40",
+      })
+    );
   });
 
   it("returns the winner to concurrent identical cancellation submissions", async () => {

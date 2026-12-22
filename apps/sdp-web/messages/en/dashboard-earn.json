@@ -127,7 +127,7 @@
       "heldMore": "{count} more strategies",
       "available": "available",
       "netEarnings": "est. earnings",
-      "earnedCaption": "Est. earnings are {amount}. We add settled withdrawals to the value of open positions and subtract settled deposits. Fees, rounding and changes in share value can lower the result.",
+      "earnedCaption": "Estimated earnings are {amount}. For each open position, we count only the portion funded through SDP since its last full exit.",
       "earnedUnavailable": "Shows once every open position's earnings are known",
       "actionsLabel": "Put money to work",
       "depositTile": "Deposit into a strategy",
@@ -283,6 +283,7 @@
       "usdSymbol": "USD"
     },
     "customers": {
+      "earnedCaption": "Estimated lifetime earnings from SDP deposits are {amount}, including closed positions.",
       "walletStatus": "Wallet status",
       "organization": "Organization",
       "customers": "Customers",
@@ -1436,7 +1437,11 @@
       "errorTitle": "Activity could not be loaded",
       "errorDescription": "Refresh to try again.",
       "readFailed": "Not all activity for this filter could be read. Refresh to try again.",
-      "olderFailed": "Older activity could not be read. Try again."
+      "olderFailed": "Older activity could not be read. Try again.",
+      "emptyOrganizationLine": "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "emptyCustomersLine": "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "emptyAllLine": "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "viewStrategies": "View strategies"
     },
     "needsYou": {
       "title": "Needs action",

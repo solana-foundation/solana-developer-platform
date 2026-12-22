@@ -2,7 +2,7 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -592,13 +592,40 @@ describe("Activity rows", () => {
 });
 
 describe("Activity states", () => {
-  it("says there is no activity yet without a toolbar, and loads in its footprint until read", () => {
-    const view = renderActivity();
-    expect(screen.getByText("No activity yet")).toBeDefined();
-    expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+  it.each([
+    [
+      "organization",
+      "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+    [
+      "customers",
+      "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "Open Embed",
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration",
+    ],
+    [
+      "all",
+      "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+  ] as const)(
+    "says %s has no activity yet without a toolbar, and links to the tab where it starts",
+    (scope, line, action, href) => {
+      window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
+      renderActivity();
+      expect(screen.getByText("No activity yet")).toBeDefined();
+      expect(screen.getByText(line)).toBeDefined();
+      expect(screen.getByRole("link", { name: action }).getAttribute("href")).toBe(href);
+      expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+    }
+  );
 
+  it("loads in its footprint until the feed reads", () => {
     feed.operations = undefined;
-    view.rerender();
+    renderActivity();
     expect(document.querySelector('[data-earn-loading="movements"]')).not.toBeNull();
     expect(screen.queryByText("No activity yet")).toBeNull();
   });
@@ -621,6 +648,64 @@ describe("Activity states", () => {
     ).toBeDefined();
   });
 
+  it("clamps the URL once rows arrive and never jumps past the next loaded rows", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityPage=4");
+    feed.operations = undefined;
+    const view = renderActivity();
+    expect(window.location.search).toContain("activityPage=4");
+
+    const deposits = Array.from({ length: 55 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    feed.operations = deposits.slice(0, 30);
+    feed.hasMore = true;
+    view.rerender();
+    expect(window.location.search).toContain("activityPage=2");
+    expect(rowIds()[0]).toBe("deposit-25");
+    feed.operations = deposits;
+    view.rerender();
+    expect(rowIds()[0]).toBe("deposit-25");
+  });
+
+  it("waits for the strategy shelf before showing results for a restored filter", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=reserve");
+    feed.operations = [deposit("other", "completed")];
+    const props: Partial<ActivityProps> = { shelf: undefined };
+    const view = renderActivity(props);
+    expect(rowIds()).toEqual([]);
+    expect(window.location.search).toContain("activityStrategy=reserve");
+    props.shelf = [treasury, reserve];
+    view.rerender();
+    expect(reads.historyFilters.at(-1)?.strategyId).toBe("reserve");
+    expect(window.location.search).toContain("activityStrategy=reserve");
+  });
+
+  it("drops a retired strategy from the URL before it can filter the history", () => {
+    window.history.replaceState(null, "", "/?tab=movements&activityStrategy=gone&activityPage=4");
+    feed.operations = [deposit("current", "completed")];
+    renderActivity();
+    expect(window.location.search).toBe("?tab=movements");
+    expect(reads.historyFilters.every((filter) => !filter?.strategyId)).toBe(true);
+    expect(rowIds()).toEqual(["current"]);
+  });
+
+  it("filters immediately but debounces search changes in the URL", () => {
+    vi.useFakeTimers();
+    try {
+      feed.operations = [deposit("one", "completed")];
+      renderActivity();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
+      expect(rowIds()).toEqual([]);
+      expect(window.location.search).not.toContain("activitySearch");
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(window.location.search).toContain("activitySearch=missing");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("pages 25 at a time and loads older history from the last page", async () => {
     feed.operations = Array.from({ length: 30 }, (_, index) =>
       deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
@@ -635,6 +720,24 @@ describe("Activity states", () => {
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(feed.loadMore).toHaveBeenCalledOnce();
+  });
+
+  it("restores the filtered Activity page after navigating to an entity and back", async () => {
+    feed.operations = Array.from({ length: 30 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "Deposit");
+    await user.type(screen.getByRole("searchbox"), "deposit");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    const rows = rowIds();
+    expect(rows).toHaveLength(5);
+    view.unmount();
+    renderActivity();
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("activityKind")).toBe("earn.deposit");
+    expect(rowIds()).toEqual(rows);
   });
 
   it("goes back to the newest rows when a refresh starts, filtered or not", async () => {
@@ -757,6 +860,7 @@ describe("Activity filter and search", () => {
     reads.history.hasMore = false;
     view.rerender();
     expect(screen.getByText("Drop a filter or change the search to widen the list.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "View strategies" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(["in"]);
@@ -875,6 +979,10 @@ describe("View in Earn links", () => {
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
+    expect(window.location.search).toBe("?tab=movements&activityPage=2");
+    view.unmount();
+    renderActivity();
+    expect(rowIds()).toContain("deposit-27");
   });
 
   it("turns to the linked row's page in the cleared list, not the one its Filter showed", async () => {
@@ -955,6 +1063,31 @@ describe("View in Earn links", () => {
     expect(within(row("payout")).getByRole("link").getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn/treasury"
     );
+  });
+
+  it("lets a search take over an unresolved link even if its movement arrives later", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing&activitySearch=old");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    const view = renderActivity();
+    const search = screen.getByRole("searchbox");
+    await userEvent.setup().type(search, "deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(rowIds()).toEqual(["entry"]);
+    linked.operation = withdrawal("missing", "completed");
+    view.rerender();
+    expect(rowIds()).toEqual(["entry"]);
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+  });
+
+  it("lets a direction filter take over when a linked movement is unavailable", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    linked.operation = null;
+    renderActivity();
+    await choose(userEvent.setup(), "Deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(reads.historyFilters.at(-1)?.kind).toBe("earn.deposit");
+    expect(rowIds()).toEqual(["entry"]);
   });
 
   it("names nothing and keeps the link when no operation is behind its movement", () => {

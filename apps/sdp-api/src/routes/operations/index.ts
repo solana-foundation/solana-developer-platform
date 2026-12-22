@@ -16,6 +16,7 @@ import {
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
+import { invalidField, invalidFields } from "@/lib/field-errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { requireModuleForOrganization } from "@/lib/private-preview";
@@ -35,6 +36,7 @@ import {
   prepareEarnStrategyAction,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
 import { earnJurisdictionCredentialOf } from "@/services/earn/jurisdiction-gate";
 import {
@@ -72,7 +74,11 @@ function refreshedWithdrawalRoute(
 ): OperationOption | undefined {
   const { intent, nextAction, terms } = record.operation;
   if (nextAction?.type === "select_option" && optionId === undefined)
-    throw badRequest("Choose one of the advertised withdrawal options");
+    throw invalidField(
+      "optionId",
+      "invalid_value",
+      "Choose one of the advertised withdrawal options"
+    );
   if (optionId === undefined)
     return intent.kind === "earn.withdraw"
       ? (preparedWithdrawalOption(record.operation) ?? undefined)
@@ -81,7 +87,12 @@ function refreshedWithdrawalRoute(
     intent.kind === "earn.withdraw"
       ? terms.options.find((candidate) => candidate.id === optionId)
       : undefined;
-  if (option === undefined) throw badRequest("Operation option is not advertised for selection");
+  if (option === undefined)
+    throw invalidField(
+      "optionId",
+      "invalid_value",
+      "Operation option is not advertised for selection"
+    );
   return option;
 }
 
@@ -97,7 +108,10 @@ async function loadAuthorizedOperation(
 ): Promise<OperationRecord> {
   const cached = c.get("operationRecord");
   if (cached !== undefined) return cached;
-  const { operationId } = paramsSchema.parse(c.req.param());
+  // The production exit check can reach this lookup before route validation.
+  const params = paramsSchema.safeParse(c.req.param());
+  if (!params.success) throw invalidFields(params.error);
+  const { operationId } = params.data;
   const record = await createOperationsService(c.env).repository.get(scope, operationId);
   if (record === null) throw notFound("Operation");
   const auth = getAuth(c);
@@ -164,14 +178,13 @@ operations.get(
   "/",
   readOrCancelContext,
   requireAction("earn.read"),
-  validateQuery(dashboardOperationsListQuerySchema),
+  validateQuery(
+    (c) => (getAuth(c).authType === "clerk" ? dashboardOperationsListQuerySchema : querySchema),
+    invalidFields
+  ),
   async (c) => {
     const actor = earnOperationActor(c);
-    const schema =
-      getAuth(c).authType === "clerk" ? dashboardOperationsListQuerySchema : querySchema;
-    const parsed = schema.safeParse(c.req.query());
-    if (!parsed.success) throw badRequest("Invalid operation query");
-    const query = parsed.data;
+    const query = c.req.valid("query");
     const { operationIds, ...filters } = query;
     const wallets = await listReadableEarnWallets(c, actor.auth, actor.projectId);
     if (query.walletId !== undefined && !wallets.some((wallet) => wallet.id === query.walletId))
@@ -241,7 +254,7 @@ operations.get(
   "/:operationId",
   readOrCancelContext,
   requireAction("earn.read"),
-  validateParams(paramsSchema),
+  validateParams(paramsSchema, invalidFields),
   authorize((c) => authorizeOperation(c, false)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
@@ -255,8 +268,8 @@ operations.post(
   "/:operationId/submit",
   movementContext,
   requireAction("earn.execute"),
-  validateParams(paramsSchema),
-  validateBody(submitOperationSchema),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(submitOperationSchema, invalidFields),
   authorize((c) => authorizeOperation(c, true)),
   idempotent({
     key: "required",
@@ -266,7 +279,7 @@ operations.post(
   }),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
-    const body = submitOperationSchema.parse(await c.req.json());
+    const body = c.req.valid("json");
     await admitOperationStart(c, record);
     if (record.operation.intent.kind === "earn.deposit") {
       const { strategy } = await requireEarnStrategyForCaller(
@@ -292,8 +305,8 @@ operations.post(
   "/:operationId/refresh",
   movementContext,
   requireAction("earn.execute"),
-  validateParams(paramsSchema),
-  validateBody(refreshOperationSchema),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(refreshOperationSchema, invalidFields),
   authorize(authorizeRefresh),
   idempotent({
     key: "required",
@@ -303,7 +316,7 @@ operations.post(
   }),
   async (c) => {
     const { record, preparation } = getAuthorized<AuthorizedOperation>(c);
-    const body = refreshOperationSchema.parse(await c.req.json());
+    const body = c.req.valid("json");
     assertReviewedOperationAction(record, body);
     const service = createOperationsService(c.env);
     await service.repository.requireRefreshablePreparation(record.scope, record.operation.id, body);
@@ -331,7 +344,7 @@ operations.post(
       throw conflict("The current transaction must be reconciled before refreshing");
     }
     if (MOVEMENTS[record.operation.kind].kind === "start") {
-      await enforceMeteredQuota(c, { name: "earn-provider-read", actorMax: 60, orgMax: 240 });
+      await enforceMeteredQuota(c, EARN_QUOTAS.deposit);
     }
     const prepared = await prepareEarnStrategyAction(c, preparation, route);
     const evidence = proposalAttempt
@@ -353,8 +366,8 @@ operations.post(
   "/:operationId/cancel",
   readOrCancelContext,
   requireAction("earn.manage"),
-  validateParams(paramsSchema),
-  validateBody(emptyBody),
+  validateParams(paramsSchema, invalidFields),
+  validateBody(emptyBody, invalidFields),
   authorize((c) => authorizeOperation(c, true)),
   idempotent({
     key: "required",

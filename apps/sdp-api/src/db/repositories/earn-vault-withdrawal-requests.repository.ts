@@ -13,6 +13,7 @@ import {
   type EarnVaultWithdrawalRequestStatus,
   isClosedVaultWithdrawalRequestStatus,
 } from "@sdp/types/earn";
+import type { EarnTransactionFailureCode } from "@sdp/types/operations";
 import { timestampInputSchema } from "@sdp/types/timestamps";
 import {
   type DatabaseClient as AppDb,
@@ -102,6 +103,7 @@ export interface EarnVaultWithdrawalRequestRow {
   cancel_signature: string | null;
   closing_signature: string | null;
   assets_paid: string | null;
+  failure_code: EarnTransactionFailureCode | null;
   failure_reason: string | null;
   last_index_error: string | null;
   fulfilled_at: string | null;
@@ -128,6 +130,7 @@ export interface EarnVaultWithdrawalRequestActionRow {
   last_valid_block_height: string;
   client_request_id: string;
   idempotency_fingerprint: string;
+  failure_code: EarnTransactionFailureCode | null;
   failure_reason: string | null;
   confirmed_at: string | null;
   settled_at: string | null;
@@ -308,6 +311,7 @@ interface CreateWalletQueuedTransactionInput {
 interface FailQueuedWithdrawalActionInput {
   actionId: string;
   organizationId: string;
+  failureCode: EarnTransactionFailureCode;
   failureReason: string;
   nonce?: string | null;
   creationTimestamp?: string | null;
@@ -411,6 +415,11 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     evidence: "cancel_signature" | "absent_creation";
   }): Promise<"first" | "repeat" | "gone">;
   advanceRequest(input: {
+    /** Slots of the finalized request and its later payout or cancellation. */
+    receiptSlot?: string;
+    closingSlot?: string;
+    /** Finalized balance before the request consumed shares or a free intermediate. */
+    unitsBefore?: string;
     withdrawalRequestId: string;
     organizationId: string;
     toStatus: EarnVaultWithdrawalRequestStatus;
@@ -694,6 +703,46 @@ async function releaseTerminalRequestAddressLease(
       .bind(request.environment, request.request_address, request.id)
       .run();
   }
+}
+
+// A concurrent indexer may win the status transition before a finalized
+// receipt arrives. Save late evidence only for the matching closing signature.
+async function recordRequestBalances(
+  tx: DatabaseExecutor,
+  input: Parameters<EarnVaultWithdrawalRequestsRepository["advanceRequest"]>[0]
+) {
+  if (
+    input.unitsBefore === undefined &&
+    input.receiptSlot === undefined &&
+    input.closingSlot === undefined
+  )
+    return;
+  await tx.execute(
+    `INSERT INTO earn_request_balances AS stored
+       (request_id, organization_id, environment, units_before, receipt_slot, closing_slot)
+     SELECT id, organization_id, environment, ?, ?, ?
+       FROM earn_vault_withdrawal_requests
+      WHERE id = ? AND organization_id = ?
+        AND (?::bigint IS NULL OR (closing_signature = ?
+             AND status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)})))
+     ON CONFLICT (request_id) DO UPDATE
+        SET units_before = COALESCE(stored.units_before, EXCLUDED.units_before),
+            receipt_slot = COALESCE(stored.receipt_slot, EXCLUDED.receipt_slot),
+            closing_slot = COALESCE(stored.closing_slot, EXCLUDED.closing_slot)
+      WHERE stored.status = 'active'
+        AND ((stored.units_before IS NULL AND EXCLUDED.units_before IS NOT NULL)
+          OR (stored.receipt_slot IS NULL AND EXCLUDED.receipt_slot IS NOT NULL)
+          OR (stored.closing_slot IS NULL AND EXCLUDED.closing_slot IS NOT NULL))`,
+    [
+      input.unitsBefore ?? null,
+      input.receiptSlot ?? null,
+      input.closingSlot ?? null,
+      input.withdrawalRequestId,
+      input.organizationId,
+      input.closingSlot ?? null,
+      input.closingSignature ?? null,
+    ]
+  );
 }
 
 async function isRequestFinancialWriteFenced(
@@ -1601,7 +1650,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         const actionRow = await tx
           .prepare(
             `UPDATE earn_vault_withdrawal_request_actions
-                SET status = 'failed', failure_reason = ?,
+                SET status = 'failed', failure_code = ?, failure_reason = ?,
                     confirmed_at = NULL, settled_at = NULL,
                     unknown_signature_observed_at = NULL,
                     absent_creation_observed_at = NULL,
@@ -1610,7 +1659,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                 AND status = ANY (?::text[])
               RETURNING *`
           )
-          .bind(input.failureReason, input.actionId, input.organizationId, [
+          .bind(input.failureCode, input.failureReason, input.actionId, input.organizationId, [
             ...EARN_VAULT_WITHDRAWAL_ACTION_TRANSITIONS.failed,
           ])
           .first<Record<string, unknown>>();
@@ -1641,6 +1690,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                     quoted_assets = COALESCE(?, quoted_assets),
                     maturity_timestamp = COALESCE(?, maturity_timestamp),
                     deadline_timestamp = COALESCE(?, deadline_timestamp),
+                    failure_code = ?,
                     failure_reason = CASE WHEN ? = 'failed' THEN ? ELSE NULL END,
                     last_index_error = ?,
                     next_check_at = NULL,
@@ -1657,6 +1707,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.quotedAssets ?? null,
             input.maturityTimestamp ?? null,
             input.deadlineTimestamp ?? null,
+            action.action === "request" ? action.failure_code : null,
             requestStatus,
             action.action === "request" ? input.failureReason : null,
             input.lastIndexError ?? null,
@@ -1806,6 +1857,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.toStatus
           )
           .first<Record<string, unknown>>();
+        await recordRequestBalances(tx, input);
         if (!row) return null;
         const request = mapRequest(row);
         if (input.toStatus === "fulfilled") {

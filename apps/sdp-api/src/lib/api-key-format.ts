@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { Env } from "@/types/env";
+import { extractBearerToken } from "./bearer-token";
 
 /**
  * The shared Foundation API key format (HOO-2256), which the API gateway will
@@ -126,19 +127,10 @@ export function parseSfApiKey(token: string): SfApiKey | null {
  */
 export function extractApiKey(c: Context<{ Bindings: Env }>): string | null {
   const authHeader = c.req.header("Authorization");
-  if (!authHeader) {
-    return null;
-  }
-
-  if (authHeader.startsWith("Bearer ")) {
-    return authHeader.slice(7);
-  }
-
-  if (looksLikeApiKey(authHeader)) {
+  if (authHeader && looksLikeApiKey(authHeader)) {
     return authHeader;
   }
-
-  return null;
+  return extractBearerToken(authHeader);
 }
 
 /**

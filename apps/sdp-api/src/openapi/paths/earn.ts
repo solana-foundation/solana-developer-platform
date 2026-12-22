@@ -1,13 +1,12 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
-import { successResponseSchema } from "@/openapi/schemas/base";
+import { errorResponseSchema, successResponseSchema } from "@/openapi/schemas/base";
 import { updateCustomerReferenceSchema } from "@/routes/earn/customer-reference/schemas";
 import { registerEarnCorePaths } from "./earn-core";
 import { registerEarnDepositEligibilityPath } from "./earn-deposit-eligibility";
-import { earnErrorResponses } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { registerEarnOnboardingPaths } from "./earn-onboarding";
-import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 
 /** All Earn routes, including internal provider eligibility. */
 export function registerEarnPaths(registry: OpenAPIRegistry) {
@@ -33,7 +32,7 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
         description: "Saved customer reference.",
         content: jsonContent(successResponseSchema(z.object({ reference: z.string() }))),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
     },
   });
 }

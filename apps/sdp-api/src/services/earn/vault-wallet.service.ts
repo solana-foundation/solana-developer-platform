@@ -8,7 +8,12 @@ import { notImplemented } from "@sdp/earn/errors";
 import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
-import { EARN_PAYOUT_SWAP_UNAVAILABLE, type EarnPayoutSwapCause } from "@sdp/types/earn";
+import {
+  DEPOSIT_CAP_EXCEEDED,
+  EARN_PAYOUT_SWAP_UNAVAILABLE,
+  EARN_PREPARATION_REFUSAL,
+  type EarnPayoutSwapCause,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import {
@@ -36,6 +41,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { AppError, badRequest, internalError } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
@@ -108,7 +114,13 @@ async function quotePreparedStrategyDeposit(
     rethrowVaultProviderFailure(cause);
   }
   const issue = quote.blockingIssues[0];
-  if (issue) throw badRequest(issue.message);
+  if (issue)
+    throw badRequest(issue.message, {
+      reason:
+        issue.code === DEPOSIT_CAP_EXCEEDED
+          ? EARN_PREPARATION_REFUSAL.depositLimit
+          : EARN_PREPARATION_REFUSAL.provider,
+    });
   return {
     quote,
     minSharesOut:
@@ -205,7 +217,7 @@ export type WalletBuiltTransaction = Pick<
   | "payout_swap_input"
   | "unsigned_transaction"
   | "last_valid_block_height"
->;
+> & { lookupTables?: UnsignedVaultTransaction["lookupTables"] };
 
 /** A wallet deposit build. The open cluster scope decides its environment and cluster. */
 export type WalletDepositBuildInput = WalletBuildContext & {
@@ -265,10 +277,14 @@ export class WithdrawalTokenShortfall extends AppError {
  * Normalize a provider build failure, shared by both directions: a refused
  * amount is the CALLER's 400; anything else stays the provider's own error.
  */
-function rethrowProviderBuildFailure(error: unknown, operation: string): never {
+function rethrowProviderBuildFailure(
+  error: unknown,
+  operation: string,
+  directDepositMint?: string
+): never {
   if (error instanceof AppError && error.code === "BAD_REQUEST") throw error;
   getLogger().error({ error }, `${operation}: build failed`);
-  rethrowVaultProviderFailure(error);
+  rethrowVaultProviderFailure(error, directDepositMint);
 }
 
 /**
@@ -300,7 +316,7 @@ function throwSimulationRefusal(
   if (slippage) throw badRequest(message, { reason: "slippage_exceeded" });
   // The message is what a customer reads in the modal; the variant the chain
   // answered with rides in `details` so an operator can still grep for it.
-  throw badRequest(message, rawSimulationDetails(simulation.raw));
+  throw badRequest(message, rawSimulationDetails(simulation.raw, simulation.refusal));
 }
 
 function throwDepositSimulationRefusal(
@@ -571,7 +587,7 @@ export async function buildWalletDepositTransaction(
       ) {
         throw depositIneligible(client.provider, input.ownerAddress);
       }
-      rethrowProviderBuildFailure(error, "wallet deposit");
+      rethrowProviderBuildFailure(error, "wallet deposit", swapLeg ? undefined : input.tokenMint);
     }
 
     if (plan.cluster !== cluster) {
@@ -592,6 +608,7 @@ export async function buildWalletDepositTransaction(
     let measuredV1: PreparedVaultPlanExecution | undefined;
     if (swapLeg) {
       const probe = await probeSwapComputeUnits({
+        fundingMint: input.swap?.sourceTokenMint,
         deadline,
         expectedAssetIdentity,
         plan,
@@ -623,6 +640,8 @@ export async function buildWalletDepositTransaction(
     const simulation = measuredV1
       ? { ok: true as const, prepared: measuredV1 }
       : await simulateVaultPlan({
+          fundingMint: input.swap?.sourceTokenMint ?? input.tokenMint,
+          depositSource: client.depositSource?.(cluster),
           deadline,
           expectedAssetIdentity,
           plan,
@@ -700,7 +719,7 @@ export async function buildWalletDepositTransaction(
   });
   return {
     kind: "built",
-    built,
+    built: { ...built, lookupTables: unsigned.lookupTables },
     swap: swapLeg,
     quote,
   };
@@ -711,6 +730,7 @@ export async function buildWalletDepositTransaction(
  * changes before the final simulation, so it can reuse the same RPC reads.
  */
 async function probeSwapComputeUnits(input: {
+  fundingMint?: string;
   deadline: ReturnType<typeof createVaultDeadline>;
   expectedAssetIdentity: { depositTokenMint: string; shareMint: string };
   plan: EarnVaultTransactionPlan;
@@ -721,6 +741,7 @@ async function probeSwapComputeUnits(input: {
   tableReads: VaultLookupTableReads;
 }) {
   const probe = await simulateVaultPlan({
+    fundingMint: input.fundingMint,
     deadline: input.deadline,
     expectedAssetIdentity: input.expectedAssetIdentity,
     plan: withComputeUnitLimit(input.plan, MAX_COMPUTE_UNIT_LIMIT),
@@ -1095,7 +1116,8 @@ export async function buildWalletWithdrawalTransaction(
     createdBy: input.userId ?? null,
     initiatedByKeyId: input.apiKeyId ?? null,
   });
-  return swapLeg === undefined ? built : { ...built, payoutSwap: swapLeg };
+  const result = { ...built, lookupTables: unsigned.lookupTables };
+  return swapLeg === undefined ? result : { ...result, payoutSwap: swapLeg };
 }
 
 export interface VerifiedSignedWalletTransaction {
@@ -1129,7 +1151,7 @@ export async function verifySignedWalletTransaction(
 ): Promise<VerifiedSignedWalletTransaction> {
   const { signedBytes, decoded } = decodeMatchingTransaction(built, signedTransactionBase64);
   const error = await walletSignatureError(built, decoded);
-  if (error) throw badRequest(error);
+  if (error) throw invalidField("signedTransaction", "invalid_value", error);
 
   return {
     bytes: signedBytes,
@@ -1148,14 +1170,20 @@ function decodeMatchingTransaction(
     signedBytes = Uint8Array.from(Buffer.from(signedTransactionBase64, "base64"));
     decoded = getTransactionDecoder().decode(signedBytes);
   } catch {
-    throw badRequest("signedTransaction is not a decodable Solana transaction");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_format",
+      "signedTransaction is not a decodable Solana transaction"
+    );
   }
 
   const unsigned = getTransactionDecoder().decode(
     Uint8Array.from(Buffer.from(built.unsigned_transaction, "base64"))
   );
   if (!bytesEqual(decoded.messageBytes, unsigned.messageBytes)) {
-    throw badRequest(
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
       "signedTransaction does not match the built transaction; sign the exact bytes SDP returned"
     );
   }
@@ -1184,12 +1212,20 @@ export async function verifySponsoredOwnerTransaction(
     decoded.signatures[address(built.fee_payer)] !== null ||
     !bytesEqual(signedBytes, getTransactionEncoder().encode(decoded))
   )
-    throw badRequest("Return the original transaction with the SDP fee-payer signature empty");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "Return the original transaction with the SDP fee-payer signature empty"
+    );
   if (
     !signature ||
     !(await verifySignature(await getPublicKeyFromAddress(owner), signature, decoded.messageBytes))
   )
-    throw badRequest("signedTransaction requires a valid owner signature");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "signedTransaction requires a valid owner signature"
+    );
   return Buffer.from(signedBytes).toString("base64");
 }
 
