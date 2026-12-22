@@ -5,7 +5,6 @@ import {
   createContext,
   createElement,
   type ReactNode,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -184,6 +183,11 @@ export function replaceDashboardSearchParams(updates: Record<string, string | nu
   applySearchParamUpdates(updates, "replace");
 }
 
+/** Open a shallow detail view, leaving the previous entry available to Back. */
+export function pushDashboardSearchParams(updates: Record<string, string | null>): void {
+  applySearchParamUpdates(updates, "push");
+}
+
 /**
  * Reads the active dashboard tab from the URL's `?tab=` param. Every tab-aware
  * surface (header tabs, tab shell, workspaces) derives from this hook so the
@@ -220,17 +224,9 @@ export function useDashboardUrlState() {
 
   const searchParams = useMemo(() => new URLSearchParams(search), [search]);
 
-  const replaceSearchParams = useCallback((updates: Record<string, string | null>) => {
-    applySearchParamUpdates(updates, "replace");
-  }, []);
-
-  const pushSearchParams = useCallback((updates: Record<string, string | null>) => {
-    applySearchParamUpdates(updates, "push");
-  }, []);
-
   return {
     searchParams,
-    replaceSearchParams,
-    pushSearchParams,
+    replaceSearchParams: replaceDashboardSearchParams,
+    pushSearchParams: pushDashboardSearchParams,
   };
 }

@@ -39,6 +39,9 @@ const env: Env = {
   }),
 };
 if (!env.JUPITER_SWAP_API_KEY?.trim()) throw new Error("Missing JUPITER_SWAP_API_KEY");
+// Model a custody wallet whose provider signs v1, as the dashboard does for one: a route too large
+// for v0 still fits when it fits v1.
+const allowedVersion = process.argv.includes("--v1") ? 1 : 0;
 
 await runInEnvironmentClusterScope("production", async () => {
   const sources = earnSwapSourceTokens("mainnet-beta");
@@ -61,6 +64,7 @@ await runInEnvironmentClusterScope("production", async () => {
       depositMint,
       requested: sources.map(({ mint }) => mint),
       deadline,
+      allowedVersion,
     });
     const routable = new Set(swapMints);
     const unchecked = new Set(unavailable);

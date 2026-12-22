@@ -33,3 +33,9 @@ export const HASTRA_PAR_MINIMUM_ASSET_ATOMS = 1n;
  * processing window before allowing the same address to represent a new debt.
  */
 export const HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS = 200;
+/**
+ * Slots `getBlocks` scans back from the finalized tip for the reuse window's
+ * produced blocks. 2,000 slots leave room for 201 blocks unless nine in ten
+ * slots were skipped; the window read fails closed if it ever comes up short.
+ */
+export const RECENT_BLOCK_SLOT_SPAN = 2_000;

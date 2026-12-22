@@ -37,6 +37,7 @@ import type {
 
 /** The filters both reads share, as each query schema parses them. */
 interface LedgerFilters {
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   module?: UnifiedTransactionModule;
   kind?: string;
   status?: UnifiedTransactionStatus;
@@ -83,6 +84,7 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
   // the project's own wallets are marked, only for a caller that may read deposits, and only
   // when the filters can list one: every recorded deposit is `succeeded`.
   const depositSync =
+    query.scope !== "customers" &&
     auth.projectId !== null &&
     modules.includes("payments") &&
     paymentKinds.includes("deposit") &&
@@ -118,7 +120,11 @@ export async function listUnifiedTransactions(
   }
   const { depositSync, ...scope } = access;
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
-  const result = await repository.list({ ...query, ...scope });
+  const result = await repository.list({
+    ...query,
+    ...scope,
+    includeWalletIdentity: getAuth(c).authType === "clerk" && scope.projectId !== null,
+  });
   // An undefined depositSync is left out of the JSON body.
   return success(c, { transactions: result.rows, nextCursor: result.nextCursor, depositSync });
 }

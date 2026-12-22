@@ -297,7 +297,7 @@ test.describe
         .or(page.getByRole("button", { name: "SOL", exact: true }))
         .first()
         .click();
-      const wallet = app.getByRole("button", { name: "Destination wallet" });
+      const wallet = app.getByRole("button", { name: "Destination wallet", exact: true });
       if (!(await wallet.innerText()).includes(fx.walletLabel)) {
         await wallet.click();
         await page

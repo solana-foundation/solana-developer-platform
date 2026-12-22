@@ -49,6 +49,15 @@ export function assetsForShares(shares: bigint, price: StakePriceState): bigint 
   return result;
 }
 
+/**
+ * The most shares whose `assetsForShares` stays within `assets`: the floor
+ * division lets `s * price < (assets + 1) * scale` through. Zero with no rate.
+ */
+export function maxSharesForAssets(assets: bigint, price: StakePriceState): bigint {
+  if (price.price <= 0n) return 0n;
+  return ((assets + 1n) * price.scale - 1n) / price.price;
+}
+
 export function minimumSharesForPar(price: StakePriceState): bigint {
   if (price.price <= 0n) return 0n;
   return (HASTRA_PAR_MINIMUM_ASSET_ATOMS * price.scale + price.price - 1n) / price.price;

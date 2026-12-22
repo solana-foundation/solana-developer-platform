@@ -55,7 +55,7 @@ const mocks = vi.hoisted(() => ({
   readMintDecimals: vi.fn(),
   accountExists: vi.fn(),
   minimumBalanceForRentExemption: vi.fn(),
-  parseLifecycleEvents: vi.fn(),
+  parseTransactionLifecycleEvents: vi.fn(),
   clientOptions: vi.fn(),
 }));
 
@@ -70,7 +70,7 @@ vi.mock("@vedatech/svm-sdk", async (importOriginal) => ({
       vault: () => mocks.vault,
     };
   },
-  parseLifecycleEvents: mocks.parseLifecycleEvents,
+  parseTransactionLifecycleEvents: mocks.parseTransactionLifecycleEvents,
   VedaSdkError: class VedaSdkError extends Error {
     constructor(
       readonly code: string,
@@ -199,7 +199,7 @@ function primeVault(assets: { mint: string; allowDeposits: boolean }[]): void {
   mocks.readMintDecimals.mockResolvedValue(6);
   mocks.accountExists.mockResolvedValue(true);
   mocks.minimumBalanceForRentExemption.mockResolvedValue(1_000n);
-  mocks.parseLifecycleEvents.mockReturnValue([]);
+  mocks.parseTransactionLifecycleEvents.mockReturnValue([]);
 }
 
 /** A `getMultipleAccounts` the shared clients' transport sent. */
@@ -1714,7 +1714,7 @@ describe("buildVedaQueuedWithdrawalCancelPlan", () => {
 
 describe("parseVedaWithdrawalLifecycleEvents", () => {
   it("keeps only queue lifecycle events and decimalizes their atomic fields", () => {
-    mocks.parseLifecycleEvents.mockReturnValue([
+    mocks.parseTransactionLifecycleEvents.mockReturnValue([
       { kind: "deposit", assetsIn: 1n },
       {
         kind: "withdrawalRequested",
@@ -1757,20 +1757,17 @@ describe("parseVedaWithdrawalLifecycleEvents", () => {
       },
     ]);
 
-    const events = parseVedaWithdrawalLifecycleEvents(
-      [
-        `Program ${QUEUE_PROGRAM} invoke [1]`,
-        "Program data: mocked",
-        `Program ${QUEUE_PROGRAM} success`,
-      ],
-      {
-        queueProgramAddress: QUEUE_PROGRAM,
-        shareDecimals: 6,
-        assetDecimals: 6,
-      }
-    );
+    const receipt = {
+      transaction: { message: { accountKeys: [QUEUE_PROGRAM] } },
+      meta: { err: null, logMessages: [] },
+    };
+    const events = parseVedaWithdrawalLifecycleEvents(receipt, {
+      queueProgramAddress: QUEUE_PROGRAM,
+      shareDecimals: 6,
+      assetDecimals: 6,
+    });
 
-    expect(mocks.parseLifecycleEvents).toHaveBeenCalledWith(["Program data: mocked"]);
+    expect(mocks.parseTransactionLifecycleEvents).toHaveBeenCalledWith(receipt, [QUEUE_PROGRAM]);
 
     expect(events).toHaveLength(3);
     expect(events[0]).toMatchObject({
@@ -1787,31 +1784,5 @@ describe("parseVedaWithdrawalLifecycleEvents", () => {
       assetsPaid: "2.4875",
       excessReturned: "0.0025",
     });
-  });
-
-  it("rejects matching event bytes emitted by another program or nested CPI", () => {
-    const foreignProgram = "11111111111111111111111111111111";
-    mocks.parseLifecycleEvents.mockReturnValue([]);
-
-    parseVedaWithdrawalLifecycleEvents(
-      [
-        `Program ${foreignProgram} invoke [1]`,
-        "Program data: forged-foreign",
-        `Program ${foreignProgram} success`,
-        `Program ${QUEUE_PROGRAM} invoke [1]`,
-        "Program data: trusted",
-        `Program ${foreignProgram} invoke [2]`,
-        "Program data: forged-cpi",
-        `Program ${foreignProgram} success`,
-        `Program ${QUEUE_PROGRAM} success`,
-      ],
-      {
-        queueProgramAddress: QUEUE_PROGRAM,
-        shareDecimals: 6,
-        assetDecimals: 6,
-      }
-    );
-
-    expect(mocks.parseLifecycleEvents).toHaveBeenCalledWith(["Program data: trusted"]);
   });
 });

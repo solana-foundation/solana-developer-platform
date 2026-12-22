@@ -1,4 +1,3 @@
-import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import * as connectApi from "@sdp/earn/providers/wisdomtree/connect";
 import type { EarnRuntimeContext } from "@sdp/earn/types";
 import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
@@ -16,6 +15,7 @@ import { WISDOMTREE_CREDENTIAL_FIXTURE } from "./credential-fixtures.test-helper
 import { readWisdomTreeOnChainEligibility } from "./deposit-eligibility";
 import { fakeReader, wtgxxMintAccountData } from "./fixtures.test-helper";
 import { encodeWisdomTreeFundTokenAccount } from "./token-account";
+import { deriveExtraAccountMetasAddress, resolveTransferHookAccounts } from "./transfer-hook";
 
 const fund = WISDOMTREE_FUNDS[0];
 const owner = address("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
@@ -150,9 +150,6 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     f.accounts[ata] = { owner: tokenProgram, data };
     const reader = fakeReader(f.accounts);
     const client = offlineClient(reader);
-    vi.spyOn(WisdomTreeEarnClient.prototype, "checkDepositEligibility").mockResolvedValue({
-      eligible: true,
-    });
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
     data[108] = AccountState.Frozen;
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({
@@ -162,19 +159,6 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     data[108] = AccountState.Initialized;
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
     expect(reader.requests).toHaveLength(6);
-  });
-
-  it("preserves a Connect freeze without making a Solana request", async () => {
-    const reader = fakeReader({});
-    vi.spyOn(WisdomTreeEarnClient.prototype, "checkDepositEligibility").mockResolvedValue({
-      ...ineligible,
-      restriction: "fund_frozen",
-    });
-    expect(await offlineClient(reader).checkDepositEligibility(runtime, input)).toEqual({
-      ...ineligible,
-      restriction: "fund_frozen",
-    });
-    expect(reader.requests).toEqual([]);
   });
 
   it("fails closed on a malformed destination instead of treating it as absent", async () => {
@@ -216,9 +200,6 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     f.accounts[ata] = { owner: tokenProgram, data };
     const reader = fakeReader(f.accounts);
     const client = offlineClient(reader);
-    vi.spyOn(WisdomTreeEarnClient.prototype, "checkDepositEligibility").mockResolvedValue({
-      eligible: true,
-    });
     vi.spyOn(connectApi, "getWisdomTreeOnReceiptWallet").mockResolvedValue(
       "ComputeBudget111111111111111111111111111111"
     );
@@ -310,20 +291,59 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     );
   });
 
-  it("requires BOTH Connect approval and the on-chain credential through the executing client's admission capability", async () => {
+  it("reads the same credential account the fund's own transfer hook demands", async () => {
+    const f = await fixture();
+    const real = WISDOMTREE_CREDENTIAL_FIXTURE;
+    const hook = address(f.config.owner);
+    const mint = address(fund.mint);
+    const source = await fundAccountAddress(owner);
+    const destination = await fundAccountAddress(real.holderOwner);
+    const fundAccount = (wallet: string) => ({
+      owner: tokenProgram,
+      data: encodeWisdomTreeFundTokenAccount(mint, address(wallet)),
+    });
+    const demanded = await resolveTransferHookAccounts(
+      fakeReader({
+        [configAddress]: f.config,
+        [await deriveExtraAccountMetasAddress(hook, mint)]: {
+          owner: hook,
+          data: Uint8Array.from(Buffer.from(real.hookAccountListBase64, "base64")),
+        },
+        [source]: fundAccount(owner),
+        [destination]: fundAccount(real.holderOwner),
+      }),
+      { hookProgram: hook, mint, source, destination, owner, amount: 1n }
+    );
+    // The issuer's live list ends with the sender's credential, then the receiver's.
+    expect(demanded.slice(3, 5).map((account) => String(account.address))).toEqual([
+      String(f.credentialAddress),
+      real.holderAddress,
+    ]);
+  });
+
+  it("decides on the on-chain credential alone, with no Connect login or request", async () => {
     const f = await fixture();
     const reader = fakeReader(f.accounts);
     const client = offlineClient(reader);
-    const connect = vi.spyOn(WisdomTreeEarnClient.prototype, "checkDepositEligibility");
-    connect.mockResolvedValue({ eligible: false, reason: "Unavailable" });
-    expect(await client.checkDepositEligibility(runtime, input)).toEqual({
-      eligible: false,
-      reason: "Unavailable",
-    });
-    expect(reader.requests).toEqual([]);
-    connect.mockResolvedValue({ eligible: true });
+    const connect = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    expect(runtime.env).toEqual({});
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
-    f.credential.data[64] = 0;
+    expect(reader.requests).toHaveLength(2);
+    delete f.accounts[f.credentialAddress];
     expect(await client.checkDepositEligibility(runtime, input)).toEqual(ineligible);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("refuses a fund outside the registry before any request", async () => {
+    const reader = fakeReader({});
+    expect(
+      await offlineClient(reader).checkDepositEligibility(runtime, {
+        ...input,
+        providerReference: "UnknownWisdomTreeFund111111111111111111111111",
+      })
+    ).toEqual(ineligible);
+    expect(reader.requests).toEqual([]);
   });
 });

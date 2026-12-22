@@ -4241,8 +4241,29 @@
         "operationId": "listUnifiedTransactions",
         "title": "List transactions",
         "method": "GET",
-        "path": "/v1/transactions?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
+        "path": "/v1/transactions?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",
@@ -4384,8 +4405,29 @@
         "operationId": "summarizeUnifiedTransactions",
         "title": "Summarize transactions",
         "method": "GET",
-        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "path": "/v1/transactions/summary?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",
@@ -9882,8 +9924,29 @@
         "operationId": "listUnifiedTransactions",
         "title": "List transactions",
         "method": "GET",
-        "path": "/v1/transactions?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
+        "path": "/v1/transactions?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",
@@ -10015,8 +10078,29 @@
         "operationId": "summarizeUnifiedTransactions",
         "title": "Summarize transactions",
         "method": "GET",
-        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "path": "/v1/transactions/summary?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",
@@ -10943,8 +11027,29 @@
         "operationId": "listUnifiedTransactions",
         "title": "List transactions",
         "method": "GET",
-        "path": "/v1/transactions?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
+        "path": "/v1/transactions?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&search={search}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}&cursor={cursor}&limit={limit}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",
@@ -11072,8 +11177,29 @@
         "operationId": "summarizeUnifiedTransactions",
         "title": "Summarize transactions",
         "method": "GET",
-        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "path": "/v1/transactions/summary?scope={scope}&module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
         "pathFields": [
+          {
+            "key": "scope",
+            "label": "scope",
+            "description": "Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "organization",
+                "value": "organization"
+              },
+              {
+                "label": "customers",
+                "value": "customers"
+              },
+              {
+                "label": "all",
+                "value": "all"
+              }
+            ]
+          },
           {
             "key": "module",
             "label": "module",

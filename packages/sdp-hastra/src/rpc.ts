@@ -124,10 +124,6 @@ export interface RpcSignatureHistoryEntry {
   err?: unknown;
 }
 
-export interface RpcBlockIdentity {
-  blockHeight?: number | null;
-}
-
 export interface RpcTransactionLifecycle {
   meta?: { err?: unknown; logMessages?: string[] | null } | null;
 }

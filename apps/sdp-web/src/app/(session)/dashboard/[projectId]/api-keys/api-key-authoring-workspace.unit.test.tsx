@@ -108,7 +108,7 @@ async function pick(user: ReturnType<typeof userEvent.setup>, select: FormSelect
 
 async function openReadyKey() {
   const user = await openNamedKey();
-  await pick(user, "Wallet access", "All wallets in this project");
+  await pick(user, "Wallet access", "All wallets in this environment");
   return user;
 }
 
@@ -212,6 +212,26 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
       },
     ]);
   });
+
+  it("sends No wallets as Selected with no wallet ids, dropping the ticked ones", async () => {
+    const fetchMock = answerCreated();
+    const user = await openNamedKey();
+    await pick(user, "Wallet access", "Selected wallets");
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+    await pick(user, "Wallet access", "No wallets");
+    await user.click(createButton());
+
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend",
+        grants: DEVELOPER_GRANTS,
+        walletScope: "selected",
+        walletIds: [],
+        expiresAt: "2026-05-30T12:00:00.000Z",
+      },
+    ]);
+  });
 });
 
 describe("ApiKeyAuthoringWorkspace saving", () => {
@@ -222,7 +242,7 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
     expect(screen.getByText(/^Expires on May 30, 2026.*8:00\sAM$/)).toBeTruthy();
     await user.type(screen.getByLabelText("Name"), "Partner backend");
     expect(createButton().hasAttribute("disabled")).toBe(true);
-    await pick(user, "Wallet access", "All wallets in this project");
+    await pick(user, "Wallet access", "All wallets in this environment");
 
     vi.setSystemTime(new Date("2026-03-01T12:05:00.000Z"));
     await user.click(createButton());

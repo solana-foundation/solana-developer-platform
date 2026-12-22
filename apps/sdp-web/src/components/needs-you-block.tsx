@@ -76,7 +76,7 @@ export function NeedsYouBlock({
 }: {
   rows: readonly NeedsYouRow[];
   heading: NeedsYouHeading;
-  more?: { label: string; href: string };
+  more?: { label: string; href: string; clears?: readonly string[] };
 }) {
   if (rows.length === 0) return null;
   const actions = heading.kind === "actions";
@@ -151,7 +151,9 @@ export function NeedsYouBlock({
         </ul>
         {more && rows.length > NEEDS_YOU_LIMIT ? (
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-border-subtle pt-3 text-meta">
-            <QuietTabLink href={more.href}>{more.label}</QuietTabLink>
+            <QuietTabLink href={more.href} clears={more.clears}>
+              {more.label}
+            </QuietTabLink>
           </div>
         ) : null}
       </div>

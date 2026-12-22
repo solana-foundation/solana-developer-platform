@@ -105,6 +105,7 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "earn POST /v1/operations/:operationId/cancel",
   "earn POST /v1/operations/:operationId/refresh",
   "earn POST /v1/operations/:operationId/submit",
+  "earn PUT /v1/earn/customer-reference",
   "issuance DELETE /v1/issuance/asset-profiles/:profileId",
   "issuance DELETE /v1/issuance/tokens/:tokenId/control-list/:entryId",
   "issuance GET /v1/issuance/asset-profiles",

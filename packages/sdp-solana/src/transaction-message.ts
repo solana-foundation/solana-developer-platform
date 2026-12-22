@@ -394,7 +394,9 @@ export function declareSignerTransactionVersion<TSigner extends TransactionSigne
  * Whether SDP builds v1 transactions for providers and its sponsor. Off until
  * every revision that can read a queued SDP transaction (the operation worker
  * and the rollback target) verifies v1 signatures and stores v1 sizes; until
- * then a v1 build could be queued for a worker that rejects it.
+ * then a v1 build could be queued for a worker that rejects it. Earn strategy
+ * transactions don't read it: they build v0 and fall back to v1 only when v0
+ * can't fit (`vaultTransactionVersion` in sdp-api).
  */
 export const TRANSACTION_V1_RELEASED = false;
 

@@ -321,10 +321,10 @@ describe("strategyRecordHoldings", () => {
           ],
         })
       )
-    ).toEqual({ kind: "none", withdrewAll: false });
+    ).toEqual({ kind: "none" });
   });
 
-  it("says when every position it held in the strategy is closed", () => {
+  it("shows no holding once every position in the strategy is closed", () => {
     expect(
       strategyRecordHoldings(
         strategy(),
@@ -335,7 +335,7 @@ describe("strategyRecordHoldings", () => {
           ],
         })
       )
-    ).toEqual({ kind: "none", withdrewAll: true });
+    ).toEqual({ kind: "none" });
   });
 
   it("claims no absence without the witness of unrecorded shares", () => {
@@ -488,9 +488,7 @@ describe("strategyRecordState", () => {
       new Set(["escrowed", "position-1"])
     );
     expect(withdrawals.map(({ id }) => id)).toEqual(["withdraw-escrowed", "withdraw-2"]);
-    expect(
-      strategyRecordState("available", { kind: "none", withdrewAll: false }, withdrawals)
-    ).toEqual({
+    expect(strategyRecordState("available", { kind: "none" }, withdrawals)).toEqual({
       kind: "withdrawing",
       count: 2,
       amount: { mint: USDC, value: "1000" },
@@ -541,7 +539,7 @@ describe("strategyRecordState", () => {
 
   it("reads Active while held, else open or the reason deposits are closed", () => {
     expect(strategyRecordState("region_unavailable", held, [])).toEqual({ kind: "active" });
-    expect(strategyRecordState("available", { kind: "none", withdrewAll: false }, [])).toEqual({
+    expect(strategyRecordState("available", { kind: "none" }, [])).toEqual({
       kind: "open",
     });
     expect(strategyRecordState("cluster_unavailable", { kind: "failed" }, [])).toEqual({

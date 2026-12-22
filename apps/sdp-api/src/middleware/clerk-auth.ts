@@ -10,9 +10,9 @@ import { normalizeOrganizationRole, type OrganizationRole } from "@sdp/types/rol
 import type { Context, ContextVariableMap, Next } from "hono";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
+import { extractBearerToken } from "@/lib/bearer-token";
 import {
   type ClerkJwtPayload,
-  extractBearerToken,
   isPlausibleEmail,
   resolveClerkEmail,
   resolveClerkOrganizationClaims,
@@ -508,7 +508,7 @@ export function clerkAuthMiddleware() {
     // so they run under the system database identity; the rest of the request
     // narrows to the token's organization.
     const clerkContext = await runWithSystemDatabaseIdentity("http:auth", async () => {
-      const token = extractBearerToken(c);
+      const token = extractBearerToken(c.req.header("Authorization"));
 
       if (!token) {
         throw unauthorized("Clerk session required");
@@ -549,7 +549,7 @@ export function clerkAuthMiddleware() {
 export function clerkSignupSessionMiddleware() {
   return async (c: Context<{ Bindings: Env }>, next: Next) => {
     await runWithSystemDatabaseIdentity("http:organization-signup", async () => {
-      const token = extractBearerToken(c);
+      const token = extractBearerToken(c.req.header("Authorization"));
       if (!token) {
         throw unauthorized("Clerk session required");
       }
@@ -604,7 +604,7 @@ export function requireClerkSignup(
 export function optionalClerkAuth(options: { rejectInvalid?: boolean } = {}) {
   const rejectInvalid = options.rejectInvalid ?? true;
   return async (c: Context<{ Bindings: Env }>, next: Next) => {
-    const token = extractBearerToken(c);
+    const token = extractBearerToken(c.req.header("Authorization"));
 
     if (!token) {
       await next();

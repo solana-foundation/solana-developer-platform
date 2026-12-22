@@ -2,15 +2,20 @@ import { FeePaymentError, type FeePaymentPort } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
+  address,
+  appendTransactionMessageInstruction,
   type Blockhash,
   compileTransaction,
+  createNoopSigner,
   createTransactionMessage,
   getBase58Codec,
   getTransactionEncoder,
+  lamports,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import { getTransferSolInstruction } from "@solana-program/system";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SponsorshipBudgetPolicy } from "@/db/repositories/sponsorship-budget.repository";
 import { type MoneyAdmissionFacts, MoneyMovementRefusedError } from "@/lib/money-admission";
@@ -24,6 +29,7 @@ import type { Env } from "@/types/env";
 import type { SponsorshipMovementScope } from "./sponsorship.service";
 import {
   BudgetedFeePayment,
+  SponsorshipDisabledError,
   sponsorshipProviderConfigFingerprint,
 } from "./sponsorship-budget.service";
 
@@ -50,6 +56,7 @@ const SCOPE: SponsorshipMovementScope = {
   actor: { type: "api_key", id: "key_1" },
   movement: "payments.transfer",
   custodyWalletId: "cwlt_1",
+  prefund: null,
 };
 
 const ACTIVE_SANDBOX: MoneyAdmissionFacts = admittedMoneyFacts();
@@ -162,6 +169,27 @@ function harnessIn(environment: SdpEnvironment, scope: SponsorshipMovementScope)
 describe("BudgetedFeePayment", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it.each(["organization", "project"] as const)(
+    "stops embedded Earn before Kora signs when the %s budget is disabled",
+    async (disabled) => {
+      const { feePayment, repository, provider } = harness({
+        ...SCOPE,
+        movement: "earn.deposit",
+        custodyWalletId: null,
+        actor: { type: "project", id: SCOPE.projectId },
+      });
+      repository.resolvePolicies.mockResolvedValue([
+        policy("global"),
+        policy("organization", disabled !== "organization"),
+        policy("project", disabled !== "project"),
+      ]);
+      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toBeInstanceOf(
+        SponsorshipDisabledError
+      );
+      expect(provider.signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
+
   it("preserves the underlying provider contract identifier", () => {
     expect(harness().feePayment.providerId).toBe("kora");
   });
@@ -212,6 +240,36 @@ describe("BudgetedFeePayment", () => {
       network: "mainnet",
       productEnvironment: "production",
     });
+  });
+
+  it("refuses a mainnet transfer from the sponsor before reserving or signing", async () => {
+    const { feePayment, provider, repository } = harnessIn("production", SCOPE);
+    readMoneyAdmissionFacts.mockResolvedValue(ACTIVE_ENTITLED_PRODUCTION);
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (current) => setTransactionMessageFeePayer(FEE_PAYER, current),
+      (current) =>
+        setTransactionMessageLifetimeUsingBlockhash(
+          { blockhash: BLOCKHASH, lastValidBlockHeight: 100n },
+          current
+        ),
+      (current) =>
+        appendTransactionMessageInstruction(
+          getTransferSolInstruction({
+            source: createNoopSigner(FEE_PAYER),
+            destination: address("CXk2AMBfi3TwaEL2468s6zP8xq9NxTXjp9gjMgzeUynM"),
+            amount: lamports(1_000n),
+          }),
+          current
+        )
+    );
+    const transaction = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
+
+    await expect(feePayment.signAsFeePayer(transaction)).rejects.toMatchObject({
+      code: "PROVIDER_REJECTED",
+    });
+    expect(repository.createReservation).not.toHaveBeenCalled();
+    expect(provider.signAsFeePayer).not.toHaveBeenCalled();
   });
 
   it("excludes the current reservation from the reconstruction snapshot", async () => {

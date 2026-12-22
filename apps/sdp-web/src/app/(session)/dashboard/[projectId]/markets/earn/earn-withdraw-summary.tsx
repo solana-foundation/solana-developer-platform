@@ -92,9 +92,10 @@ export function EarnWithdrawSummary({
 function WithdrawalShares({ value }: { value: string }) {
   const t = useTranslations();
   const locale = useLocale();
+  const shares = formatShareAmount(value, locale, t, "review");
   return (
     <DetailRow fit="figure" label={t("DashboardEarn.core.redeeming")}>
-      {formatShareAmount(value, locale, t, "review")}
+      {shares}
     </DetailRow>
   );
 }

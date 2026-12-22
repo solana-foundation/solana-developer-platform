@@ -9,6 +9,8 @@ export const DEFAULT_SDP_DOCS_URL = `${DEFAULT_SDP_WEB_URL}/docs`;
 export const SDP_TERMS_PATH = "/terms";
 export const DEFAULT_SDP_TERMS_URL = `${DEFAULT_SDP_WEB_URL}${SDP_TERMS_PATH}`;
 export const DEFAULT_SDP_API_URL = "https://sdp-api.solana.com";
+export const DEFAULT_SDP_SANDBOX_API_URL = "https://sdp-api-devnet.solana.com";
+
 /** The docs page that guides agents and AI systems, as a slug under the docs URL. */
 export const SDP_AI_GUIDE_DOCS_SLUG = "reference/docs-for-ai";
 export const DEFAULT_SDP_AI_GUIDE_URL = `${DEFAULT_SDP_DOCS_URL}/${SDP_AI_GUIDE_DOCS_SLUG}`;
@@ -26,6 +28,20 @@ export function getSdpDocsOrigin(url: string = DEFAULT_SDP_DOCS_URL): string {
 
 /** The URLs one deployment serves: its docs (`…/docs`) and its API. */
 export type SdpDeploymentUrls = { docsUrl: string; apiUrl: string };
+
+/** Fill a missing hosted URL from its partner, independently of the release channel. */
+export function resolveSdpDeploymentUrls({
+  docsUrl,
+  apiUrl,
+}: Partial<SdpDeploymentUrls>): SdpDeploymentUrls {
+  const sandbox =
+    (apiUrl && originOf(apiUrl) === DEFAULT_SDP_SANDBOX_API_URL) ||
+    (docsUrl && originOf(docsUrl) === DEFAULT_SDP_SANDBOX_WEB_URL);
+  return {
+    docsUrl: docsUrl || (sandbox ? `${DEFAULT_SDP_SANDBOX_WEB_URL}/docs` : DEFAULT_SDP_DOCS_URL),
+    apiUrl: apiUrl || (sandbox ? DEFAULT_SDP_SANDBOX_API_URL : DEFAULT_SDP_API_URL),
+  };
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

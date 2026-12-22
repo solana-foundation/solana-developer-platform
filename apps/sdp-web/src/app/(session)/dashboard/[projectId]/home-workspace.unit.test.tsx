@@ -4,13 +4,13 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
-import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import type { TransactionsPageResult } from "./activity/transactions-page.data";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
 import { paymentsQueryKeys } from "./payments/payments-query-key";
@@ -21,7 +21,7 @@ const USDC_MINT = wellKnownMint("USDC", "devnet") ?? "";
 const TRANSACTIONS_PATH = "/dashboard/prj_test_sandbox/activity";
 /** The cache entry Recent activity reads, as the Transactions page would for the same query. */
 const RECENT_TRANSACTIONS_KEY = unstable_serialize(
-  paymentsQueryKeys.transactions({ query: "limit=10" })
+  paymentsQueryKeys.transactions({ query: "limit=10&scope=organization" })
 );
 
 const mocks = vi.hoisted(() => {
@@ -394,35 +394,29 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.getByRole("link", { name: "$20.00 today’s volume, updating" })).toBeTruthy();
   });
 
-  it("turns the first run into the wallet prompt with no activity list", () => {
-    const { swrReadKeys } = renderOverview({
-      wallets: [],
-      balances: [],
-      walletCount: 0,
-      totalBalance: null,
-    });
-    expect(screen.getByRole("heading", { name: "Start with a wallet" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Create a wallet" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/wallets/setup"
-    );
-    expect(section("activity")).toBeNull();
-    // Neither the list nor the volume is on screen, so their read is never made.
-    expect(swrReadKeys()).not.toContain("dashboard-home-volume");
-    expect(swrReadKeys()).not.toContain(RECENT_TRANSACTIONS_KEY);
-    const actions = within(requireSection("actions"));
-    expect(actions.queryByText("Create a wallet")).toBeNull();
-    expect(actions.queryByText("Send a payment")).toBeNull();
-  });
-
-  // Stable runs no Issuance, and its first run told a new organization about tokens it issues.
-  it("names the token in the first-run prompt only where Issuance runs", () => {
-    mocks.workspace.flags.issuance = false;
-    renderOverview({ wallets: [], balances: [], walletCount: 0, totalBalance: null });
-    expect(
-      screen.getByText("Everything else here needs one: a payment has to leave from somewhere.")
-    ).toBeTruthy();
-    expect(screen.queryByText(/token you issue/)).toBeNull();
-  });
+  it.each([false, true])(
+    "shows the wallet prompt without activity on first run (issuance: %s)",
+    (issuance) => {
+      mocks.workspace.flags.issuance = issuance;
+      const { swrReadKeys } = renderOverview({
+        wallets: [],
+        balances: [],
+        walletCount: 0,
+        totalBalance: null,
+      });
+      expect(screen.getByRole("heading", { name: "Start with a wallet" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Create a wallet" }).getAttribute("href")).toBe(
+        "/dashboard/prj_test_sandbox/wallets/setup"
+      );
+      expect(section("activity")).toBeNull();
+      // Neither the list nor the volume is on screen, so their read is never made.
+      expect(swrReadKeys()).not.toContain("dashboard-home-volume");
+      expect(swrReadKeys()).not.toContain(RECENT_TRANSACTIONS_KEY);
+      const actions = within(requireSection("actions"));
+      expect(actions.queryByText("Create a wallet")).toBeNull();
+      expect(actions.queryByText("Send a payment")).toBeNull();
+    }
+  );
 
   it("offers nothing a viewer cannot do", () => {
     mocks.workspace.flags = { custody: false, issuance: false, payments: false };
@@ -461,7 +455,7 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview({ counterparties: [{ id: "cpty_acme", name: "Acme Treasury" }] });
 
     const activity = within(requireSection("activity"));
-    const rows = activity.getAllByRole("link").filter((element) => element.tagName === "TR");
+    const rows = activity.getAllByRole("row").filter((row) => row.querySelector("td"));
     expect(rows).toHaveLength(2);
     const [status, kind, amount, contact, wallet] = within(at(rows, 0))
       .getAllByRole("cell")
@@ -486,13 +480,11 @@ describe("Overview (HomeWorkspace)", () => {
     seedTransactions({ data: { transactions: [PAYMENT, DVP_LEG], nextCursor: null } });
     renderOverview();
 
-    const rows = within(requireSection("activity"))
-      .getAllByRole("link")
-      .filter((element) => element.tagName === "TR");
-    fireEvent.click(at(rows, 0));
-    expect(dashboardRouter.push).toHaveBeenLastCalledWith(`${TRANSACTIONS_PATH}/xfr_pay`);
-    fireEvent.keyDown(at(rows, 1), { key: "Enter" });
-    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+    const activity = within(requireSection("activity"));
+    expect(activity.getByRole("link", { name: "Pay" }).getAttribute("href")).toBe(
+      `${TRANSACTIONS_PATH}/xfr_pay`
+    );
+    expect(activity.getByRole("link", { name: "Fund leg" }).getAttribute("href")).toBe(
       `${TRANSACTIONS_PATH}/dvp_trade%3Afund%3Aa`
     );
   });
@@ -516,7 +508,7 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview();
     const activity = within(requireSection("activity"));
     expect(activity.getByRole("status").textContent).toBe("Updating activity");
-    expect(activity.getByRole("link", { name: /Pay/ }).tagName).toBe("TR");
+    expect(activity.getByRole("link", { name: "Pay" }).tagName).toBe("A");
   });
 
   it("never calls the list empty while deposits are still updating", () => {

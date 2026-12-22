@@ -259,6 +259,9 @@ export interface Env extends ManagedRpcEnv {
   EARN_JUPITER_LEND_SPONSORSHIP_ENABLED?: string;
   EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED?: string;
   EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED?: string;
+  EARN_HASTRA_SPONSORSHIP_ENABLED?: string;
+  EARN_PLUME_SPONSORSHIP_ENABLED?: string;
+  EARN_VEDA_SPONSORSHIP_ENABLED?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
   // nothing. See `isEarnVolumeCapsEnforced`.
@@ -279,6 +282,8 @@ export interface Env extends ManagedRpcEnv {
   WISDOMTREE_SANDBOX_API_KEY?: string;
   // Read-only Fund Data API key, separate from the Connect OAuth credentials.
   WISDOMTREE_DATASPAN_API_KEY?: string;
+  // Optional read-only Veda partner API key: mainnet vault TVL.
+  VEDA_API_KEY?: string;
 }
 
 // Extend Hono's context with our bindings
@@ -360,6 +365,8 @@ declare module "hono" {
     requestId: string;
     traceId: string;
     requestSource: string;
+    // The quota currently described by this request's X-RateLimit-* headers.
+    reportedRateLimit?: { limit: number; remaining: number };
     // Runtime-neutral KV bundle, populated by kvStoreMiddleware.
     kv: KVStoreSet;
   }

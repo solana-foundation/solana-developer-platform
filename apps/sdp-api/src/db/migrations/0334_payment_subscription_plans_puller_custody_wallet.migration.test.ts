@@ -4,7 +4,7 @@ import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { MIGRATIONS_DIR, openDatabaseBefore, seedOrgProject } from "@/test/helpers/migration-db";
 
-const migrationFile = "0328_payment_subscription_plans_puller_custody_wallet.sql";
+const migrationFile = "0334_payment_subscription_plans_puller_custody_wallet.sql";
 const backfill = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
 let client: Client;
 let tenant: { organizationId: string; projectId: string };
@@ -19,7 +19,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  tenant = await seedOrgProject(client, "0328");
+  tenant = await seedOrgProject(client, "0334");
   await insertWallet("cwlt_puller", "wallet_puller", "puller_address");
 });
 

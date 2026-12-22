@@ -729,7 +729,8 @@ describe("Unified earn movement ledger (postgres)", () => {
           DROP COLUMN observation_claim_until,
           DROP COLUMN payout_swap_mint,
           DROP COLUMN payout_swap_input,
-          DROP COLUMN payout_swap_settled`);
+          DROP COLUMN payout_swap_settled,
+          DROP COLUMN failure_code`);
         await tx.execute("ALTER TABLE earn_movements DROP COLUMN deposit_receipt_observed_at");
         await tx.execute(
           "UPDATE earn_movements SET amount_settled = amount_requested, token_amount_settled = amount_requested, shares_out = '99'"
@@ -742,7 +743,8 @@ describe("Unified earn movement ledger (postgres)", () => {
           ADD COLUMN observation_claim_until TIMESTAMPTZ,
           ADD COLUMN payout_swap_mint TEXT,
           ADD COLUMN payout_swap_input TEXT,
-          ADD COLUMN payout_swap_settled TEXT`);
+          ADD COLUMN payout_swap_settled TEXT,
+          ADD COLUMN failure_code TEXT`);
         expect(
           await tx.queryOne(
             "SELECT amount_requested, amount_settled, token_amount_settled, shares_out, status, signature FROM earn_movements"
@@ -889,12 +891,14 @@ describe("Unified earn movement ledger (postgres)", () => {
         movementId: created.movement.id,
         organizationId: ORG,
         toStatus: "failed",
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Transaction blockhash expired before confirmation",
       });
 
       const movement = await onlyMovement();
       expect(movement).toMatchObject({
         status: "failed",
+        failure_code: "TRANSACTION_EXPIRED",
         failure_reason: "Transaction blockhash expired before confirmation",
         confirmed_at: null,
         settled_at: null,
