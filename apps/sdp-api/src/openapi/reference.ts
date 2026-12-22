@@ -17,6 +17,7 @@ import {
 } from "@sdp/api-catalog/reference";
 import { ACTIONS, type Action, isApiKeyGrantableAction } from "@sdp/types/actions";
 import type {
+  HeaderObject,
   OpenAPIObject,
   OperationObject,
   ParameterObject,
@@ -27,6 +28,7 @@ import type {
 import { z } from "zod";
 import { AppError, type ErrorCode, missingAction } from "@/lib/errors";
 import {
+  dereference,
   dereferenceParameter,
   dereferenceRequestBody,
   dereferenceResponse,
@@ -514,9 +516,21 @@ function toApiResponses(
         throw new Error(`${where}: the API reference renders numeric statuses, not ${status}`);
       }
       const response = dereferenceResponse(input, document);
+      const headers = Object.entries(response.headers ?? {}).map(([name, header]) => {
+        const resolved = dereference<HeaderObject>(header, "headers", document);
+        const location = `${where} ${status} header ${name}`;
+        if (!resolved.schema) throw new Error(`${location} needs a schema`);
+        return {
+          name,
+          required: resolved.required ?? false,
+          description: resolved.description ?? null,
+          schema: toApiSchema(resolved.schema, document, location),
+        };
+      });
+      const metadata = { status, description: response.description, headers };
       const contentTypes = Object.keys(response.content ?? {});
       if (contentTypes.length === 0) {
-        return { status, description: response.description, body: { kind: "empty" } };
+        return { ...metadata, body: { kind: "empty" } };
       }
       const media = response.content?.["application/json"];
       const schema = media?.schema;
@@ -546,8 +560,7 @@ function toApiResponses(
       }
       const body = toApiSchema(resolved, document, `${where} ${status}`);
       return {
-        status,
-        description: response.description,
+        ...metadata,
         body: {
           kind: "json",
           schema: envelopeCodes(resolved, document) === null ? body : withoutErrorCodes(body),

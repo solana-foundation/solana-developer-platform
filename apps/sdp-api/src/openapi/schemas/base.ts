@@ -24,7 +24,7 @@ export const isoDateTimeSchema = z.string().datetime().openapi({
 
 export const idempotencyKeyHeaderSchema = z.string().regex(IDEMPOTENCY_KEY_PATTERN).openapi({
   description:
-    "Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.",
+    "Use 1–255 printable ASCII characters. Reuse the same key when retrying the same request.",
   example: "idempotency_example_12345",
 });
 
