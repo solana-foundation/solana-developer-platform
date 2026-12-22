@@ -477,8 +477,9 @@ before grouping by deposit token. Full wallet totals and withdrawal limits
 still include external units. Free intermediates have a separate inventory.
 
 Record sparse balance changes only for settled, single-claim positions.
-Persist a required zero before closing the row. If the write fails or loses
-a race, keep the row visible for the next list or detail read.
+Hydration saves a required zero before closing the row. Settlement saves a
+versioned zero and closes the tracked position in one transaction. If a write
+fails or loses a race, keep the row visible for the next list or detail read.
 After an exit with no pre-balance, save the first matching balance too. An
 unexplained surplus at that point could have preceded or followed the exit,
 so withhold it until the timing is known.

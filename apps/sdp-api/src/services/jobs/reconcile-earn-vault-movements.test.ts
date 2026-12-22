@@ -608,6 +608,13 @@ describe("Kamino deposit receipts", () => {
   });
 });
 
+function settlementBalances(positionId: string) {
+  return getDb(env).queryMany(
+    "SELECT shares, intermediate_amount, newest_slot::text AS slot FROM earn_position_observations WHERE position_id = ? AND status = 'active'",
+    [positionId]
+  );
+}
+
 describe("settlement observations (0103): withdrawal payout and empty-holding close", () => {
   it("records the observed token payout and closes a holding left empty", async () => {
     const seeded = await seedWalletWithdrawal();
@@ -615,7 +622,12 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1004500"));
-    mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+    readVaultPositions.mockImplementation(async () => {
+      for (const slot of [1, 3]) {
+        observeRpcRead({ method: "getAccountInfo" }, { result: { context: { slot } } });
+      }
+      return liveSnapshot(seeded.position, OWNER_ADDRESS, "0");
+    });
 
     const movement = await readThrough(seeded.movement);
 
@@ -638,6 +650,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({
       closed_at: expect.any(String),
     });
+    expect(readVaultPositions).toHaveBeenCalledTimes(1);
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "3" },
+    ]);
   });
 
   it("does not close from a bank behind the finalized payout", async () => {
@@ -649,6 +665,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"), 0);
     await expect(readThrough(seeded.movement)).resolves.toMatchObject({ status: "finalized" });
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
   });
 
   it("reads the post-exit balance under a floor stamped for this close", async () => {
@@ -668,6 +685,9 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
 
     expect(floors).toEqual([expect.any(Number)]);
     expect(floors[0]).toBeGreaterThan(before);
+    // No versioned evidence: let hydration retry the close.
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
+    await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
   });
 
   it("leaves the holding open when live shares remain after a partial exit", async () => {
@@ -1048,6 +1068,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     mockPositionRead(liveSnapshot(seeded.position, custodyWallet, "0"));
 
     await sweep("sandbox");
+
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "1" },
+    ]);
 
     await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
       direction: "withdrawal",

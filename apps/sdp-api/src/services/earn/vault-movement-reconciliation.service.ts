@@ -1183,7 +1183,8 @@ async function observeMovementCredit(
  * this vault and owner and stamp `closed_at` when it is zero. The same identity
  * checks the position hydration applies (owner, cluster, vault, both mints)
  * guard the read, so a foreign snapshot can never close somebody's position.
- * Fail-soft: an unreadable balance leaves the row open for a later settlement.
+ * An unreadable or unversioned balance leaves the row open for hydration.
+ * A tracked holding closes only with a durable zero for later deposit periods.
  */
 async function closePositionIfEmpty(
   env: Env,
@@ -1198,6 +1199,7 @@ async function closePositionIfEmpty(
     const client = resolveVaultDirectClient(env, movement.provider, createVaultDeadline());
     if (!client) return;
     const { cluster } = currentClusterScope();
+    const readStartedAt = new Date().toISOString();
     // A close decision never reuses a provider request sent before this one.
     const { value: snapshots, slots } = await captureRpcReadSlots(() =>
       withReadFloor(readStamp(), () =>
@@ -1215,7 +1217,12 @@ async function closePositionIfEmpty(
         candidate.tokenMint === position.token_mint &&
         candidate.shareMint === position.share_mint
     );
-    if (!snapshot || !isDecimalString(snapshot.shares) || !isEarnVaultHoldingEmpty(snapshot)) {
+    if (
+      !slots ||
+      !snapshot ||
+      !isDecimalString(snapshot.shares) ||
+      !isEarnVaultHoldingEmpty(snapshot)
+    ) {
       return;
     }
     // `position` was read before the payout observation and the finalize, so
@@ -1225,7 +1232,13 @@ async function closePositionIfEmpty(
       positionId: position.id,
       organizationId: movement.organization_id,
       observedUpdatedAt: position.updated_at,
-      oldestSlot: slots?.oldest,
+      oldestSlot: slots.oldest,
+      settlementZero: {
+        readStartedAt,
+        observedAt: new Date().toISOString(),
+        newestSlot: slots.newest,
+        intermediateMint: snapshot.parIntermediate?.mint ?? null,
+      },
     });
   } catch (error) {
     getLogger().warn(

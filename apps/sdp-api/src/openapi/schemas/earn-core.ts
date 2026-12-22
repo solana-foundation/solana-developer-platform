@@ -152,7 +152,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A failed zero-balance write leaves the position open for retry. A new deposit after a full exit starts a new period.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A failed zero-balance write leaves the position open for retry, including after settlement. A new deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({

@@ -1054,6 +1054,62 @@ describe("Unified earn movement ledger (postgres)", () => {
       }
     );
 
+    it("rejects an overlapping settlement read and rolls back a close if its zero cannot be stored", async () => {
+      const created = await ledger.createSignedVaultDepositIntent(intent());
+      const settledAt = "2026-08-19T12:30:00.000Z";
+      await ledger.advanceVaultMovement({
+        movementId: created.movement.id,
+        organizationId: ORG,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      });
+      const [row] = await positions();
+      const positionId = row.id;
+      const observedAt = "2026-08-19T12:31:01.000Z";
+      const readStartedAt = "2026-08-19T12:31:00.000Z";
+      const saved = await ledger.recordPositionObservations({
+        organizationId: ORG,
+        environment: "sandbox",
+        readStartedAt,
+        observedAt,
+        observations: [
+          {
+            positionId,
+            oldestSlot: 100,
+            newestSlot: 100,
+            shares: "5",
+            intermediateMint: null,
+            intermediateAmount: "0",
+          },
+        ],
+      });
+      expect(saved).toContain(positionId);
+      const close = {
+        positionId,
+        organizationId: ORG,
+        observedUpdatedAt: row.updated_at,
+        oldestSlot: 101,
+        settlementZero: { readStartedAt, observedAt, newestSlot: 102, intermediateMint: null },
+      };
+      // An overlapping observation still fences the close even at a lower slot.
+      expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+      // Archiving removes the fence but keeps the primary key. Force the insert
+      // to fail after the UPDATE and check that the row remains eligible for retry.
+      await getDb(env).execute(
+        "UPDATE earn_position_observations SET status = 'archived' WHERE position_id = ?",
+        [positionId]
+      );
+      await expect(ledger.closeVaultPositionIfEmpty(close)).rejects.toThrow();
+      expect((await positions())[0].closed_at).toBeNull();
+      expect(
+        await ledger.closeVaultPositionIfEmpty({
+          ...close,
+          settlementZero: { ...close.settlementZero, observedAt: "2026-08-19T12:31:02.000Z" },
+        })
+      ).toBe(true);
+    });
+
     it("refuses a close whose zero-share snapshot predates a deposit that refilled the holding", async () => {
       const created = await ledger.createSignedVaultDepositIntent(intent());
       const settledAt = "2026-08-19T12:30:00.000Z";

@@ -347,6 +347,13 @@ export interface EarnMovementsRepository {
     oldestSlot?: number;
     /** Exact zero saved by this read. Its newest slot may exceed its own oldest slot. */
     recordedAt?: string;
+    /** Settlement has no prior hydration write. Save its zero under the same lock as closure. */
+    settlementZero?: {
+      readStartedAt: string;
+      observedAt: string;
+      newestSlot: number;
+      intermediateMint: string | null;
+    };
   }): Promise<boolean>;
   /**
    * Finalized withdrawals in one environment whose payout was not observed at
@@ -1360,7 +1367,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   SELECT 1 FROM earn_position_observations snapshot
                    WHERE snapshot.position_id = earn_positions.id AND snapshot.status = 'active'
                      AND snapshot.observed_at IS DISTINCT FROM ?::timestamptz
-                     AND snapshot.newest_slot > bank.oldest_slot
+                     AND (snapshot.newest_slot > bank.oldest_slot
+                          OR snapshot.observed_at >= ?::timestamptz)
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM earn_movements movement
@@ -1389,10 +1397,32 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             params.positionId,
             params.organizationId,
             params.observedUpdatedAt,
-            params.recordedAt ?? null
+            params.recordedAt ?? null,
+            params.settlementZero?.readStartedAt ?? null
           )
           .first<{ id: string }>();
-        return Boolean(closed);
+        if (!closed) return false;
+        // Only a close that passed every movement and queue guard establishes
+        // a zero. A failed insert rolls back the close, leaving hydration a retry.
+        const zero = params.settlementZero;
+        if (zero) {
+          await transaction.execute(
+            `INSERT INTO earn_position_observations
+               (organization_id, environment, position_id, provider, observed_at, newest_slot,
+                shares, intermediate_mint, intermediate_amount)
+             SELECT organization_id, environment, id, provider, ?::timestamptz, ?, '0', ?, '0'
+               FROM earn_positions
+              WHERE id = ? AND organization_id = ? AND cost_basis_known`,
+            [
+              zero.observedAt,
+              zero.newestSlot,
+              zero.intermediateMint,
+              closed.id,
+              params.organizationId,
+            ]
+          );
+        }
+        return true;
       });
     },
 

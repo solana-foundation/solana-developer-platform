@@ -182,6 +182,22 @@ describe("Earn proportional accounting", () => {
     });
   });
 
+  it.each(["100", "150"])(
+    "starts fresh after a %s-share exit with no pre-balance and a settlement zero",
+    (amount) => {
+      const events = [
+        deposit("100", "100"),
+        { ...withdraw(amount, "120", 2), slot: "2" },
+        balance("0", 3),
+        { ...deposit("10", "9", 4), slot: "4" },
+      ];
+      expect(replayPosition(events, live("110", "110"))).toMatchObject({
+        period: { known: true, startedAt: time(4), deposits: "9", payouts: "0" },
+        attribution: { sdpTokenValue: "10", externalTokenValue: "100" },
+      });
+    }
+  );
+
   it("orders receipts by slot across an intervening queue close", () => {
     const events = [
       deposit("100", "100"),
