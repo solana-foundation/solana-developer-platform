@@ -2984,54 +2984,105 @@ describe("Earn position earnings", () => {
     });
   });
 
-  it("retains a shared outflow after the other claim burns the remaining shares", async () => {
-    const walletId = await seedWallet();
-    const reference = "shared-then-exclusive";
-    const deposit = { reference, sharesOut: "100", deposit: "100" };
-    const custody = await seedSettledHistory({ ...deposit, walletId });
-    const owner = await seedSettledHistory({ ...deposit, walletId: null });
-    nextHolding("100", "100");
-    expect(
-      (await readPositions("?includeSummary=true")).summary?.totalsByToken[0]?.earned
-    ).toBeNull();
-    const observation = await getDb(env).queryOne<{ position_id: string }>(
-      "SELECT position_id FROM earn_position_observations WHERE position_id IN (?,?)",
-      [custody, owner]
-    );
-    if (!observation) throw new Error("Missing shared observation");
-    const remaining = observation.position_id;
-    const exiting = remaining === custody ? owner : custody;
-    const movementId = await signExit({
-      reference,
-      positionId: exiting,
-      walletId: exiting === custody ? walletId : null,
-      shares: "100",
-    });
-    await ledger().advanceVaultMovement({
-      movementId,
-      organizationId: tenant.org.id,
-      toStatus: "finalized",
-      confirmedAt: SETTLED_AT,
-      settledAt: SETTLED_AT,
-      tokenAmountSettled: "100",
-      sharesBefore: "100",
-      receiptSlot: "201",
-    });
-    await backdateLedger(exiting);
-    // The wallet refilled outside SDP. The first 100 shares left without a known payout.
-    nextHolding("100", "120");
-    expect(await (await get(`positions/${remaining}`)).json()).toMatchObject({
-      data: { tokenValue: "120", costBasis: null, earned: null },
-    });
-    nextHolding("100", "120");
-    const result = await readPositions("?includeSummary=true");
-    expect(result.byId(remaining)).toMatchObject({ costBasis: null, earned: null });
-    expect(result.summary?.totalsByToken[0]).toMatchObject({
-      tokenValue: "120",
-      costBasis: null,
-      earned: null,
-    });
-  });
+  it.each(["stale", "recent"])(
+    "rejects a scoped observation when the sibling evidence is %s",
+    async (reason) => {
+      const reference = "shared-unverified";
+      const custody = await seedSettledHistory({
+        reference,
+        deposit: "4",
+        walletId: await seedWallet(),
+      });
+      const { movementId } = await signDeposit({ reference, amount: "4", walletId: null });
+      await ledger().advanceVaultMovement({
+        movementId,
+        organizationId: tenant.org.id,
+        toStatus: "finalized",
+        sharesOut: "2",
+        receiptSlot: reason === "stale" ? "201" : "198",
+        confirmedAt: SETTLED_AT,
+        settledAt: SETTLED_AT,
+      });
+      if (reason === "stale") {
+        await getDb(env).execute("UPDATE earn_movements SET updated_at = ? WHERE id = ?", [
+          SETTLED_AT,
+          movementId,
+        ]);
+      }
+      nextHolding("2", "4");
+      expect(await (await get(`positions/${custody}`)).json()).toMatchObject({
+        data: { tokenValue: "4", costBasis: null, earned: null },
+      });
+      expect(
+        await getDb(env).queryMany(
+          "SELECT shares FROM earn_position_observations WHERE position_id = ?",
+          [custody]
+        )
+      ).toEqual([]);
+    }
+  );
+
+  it.each(["summary", "wallet", "detail"])(
+    "retains a shared outflow seen by a %s read after the other claim exits",
+    async (scope) => {
+      const walletId = await seedWallet();
+      const reference = "shared-then-exclusive";
+      const deposit = { reference, sharesOut: "100", deposit: "100" };
+      const custody = await seedSettledHistory({ ...deposit, walletId });
+      const owner = await seedSettledHistory({ ...deposit, walletId: null });
+      nextHolding("100", "100");
+      if (scope === "summary") {
+        expect(
+          (await readPositions("?includeSummary=true")).summary?.totalsByToken[0]?.earned
+        ).toBeNull();
+      } else if (scope === "wallet") {
+        const result = await readPositions(`?walletId=${walletId}`);
+        expect(result.byId(custody)).toMatchObject({ earned: null, costBasis: null });
+        expect(result.byId(owner)).toBeUndefined();
+      } else {
+        expect(await (await get(`positions/${owner}`)).json()).toMatchObject({
+          data: { tokenValue: "100", costBasis: null, earned: null },
+        });
+      }
+      const observation = await getDb(env).queryOne<{ position_id: string }>(
+        "SELECT position_id FROM earn_position_observations WHERE position_id IN (?,?)",
+        [custody, owner]
+      );
+      if (!observation) throw new Error("Missing shared observation");
+      const remaining = observation.position_id;
+      const exiting = remaining === custody ? owner : custody;
+      const movementId = await signExit({
+        reference,
+        positionId: exiting,
+        walletId: exiting === custody ? walletId : null,
+        shares: "100",
+      });
+      await ledger().advanceVaultMovement({
+        movementId,
+        organizationId: tenant.org.id,
+        toStatus: "finalized",
+        confirmedAt: SETTLED_AT,
+        settledAt: SETTLED_AT,
+        tokenAmountSettled: "100",
+        sharesBefore: "100",
+        receiptSlot: "201",
+      });
+      await backdateLedger(exiting);
+      // The wallet refilled outside SDP. The first 100 shares left without a known payout.
+      nextHolding("100", "120");
+      expect(await (await get(`positions/${remaining}`)).json()).toMatchObject({
+        data: { tokenValue: "120", costBasis: null, earned: null },
+      });
+      nextHolding("100", "120");
+      const result = await readPositions("?includeSummary=true");
+      expect(result.byId(remaining)).toMatchObject({ costBasis: null, earned: null });
+      expect(result.summary?.totalsByToken[0]).toMatchObject({
+        tokenValue: "120",
+        costBasis: null,
+        earned: null,
+      });
+    }
+  );
 
   it("withholds earned when a deposit settles during the live read", async () => {
     const walletId = await seedWallet();

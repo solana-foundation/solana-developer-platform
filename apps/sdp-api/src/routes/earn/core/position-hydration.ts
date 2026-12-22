@@ -45,10 +45,11 @@ export function holdingIdentity(holding: EarnPositionHolding) {
 }
 
 /** A custody row and an address row can name the same token account. Persist
- * a change once, on a stable claim, so the next combined replay sees it. */
+ * a change once, on one visible claim, so the next combined replay sees it. */
 function sharedObservations(
   holdings: readonly EarnPositionHolding[],
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  totals: PositionLedgerRead["totals"],
   principals: Map<string, EarnPositionPrincipal | null>
 ) {
   const groups = new Map<string, { id: string; claims: EarnPositionPrincipal["claim"][] }>();
@@ -63,7 +64,14 @@ function sharedObservations(
   }
   const observations = [];
   for (const { id, claims } of groups.values()) {
-    if (claims.length < 2) continue;
+    if (claims.length === 1) {
+      // Detail and filtered lists can see only one claim on this account.
+      // Compare the physical balance with all settled claims for this write
+      // alone. Never assign another claim's principal to the visible row.
+      const history = totals.get(id);
+      if (!history?.siblingsReadyForObservation) continue;
+      for (const events of history.siblingEvents) claims.push({ ...claims[0], events });
+    }
     const value = live.get(id);
     const { observation } = replayHolding(claims, value);
     if (!observation) continue;
@@ -144,7 +152,7 @@ export async function persistPositionRead(
   { holdings, live, discoveredIds }: HydratedEarnPage
 ) {
   const principals = new Map(ledger.principals);
-  const shared = sharedObservations(holdings, live, principals);
+  const shared = sharedObservations(holdings, live, ledger.totals, principals);
   const batch = { ...ledger.batch, observations: [...ledger.batch.observations, ...shared] };
   await reportExternalDetections(repository, batch, { holdings, live, discoveredIds });
   const recorded = await saveObservations(repository, batch);

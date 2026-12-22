@@ -243,7 +243,9 @@ function staleBalance(
         live.slots.oldest < event.newestSlot
       );
     }
-    return event.slot != null && (!live.slots || BigInt(live.slots.oldest) < BigInt(event.slot));
+    const behind = (slot: string | null | undefined) =>
+      slot != null && (!live.slots || BigInt(live.slots.oldest) < BigInt(slot));
+    return behind(event.slot) || ("closingSlot" in event && behind(event.closingSlot));
   });
 }
 
@@ -258,10 +260,16 @@ function reconcilePositionPrincipals(
   const unverified = new Set<string>();
   const observations: (PositionObservation & { oldestSlot: number; newestSlot: number })[] = [];
   for (const row of rows) {
-    const claim =
-      row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id), row.token_mint);
+    const history = totals.get(row.id);
+    const claim = row.cost_basis_known === false ? null : settledPrincipal(history, row.token_mint);
     const value = live.get(row.id);
-    if (claim && value && staleBalance(claim.events, value, liveReadStartedAt)) {
+    if (
+      claim &&
+      value &&
+      (staleBalance(claim.events, value, liveReadStartedAt) ||
+        (claim.sharedHolding &&
+          history?.siblingEvents.some((events) => staleBalance(events, value, liveReadStartedAt))))
+    ) {
       unverified.add(row.id);
     }
     if (!claim || unverified.has(row.id)) {

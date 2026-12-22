@@ -854,6 +854,7 @@ describe("queued withdrawal reconciliation", () => {
         expect.objectContaining({
           toStatus: "fulfilled",
           closingSignature: "fill",
+          closingSlot: "123",
           assetsPaid: "0.999999",
         })
       );
@@ -1614,6 +1615,7 @@ describe("queued withdrawal reconciliation", () => {
       getTransaction: vi.fn().mockReturnValue({
         send: vi.fn().mockResolvedValue({
           transaction: { signatures: ["operator-fulfillment"] },
+          slot: 152n,
           blockTime: 1_800_000_200,
           meta: { err: null, logMessages: ["authenticated Hastra completion log"] },
         }),
@@ -1635,6 +1637,7 @@ describe("queued withdrawal reconciliation", () => {
       expect.objectContaining({
         toStatus: "fulfilled",
         closingSignature: "operator-fulfillment",
+        closingSlot: "152",
         assetsPaid: "10.25",
         fulfilledAt: "2027-01-15T08:03:20.000Z",
       })

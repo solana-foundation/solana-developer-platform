@@ -152,12 +152,12 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A failed zero-balance write leaves the position open for retry, including after settlement. A new deposit after a full exit starts a new period.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. If a balance write fails, SDP returns the live balance without `attribution`, sets `costBasis` and `earned` to null and keeps a zero-balance position open for retry. A deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.",
+      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.",
     example: "0.37",
   }),
 });

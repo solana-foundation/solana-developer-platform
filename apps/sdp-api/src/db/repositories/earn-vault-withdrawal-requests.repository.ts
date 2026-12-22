@@ -415,8 +415,10 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     evidence: "cancel_signature" | "absent_creation";
   }): Promise<"first" | "repeat" | "gone">;
   advanceRequest(input: {
-    /** Finalized balance before the request consumed shares or a free intermediate. */
+    /** Slots of the finalized request and its later payout or cancellation. */
     receiptSlot?: string;
+    closingSlot?: string;
+    /** Finalized balance before the request consumed shares or a free intermediate. */
     unitsBefore?: string;
     withdrawalRequestId: string;
     organizationId: string;
@@ -701,6 +703,46 @@ async function releaseTerminalRequestAddressLease(
       .bind(request.environment, request.request_address, request.id)
       .run();
   }
+}
+
+// A concurrent indexer may win the status transition before a finalized
+// receipt arrives. Save late evidence only for the matching closing signature.
+async function recordRequestBalances(
+  tx: DatabaseExecutor,
+  input: Parameters<EarnVaultWithdrawalRequestsRepository["advanceRequest"]>[0]
+) {
+  if (
+    input.unitsBefore === undefined &&
+    input.receiptSlot === undefined &&
+    input.closingSlot === undefined
+  )
+    return;
+  await tx.execute(
+    `INSERT INTO earn_request_balances AS stored
+       (request_id, organization_id, environment, units_before, receipt_slot, closing_slot)
+     SELECT id, organization_id, environment, ?, ?, ?
+       FROM earn_vault_withdrawal_requests
+      WHERE id = ? AND organization_id = ?
+        AND (?::bigint IS NULL OR (closing_signature = ?
+             AND status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)})))
+     ON CONFLICT (request_id) DO UPDATE
+        SET units_before = COALESCE(stored.units_before, EXCLUDED.units_before),
+            receipt_slot = COALESCE(stored.receipt_slot, EXCLUDED.receipt_slot),
+            closing_slot = COALESCE(stored.closing_slot, EXCLUDED.closing_slot)
+      WHERE stored.status = 'active'
+        AND ((stored.units_before IS NULL AND EXCLUDED.units_before IS NOT NULL)
+          OR (stored.receipt_slot IS NULL AND EXCLUDED.receipt_slot IS NOT NULL)
+          OR (stored.closing_slot IS NULL AND EXCLUDED.closing_slot IS NOT NULL))`,
+    [
+      input.unitsBefore ?? null,
+      input.receiptSlot ?? null,
+      input.closingSlot ?? null,
+      input.withdrawalRequestId,
+      input.organizationId,
+      input.closingSlot ?? null,
+      input.closingSignature ?? null,
+    ]
+  );
 }
 
 async function isRequestFinancialWriteFenced(
@@ -1815,29 +1857,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.toStatus
           )
           .first<Record<string, unknown>>();
-        // A concurrent indexer can advance the request before the finalized
-        // receipt arrives. Save that evidence even if the status race was lost.
-        if (input.unitsBefore !== undefined || input.receiptSlot !== undefined) {
-          await tx.execute(
-            `INSERT INTO earn_request_balances AS stored
-               (request_id, organization_id, environment, units_before, receipt_slot)
-             SELECT id, organization_id, environment, ?, ?
-               FROM earn_vault_withdrawal_requests
-              WHERE id = ? AND organization_id = ?
-             ON CONFLICT (request_id) DO UPDATE
-                SET units_before = COALESCE(stored.units_before, EXCLUDED.units_before),
-                    receipt_slot = COALESCE(stored.receipt_slot, EXCLUDED.receipt_slot)
-              WHERE stored.status = 'active'
-                AND ((stored.units_before IS NULL AND EXCLUDED.units_before IS NOT NULL)
-                  OR (stored.receipt_slot IS NULL AND EXCLUDED.receipt_slot IS NOT NULL))`,
-            [
-              input.unitsBefore ?? null,
-              input.receiptSlot ?? null,
-              input.withdrawalRequestId,
-              input.organizationId,
-            ]
-          );
-        }
+        await recordRequestBalances(tx, input);
         if (!row) return null;
         const request = mapRequest(row);
         if (input.toStatus === "fulfilled") {

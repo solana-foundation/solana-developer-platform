@@ -91,11 +91,13 @@ type ParLifecycleContext = Pick<
 
 interface ClosingEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingLifecycleEvent;
 }
 
 interface ClosingParEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingParLifecycleEvent;
 }
 
@@ -112,6 +114,7 @@ interface QueueReconciliationStats {
 }
 
 interface RawTransactionResponse {
+  slot?: bigint | number;
   blockTime?: bigint | number | null;
   transaction: EarnVaultQueuedWithdrawalReceipt["transaction"];
   meta: EarnVaultQueuedWithdrawalReceipt["meta"] | null;
@@ -970,6 +973,7 @@ async function transactionObservation(
     return null;
   const logs = transaction.meta.logMessages ?? null;
   return {
+    slot: transaction.slot?.toString(),
     receipt: { transaction: transaction.transaction, meta: transaction.meta },
     logs,
     logsReadable: logs !== null && !logs.includes("Log truncated"),
@@ -1117,6 +1121,7 @@ async function projectFinalizedAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     nonce: event.nonce,
     cancelledAt: epochSecondsIso(event.cancelledAt),
   });
@@ -1180,6 +1185,7 @@ async function projectFinalizedParAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     cancelledAt: epochSecondsIso(event.occurredAt),
     lastIndexError: null,
   });
@@ -1459,6 +1465,7 @@ async function projectClosingParEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       cancelledAt: epochSecondsIso(closing.event.occurredAt),
       lastIndexError: null,
     });
@@ -1469,6 +1476,7 @@ async function projectClosingParEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.occurredAt),
     lastIndexError: null,
@@ -1486,6 +1494,7 @@ export async function projectClosingEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       nonce: closing.event.nonce,
       cancelledAt: epochSecondsIso(closing.event.cancelledAt),
       lastIndexError: null,
@@ -1497,6 +1506,7 @@ export async function projectClosingEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     nonce: closing.event.nonce,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.fulfilledAt),
@@ -1528,7 +1538,7 @@ export async function findClosingEvent(
         candidate.requestAddress === request.request_address
     );
     if (event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled") {
-      return { signature, event };
+      return { signature, event, slot: observation?.slot };
     }
     if (!result?.conclusive) {
       throw new Error(`Queued withdrawal history ${signature} has no readable finalized receipt`);
@@ -1659,7 +1669,7 @@ export async function findClosingParEventInHistoryPage(
         String(candidate.requestAddress) === request.request_address
     );
     return event?.kind === "redemptionCancelled" || event?.kind === "redemptionFulfilled"
-      ? { signature, event }
+      ? { signature, event, slot: observation.slot }
       : null;
   });
 }

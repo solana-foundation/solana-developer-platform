@@ -482,7 +482,9 @@ external discoveries. Deduplicate by organization, environment and physical
 holding across list and detail reads. Never log wallet identifiers.
 
 When custody and address claims share a balance, record the combined change
-on one stable claim so the next summary can replay it. A sibling exit
+on one visible claim so the next summary can replay it. For a filtered list
+or detail read, include settled, open siblings in that comparison only.
+Never project their principal onto the visible claim. A sibling exit
 alone cannot make that balance exclusive. Check the combined history for
 unpriced outflows and matching ownership before replaying one claim. Both hydration and
 settlement close a tracked row only with a versioned zero. The close saves
@@ -492,6 +494,9 @@ After an exit with no pre-balance, save the first matching balance too. An
 unexplained surplus at that point could have preceded or followed the exit,
 so withhold it until the timing is known.
 A verified receipt can supply the pre-balance for single-account providers.
+Order queue payouts and cancellations by the closing transaction's slot.
+When only escrow links two deposits, withhold the period estimate if the
+receipts cannot establish which landed first, the deposit or the payout.
 A prepared owner build blocks balance inference until its scan resolves. A
 matched receipt, unknown basis, missing payout, settling movement or open
 queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`

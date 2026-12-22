@@ -2991,6 +2991,15 @@ describe("Earn queued withdrawal repository", () => {
       closingSignature: `cancel-${request.id}`,
       cancelledAt: "2026-09-18T01:00:00.000Z",
     });
+    for (const closingSignature of ["unrelated", `cancel-${request.id}`]) {
+      await repository.advanceRequest({
+        ...identity,
+        toStatus: "cancelled",
+        closingSignature,
+        closingSlot: closingSignature === "unrelated" ? "42" : "9007199254740995",
+        cancelledAt: "2026-09-18T01:00:00.000Z",
+      });
+    }
     for (const evidence of [
       { receiptSlot: "9007199254740993" },
       { unitsBefore: "100" },
@@ -3001,7 +3010,12 @@ describe("Earn queued withdrawal repository", () => {
       ).toBeNull();
     }
     expect((await positionLedgers([POSITION])).get(POSITION)?.events).toContainEqual(
-      expect.objectContaining({ kind: "cancelled", before: "100", slot: "9007199254740993" })
+      expect.objectContaining({
+        kind: "cancelled",
+        before: "100",
+        slot: "9007199254740993",
+        closingSlot: "9007199254740995",
+      })
     );
   });
 

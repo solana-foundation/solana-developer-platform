@@ -198,6 +198,38 @@ describe("Earn proportional accounting", () => {
     }
   );
 
+  describe("deposit prepared while the whole holding is in escrow", () => {
+    const first = { ...deposit("100", "100"), before: "0", slot: "50" };
+    const exit = { ...request("fulfilled", 2, "100", null, "110"), before: "100", slot: "51" };
+    const next = { ...deposit("10", "9", 3), before: "0", slot: "53" };
+
+    it("starts a fresh period when the deposit lands after the payout", () => {
+      const events = [first, { ...exit, closingSlot: "52" }, next];
+      expect(replayPosition(events, live("10", "12"))).toMatchObject({
+        period: { known: true, deposits: "9", payouts: "0", startedAt: time(3) },
+        attribution: { lifetimeEarned: "13" },
+      });
+    });
+
+    it("keeps the original period when the deposit lands before the payout", () => {
+      const events = [first, { ...exit, closingSlot: "54" }, next];
+      expect(replayPosition(events, live("10", "12"))).toMatchObject({
+        period: { known: true, deposits: "109", payouts: "110", startedAt: time(1) },
+        attribution: { lifetimeEarned: "13" },
+      });
+    });
+
+    it.each([null, "53"])("withholds an ambiguous period at closing slot %s", (closingSlot) => {
+      const events = [first, { ...exit, closingSlot }, next];
+      const result = replayPosition(events, live("10", "12"));
+      expect(result?.period.known ?? false).toBe(false);
+      expect(result?.attribution).toBeUndefined();
+      expect(
+        replayPosition([...events, balance("0", 55), deposit("5", "4", 56)], live("5", "6"))
+      ).toMatchObject({ period: { known: true, deposits: "4", payouts: "0" } });
+    });
+  });
+
   it("orders receipts by slot across an intervening queue close", () => {
     const events = [
       deposit("100", "100"),

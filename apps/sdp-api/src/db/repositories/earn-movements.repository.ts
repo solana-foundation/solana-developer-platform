@@ -726,6 +726,7 @@ export const positionAccountingEventSchema = z.discriminatedUnion("kind", [
     intermediateMint: z.string().nullable(),
     intermediateAmount: z.string().nullable(),
     closedAt: z.string().nullable(),
+    closingSlot: movementEvent.shape.slot,
   }),
   accountingEvent.extend({
     kind: z.literal("balance"),
@@ -744,6 +745,8 @@ export interface PositionLedgerTotals {
   sharedHolding: boolean;
   /** Separate claims on the same physical holding, including closed positions. */
   siblingEvents: PositionAccountingEvent[][];
+  /** A scoped read may compare the wallet balance with these other open, settled claims. */
+  siblingsReadyForObservation: boolean;
   preparedOwnerTransaction: boolean;
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
@@ -1391,7 +1394,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       AND inventory.status = 'active'
                    WHERE queued.position_id = earn_positions.id
                      AND (queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                       OR inventory.receipt_slot > bank.oldest_slot)
+                       OR inventory.receipt_slot > bank.oldest_slot
+                       OR inventory.closing_slot > bank.oldest_slot)
                 )
               RETURNING id`
           )
@@ -1648,7 +1652,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            ), siblings AS (
              -- Even a closed sibling can be waiting for a new deposit
              -- or hold intermediate units. Check its ledger on detail reads too.
-             SELECT p.id, other.id AS sibling_id
+             SELECT p.id, other.id AS sibling_id,
+                    p.closed_at IS NULL AND other.closed_at IS NULL AND other.cost_basis_known
+                      AS both_open
                FROM earn_positions p
                JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
                 AND (wallet.id = p.custody_wallet_id OR
@@ -1719,7 +1725,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
                                         sdp_try_parse_timestamp(persisted.updated_at)) >= ?::timestamptz THEN 1 ELSE 0 END,
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN jsonb_build_object(
-                       'kind', request.status, 'id', request.id,
+                       'kind', request.status, 'id', request.id, 'closingSlot', inventory.closing_slot::text,
                        'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
                        'closedAt', sdp_format_timestamp(sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at))),
                        'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot::text,
@@ -1826,14 +1832,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     bool_or(peer.unsettled_movement_count > 0 OR peer.open_withdrawal_request_count > 0)
                       AS shared_holding,
                     bool_or(peer.prepared_owner_transaction) AS prepared,
+                    bool_and(siblings.both_open AND peer.events IS NOT NULL
+                             AND peer.unsettled_movement_count = 0 AND peer.open_withdrawal_request_count = 0
+                             AND peer.unvalued_deposit_count = 0 AND peer.unvalued_withdrawal_count = 0
+                             AND peer.recent_change_count = 0) AS ready_for_observation,
                     -- Lifetime share deltas miss outside transfers and returned
                     -- intermediates. Replay each peer with its own observations.
                     jsonb_agg(peer.events) FILTER (WHERE peer.events IS NOT NULL) AS histories
-               FROM siblings JOIN ledgers peer ON peer.position_id = siblings.sibling_id
+               FROM siblings LEFT JOIN ledgers peer ON peer.position_id = siblings.sibling_id
               GROUP BY siblings.id
            )
            SELECT ledger.*, COALESCE(sibling.shared_holding, false) AS shared_holding,
                   COALESCE(sibling.prepared, false) AS sibling_prepared,
+                  COALESCE(sibling.ready_for_observation, false) AS siblings_ready_for_observation,
                   COALESCE(sibling.histories, '[]'::jsonb) AS sibling_events
              FROM ledgers ledger
              LEFT JOIN sibling_exposure sibling ON sibling.id = ledger.position_id
@@ -1862,6 +1873,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           events: unknown;
           sibling_prepared: boolean;
           sibling_events: unknown;
+          siblings_ready_for_observation: boolean;
           shared_holding: boolean;
           prepared_owner_transaction: boolean | null;
           finalized_deposits: string;
@@ -1879,6 +1891,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           events: positionAccountingEvents.parse(row.events ?? []),
           sharedHolding: row.shared_holding,
           siblingEvents: siblingEvents.parse(row.sibling_events),
+          siblingsReadyForObservation: row.siblings_ready_for_observation,
           preparedOwnerTransaction: row.prepared_owner_transaction === true || row.sibling_prepared,
           finalizedDeposits: row.finalized_deposits,
           unvaluedDepositCount: Number(row.unvalued_deposit_count),

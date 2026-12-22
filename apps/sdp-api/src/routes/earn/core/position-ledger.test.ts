@@ -34,6 +34,7 @@ const settled: PositionLedgerTotals = {
   preparedOwnerTransaction: false,
   sharedHolding: false,
   siblingEvents: [],
+  siblingsReadyForObservation: false,
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
   finalizedWithdrawals: "1.5",
@@ -151,6 +152,51 @@ describe("Earn position ledger", () => {
     });
     expect(replayHolding([claim], { ...live, shares: "3" })).toEqual({ principal: null });
   });
+
+  it.each([100, 101])(
+    "checks bank %i against the cancellation slot as well as the request",
+    async (slot) => {
+      const totals: PositionLedgerTotals = {
+        ...settled,
+        events: [
+          ...settled.events,
+          {
+            kind: "cancelled",
+            id: "escrow",
+            at: "2026-11-22T00:00:00.000Z",
+            closedAt: "2026-11-23T00:00:00.000Z",
+            before: "2",
+            shares: "2",
+            amount: null,
+            intermediateMint: null,
+            intermediateAmount: null,
+            slot: "99",
+            closingSlot: "101",
+          },
+        ],
+      };
+      const { unverified, principals, batch } = await readSettledPrincipals(
+        { aggregatePositionLedgers: async () => new Map([["tracked", totals]]) },
+        { organizationId: "org", environment: "sandbox" },
+        [{ id: "tracked", token_mint: mint, cost_basis_known: true }],
+        Date.parse("2026-12-04T12:00:00.000Z"),
+        new Map([
+          [
+            "tracked",
+            {
+              shares: "2",
+              withdrawableShares: "2",
+              tokenValue: "3",
+              slots: { oldest: slot, newest: 101 },
+            },
+          ],
+        ])
+      );
+      expect(unverified.has("tracked")).toBe(slot < 101);
+      expect(principals.get("tracked") === null).toBe(slot < 101);
+      expect(batch.observations).toEqual([]);
+    }
+  );
 
   it("dates the live balance before a concurrent exit can pass the ledger query", async () => {
     const start = Date.parse("2026-12-04T12:00:00.000Z");

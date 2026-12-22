@@ -61,14 +61,20 @@ function credit(pool: Pool, amount: string, sdp: string) {
 // those schemas without parsing the same receipts again during replay.
 const [movement, request, balance] = positionAccountingEventSchema.options;
 const receipt = z.discriminatedUnion("kind", [movement, request]);
-const close = z.object({ kind: z.literal("close"), id: z.string(), request });
+const close = z.object({
+  kind: z.literal("close"),
+  id: z.string(),
+  slot: request.shape.closingSlot,
+  request,
+});
+const slotted = z.discriminatedUnion("kind", [...receipt.options, close]);
 const timedEvent = z.discriminatedUnion("kind", [...positionAccountingEventSchema.options, close]);
 const timelineStep = z.discriminatedUnion("kind", [
   movement,
   request,
   balance.extend({ canRestart: z.boolean() }),
   close,
-  z.object({ kind: z.literal("batch"), events: z.array(receipt) }),
+  z.object({ kind: z.literal("batch"), events: z.array(slotted) }),
 ]);
 type Request = z.infer<typeof request>;
 type ReceiptEvent = z.infer<typeof receipt>;
@@ -137,7 +143,7 @@ function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
       // Provider close times can be rounded to whole seconds.
       timed.push({
         atMs: Math.max(atMs, closedAtMs),
-        step: { kind: "close", id: event.id, request: event },
+        step: { kind: "close", id: event.id, slot: event.closingSlot, request: event },
       });
     }
   }
@@ -160,7 +166,10 @@ function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
 }
 
 function receiptBatches(steps: readonly TimedEvent[]) {
-  const bySlot = new Map<bigint, { slot: bigint; lastIndex: number; events: ReceiptEvent[] }>();
+  const bySlot = new Map<
+    bigint,
+    { slot: bigint; lastIndex: number; events: z.infer<typeof slotted>[] }
+  >();
   for (const [index, step] of steps.entries()) {
     if (!("slot" in step) || step.slot == null) continue;
     const slot = BigInt(step.slot);
@@ -193,6 +202,10 @@ export function positionTimeline(events: readonly PositionAccountingEvent[]) {
       next++;
       ordered.push({ kind: "batch", events: batch.events });
       for (const event of batch.events) {
+        if (event.kind === "close") {
+          reserved.delete(event.id);
+          continue;
+        }
         if (!("closedAt" in event)) continue;
         // A displaced request still has to reserve its units before closing.
         const close = pendingCloses.get(event.id);
@@ -255,7 +268,7 @@ export interface ReplayedPosition {
 class HoldingLedger {
   readonly shares: Pool = { total: "0", sdp: "0" };
   readonly intermediate: Pool = { total: "0", sdp: "0" };
-  private readonly reserved = new Map<string, Pool>();
+  private readonly reserved = new Map<string, { units: Pool; request: Request }>();
   private mint: string | null = null;
   // A first surplus seen after an exit without a pre-balance could have
   // arrived on either side of the exit. Those histories have different PnL.
@@ -272,7 +285,7 @@ class HoldingLedger {
     return (
       this.shares.sdp !== "0" ||
       this.intermediate.sdp !== "0" ||
-      [...this.reserved.values()].some((pool) => pool.sdp !== "0")
+      [...this.reserved.values()].some(({ units }) => units.sdp !== "0")
     );
   }
 
@@ -342,6 +355,21 @@ class HoldingLedger {
     }
     if (!this.hasExposure() && !this.ambiguous) {
       this.period = { ...emptyPeriod(), startedAt: normalizeNullableStoredTimestamp(event.at) };
+    } else if (
+      this.shares.sdp === "0" &&
+      this.intermediate.sdp === "0" &&
+      ![...this.reserved.values()].some(
+        ({ units, request }) =>
+          units.sdp !== "0" &&
+          (request.kind === "cancelled" ||
+            (event.slot != null &&
+              request.closingSlot != null &&
+              BigInt(event.slot) < BigInt(request.closingSlot)))
+      )
+    ) {
+      // Only escrow could join these periods. Without both receipt slots,
+      // intent creation cannot establish that the deposit preceded payout.
+      this.period.known = false;
     }
     this.period.deposits = add(this.period.deposits, event.amount);
     this.lifetime.deposits = add(this.lifetime.deposits, event.amount);
@@ -387,12 +415,12 @@ class HoldingLedger {
       locked = remove(this.intermediate, event.intermediateAmount);
     }
     if (!locked) return false;
-    this.reserved.set(event.id, locked);
+    this.reserved.set(event.id, { units: locked, request: event });
     return true;
   }
 
   private close(request: Request) {
-    const locked = this.reserved.get(request.id);
+    const locked = this.reserved.get(request.id)?.units;
     if (!locked) return false;
     this.reserved.delete(request.id);
     if (request.kind === "fulfilled") return this.payout(locked, request.amount);
@@ -412,10 +440,23 @@ class HoldingLedger {
 
   applyStep(step: Step, allowMissingLastShares: boolean) {
     if (step.kind !== "batch") return this.apply(step, allowMissingLastShares);
-    const batch = orderSameSlot(step.events, this.shares.total);
+    const closes = step.events.filter((event) => event.kind === "close");
+    const receipts = step.events.filter((event) => event.kind !== "close");
+    // A request must precede its own close. Other receipts in that slot
+    // have no transaction index to order them against the payout or return.
+    if (
+      closes.length &&
+      receipts.some(
+        (event) => !("closedAt" in event) || !closes.some((item) => item.id === event.id)
+      )
+    )
+      return false;
+    const batch = orderSameSlot(receipts, this.shares.total);
     if (!batch) return false;
-    return batch.every((event, index) =>
-      this.apply(event, allowMissingLastShares && index === batch.length - 1)
+    return (
+      batch.every((event, index) =>
+        this.apply(event, allowMissingLastShares && index === batch.length - 1)
+      ) && closes.every((event) => this.close(event.request))
     );
   }
 

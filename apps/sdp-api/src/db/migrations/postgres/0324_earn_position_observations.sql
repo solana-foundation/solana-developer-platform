@@ -32,8 +32,9 @@ CREATE TABLE earn_request_balances (
     environment TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
     receipt_slot BIGINT CHECK (receipt_slot >= 0),
+    closing_slot BIGINT CHECK (closing_slot >= 0),
     units_before TEXT CHECK (units_before ~ '^[0-9]+([.][0-9]+)?$'),
-    CHECK (units_before IS NOT NULL OR receipt_slot IS NOT NULL),
+    CHECK (units_before IS NOT NULL OR receipt_slot IS NOT NULL OR closing_slot IS NOT NULL),
     FOREIGN KEY (request_id, organization_id, environment)
         REFERENCES earn_vault_withdrawal_requests (id, organization_id, environment)
         ON DELETE CASCADE

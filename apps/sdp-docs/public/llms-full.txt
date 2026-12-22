@@ -2228,6 +2228,8 @@ Both `costBasis` and `earned` are `null` in these cases.
 - SDP is checking a matching transaction in the wallet's history.
 - Shares left without a known payout, or SDP can't reconcile the balances.
 - A movement is still settling, or a queued withdrawal is open.
+- SDP can't tell whether a new deposit landed before or after a queued
+  withdrawal paid out the rest of the position.
 
 `earned` is also `null` while the live value is unavailable and for 30 seconds
 after settlement. SDP omits `attribution` when it can't establish ownership
@@ -2258,8 +2260,11 @@ A summary counts the wallet's balance in each strategy once. If two positions
 share a holding, SDP compares their combined shares with that balance. For
 example, positions with 3 and 2 shares can explain a balance of 5 together.
 The summary can show earnings even when neither position can on its own.
+
 If SDP sees shares leave that holding without a known payout, a later
-increase in shares can't restore the estimate for that period.
+increase in shares can't restore the estimate for that period. This also
+applies when only a wallet-filtered list or a position detail read saw
+the decrease, even if the other position has since closed.
 
 If a cancelled withdrawal returns intermediate tokens, the summary keeps
 counting the deposits behind them even when that position has no shares
@@ -36483,11 +36488,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A failed zero-balance write leaves the position open for retry, including after settlement. A new deposit after a full exit starts a new period.
+        Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. If a balance write fails, SDP returns the live balance without `attribution`, sets `costBasis` and `earned` to null and keeps a zero-balance position open for retry. A deposit after a full exit starts a new period.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-        Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
+        Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.
 
     - **`hasMore`** · `boolean` · required
 
@@ -37021,11 +37026,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A failed zero-balance write leaves the position open for retry, including after settlement. A new deposit after a full exit starts a new period.
+      Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. If a balance write fails, SDP returns the live balance without `attribution`, sets `costBasis` and `earned` to null and keeps a zero-balance position open for retry. A deposit after a full exit starts a new period.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-      Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.
+      Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.
 
     - **`balanceReadContext`** · `object`
 
