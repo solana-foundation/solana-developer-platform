@@ -488,6 +488,31 @@ describe("Hastra deposit", () => {
     expect(instructionAmount(plan.instructions[4] as EarnVaultInstruction)).toBe(100_000_000n);
   });
 
+  it.each([
+    ["missing", "missing_token_account"],
+    ["short", "insufficient_balance"],
+    ["frozen", undefined],
+  ] as const)("distinguishes a %s deposit source on the build read", async (state, kind) => {
+    const { accounts } = fixtureState();
+    if (state === "missing") accounts.delete(ata(OWNER, USDC));
+    else
+      accounts.set(ata(OWNER, USDC), {
+        data: tokenAccountData(USDC, OWNER, 1n, state === "frozen"),
+        owner: TOKEN_PROGRAM,
+      });
+    stubRpc(accounts);
+    await expect(
+      makeClient().buildVaultDeposit(CTX, {
+        providerReference: DEPLOYMENT.primeMint,
+        owner: OWNER,
+        amount: "100",
+      })
+    ).rejects.toMatchObject({
+      code: "DEPOSIT_REFUSED",
+      depositShortfall: kind ? { mint: USDC, kind } : undefined,
+    });
+  });
+
   it("refuses a fictional on-chain deposit floor", async () => {
     const client = makeClient();
     await expect(
@@ -1166,7 +1191,7 @@ describe("Hastra par redemption", () => {
           owner: OWNER,
           requestAddress: request,
         })
-      ).rejects.toThrow(/already closed/);
+      ).rejects.toMatchObject({ code: "WITHDRAWAL_REQUEST_NOT_FOUND" });
 
       // Only an empty system account is skipped: anything else still decodes.
       dusted.accounts.set(request, {

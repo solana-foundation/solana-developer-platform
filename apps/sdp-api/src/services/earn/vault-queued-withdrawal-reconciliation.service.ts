@@ -3,9 +3,11 @@ import type {
   EarnVaultParRedemptionProvider,
   EarnVaultParRedemptionRequestLookup,
   EarnVaultQueuedWithdrawalLifecycleEvent,
+  EarnVaultQueuedWithdrawalReceipt,
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawProvider,
 } from "@sdp/earn/types";
+import { RpcTimeoutError, RpcUnavailableError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
@@ -15,10 +17,14 @@ import {
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
+  singleTokenBalanceBefore,
+  toParsedTokenBalance,
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { address, type Signature } from "@solana/kit";
+import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
+import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
   EARN_RECOVERY_LEASE_SECONDS,
@@ -60,6 +66,10 @@ const PENDING_REQUEST_MAX_POLL_MS = 15 * 60_000;
 const CLOSING_HISTORY_PAGE_SIZE = 1_000;
 const CLOSING_HISTORY_MAX_PAGES = 10;
 const CLOSING_HISTORY_LOOKUP_CONCURRENCY = 8;
+/** How long one redemption history check may take, every read it makes included. */
+const REDEMPTION_CYCLE_TIMEOUT_MS = 2_000;
+/** The signatures one check reads. Past them the answer stays unknown. */
+const REDEMPTION_HISTORY_PAGE_SIZE = 16;
 
 type QueueLedger = EarnVaultWithdrawalRequestsRepository;
 type RequestedLifecycleEvent = Extract<
@@ -87,11 +97,13 @@ type ParLifecycleContext = Pick<
 
 interface ClosingEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingLifecycleEvent;
 }
 
 interface ClosingParEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingParLifecycleEvent;
 }
 
@@ -108,9 +120,10 @@ interface QueueReconciliationStats {
 }
 
 interface RawTransactionResponse {
-  transaction?: { message?: { accountKeys?: readonly string[] } };
+  slot?: bigint | number;
   blockTime?: bigint | number | null;
-  meta: { err: unknown | null; fee?: bigint; logMessages?: readonly string[] | null } | null;
+  transaction: EarnVaultQueuedWithdrawalReceipt["transaction"];
+  meta: EarnVaultQueuedWithdrawalReceipt["meta"] | null;
 }
 
 interface RawSignatureInfo {
@@ -929,12 +942,16 @@ async function failAction(
   });
 }
 
+// Both projection paths already hold the complete finalized receipt. Keep
+// it for accounting even when lifecycle decoding needs only the logs.
+type FinalizedQueueReceipt = NonNullable<Awaited<ReturnType<typeof finalizedQueueTransaction>>>;
+
 /** A foreign receipt proves neither a closing event nor a failed or absent creation. */
 async function finalizedQueueTransaction(
   rpc: HistoryRpc,
   signature: string,
   abortSignal?: AbortSignal
-): Promise<RawTransactionResponse | null> {
+) {
   const transaction = await rpc
     // SAFETY: the signature comes from a verified intent or finalized address history.
     .getTransaction(signature as Signature, {
@@ -951,14 +968,15 @@ async function finalizedQueueTransaction(
 function recordActionFee(
   env: Env,
   action: EarnVaultWithdrawalRequestActionRow,
-  receipt: RawTransactionResponse
+  receipt: FinalizedQueueReceipt
 ): Promise<void> {
   return recordNetworkFee(
     env,
     { id: action.client_request_id, organizationId: action.organization_id },
     {
       fee: receipt.meta?.fee,
-      accountKeys: receipt.transaction?.message?.accountKeys,
+      // A receipt without its message still settles. Its fee stays unknown.
+      accountKeys: receipt.transaction.message?.accountKeys,
       blockTime: receipt.blockTime,
     }
   );
@@ -969,7 +987,7 @@ async function transactionObservation(
   signature: string,
   observed?: RawTransactionResponse,
   abortSignal?: AbortSignal
-): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
+) {
   const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature, abortSignal));
   if (
     transaction === null ||
@@ -978,8 +996,12 @@ async function transactionObservation(
     transaction.meta.err !== null
   )
     return null;
+  const logs = transaction.meta.logMessages ?? null;
   return {
-    logs: transaction.meta?.logMessages ?? null,
+    slot: transaction.slot?.toString(),
+    receipt: { transaction: transaction.transaction, meta: transaction.meta },
+    logs,
+    logsReadable: logs !== null && !logs.includes("Log truncated"),
     blockTime:
       transaction.blockTime === null || transaction.blockTime === undefined
         ? null
@@ -987,26 +1009,19 @@ async function transactionObservation(
   };
 }
 
-async function transactionLogs(
-  rpc: HistoryRpc,
-  signature: string,
-  observed?: RawTransactionResponse
-): Promise<readonly string[] | null> {
-  return (await transactionObservation(rpc, signature, observed))?.logs ?? null;
-}
-
 async function lifecycleEvents(
   env: Env,
   client: EarnVaultQueuedWithdrawProvider,
   request: EarnVaultWithdrawalRequestRow,
-  logs: readonly string[] | null
-): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]> {
+  observation: { receipt: EarnVaultQueuedWithdrawalReceipt; logsReadable: boolean }
+) {
   return client.decodeQueuedWithdrawalLifecycleEvents(
     { env, environment: request.environment },
     {
       providerReference: request.vault_address,
       requestAddress: request.request_address,
-      logs,
+      receipt: observation.receipt,
+      logsReadable: observation.logsReadable,
       shareDecimals: request.share_decimals,
       assetDecimals: request.asset_decimals,
     }
@@ -1035,12 +1050,39 @@ async function parLifecycleEvents(
   );
 }
 
+/**
+ * Read only the requested inventory from the already authenticated creation
+ * receipt. The operator can delegate wYLDS without changing its balance.
+ * The validated request event, not a token delta, establishes units locked.
+ */
+function requestUnitsBefore(
+  request: EarnVaultWithdrawalRequestRow,
+  receipt: FinalizedQueueReceipt
+) {
+  if (!earnProviderUsesSingleShareAccount(request.provider)) return;
+  const recovery = compareDecimalAmounts(request.shares, "0") === 0;
+  const mint = recovery ? request.intermediate_mint : request.share_mint;
+  const units = recovery ? request.intermediate_amount : request.shares;
+  if (!mint || !units) return;
+  const decimals = recovery ? request.asset_decimals : request.share_decimals;
+  const balances = receipt.meta?.preTokenBalances;
+  if (!balances || decimals == null) return;
+  const amount = singleTokenBalanceBefore(
+    balances.map(toParsedTokenBalance),
+    { owner: request.owner_address, mint },
+    decimals
+  );
+  if (amount === undefined) return;
+  const value = formatDecimalAmount(amount, decimals);
+  return compareDecimalAmounts(value, units) >= 0 ? value : undefined;
+}
+
 async function projectFinalizedAction(
   env: Env,
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const request = await ledger.getById({
@@ -1056,11 +1098,12 @@ async function projectFinalizedAction(
   const deadline = createVaultDeadline(timeoutMs);
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, deadline);
   if (!client) throw new Error(`Queued withdrawal provider ${request.provider} is unavailable`);
-  const logs = await deadline.run("Queued transaction observation", () =>
-    transactionLogs(rpc, actionRow.signature, observed)
+  const observation = await deadline.run("Queued transaction observation", () =>
+    transactionObservation(rpc, actionRow.signature, observed)
   );
-  const events = await deadline.run("Queued transaction events", () =>
-    lifecycleEvents(env, client, request, logs)
+  if (!observation) throw new Error("Missing successful queued transaction receipt");
+  const { events } = await deadline.run("Queued transaction events", () =>
+    lifecycleEvents(env, client, request, observation)
   );
   if (actionRow.action === "request") {
     const event = events.find(
@@ -1078,6 +1121,8 @@ async function projectFinalizedAction(
       toStatus: statusAt(event.maturityTimestamp, event.deadlineTimestamp),
       nonce: event.nonce,
       creationTimestamp: event.creationTimestamp,
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       quotedAssets: event.assets,
       maturityTimestamp: event.maturityTimestamp,
       deadlineTimestamp: event.deadlineTimestamp,
@@ -1101,6 +1146,7 @@ async function projectFinalizedAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     nonce: event.nonce,
     cancelledAt: epochSecondsIso(event.cancelledAt),
   });
@@ -1112,7 +1158,7 @@ async function projectFinalizedParAction(
   actionRow: EarnVaultWithdrawalRequestActionRow,
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const deadline = createVaultDeadline(timeoutMs);
@@ -1141,6 +1187,8 @@ async function projectFinalizedParAction(
       organizationId: request.organization_id,
       toStatus: "pending",
       creationTimestamp: event.occurredAt,
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       lastIndexError: null,
     });
     return;
@@ -1162,6 +1210,7 @@ async function projectFinalizedParAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     cancelledAt: epochSecondsIso(event.occurredAt),
     lastIndexError: null,
   });
@@ -1441,6 +1490,7 @@ async function projectClosingParEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       cancelledAt: epochSecondsIso(closing.event.occurredAt),
       lastIndexError: null,
     });
@@ -1451,6 +1501,7 @@ async function projectClosingParEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.occurredAt),
     lastIndexError: null,
@@ -1468,6 +1519,7 @@ export async function projectClosingEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       nonce: closing.event.nonce,
       cancelledAt: epochSecondsIso(closing.event.cancelledAt),
       lastIndexError: null,
@@ -1479,6 +1531,7 @@ export async function projectClosingEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     nonce: closing.event.nonce,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.fulfilledAt),
@@ -1492,12 +1545,32 @@ const STATUS_EQUIVALENT: Record<string, string> = {
   expired_cancelable: "expiredCancelable",
 };
 
-async function findClosingEvent(
+/** A partial history can prove a close but cannot rule one out. */
+export async function findClosingEvent(
   env: Env,
   rpc: HistoryRpc,
   request: EarnVaultWithdrawalRequestRow,
   client: EarnVaultQueuedWithdrawProvider
 ): Promise<ClosingEventObservation | null> {
+  // Solver addresses identify one request. Par addresses can be reused.
+  let firstFailure: PromiseRejectedResult | undefined;
+  async function observe(signature: string): Promise<ClosingEventObservation | null> {
+    const observation = await transactionObservation(rpc, signature);
+    const result = observation ? await lifecycleEvents(env, client, request, observation) : null;
+    const event = result?.events.find(
+      (candidate) =>
+        (candidate.kind === "withdrawalCancelled" || candidate.kind === "withdrawalFulfilled") &&
+        candidate.requestAddress === request.request_address
+    );
+    if (event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled") {
+      return { signature, event, slot: observation?.slot };
+    }
+    if (!result?.conclusive) {
+      throw new Error(`Queued withdrawal history ${signature} has no readable finalized receipt`);
+    }
+    return null;
+  }
+
   let before: Signature | undefined;
   for (let page = 0; page < CLOSING_HISTORY_MAX_PAGES; page += 1) {
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- pagination follows newest-first history to the known request-creation boundary.
@@ -1509,11 +1582,16 @@ async function findClosingEvent(
         ...(request.creation_signature ? { until: request.creation_signature as Signature } : {}),
       })
       .send();
-    const closing = await findClosingEventInHistoryPage(env, rpc, request, client, history);
+    const closing = await observeHistoryNewestFirst(history, observe, (failure) => {
+      firstFailure ??= failure;
+    });
     if (closing) return closing;
-    if (history.length < CLOSING_HISTORY_PAGE_SIZE) return null;
+    if (history.length < CLOSING_HISTORY_PAGE_SIZE) {
+      if (firstFailure) throw firstFailure.reason;
+      return null;
+    }
     const oldest = history.at(-1)?.signature;
-    if (!oldest) return null;
+    if (!oldest) throw new Error("Queued withdrawal history has no pagination cursor");
     before = oldest as Signature;
   }
   throw new Error(
@@ -1528,45 +1606,79 @@ async function findClosingEvent(
  */
 async function observeHistoryNewestFirst<T>(
   history: readonly RawSignatureInfo[],
-  observe: (signature: string) => Promise<T | null>
+  observe: (signature: string) => Promise<T | null>,
+  deferFailure?: (failure: PromiseRejectedResult) => void
 ): Promise<T | null> {
   const candidates = history.filter((entry) => entry.err === null);
   for (let offset = 0; offset < candidates.length; offset += CLOSING_HISTORY_LOOKUP_CONCURRENCY) {
     const batch = candidates.slice(offset, offset + CLOSING_HISTORY_LOOKUP_CONCURRENCY);
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each bounded window must finish before the next reaches the RPC.
     const observations = await Promise.allSettled(batch.map((entry) => observe(entry.signature)));
-    // Promise results retain input order. Throwing a failure encountered before
-    // a match and ignoring one after it preserves the former serial semantics.
+    // Reusable par addresses require an unbroken newest-first history.
+    // Solver queues can defer a failed read until all pages are exhausted.
     for (const observation of observations) {
-      if (observation.status === "rejected") throw observation.reason;
-      if (observation.value) return observation.value;
+      if (observation.status === "rejected") {
+        if (!deferFailure) throw observation.reason;
+        deferFailure(observation);
+      } else if (observation.value) return observation.value;
     }
   }
   return null;
 }
 
-export async function findClosingEventInHistoryPage(
+type ParRedemptionDecoder = Pick<
+  EarnVaultParRedemptionProvider,
+  "decodeParRedemptionLifecycleEvents"
+>;
+type ParRedemptionAddress = Pick<
+  ParLifecycleContext,
+  "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
+>;
+
+/** One cluster client and one deadline for a redemption history check. */
+function redemptionHistoryReads() {
+  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
+  const abortSignal = AbortSignal.timeout(REDEMPTION_CYCLE_TIMEOUT_MS);
+  // Typed like any RPC deadline, so a slow node answers a retryable 503 and never a 500.
+  const inTime = <T>(read: Promise<T>): Promise<T> =>
+    read.catch((cause: unknown) => {
+      throw abortSignal.aborted
+        ? new RpcTimeoutError(REDEMPTION_CYCLE_TIMEOUT_MS, { cause })
+        : cause;
+    });
+  return { rpc, abortSignal, inTime };
+}
+
+/**
+ * The newest authenticated lifecycle event in `history`, which is newest first. A receipt
+ * without complete logs is unknown evidence and throws; finding none proves nothing.
+ */
+async function newestParEvent(
   env: Env,
-  rpc: HistoryRpc,
-  request: EarnVaultWithdrawalRequestRow,
-  client: EarnVaultQueuedWithdrawProvider,
-  history: readonly RawSignatureInfo[]
-): Promise<ClosingEventObservation | null> {
-  return observeHistoryNewestFirst(history, async (signature) => {
-    const logs = await transactionLogs(rpc, signature);
-    if (logs === null) {
-      throw new Error(`Queued withdrawal history ${signature} has no readable finalized logs`);
-    }
-    const events = await lifecycleEvents(env, client, request, logs);
-    const event = events.find(
-      (candidate) =>
-        (candidate.kind === "withdrawalCancelled" || candidate.kind === "withdrawalFulfilled") &&
-        String(candidate.requestAddress) === request.request_address
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
+  history: readonly RawSignatureInfo[],
+  { rpc, abortSignal, inTime }: ReturnType<typeof redemptionHistoryReads>
+): Promise<{ signature: string; event: EarnVaultParRedemptionLifecycleEvent } | null> {
+  for (const entry of history) {
+    if (entry.err !== null) continue;
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- newest first, stopping at the first authenticated event.
+    const observation = await inTime(
+      transactionObservation(rpc, entry.signature, undefined, abortSignal)
     );
-    return event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled"
-      ? { signature, event }
-      : null;
-  });
+    if (!observation?.logs?.length || observation.blockTime === null || !observation.logsReadable)
+      throw new RpcUnavailableError(
+        "upstream_unavailable",
+        "Redemption history has no complete finalized creation evidence yet",
+        { cluster: currentClusterScope().cluster }
+      );
+    const events = await parLifecycleEvents(env, client, request, observation);
+    const event = events
+      .filter((candidate) => candidate.requestAddress === request.request_address)
+      .at(-1);
+    if (event) return { signature: entry.signature, event };
+  }
+  return null;
 }
 
 /**
@@ -1576,62 +1688,85 @@ export async function findClosingEventInHistoryPage(
  */
 export async function currentRedemptionCycle(
   env: Env,
-  client: Pick<EarnVaultParRedemptionProvider, "decodeParRedemptionLifecycleEvents">,
-  request: Pick<
-    ParLifecycleContext,
-    "environment" | "request_address" | "vault_address" | "share_decimals" | "asset_decimals"
-  >,
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
   owner: string,
   amount: string
 ): Promise<{ signature: string; createdAt: string; amount: string; mint: string } | null> {
-  const rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
-  const abortSignal = AbortSignal.timeout(2000);
+  const reads = redemptionHistoryReads();
   // Check a small, bounded slice before exposing an effect. A busy address
   // with no readable creation in that slice needs a fresh review later.
-  const history = await rpc
-    .getSignaturesForAddress(address(request.request_address), {
-      commitment: "confirmed",
-      limit: 16,
-    })
-    .send({ abortSignal });
-  for (const entry of history) {
-    if (entry.err !== null) continue;
-    const observation = await transactionObservation(rpc, entry.signature, undefined, abortSignal);
-    if (
-      !observation?.logs?.length ||
-      observation.blockTime === null ||
-      observation.logs.includes("Log truncated")
-    )
-      throw new Error("Redemption history has no complete finalized creation evidence yet");
-    const events = await parLifecycleEvents(env, client, request, observation);
-    const event = events
-      .filter((candidate) => candidate.requestAddress === request.request_address)
-      .at(-1);
-    if (event)
-      return event.kind === "redemptionRequested" &&
-        event.owner === owner &&
-        event.intermediateAmount === amount
-        ? {
-            signature: entry.signature,
-            amount,
-            mint: event.intermediateMint,
-            createdAt: epochSecondsIso(event.occurredAt),
-          }
-        : null;
+  const history = await reads.inTime(
+    reads.rpc
+      .getSignaturesForAddress(address(request.request_address), {
+        commitment: "confirmed",
+        limit: REDEMPTION_HISTORY_PAGE_SIZE,
+      })
+      .send({ abortSignal: reads.abortSignal })
+  );
+  const newest = await newestParEvent(env, client, request, history, reads);
+  return newest !== null &&
+    newest.event.kind === "redemptionRequested" &&
+    newest.event.owner === owner &&
+    newest.event.intermediateAmount === amount
+    ? {
+        signature: newest.signature,
+        amount,
+        mint: newest.event.intermediateMint,
+        createdAt: epochSecondsIso(newest.event.occurredAt),
+      }
+    : null;
+}
+
+/**
+ * The creation a finalized release closed. Hastra reuses the owner's request address with no
+ * nonce, so only its history says: the newest authenticated event before the release has to be
+ * a creation by this owner of the amount the release gave back. Null proves nothing either way.
+ */
+export async function releasedRedemptionCreation(
+  env: Env,
+  client: ParRedemptionDecoder,
+  request: ParRedemptionAddress,
+  release: {
+    signature: string;
+    owner: string;
+    amount: string;
+    /** The creation the owner consented to, already authenticated for this owner and amount. */
+    reviewedCreation: string | null;
   }
-  return null;
+): Promise<string | null> {
+  const reads = redemptionHistoryReads();
+  const history = await reads.inTime(
+    reads.rpc
+      .getSignaturesForAddress(address(request.request_address), {
+        commitment: "finalized",
+        before: transactionSignature(release.signature),
+        limit: REDEMPTION_HISTORY_PAGE_SIZE,
+      })
+      .send({ abortSignal: reads.abortSignal })
+  );
+  // Nothing succeeded between the reviewed creation and the release, so it closed that one.
+  if (history.find((entry) => entry.err === null)?.signature === release.reviewedCreation)
+    return release.reviewedCreation;
+  const newest = await newestParEvent(env, client, request, history, reads);
+  return newest !== null &&
+    newest.event.kind === "redemptionRequested" &&
+    newest.event.owner === release.owner &&
+    newest.event.intermediateAmount === release.amount
+    ? newest.signature
+    : null;
 }
 
 export async function findClosingParEventInHistoryPage(
   env: Env,
   rpc: HistoryRpc,
   request: ParLifecycleContext,
-  client: EarnVaultParRedemptionProvider,
+  client: Pick<EarnVaultParRedemptionProvider, "decodeParRedemptionLifecycleEvents">,
   history: readonly RawSignatureInfo[]
 ): Promise<ClosingParEventObservation | null> {
   return observeHistoryNewestFirst(history, async (signature) => {
     const observation = await transactionObservation(rpc, signature);
-    if (observation === null || observation.logs === null || observation.blockTime === null) {
+    if (!observation?.logsReadable || observation.blockTime === null) {
       throw new Error(`Par-redemption history ${signature} has no readable finalized lifecycle`);
     }
     const events = await parLifecycleEvents(env, client, request, observation);
@@ -1641,7 +1776,7 @@ export async function findClosingParEventInHistoryPage(
         String(candidate.requestAddress) === request.request_address
     );
     return event?.kind === "redemptionCancelled" || event?.kind === "redemptionFulfilled"
-      ? { signature, event }
+      ? { signature, event, slot: observation.slot }
       : null;
   });
 }

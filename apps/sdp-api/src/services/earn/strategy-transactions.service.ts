@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { TransactionReceipt } from "@sdp/rpc/solana";
-import { EARN_OWNER_RECEIPT_STATUSES } from "@sdp/types/earn";
+import { EARN_OWNER_RECEIPT_STATUSES, type EarnVaultWithdrawalMechanism } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
 import { findEarnProviderId } from "@sdp/types/provider-access";
@@ -29,10 +29,7 @@ import {
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type { OwnerTransactionScan } from "@/db/repositories/earn-owner-transaction-scans";
-import type {
-  EarnVaultWithdrawalMechanism,
-  EarnWalletWithdrawalRequestTransactionRow,
-} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -478,7 +475,8 @@ async function recordStrategyTransaction(
         env,
         ledger,
         recorded.movement,
-        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined
+        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined,
+        finalizedExecution.slot
       );
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {

@@ -18,6 +18,7 @@ import {
   type TransactionMessageBytes,
 } from "@solana/kit";
 import type { EarnWalletTransactionRow } from "@/db/repositories/earn-wallet-transactions.repository";
+import { shareBalanceBefore } from "./share-balance-before";
 import { walletSignatureError } from "./vault-wallet.service";
 import { withdrawalCredit } from "./withdrawal-credit";
 
@@ -166,11 +167,22 @@ export async function verifyOwnerTransactionReceipt(
     build.direction === "deposit"
       ? verifyDepositDelivery(build, receipt)
       : verifyWithdrawalDelivery(build, receipt.parsed);
+  const sharesBefore = shareBalanceBefore(
+    receipt.parsed,
+    build.provider,
+    build.owner_address,
+    build.share_mint,
+    build.direction,
+    "sharesOut" in delivery && delivery.sharesOut ? delivery.sharesOut : build.amount_requested
+  );
   return {
     signature: receipt.parsed.signature,
     signedTransactionBase64,
     lastValidBlockHeight: build.last_valid_block_height,
-    finalizedExecution: { delivery },
+    finalizedExecution: {
+      slot: receipt.parsed.slot.toString(),
+      delivery: { ...delivery, sharesBefore },
+    },
   };
 }
 

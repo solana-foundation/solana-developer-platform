@@ -14,7 +14,9 @@ import {
   type OperationIntent,
   type OperationStatusFilter,
   operationResponseSchema,
+  operationSchema,
   type RefreshOperation,
+  readableOperationNextActionSchema,
   type SubmitOperation,
 } from "@sdp/types/operations";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -28,11 +30,21 @@ import {
 /** Transport owns authentication and project scope; the client never sees credentials. */
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
+// A replay or a rolling deployment can still return a retired route choice.
+const readableOperation = operationSchema.extend({
+  nextAction: readableOperationNextActionSchema.nullable(),
+});
+const operationResponse = operationResponseSchema.extend({ operation: readableOperation });
+const operationsPage = dashboardOperationsPageSchema.extend({
+  operations: readableOperation.array(),
+});
+
 const OPERATION_READ_HEADERS = {
   [OPERATION_FEATURES_HEADER]: [
     OPERATION_FEATURES.custodyDeadline,
     OPERATION_FEATURES.payoutTerms,
     OPERATION_FEATURES.payoutMovement,
+    OPERATION_FEATURES.requestAmount,
   ].join(", "),
 };
 
@@ -41,6 +53,7 @@ const OPERATION_WRITE_HEADERS = {
   [OPERATION_FEATURES_HEADER]: [
     OPERATION_FEATURES.payoutTerms,
     OPERATION_FEATURES.payoutMovement,
+    OPERATION_FEATURES.withdrawalCancellation,
   ].join(", "),
 };
 
@@ -172,7 +185,7 @@ export function createEarnClient(transport: EarnTransport) {
       body: JSON.stringify(body),
       signal,
     });
-    return operationResponseSchema.parse(data).operation;
+    return operationResponse.parse(data).operation;
   }
 
   function operationPath(id: string, action = ""): string {
@@ -229,7 +242,7 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      const page = dashboardOperationsPageSchema.parse(
+      const page = operationsPage.parse(
         await read(queryPath("/v1/operations", query), {
           signal,
           headers: OPERATION_READ_HEADERS,
@@ -247,7 +260,7 @@ export function createEarnClient(transport: EarnTransport) {
       };
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
-      return operationResponseSchema.parse(
+      return operationResponse.parse(
         await read(operationPath(id), { signal, headers: OPERATION_READ_HEADERS })
       ).operation;
     },

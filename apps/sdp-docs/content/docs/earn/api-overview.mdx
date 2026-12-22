@@ -4,9 +4,12 @@ title: API overview
 description: Choose an Earn endpoint and read the strategy, position or operation it returns.
 ---
 
-Send `Authorization: Bearer <key>` on every request. Use `earn.read` to
+Send `Authorization: Bearer <key>` on every request. The [`Bearer` prefix](/docs/developing-with-sdp/authentication) is case-insensitive. Keep the key exactly as issued.
+
+Use `earn.read` to
 read, `earn.execute` to prepare, submit or refresh, and `earn.manage` to
-cancel. Execute and Manage both include Read.
+cancel. Execute and Manage both include Read. Cancelling a [pending
+withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) takes both.
 
 Give each `POST` its own `Idempotency-Key`. Reuse it only when
 [retrying the same request](/docs/earn/integration-details#retries-and-idempotency).
@@ -23,21 +26,43 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress` for an external wallet, optional `walletId` for custody | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | An operation `id` | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version` and, for `sign_transaction`, `signedTransaction` | The accepted [operation](#operation) |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version` and `optionId` for `select_option` | The [operation](#operation), with new terms or the route you chose |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | An empty body, `{}` | The [operation](#operation), cancelled or awaiting custody confirmation |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version` and, to switch routes, `optionId` | The [operation](#operation), with new terms or the route you chose |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | `{}`, or `sponsorFees` or `feePayer` for a pending withdrawal | The [operation](#operation), or a new one that [takes a pending withdrawal back](/docs/earn/withdrawals#cancel-a-pending-withdrawal) |
 
 Success responses include `data` and `meta.requestId`. For errors, check
 `error.code` and `error.message`. When present, `error.details` explains
-[deposit refusals](/docs/earn/deposits#prepare) and
+[preparation errors](#preparation-errors) and
 [operation conflicts](/docs/earn/integration-details#refresh-and-cancel).
+
+## Preparation errors
+
+SDP simulates a deposit or withdrawal before returning a transaction to
+sign. If preparation or refresh fails, use `error.details.reason` when
+present. The same reasons apply across providers. If the reason is absent or
+unfamiliar, show `error.message`. Avoid matching message text or simulation logs.
+
+| Reason | What to do |
+| --- | --- |
+| `insufficient_sol` | Check that `details.payer` identifies a signing wallet with enough SOL for fees or account rent. |
+| `insufficient_token_balance` | Fund the owner's account for `details.mint` or reduce the deposit. |
+| `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
+| `withdrawal_limit_exceeded` | For an intermediate withdrawal, keep the mint and request less. For shares or a token amount, request less or [withdraw all shares](/docs/earn/withdrawals#withdrawal-limits). |
+| `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
+| `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
+
+For `409 CONFLICT` with `deposit_ineligible`, check
+[wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer.
+
+These reasons cover common refusals. See [deposits](/docs/earn/deposits#funding-errors)
+and [withdrawals](/docs/earn/withdrawals#withdrawal-limits) for examples and
+other limits. A provider outage can return `503` and an SDP fee sponsor
+failure can return `500`. Neither asks the owner to fund the wallet.
 
 ## How the calls fit together
 
 1. Choose a strategy for a [deposit](/docs/earn/deposits) or a position for
    a [withdrawal](/docs/earn/withdrawals).
-2. Prepare the operation and review `terms`. If `nextAction.type` is
-   `select_option`, [choose a route](/docs/earn/withdrawals#recoveries)
-   with `/refresh` and review the new terms.
+2. Prepare the operation and review `terms`.
 3. For `sign_transaction`, sign the unchanged transaction with the owner's
    wallet and any fee payer, then submit it. For `submit`, omit
    `signedTransaction` and follow any [custody approval steps](/docs/earn/integration-details#async-custody-execution).
@@ -111,7 +136,17 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "tokenValue": "100.37",
   "costBasisKnown": true,
   "costBasis": "100",
-  "earned": "0.37"
+  "earned": "0.37",
+  "periodStartedAt": "2026-11-20T15:00:41.000Z",
+  "attribution": {
+    "sdpShares": "98.41",
+    "externalShares": "0",
+    "sdpIntermediateAmount": "0",
+    "externalIntermediateAmount": "0",
+    "sdpTokenValue": "100.37",
+    "externalTokenValue": "0",
+    "lifetimeEarned": "0.37"
+  }
 }
 ```
 
@@ -121,10 +156,20 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `shares` | Strategy shares held. `withdrawableShares` estimates how many you can withdraw now, subject to [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
-| `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
-| `earned` | Live value, including any intermediate tokens, minus `costBasis`. `null` while either is unknown or a movement just settled. |
+| `costBasis` | SDP deposits since the last full exit minus their share of payouts, in `tokenMint`. `null` while SDP can't state it exactly. |
+| `periodStartedAt` | First SDP deposit of the current period. SDP omits it when `costBasis` is null. The date can be available before the live value. |
+| `earned` | Estimated earnings for this period equal `attribution.sdpTokenValue` minus `costBasis`. `null` while either is unknown or a movement just settled. |
 
-SDP leaves out a live value it can't read instead of showing zero. See
+SDP splits units and value between SDP deposits and outside activity in
+`attribution`. Each withdrawal takes the same proportion from both. Use
+`attribution.lifetimeEarned` to include earlier periods when available.
+If shares leave without a known payout, lifetime earnings stay `null` even
+after a new period starts. SDP omits `attribution` when it can't establish
+the split or the live value.
+
+SDP leaves out a live value it can't read. If SDP reads a balance change
+but can't save it, the position still shows the balance. Its `costBasis`
+and `earned` are `null` and SDP omits `attribution`. See
 [Balances and earnings](/docs/earn/balances).
 
 ## Operation
@@ -162,25 +207,25 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | --- | --- |
 | `id` | Every `/v1/operations/{operationId}` call takes it. |
 | `status` | Where it is, in the table below. |
-| `nextAction` | Whether to sign, submit, select a route, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
+| `nextAction` | Whether to sign, submit, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
-| `canCancel` | Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether `/cancel` works now: before the operation is sent, during custody approval, or while a provider holds a [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Check `positionId` and `signature` when available. Queued withdrawals include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
+| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
 | --- | --- |
-| `prepared` | Waiting for a route choice, signature or submission. |
+| `prepared` | Waiting for a signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
 | `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
 | `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
-| `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |
+| `cancelled` | Ended without a payout: stopped before anything moved, or cancelled while its provider held it. |
 
 For `CUSTODY_EXECUTION_REFUSED` while `settling`, contact support and
 [keep tracking the operation](/docs/earn/integration-details#execution-outcomes).
@@ -191,12 +236,12 @@ Check the final outcome before acting.
 | Outcome | What to do |
 | --- | --- |
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
-| `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
+| `completed` with `result.settlementOutcome: "recovered"` | A cancellation finished, and the withdrawal it took back ends `cancelled`. Don't show it as a payout. |
 | `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
 | `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
 | `failed` with `TRANSACTION_FAILED` | Check the transaction and resolve the failure before retrying. An execution error keeps this code even after the blockhash expires. |
 | `failed` with `CUSTODY_EXECUTION_REFUSED` | Review found no effect on the position. Don't retry automatically. |
-| `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
+| `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way, because a later redemption from the same wallet was cancelled. Never retry it automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |
 
 The reference lists every field, for example in

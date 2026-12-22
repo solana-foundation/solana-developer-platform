@@ -43,7 +43,7 @@ export type TransferView = "amount" | "review" | "progress";
 
 export type TransferActions = Pick<
   DashboardController,
-  "confirming" | "prepare" | "chooseRoute" | "discard" | "confirm"
+  "confirming" | "prepare" | "discard" | "confirm"
 >;
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -233,25 +233,6 @@ export function useTransferFlow({
     onOperation(undefined);
   }
 
-  async function chooseRoute(optionId: string) {
-    if (!operation || busy || stage.phase !== "terms") return;
-    const reviewing = generation.current;
-    const ticket = nextTicket();
-    setStage({ ...stage, error: undefined });
-    setPending(ticket);
-    try {
-      await actions.chooseRoute(operation, optionId);
-    } catch (cause) {
-      if (reviewing === generation.current)
-        setStage({
-          ...stage,
-          error: errorMessage(cause, "Could not prepare this route"),
-        });
-    } finally {
-      setPending((current) => (current === ticket ? null : current));
-    }
-  }
-
   /**
    * Sign and submit the terms on screen. After a failed attempt this retries
    * the same saved submission, even past expiry: its signed bytes may already
@@ -309,7 +290,6 @@ export function useTransferFlow({
     retrying: view === "review" && failedSubmit?.retrying === true,
     startReview,
     back,
-    chooseRoute,
     confirm,
     changeOpen,
   };

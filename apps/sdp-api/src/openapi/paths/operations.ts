@@ -1,5 +1,6 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
+  cancelOperationSchema,
   OPERATION_FEATURES_HEADER,
   refreshOperationSchema,
   submitOperationSchema,
@@ -10,9 +11,9 @@ import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   dashboardOperationsListQuerySchema,
-  emptyOperationBodySchema,
   operationIdParamsSchema,
   operationsListQuerySchema,
 } from "@/routes/operations/schemas";
@@ -20,6 +21,7 @@ import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
 import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
@@ -68,7 +70,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     operationId: "getOperation",
     summary: "Get an operation",
     description:
-      "Returns an operation's status, next action and settlement result. Poll after submitting and follow [the next action](/docs/earn/integration-details#next-actions). Don't resubmit while settlement is pending.",
+      "Returns status and settlement details. Follow [the next action](/docs/earn/integration-details#next-actions). If a withdrawal is unresolved, [keep polling](/docs/earn/withdrawals#track-a-queued-request) without resubmitting.",
     request: { headers: readHeaders, params: operationIdParamsSchema },
     responses: {
       200: {
@@ -91,42 +93,46 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         optionId: "solver_queue",
       },
     }),
-    cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
+    cancel: withOpenApi(cancelOperationSchema, { example: {} }),
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses(
       [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
-      action === "submit" ? "signedTransaction" : "operationId"
+      action === "submit" ? "signedTransaction" : "operationId",
+      action === "refresh" ? EARN_QUOTAS.deposit : undefined
     );
     if (action === "submit") {
       errors[400].description +=
         " For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409].description =
-        "Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
+        "Use the same key or member that prepared the operation. For `stale_operation_action`, review the latest action. For `operation_not_cancellable`, check the original withdrawal. Keep polling if submission is in progress.";
     } else {
       const conflict =
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";
       if (action === "refresh") {
         errors[400].description +=
-          " The selected route may have closed. Without `optionId`, refresh keeps the current route.";
+          " The selected route may have closed. Without `optionId`, refresh keeps the current route." +
+          preparationRefusals;
         errors[409] = {
           ...earnDepositConflictResponse,
           description: `${conflict} ${earnDepositConflictResponse.description}`,
         };
         errors[503].description = "SDP couldn't verify eligibility or prepare the new terms.";
       } else {
-        errors[409].description = `${conflict} \`operation_not_cancellable\` means the preparation can't be cancelled in its current state.`;
+        errors[403].description =
+          "Once a provider holds the withdrawal, cancelling takes `earn.execute` too.";
+        errors[409].description = `${conflict} \`operation_not_cancellable\` means there's nothing to cancel right now, or the provider refused. Read the operation again and check \`canCancel\`.`;
       }
     }
     const descriptions = {
       submit:
-        "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](/docs/earn/integration-details#async-custody-execution).",
+        "Send `signedTransaction` even if the owner already broadcast the queued withdrawal cancellation. For custody wallets, omit it and follow the [approval instructions](/docs/earn/integration-details#async-custody-execution).",
       refresh:
         "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:
-        "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.",
+        "Cancels an operation whose `canCancel` is true. Once a provider holds the withdrawal, this instead returns a second operation, whose transaction [takes it back](/docs/earn/withdrawals#cancel-a-pending-withdrawal).",
     };
     registry.registerPath({
       ...common,
@@ -143,6 +149,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",
+          recovery: action === "cancel" ? "record" : undefined,
         }),
         params: operationIdParamsSchema,
         body: {
@@ -155,8 +162,15 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           ? {
               200: {
                 description:
-                  "Check `status`. A `cancelRequestedAt` timestamp alone doesn't confirm cancellation. The transaction could still execute.",
+                  "The operation you cancelled. Check `status`. A `cancelRequestedAt` timestamp alone doesn't confirm cancellation. The transaction could still execute.",
                 content: jsonContent(response),
+              },
+              202: {
+                description:
+                  "A new operation that takes the withdrawal back from the provider and pays nothing out. Follow its `nextAction`, then poll the original until it's `cancelled`.",
+                content: jsonContent(
+                  operationResponseExample(EARN_OPERATION_EXAMPLES.cancelHeld, publicOnly)
+                ),
               },
             }
           : {

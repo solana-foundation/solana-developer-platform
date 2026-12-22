@@ -32,6 +32,7 @@ import {
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { DashboardIdentity, type IdentityTarget } from "@/components/dashboard-identity";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -39,7 +40,12 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
-import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
+import {
+  EARN_MOVEMENT_PARAM,
+  type EarnTabId,
+  earnStrategyHref,
+  earnTabHref,
+} from "@/lib/earn-routes";
 import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
@@ -68,8 +74,10 @@ import {
   returnedShares,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
+import { cancellationUnderWay } from "./earn-pending-exit";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
+import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 import {
   HOLDINGS_MOVEMENT_COLUMNS,
   HOLDINGS_MOVEMENTS_BODY,
@@ -107,28 +115,30 @@ interface EarnActivityRow {
   searchText: string;
 }
 
-/** Where work in flight is, why it failed or why a completed amount is unavailable. */
+/**
+ * Where work in flight is (its cancellation's, while one runs), why it failed, or what it settled
+ * where the amount can't say.
+ */
 function movementReason(
   operation: EarnMovement,
+  operations: readonly Operation[] | undefined,
   t: ReturnType<typeof useTranslations>
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
-    return t(`DashboardEarn.core.status.${operation.status}` as const);
+    if (earnMovementStatus(operation).word === "withdrawalExpired") return undefined;
+    const { status } = cancellationUnderWay(operation, operations) ?? operation;
+    return t(`DashboardEarn.core.status.${status}` as const);
   }
-  if (operation.status !== "completed") return undefined;
+  if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
   const settlement = movementSettlement(operation);
-  if (settlement === "released") {
-    return t("DashboardEarn.outcome.releasedNote");
-  }
-  if (settlement === "recoveryUnknown") return t("DashboardEarn.outcome.amountUnknown");
-  if (!deliveredAmount(operation) && returnedShares(operation) === undefined) {
-    return t("DashboardEarn.outcome.amountUnknown");
-  }
-  return undefined;
+  if (settlement === "returned") return earnCancelledNote(operation, t);
+  return settlement === "delivered" ? t("DashboardEarn.outcome.amountUnknown") : undefined;
 }
 
 interface EarnActivityReads<Strategy extends EarnStrategy> {
+  /** The shared feed, which holds the operation cancelling a listed withdrawal. */
+  operations: readonly Operation[] | undefined;
   strategies: readonly Strategy[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
@@ -138,7 +148,7 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 
 function earnActivityRow<Strategy extends EarnStrategy>(
   operation: EarnMovement & { activityWallet?: ActivityWallet },
-  { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
+  { operations, strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
@@ -168,7 +178,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount,
     status,
-    reason: movementReason(operation, t),
+    reason: movementReason(operation, operations, t),
     wallet,
     walletTarget,
     address,
@@ -461,7 +471,7 @@ function EarnActivityRowView({
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">
-          <StatusText className="block truncate" tone={row.status.tone}>
+          <StatusText className="block whitespace-normal" tone={row.status.tone}>
             {row.status.label}
           </StatusText>
           {row.reason ? (
@@ -472,7 +482,7 @@ function EarnActivityRowView({
         </span>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block truncate" tone={row.status.tone}>
+        <StatusText className="block whitespace-normal" tone={row.status.tone}>
           {row.status.label}
         </StatusText>
         {row.reason ? (
@@ -623,8 +633,30 @@ function earnActivityOlder(
   };
 }
 
-/** Nothing yet, nothing matching or a failed read sits in the middle of the footprint. */
+/** Nothing matching or a failed read sits in the middle of the footprint. */
 const EARN_ACTIVITY_CENTERED = "flex flex-1 flex-col justify-center";
+const EARN_ACTIVITY_NOTHING_YET = "mt-3 md:mt-11";
+
+const EARN_ACTIVITY_EMPTY = {
+  organization: {
+    description: "DashboardEarn.activity.emptyOrganizationLine",
+    action: "DashboardEarn.activity.viewStrategies",
+    tab: "strategies",
+  },
+  customers: {
+    description: "DashboardEarn.activity.emptyCustomersLine",
+    action: "DashboardMarkets.customers.openEmbed",
+    tab: "integration",
+  },
+  all: {
+    description: "DashboardEarn.activity.emptyAllLine",
+    action: "DashboardEarn.activity.viewStrategies",
+    tab: "strategies",
+  },
+} as const satisfies Record<
+  ActivityScope,
+  { description: MessageKey; action: MessageKey; tab: EarnTabId }
+>;
 
 /** Why a query lists nothing, and the one way on from there. */
 function EarnActivityEmpty({
@@ -639,6 +671,8 @@ function EarnActivityEmpty({
   queryActive: boolean;
 }) {
   const t = useTranslations();
+  const href = useProjectHref();
+  const empty = EARN_ACTIVITY_EMPTY[useActivityScope()];
   if (filterFailed) {
     return (
       <ListEmptyState
@@ -674,7 +708,17 @@ function EarnActivityEmpty({
       />
     );
   }
-  return <ListEmptyState message={t("DashboardEarn.core.noOperationsTitle")} />;
+  return (
+    <ListEmptyState
+      action={
+        <Button asChild>
+          <DashboardTabLink href={href(earnTabHref(empty.tab))}>{t(empty.action)}</DashboardTabLink>
+        </Button>
+      }
+      description={t(empty.description)}
+      message={t("DashboardEarn.core.noOperationsTitle")}
+    />
+  );
 }
 
 /**
@@ -686,6 +730,7 @@ function EarnActivityBody({
   filterFailed,
   filterLoading,
   linkedIds,
+  nothingYet,
   older,
   onClear,
   onReview,
@@ -699,6 +744,7 @@ function EarnActivityBody({
   filterFailed: boolean;
   filterLoading: boolean;
   linkedIds: ReadonlySet<string>;
+  nothingYet: boolean;
   older: EarnActivityOlder | undefined;
   onClear: () => void;
   onReview: (operation: Operation) => void;
@@ -723,7 +769,7 @@ function EarnActivityBody({
   if (filterLoading) return <EarnTableSkeleton columns={HOLDINGS_MOVEMENT_COLUMNS} rows={4} />;
   if (total === 0) {
     return (
-      <div className={EARN_ACTIVITY_CENTERED}>
+      <div className={nothingYet ? EARN_ACTIVITY_NOTHING_YET : EARN_ACTIVITY_CENTERED}>
         <EarnActivityEmpty
           filterFailed={filterFailed}
           older={older}
@@ -841,11 +887,16 @@ function useEarnActivityRows(
       history.operations ?? [],
       linked
     );
-    return loaded
-      .filter(isEarnMovement)
-      .map((operation) =>
-        earnActivityRow(operation, { strategies, positions, walletById, locale, t })
-      );
+    return loaded.filter(isEarnMovement).map((operation) =>
+      earnActivityRow(operation, {
+        operations: feed.operations,
+        strategies,
+        positions,
+        walletById,
+        locale,
+        t,
+      })
+    );
   }, [
     scope,
     feed.ended,
@@ -1058,6 +1109,7 @@ function ScopedMovements({
         filterFailed={filterFailed}
         filterLoading={filterLoading}
         linkedIds={linkedIds}
+        nothingYet={nothingYet}
         older={older}
         onClear={clearQuery}
         onReview={onReview}

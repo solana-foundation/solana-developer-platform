@@ -3,6 +3,7 @@ import {
   type EARN_OWNER_RECEIPT_STATUSES,
   EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
+  EARN_OWNER_UNRECORDED_STATUSES,
   EARN_OWNER_WITHHOLDING_STATUSES,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
@@ -45,20 +46,21 @@ const preparedOwnerBuild = `(
 const preparedOwnerTransaction = `${preparedOwnerBuild}
           AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
 
-/** A matched receipt can withhold earnings even when live shares are unchanged.
- * A held one keeps withholding them: the ledger never recorded what landed. */
+/** The holdings CTE includes both claims on a wallet. A prepared build blocks
+ * inference of an outside transfer. A matched or held receipt also withholds
+ * earnings when the live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
-  SELECT p.id
+  SELECT p.id, o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
     FROM earn_positions p
     JOIN operations o ON o.organization_id = p.organization_id AND o.project_id = p.project_id
           AND o.environment = p.environment AND o.source ->> 'ownerAddress' = p.owner_address
     ${ownerTransactionJoin}
-   WHERE p.organization_id = ? AND p.environment = ? AND p.id = ANY(?::text[])
+   WHERE p.organization_id = ? AND p.environment = ? AND p.id IN (SELECT id FROM holdings)
      AND b.provider = p.provider AND b.vault_address = p.vault_address
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
      AND ${preparedOwnerBuild}
-     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)})`;
+     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {

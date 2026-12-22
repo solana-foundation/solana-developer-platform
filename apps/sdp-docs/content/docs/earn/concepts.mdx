@@ -35,11 +35,11 @@ Some real-world-asset funds accept only
 For `sign_transaction`, sign the exact message SDP prepared. Call `/submit`
 with the signed transaction for SDP to broadcast it.
 
-`completed` means SDP verified the outcome. For a withdrawal, that's a payout
-or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
-which returns shares or releases held tokens instead of the deposit token. A
-signature, confirmed request or escrow balance alone doesn't prove a payout or
-recovery.
+`completed` means SDP verified the outcome. For a withdrawal, that's the payout.
+A signature, confirmed request or escrow balance alone doesn't prove one. Until
+a delayed withdrawal pays, you can [cancel
+it](/docs/earn/withdrawals#cancel-a-pending-withdrawal) while `canCancel` is
+`true`.
 
 Keep polling while settlement is pending. Check [final outcomes](/docs/earn/api-overview#operation)
 before retrying a failed withdrawal.

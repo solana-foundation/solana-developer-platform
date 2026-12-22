@@ -3,30 +3,51 @@ title: Rate limits
 description: Distinguish API quotas from shared IP limits and decide when to retry a 429.
 ---
 
-Two limits can stop the same request. The edge checks traffic from your
-public IP address before the API checks your key. A key can have requests
-left when the edge starts returning `429`.
+The edge checks traffic from your public IP address before the API checks
+your key. A key can have requests left when the edge or an operation's
+own quota starts returning `429`.
 
 ## API quotas
 
-Under `/v1`, requests with an API key count against that key's tier (keys
-start on `standard`). Requests without a key count against the caller's IP
+Under `/v1`, requests with an API key count against that key's general
+limit across operations. Requests without a key count against the caller's IP
 address. Outside `/v1`, the public API counts requests by IP even if you
 send a key. Health checks and a few other public routes skip this API limit.
 
 <RateLimitTable />
 
-Some operations also limit requests per key or signed-in member and per
-organization. They can return `429` before you reach the tier limit.
+Some operations also have two quotas. One applies to each actor (an API
+key or a signed-in member). The other covers all actors in the organization,
+across projects. Another key can use the last request in that shared quota.
+The general limit still applies, so requests to other endpoints can also
+leave you with fewer calls.
 
-If SDP can't read its counters, these operations return `503`. Other
-responses can omit the rate limit headers.
+<MeteredQuotaTable />
+
+SDP checks the general limit first, then the actor, then the organization.
+If a check refuses the request, earlier checks still count it. If SDP can't
+read the operation's counters, it returns `503`. Other responses can omit
+the rate limit headers.
+
+## Reading the headers
+
+When available, the API sends these three integer headers together on
+successes and errors. They describe one quota. On success, SDP reports the quota
+with the fewest requests left. If two have the same number left, SDP
+reports the smaller limit. On an API quota `429`, the headers describe
+the quota that refused the request.
 
 | Header | Means |
 | --- | --- |
-| `X-RateLimit-Limit` | Requests allowed per API window |
-| `X-RateLimit-Remaining` | Requests left in this API window |
-| `X-RateLimit-Reset` | When this API window ends, in Unix seconds |
+| `X-RateLimit-Limit` | Requests allowed per window for that quota |
+| `X-RateLimit-Remaining` | Estimated requests left after this call, rounded down |
+| `X-RateLimit-Reset` | End of the current counting window, in Unix seconds |
+
+For example, if your key has 12 requests left and the organization has 2,
+the headers show the organization's limit, 2 remaining and its reset time.
+SDP counts a declining share of the previous window, so the full allowance
+may take longer to return. On a `429`, use the delay in whole seconds from
+`Retry-After` to decide when to retry.
 
 ## Shared IP limits
 

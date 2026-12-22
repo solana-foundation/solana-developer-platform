@@ -4,7 +4,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
 /**
  * Rent attribution for the associated token accounts a Veda plan creates.
  *
- * `@vedatech/svm-sdk` (0.1.0-alpha.1) hardcodes the OWNER as the funding payer
+ * `@vedatech/svm-sdk` (0.1.0) hardcodes the OWNER as the funding payer
  * of every ATA it creates idempotently — its `DepositInput` carries no payer
  * knob at all. The Earn contract says otherwise: when the API resolves
  * sponsorship, `rentPayer` names the sponsor and the provider must charge
@@ -70,6 +70,36 @@ export function chargeAtaCreationRentTo(
         ...accounts.slice(ATA_FUNDING_PAYER_INDEX + 1),
       ],
     };
+  });
+}
+
+/** Every associated token account the plan's creates name, in plan order. */
+export function createdAtaAddresses(instructions: readonly Instruction[]): readonly Address[] {
+  return instructions.flatMap((instruction) => {
+    const ata = isAtaCreateInstruction(instruction)
+      ? instruction.accounts?.[ATA_ACCOUNT_INDEX]?.address
+      : undefined;
+    return ata === undefined ? [] : [ata];
+  });
+}
+
+/**
+ * Drop the creates of accounts that already exist, for a sponsored plan.
+ *
+ * On chain such a create is a no-op, but Kora charges the fee payer full rent
+ * for every idempotent create it funds, against its per-transaction
+ * `max_allowed_lamports` (3,000,000 on mainnet). Two needless creates put
+ * every sponsored Veda deposit and queue request over that cap, and Kora
+ * refused to sign them.
+ */
+export function withoutExistingAtaCreates(
+  instructions: readonly Instruction[],
+  existing: ReadonlySet<Address>
+): readonly Instruction[] {
+  return instructions.filter((instruction) => {
+    if (!isAtaCreateInstruction(instruction)) return true;
+    const ata = instruction.accounts?.[ATA_ACCOUNT_INDEX]?.address;
+    return ata === undefined || !existing.has(ata);
   });
 }
 

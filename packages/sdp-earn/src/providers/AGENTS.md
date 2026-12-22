@@ -253,9 +253,10 @@ applicable interfaces in `packages/sdp-earn/src/types.ts`:
   Builders must report exactly the admitted token identities, amount and floor.
 - Queued withdrawal capabilities cover request, observation and cancellation.
   Share escrow is not payout; verified provider or chain observations establish
-  delivery. Provider cancellation capabilities remain internal; the public
-  operation cannot be cancelled after submit. Delayed settlement remains under
-  the same operation without a separate claim endpoint.
+  delivery. The public `/v1/operations/{id}/cancel` reaches a cancellation
+  capability while the operation says `canCancel`; never add another way.
+  Delayed settlement remains under the same operation without a separate claim
+  endpoint.
 - Provider-order settlement, preparation, cancellation and onboarding remain
   distinct capabilities when a strategy needs them. Eligibility is independent
   of authorization to move funds.
@@ -345,8 +346,15 @@ its row in the docs' routes table
 (`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
 stored intent's `route` parses as any id, so a revision still serving reads
 operations that name the new route; refreshing one prepared on it answers 400
-until a revision that implements the route serves. A route that gives back held
-assets instead of paying out is a `recovery`: SDP never prepares it unasked.
+until a revision that implements the route serves.
+
+A route that gives back held assets instead of paying out is a `recovery`: only
+cancelling the withdrawal it takes back prepares it. Its row names the exit it
+`takesBack` and what it `returns`, and that exit's cancellable status goes in
+`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS` (`packages/sdp-types/src/earn.ts`).
+Its builder reads the request once and hands it back with the plan, so nothing
+reads it twice, and throws `WITHDRAWAL_REQUEST_NOT_FOUND` once the request is
+closed, so a cancel that loses to the payout answers 409.
 
 ## Signing and async execution
 

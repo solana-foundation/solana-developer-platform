@@ -1,0 +1,1 @@
+ALTER TABLE earn_external_position_detections VALIDATE CONSTRAINT earn_external_detection_org_fk;

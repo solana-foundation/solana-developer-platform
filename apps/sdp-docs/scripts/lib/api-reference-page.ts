@@ -283,6 +283,47 @@ function requestBodySection(body: ApiRequestBody): string[] {
   return lines;
 }
 
+/** Describe each header once, listing statuses only when it applies to a subset. */
+function responseHeaderSection(responses: ApiResponse[]): string[] {
+  type Header = ApiResponse["headers"][number];
+  const groups = new Map<string, { header: Header; statuses: string[] }>();
+  for (const { headers, status } of responses) {
+    for (const header of headers) {
+      // Keep distinct definitions of the same header separate.
+      const key = JSON.stringify(header);
+      const group = groups.get(key) ?? { header, statuses: [] };
+      group.statuses.push(status);
+      groups.set(key, group);
+    }
+  }
+  if (groups.size === 0) return [];
+  const lines = ["## Response headers", ""];
+  const quota = new Set(["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]);
+  const uniformQuota = [...quota].every((name) =>
+    [...groups.values()].some(
+      ({ header, statuses }) => header.name === name && statuses.length === responses.length
+    )
+  );
+  if (uniformQuota) {
+    lines.push(
+      "See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-headers) for `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.",
+      ""
+    );
+  }
+  for (const { header, statuses } of groups.values()) {
+    if (uniformQuota && quota.has(header.name) && statuses.length === responses.length) continue;
+    const scope =
+      statuses.length === responses.length
+        ? ""
+        : `May appear on ${statuses.map(codeSpan).join(", ")}.`;
+    const description = [scope, header.description].filter(Boolean).join(" ");
+    lines.push(
+      ...fieldLines(codeSpan(header.name), header.required, header.schema, description || null, 0)
+    );
+  }
+  return lines;
+}
+
 function statusText(status: string): string {
   const text = STATUS_CODES[status];
   if (text === undefined) throw new Error(`No reason phrase for HTTP status ${status}`);
@@ -350,26 +391,37 @@ function sampleFences(operation: ApiOperation): string[] {
 }
 
 function exampleResponseFences(responses: ApiResponse[]): string[] {
-  const successes = responses.filter(
-    (response) => response.status.startsWith("2") && response.body.kind !== "empty"
-  );
   const specificError = responses.find(
     (response) =>
       !response.status.startsWith("2") &&
       response.description !== GENERIC_ERROR_DESCRIPTION &&
       response.body.kind !== "empty"
   );
-  const selected = [...successes, ...(specificError ? [specificError] : [])];
+  const selected = responses.filter(
+    (response) =>
+      response.body.kind === "json" &&
+      (response.status.startsWith("2") ||
+        response === specificError ||
+        response.body.examples !== undefined)
+  );
   if (selected.length === 0) {
     const first = responses.find((response) => response.body.kind !== "empty");
     if (first) selected.push(first);
   }
   return selected.flatMap((response) => {
     if (response.body.kind === "empty") return [];
-    return [
-      fence("json", `tab="${response.status}"`, JSON.stringify(response.body.example, null, 2)),
+    const tab = (label: string, value: JsonValue) => [
+      fence("json", `tab="${label}"`, JSON.stringify(value, null, 2)),
       "",
     ];
+    const lines = tab(response.status, response.body.example);
+    if (response.body.examples) {
+      for (const [name, { value }] of Object.entries(response.body.examples)) {
+        const label = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+        lines.push(...tab(`${response.status} ${label}`, value));
+      }
+    }
+    return lines;
   });
 }
 
@@ -401,6 +453,7 @@ export function renderOperation(operation: ApiOperation): string {
   lines.push(...parameterSections(operation.parameters));
   if (operation.requestBody !== null) lines.push(...requestBodySection(operation.requestBody));
   lines.push(...responsesSection(operation.responses));
+  lines.push(...responseHeaderSection(operation.responses));
   lines.push("<ApiPanel>", "", "## Example request", "", ...sampleFences(operation));
   const examples = exampleResponseFences(operation.responses);
   if (examples.length > 0) lines.push("## Example responses", "", ...examples);
