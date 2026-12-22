@@ -2,6 +2,8 @@ import {
   customerHistorySchema,
   customerLedgerSchema,
   EARN_CUSTOMER_STATUSES,
+  EARN_CUSTOMER_VIEWS,
+  earnCustomerViewTotalsSchema,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
@@ -192,6 +194,12 @@ function positionsPageSchema(position: typeof earnCorePositionSchema, dashboard 
                 .optional()
                 .describe(
                   "With includeCustomerRoutes and owner addresses. Settled flows by position, including closed positions, with project-specific wallet references."
+                ),
+              customerTotals: z
+                .record(z.enum(EARN_CUSTOMER_VIEWS), earnCustomerViewTotalsSchema)
+                .optional()
+                .describe(
+                  "With includeCustomerRoutes. Totals for each Customers view: active wallets hold an open holding or a pending deposit or withdrawal, closed wallets only have closed positions, and all is both."
                 ),
             })
           : coreSummarySchema

@@ -91,6 +91,10 @@ export function toWalletPositionWire(
   };
 }
 
+export function countsInSummary(hydrated: HydratedVaultPositionValue | undefined): boolean {
+  return hydrated === undefined || !isEarnVaultHoldingEmpty(hydrated);
+}
+
 interface MutableTokenTotal {
   tokenMint: string;
   owners: Set<string>;
@@ -139,7 +143,7 @@ export function summarizeEarnPositions(
     // A holding the live read proves empty holds nothing to count: its first
     // deposit has not landed, or it exited while a movement keeps the close-out
     // waiting. An unreadable holding still counts, as unavailable, never as zero.
-    if (hydrated !== undefined && isEarnVaultHoldingEmpty(hydrated)) continue;
+    if (!countsInSummary(hydrated)) continue;
     positionCount += 1;
     owners.add(holding.ownerAddress);
     const value = hydratedHoldingTokenValue(hydrated);

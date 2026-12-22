@@ -475,6 +475,10 @@ holdings are read live, through `hydrateEarnPositionRows` as the summary reads
 them; membership never depends on that read. A holding the read proves empty
 is left out, one it could not read stays without values, and a closed page or
 a wallet with no open holding makes no RPC call.
+With `includeCustomerRoutes`, the summary's `customerTotals`
+(`earnCustomerTotals`) gives each view's wallet count, deposits, withdrawals,
+earnings and strategies from the same history and counted holdings, with no
+extra RPC call; `customerHistory` still needs `includeOwnerAddresses`.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

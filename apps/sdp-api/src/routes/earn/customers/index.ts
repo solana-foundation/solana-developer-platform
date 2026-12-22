@@ -1,5 +1,4 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type {
   EarnCoreSummaryPosition,
   EarnCustomerStatus,
@@ -22,7 +21,11 @@ import { type AppContext, getEarnRepository } from "@/routes/earn/context";
 import { customerHistory } from "@/routes/earn/core/customer-history";
 import { customerPositionRows } from "@/routes/earn/core/position-discovery";
 import { hydrateEarnPositionRows } from "@/routes/earn/core/position-hydration";
-import { collectAllEarnPositionRows, toWalletPositionWire } from "@/routes/earn/position-summary";
+import {
+  collectAllEarnPositionRows,
+  countsInSummary,
+  toWalletPositionWire,
+} from "@/routes/earn/position-summary";
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import type { Env } from "@/types/env";
 import { earnCustomersQuerySchema } from "./schemas";
@@ -97,10 +100,7 @@ async function readEarnCustomers(
     { sourceType: "address", discoveredIds }
   );
   const positions: EarnCoreSummaryPosition[] = [
-    ...holdings.filter((holding) => {
-      const value = live.get(holding.id);
-      return value === undefined || !isEarnVaultHoldingEmpty(value);
-    }),
+    ...holdings.filter((holding) => countsInSummary(live.get(holding.id))),
     ...watches.unavailable,
   ].map((holding) => {
     const position = toWalletPositionWire(holding, live.get(holding.id));
