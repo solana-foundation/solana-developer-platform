@@ -144,9 +144,10 @@ and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
 custody wallets (the API returns no inactive one, nor its movements) and, in
 Customers and All, the customers rows have named so far, by ID once a row
-carries it: no read lists every customer, so any other is found by pasting its
-address. One address can be a custody wallet's and a customer's at once, so a
-custody wallet goes by its id and an address always names a customer
+carries it. No read lists every customer, so the cache keeps those named
+(`useEarnActivityOwners`) for a return to the tab, and any other is found by
+pasting its address. One address can be a custody wallet's and a customer's at
+once, so a custody wallet goes by its id and an address always names a customer
 (`earnActivityWallet`). The list finds a custody wallet by its address, so All
 offers a pasted one as a customer's only once the wallets are read
 (`pastedActivityWallet`). In Organization any other address says to switch to

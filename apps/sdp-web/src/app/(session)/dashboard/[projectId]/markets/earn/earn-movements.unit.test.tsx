@@ -9,6 +9,7 @@ import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import type { ActivityWallet } from "@sdp/types/unified-transactions";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
@@ -224,19 +225,24 @@ function LinkedActivity(props: ActivityProps) {
   return <EarnMovements link={useEarnActivityLink(true, feed.operations)} {...props} />;
 }
 
+/** The project's cache, which outlives Activity: a second render in one test is a return to it. */
+let cache = new Map();
+
 function renderActivity(props: Partial<ActivityProps> = {}) {
   const onReview = vi.fn();
   const element = () => (
-    <EnglishTestI18n>
-      <LinkedActivity
-        onReview={onReview}
-        positions={[treasuryPosition, reservePosition]}
-        shelf={[treasury, reserve]}
-        strategies={[treasury, reserve]}
-        wallets={[treasuryWallet, opsWallet]}
-        {...props}
-      />
-    </EnglishTestI18n>
+    <SWRConfig value={{ provider: () => cache }}>
+      <EnglishTestI18n>
+        <LinkedActivity
+          onReview={onReview}
+          positions={[treasuryPosition, reservePosition]}
+          shelf={[treasury, reserve]}
+          strategies={[treasury, reserve]}
+          wallets={[treasuryWallet, opsWallet]}
+          {...props}
+        />
+      </EnglishTestI18n>
+    </SWRConfig>
   );
   const view = render(element());
   return { onReview, rerender: () => view.rerender(element()), unmount: view.unmount };
@@ -273,6 +279,7 @@ const linked: { operation: Operation | null | undefined; lookups: (string | null
 
 beforeEach(() => {
   vi.clearAllMocks();
+  cache = new Map();
   Object.assign(feed, {
     operations: [],
     activeIds: [],
@@ -846,6 +853,15 @@ describe("Activity states", () => {
     expect(window.location.search).toBe(search);
   });
 
+  it("starts another asset owner's list without this one's Filter or page", () => {
+    const filter = "activityKind=earn.deposit&activityStatus=deposited&activityStrategy=reserve";
+    window.history.replaceState(null, "", `/?tab=movements&${filter}&activityPage=2`);
+    renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "Customers" }));
+    expect(window.location.search).toBe("?tab=movements&scope=customers");
+    expect(reads.historyFilters.at(-1)).toEqual({ scope: "customers", status: "movement" });
+  });
+
   it.each<[string, string, Partial<ActivityProps>]>([
     ["strategy", "activityStrategy=reserve", { shelf: undefined, shelfFailed: true }],
     ["wallet", "activityWallet=cwlt_ops", { wallets: undefined, walletsFailed: true }],
@@ -1112,6 +1128,26 @@ describe("Activity filter", () => {
     expect(walletChoices()).toEqual({
       listed: ["Any", "2ojv9B…WGHG8S", ...everyone.slice(1)],
       picked: ["2ojv9B…WGHG8S"],
+    });
+  });
+
+  it("still offers every customer seen on a return to one customer's list", async () => {
+    const quiet = "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH";
+    window.history.replaceState(null, "", "/?tab=movements&scope=customers");
+    const theirs = depositFrom({ ownerAddress: OWNER }, "theirs", 1);
+    reads.history.operations = [depositFrom({ ownerAddress: quiet }, "others", 2), theirs];
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "9WzDXw…YtAWWM");
+    view.unmount();
+
+    reads.history.operations = [theirs];
+    renderActivity();
+    expect(rowIds()).toEqual(["theirs"]);
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices()).toEqual({
+      listed: ["Any", "9WzDXw…YtAWWM", "HN7cAB…e4YWrH"],
+      picked: ["9WzDXw…YtAWWM"],
     });
   });
 

@@ -21,7 +21,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { z } from "zod";
 import {
   ActivityScopePicker,
@@ -49,12 +49,10 @@ import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
-  type EarnActivityOwners,
   earnActivityWallet,
   earnActivityWalletOptions,
   earnActivityWalletValue,
   pastedActivityWallet,
-  rememberActivityOwners,
 } from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
 import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
@@ -91,6 +89,7 @@ import {
   type EarnActivityLink,
   isLinkedMovement,
 } from "./use-earn-activity-link";
+import { useEarnActivityOwners } from "./use-earn-activity-owners";
 import { useEarnActiveMovementIds, useEarnMovementHistory } from "./use-earn-movement-reads";
 
 /** Direction, as the Filter offers it and the Movement column names it. */
@@ -898,9 +897,7 @@ function useEarnActivityRows(
     t,
     walletById,
   ]);
-  const [known, setOwners] = useState<EarnActivityOwners>(() => new Map());
-  const owners = rememberActivityOwners(known, described);
-  if (owners !== known) setOwners(owners);
+  const owners = useEarnActivityOwners(described);
   const listed = reads.never
     ? []
     : described.filter(({ operation }) => matchesEarnMovementQuery(operation, query, listedIds));
