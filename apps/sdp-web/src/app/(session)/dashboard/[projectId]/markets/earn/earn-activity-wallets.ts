@@ -1,6 +1,7 @@
-import type { OperationSource } from "@sdp/types/operations";
+import { type OperationSource, operationSourceSchema } from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { FilterMenuSearchOption } from "@sdp/ui/filter-menu";
+import { z } from "zod";
 import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
 import { shortenMarketAddress } from "./earn-format";
 import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
@@ -42,7 +43,11 @@ export function earnActivityWalletValue(wallet: OperationSource): string {
  * The wallet Activity's Filter holds: one its list names, or an address pasted that no row has
  * named, which may yet prove to be a custody wallet's (`resolveActivityWallet`).
  */
-export type EarnActivityWalletPick = OperationSource | { address: string };
+const earnActivityWalletPickSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("listed"), wallet: operationSourceSchema }),
+  z.object({ kind: z.literal("pasted"), address: z.string() }),
+]);
+export type EarnActivityWalletPick = z.infer<typeof earnActivityWalletPickSchema>;
 
 /**
  * The wallet a Filter value names. One address can be a custody wallet's and a customer's at once,
@@ -58,8 +63,12 @@ export function earnActivityWalletPick(
   wallets: readonly EarnFundingWallet[] | undefined,
   owners: EarnActivityOwners
 ): EarnActivityWalletPick {
-  if (wallets?.some(({ id }) => id === value)) return { walletId: value };
-  return owners.has(value) ? { ownerAddress: value } : { address: value };
+  if (wallets?.some(({ id }) => id === value)) {
+    return { kind: "listed", wallet: { walletId: value } };
+  }
+  return owners.has(value)
+    ? { kind: "listed", wallet: { ownerAddress: value } }
+    : { kind: "pasted", address: value };
 }
 
 /**
@@ -77,7 +86,7 @@ export function resolveActivityWallet(
   scope: ActivityScope,
   wallets: readonly EarnFundingWallet[] | undefined
 ): OperationSource | undefined {
-  if (pick === undefined || !("address" in pick)) return pick;
+  if (pick?.kind !== "pasted") return pick?.wallet;
   const custody =
     scope === "all" ? wallets?.find(({ publicKey }) => publicKey === pick.address) : undefined;
   return custody === undefined ? { ownerAddress: pick.address } : { walletId: custody.id };

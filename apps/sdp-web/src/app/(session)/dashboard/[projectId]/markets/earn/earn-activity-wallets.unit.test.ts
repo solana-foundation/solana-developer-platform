@@ -99,42 +99,45 @@ describe("pastedActivityWallet", () => {
 describe("earnActivityWalletPick", () => {
   it("goes back from a listed value to the wallet it names", () => {
     for (const wallet of [{ walletId: "cwlt_treasury" }, { ownerAddress: ACME }]) {
-      expect(earnActivityWalletPick(earnActivityWalletValue(wallet), wallets, owners)).toEqual(
-        wallet
-      );
+      expect(earnActivityWalletPick(earnActivityWalletValue(wallet), wallets, owners)).toEqual({
+        kind: "listed",
+        wallet,
+      });
     }
   });
 
   it("keeps an address no row has named apart, until one does", () => {
-    const pasted = { address: TREASURY };
+    const pasted = { kind: "pasted", address: TREASURY };
     expect(earnActivityWalletPick(TREASURY, undefined, owners)).toEqual(pasted);
     // The pick stays listed, and choosing it again there names no customer.
     expect(values("all", { ownerAddress: TREASURY })).toContain(TREASURY);
     expect(earnActivityWalletPick(TREASURY, wallets, owners)).toEqual(pasted);
     expect(earnActivityWalletPick(TREASURY, wallets, new Map([[TREASURY, "acme"]]))).toEqual({
-      ownerAddress: TREASURY,
+      kind: "listed",
+      wallet: { ownerAddress: TREASURY },
     });
   });
 });
 
 describe("resolveActivityWallet", () => {
   it("turns a pasted custody address into its wallet, once the wallets are read", () => {
-    const pasted = { address: TREASURY };
+    const pasted = { kind: "pasted", address: TREASURY } as const;
     const customer = { ownerAddress: TREASURY };
     expect(resolveActivityWallet(pasted, "all", undefined)).toEqual(customer);
     expect(resolveActivityWallet(pasted, "all", [])).toEqual(customer);
     expect(resolveActivityWallet(pasted, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
     // Customers takes no custody wallet, so there the address is only ever a customer's.
     expect(resolveActivityWallet(pasted, "customers", wallets)).toEqual(customer);
-    expect(resolveActivityWallet({ address: ACME }, "all", wallets)).toEqual({
+    expect(resolveActivityWallet({ kind: "pasted", address: ACME }, "all", wallets)).toEqual({
       ownerAddress: ACME,
     });
   });
 
   it("leaves a wallet picked from the list alone, a customer at a custody address included", () => {
-    for (const pick of [{ ownerAddress: TREASURY }, { walletId: "cwlt_ops" }, undefined]) {
-      expect(resolveActivityWallet(pick, "all", wallets)).toBe(pick);
+    for (const wallet of [{ ownerAddress: TREASURY }, { walletId: "cwlt_ops" }]) {
+      expect(resolveActivityWallet({ kind: "listed", wallet }, "all", wallets)).toBe(wallet);
     }
+    expect(resolveActivityWallet(undefined, "all", wallets)).toBeUndefined();
   });
 });
 
