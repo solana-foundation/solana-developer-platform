@@ -635,21 +635,25 @@ describe("queued withdrawal capability", () => {
         providerReference: VAULT_A,
         requestAddress: VAULT_B,
         receipt,
+        logsReadable: true,
         shareDecimals: 6,
         assetDecimals: 6,
       })
-    ).resolves.toEqual([
-      {
-        kind: "withdrawalFulfilled",
-        requestAddress: VAULT_B,
-        owner: OWNER,
-        assetMint: DEPOSIT_MINT,
-        nonce: "3",
-        sharesBurned: "2.5",
-        assetsPaid: "2.4875",
-        fulfilledAt: "1800000100",
-      },
-    ]);
+    ).resolves.toEqual({
+      conclusive: false,
+      events: [
+        {
+          kind: "withdrawalFulfilled",
+          requestAddress: VAULT_B,
+          owner: OWNER,
+          assetMint: DEPOSIT_MINT,
+          nonce: "3",
+          sharesBurned: "2.5",
+          assetsPaid: "2.4875",
+          fulfilledAt: "1800000100",
+        },
+      ],
+    });
     expect(mocks.parseVedaWithdrawalLifecycleEvents).toHaveBeenCalledWith(receipt, {
       queueProgramAddress: address(QUEUE_PROGRAM),
       shareDecimals: 6,

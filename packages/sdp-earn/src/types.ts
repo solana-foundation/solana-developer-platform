@@ -666,10 +666,17 @@ export interface EarnVaultQueuedWithdrawalReceipt {
   };
 }
 
+export interface EarnVaultQueuedWithdrawalLifecycleResult {
+  events: readonly EarnVaultQueuedWithdrawalLifecycleEvent[];
+  /** A missing event rules out a close only when all emission paths were readable. */
+  conclusive: boolean;
+}
+
 export interface EarnVaultQueuedWithdrawalLifecycleInput {
   providerReference: string;
   requestAddress: string;
   receipt: EarnVaultQueuedWithdrawalReceipt;
+  logsReadable: boolean;
   shareDecimals: number;
   assetDecimals: number;
 }
@@ -1122,7 +1129,7 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
   decodeQueuedWithdrawalLifecycleEvents(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalLifecycleInput
-  ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]>;
+  ): Promise<EarnVaultQueuedWithdrawalLifecycleResult>;
 }
 
 /**

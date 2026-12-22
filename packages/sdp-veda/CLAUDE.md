@@ -107,7 +107,10 @@ and builds use `confirmed`. A closed request alone cannot establish settlement.
 Pass the finalized JSON receipt to the SDK's `parseTransactionLifecycleEvents`
 with only the configured queue program. Requests appear in logs, but solver
 fills can appear only in Anchor event CPIs. Keep the inner instructions and
-loaded addresses so the SDK can resolve the emitting program.
+loaded addresses so the SDK can resolve the emitting program. The decoder
+marks a receipt conclusive for absence only with complete logs and resolvable
+inner programs. An incomplete receipt cannot hide a verified close elsewhere
+in finalized history.
 
 ## Slippage protection is never invented
 

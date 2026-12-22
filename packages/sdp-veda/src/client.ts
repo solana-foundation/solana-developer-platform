@@ -14,8 +14,10 @@ import type {
   EarnVaultQueuedWithdrawalCancelInput,
   EarnVaultQueuedWithdrawalLifecycleEvent,
   EarnVaultQueuedWithdrawalLifecycleInput,
+  EarnVaultQueuedWithdrawalLifecycleResult,
   EarnVaultQueuedWithdrawalQuote,
   EarnVaultQueuedWithdrawalQuoteInput,
+  EarnVaultQueuedWithdrawalReceipt,
   EarnVaultQueuedWithdrawalRequest,
   EarnVaultQueuedWithdrawalRequestInput,
   EarnVaultQueuedWithdrawalRequestInputByAddress,
@@ -34,7 +36,7 @@ import type {
 } from "@sdp/earn/types";
 import { vedaDeployment } from "@sdp/types/veda-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
+import { address, isAddress } from "@solana/kit";
 import { SdpVedaError } from "./errors";
 import {
   toClusterConfig,
@@ -576,7 +578,7 @@ export class VedaVaultDirectClient
   async decodeQueuedWithdrawalLifecycleEvents(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalLifecycleInput
-  ): Promise<readonly EarnVaultQueuedWithdrawalLifecycleEvent[]> {
+  ): Promise<EarnVaultQueuedWithdrawalLifecycleResult> {
     const cluster = CLUSTER_BY_SDP_ENVIRONMENT[ctx.environment];
     const queueProgramAddress = vedaClusterConfig(cluster).queueProgramAddress;
     if (!queueProgramAddress) {
@@ -586,11 +588,15 @@ export class VedaVaultDirectClient
           "cannot be authenticated."
       );
     }
-    return parseVedaWithdrawalLifecycleEvents(input.receipt, {
+    const events = parseVedaWithdrawalLifecycleEvents(input.receipt, {
       queueProgramAddress,
       shareDecimals: input.shareDecimals,
       assetDecimals: input.assetDecimals,
     }).map(toEarnQueuedWithdrawalLifecycleEvent);
+    return {
+      events,
+      conclusive: input.logsReadable && hasReadableInnerInstructions(input.receipt),
+    };
   }
 
   /**
@@ -679,4 +685,27 @@ export class VedaVaultDirectClient
       }
     );
   }
+}
+
+function hasReadableInnerInstructions({
+  transaction,
+  meta,
+}: EarnVaultQueuedWithdrawalReceipt): boolean {
+  const { innerInstructions, loadedAddresses } = meta;
+  if (!innerInstructions) return false;
+  if (innerInstructions.length === 0) return true;
+
+  // The decoder skips unknown emitters. A missing lookup key can hide a
+  // solver fill, so every program index must resolve before we infer absence.
+  const keys = [
+    ...transaction.message.accountKeys,
+    ...(loadedAddresses?.writable ?? []),
+    ...(loadedAddresses?.readonly ?? []),
+  ];
+  return innerInstructions.every(({ instructions }) =>
+    instructions.every(({ programIdIndex }) => {
+      const program = keys[Number(programIdIndex)];
+      return program !== undefined && isAddress(program);
+    })
+  );
 }

@@ -1596,7 +1596,6 @@ export function parseVedaWithdrawalLifecycleEvents(
   receipt: EarnVaultQueuedWithdrawalReceipt,
   scales: VedaWithdrawalLifecycleScales
 ): readonly VedaWithdrawalLifecycleEvent[] {
-  if (receipt.meta.err !== null) return [];
   const shareDecimals = mintDecimals(scales.shareDecimals, "share decimals");
   const assetDecimals = mintDecimals(scales.assetDecimals, "asset decimals");
   return parseTransactionLifecycleEvents(
