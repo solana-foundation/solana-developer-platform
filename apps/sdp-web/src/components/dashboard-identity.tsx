@@ -3,9 +3,11 @@
 import { isAddress } from "@solana/kit";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { walletHref } from "@/app/(session)/dashboard/[projectId]/activity/transaction-module-hrefs";
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { EntityLink } from "@/components/entity-link";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { DashboardFlags } from "@/flags/dashboard";
 import { DASHBOARD_PAYMENTS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
@@ -18,13 +20,9 @@ export type IdentityTarget =
   | { kind: "address"; address: string }
   | { kind: "signature"; signature: string };
 
-function ExplorerLink({
-  target,
-  children,
-}: {
-  target: Extract<IdentityTarget, { kind: "address" | "signature" }>;
-  children: ReactNode;
-}) {
+type ExplorerTarget = Extract<IdentityTarget, { kind: "address" | "signature" }>;
+
+function ExplorerLink({ target, children }: { target: ExplorerTarget; children: ReactNode }) {
   const cluster = useSolanaCluster();
   const url =
     target.kind === "address"
@@ -44,37 +42,35 @@ function ExplorerLink({
 }
 
 /** Only route by a reference supplied by the current project's read. A display label is never an ID. */
+function dashboardPath(target: Exclude<IdentityTarget, ExplorerTarget>, flags: DashboardFlags) {
+  const earn = flags.markets && flags.earn;
+  switch (target.kind) {
+    case "customer":
+      return earn && isAddress(target.address)
+        ? earnTabHref("customers", { customers: "all", customer: target.address })
+        : null;
+    case "wallet":
+      return flags.custody ? walletHref(target.id) : null;
+    case "contact":
+      return flags.payments
+        ? `${DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty}/${encodeURIComponent(target.id)}`
+        : null;
+    case "strategy":
+      return earn ? earnStrategyHref(target.id) : null;
+    case "token":
+      return flags.issuance ? `/dashboard/issuance/${encodeURIComponent(target.id)}` : null;
+  }
+}
+
 function IdentityLabel({ target, children }: { target: IdentityTarget; children: ReactNode }) {
   const href = useProjectHref();
   const flags = useOptionalDashboardWorkspace()?.flags;
-  let path: string;
-  switch (target.kind) {
-    case "address":
-      if (!isAddress(target.address)) return children;
-      return <ExplorerLink target={target}>{children}</ExplorerLink>;
-    case "signature":
-      return <ExplorerLink target={target}>{children}</ExplorerLink>;
-    case "customer":
-      if (!flags?.markets || !flags.earn || !isAddress(target.address)) return children;
-      path = earnTabHref("customers", { customers: "all", customer: target.address });
-      break;
-    case "wallet":
-      if (!flags?.custody) return children;
-      path = `/dashboard/wallets/${encodeURIComponent(target.id)}`;
-      break;
-    case "contact":
-      if (!flags?.payments) return children;
-      path = `${DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty}/${encodeURIComponent(target.id)}`;
-      break;
-    case "strategy":
-      if (!flags?.markets || !flags.earn) return children;
-      path = earnStrategyHref(target.id);
-      break;
-    case "token":
-      if (!flags?.issuance) return children;
-      path = `/dashboard/issuance/${encodeURIComponent(target.id)}`;
-      break;
+  if (target.kind === "address" && !isAddress(target.address)) return children;
+  if (target.kind === "address" || target.kind === "signature") {
+    return <ExplorerLink target={target}>{children}</ExplorerLink>;
   }
+  const path = flags && dashboardPath(target, flags);
+  if (!path) return children;
   return (
     <EntityLink href={href(path)} prefetch={false}>
       {children}
