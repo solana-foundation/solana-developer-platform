@@ -227,10 +227,15 @@ export function accessRoleOf(
   return preset === undefined ? "custom" : preset;
 }
 
+export const API_KEY_WALLET_CHOICES = ["all", "selected", "none"] as const;
+
+export type ApiKeyWalletChoice = (typeof API_KEY_WALLET_CHOICES)[number];
+
 export type ApiKeyWalletAccess =
   | { kind: "unchosen" }
   | { kind: "all" }
-  | { kind: "selected"; walletIds: string[] };
+  | { kind: "selected"; walletIds: string[] }
+  | { kind: "none" };
 
 export function walletAccessOfKey(key: {
   walletScope: ApiKeyWalletScope;
@@ -240,7 +245,9 @@ export function walletAccessOfKey(key: {
     case "all":
       return { kind: "all" };
     case "selected":
-      return { kind: "selected", walletIds: key.walletIds };
+      return key.walletIds.length === 0
+        ? { kind: "none" }
+        : { kind: "selected", walletIds: key.walletIds };
     default: {
       const unknownScope: never = key.walletScope;
       throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
@@ -250,16 +257,18 @@ export function walletAccessOfKey(key: {
 
 export function withWalletScope(
   access: ApiKeyWalletAccess,
-  scope: ApiKeyWalletScope
+  choice: ApiKeyWalletChoice
 ): ApiKeyWalletAccess {
-  switch (scope) {
+  switch (choice) {
     case "all":
       return { kind: "all" };
     case "selected":
       return access.kind === "selected" ? access : { kind: "selected", walletIds: [] };
+    case "none":
+      return { kind: "none" };
     default: {
-      const unknownScope: never = scope;
-      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+      const unknownChoice: never = choice;
+      throw new Error(`Unknown wallet choice: ${String(unknownChoice)}`);
     }
   }
 }
@@ -276,6 +285,8 @@ export function resolveWalletAccess(access: ApiKeyWalletAccess): ApiKeyWalletAcc
       return { kind: "ready", walletScope: "all", selectedWalletIds: [] };
     case "selected":
       return { kind: "ready", walletScope: "selected", selectedWalletIds: access.walletIds };
+    case "none":
+      return { kind: "ready", walletScope: "selected", selectedWalletIds: [] };
     default: {
       const unknownAccess: never = access;
       throw new Error(`Unknown wallet access: ${JSON.stringify(unknownAccess)}`);

@@ -310,6 +310,23 @@ export function ApiKeyWalletAccessFields({
             </span>
           </span>
         </label>
+        <label className="flex items-start gap-3 rounded-lg border border-border-default p-3">
+          <input
+            type="radio"
+            name="wallet-scope"
+            checked={access.kind === "none"}
+            onChange={() => onChange(withWalletScope(access, "none"))}
+            className="mt-1"
+          />
+          <span>
+            <span className="block text-sm font-medium text-primary">
+              {t("DashboardCustody.apiKeyWalletsNone")}
+            </span>
+            <span className="mt-1 block text-xs text-secondary">
+              {t("DashboardCustody.apiKeyNoWalletsHelper")}
+            </span>
+          </span>
+        </label>
       </div>
       {access.kind === "selected" ? (
         <div className="mt-4">

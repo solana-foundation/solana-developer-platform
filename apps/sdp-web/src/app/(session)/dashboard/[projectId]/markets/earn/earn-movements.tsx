@@ -37,13 +37,14 @@ import {
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { DashboardIdentity, type IdentityTarget } from "@/components/dashboard-identity";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
-import { earnStrategyHref } from "@/lib/earn-routes";
+import { type EarnTabId, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
@@ -668,8 +669,30 @@ function earnActivityOlder(
   };
 }
 
-/** Nothing yet, nothing matching or a failed read sits in the middle of the footprint. */
+/** Nothing matching or a failed read sits in the middle of the footprint. */
 const EARN_ACTIVITY_CENTERED = "flex flex-1 flex-col justify-center";
+const EARN_ACTIVITY_NOTHING_YET = "mt-3 md:mt-11";
+
+const EARN_ACTIVITY_EMPTY = {
+  organization: {
+    description: "DashboardEarn.activity.emptyOrganizationLine",
+    action: "DashboardEarn.activity.viewStrategies",
+    tab: "strategies",
+  },
+  customers: {
+    description: "DashboardEarn.activity.emptyCustomersLine",
+    action: "DashboardMarkets.customers.openEmbed",
+    tab: "integration",
+  },
+  all: {
+    description: "DashboardEarn.activity.emptyAllLine",
+    action: "DashboardEarn.activity.viewStrategies",
+    tab: "strategies",
+  },
+} as const satisfies Record<
+  ActivityScope,
+  { description: MessageKey; action: MessageKey; tab: EarnTabId }
+>;
 
 /** Why a query lists nothing, and the one way on from there. */
 function EarnActivityEmpty({
@@ -684,6 +707,8 @@ function EarnActivityEmpty({
   queryActive: boolean;
 }) {
   const t = useTranslations();
+  const href = useProjectHref();
+  const empty = EARN_ACTIVITY_EMPTY[useActivityScope()];
   if (filterFailed) {
     return (
       <ListEmptyState
@@ -719,7 +744,17 @@ function EarnActivityEmpty({
       />
     );
   }
-  return <ListEmptyState message={t("DashboardEarn.core.noOperationsTitle")} />;
+  return (
+    <ListEmptyState
+      action={
+        <Button asChild>
+          <DashboardTabLink href={href(earnTabHref(empty.tab))}>{t(empty.action)}</DashboardTabLink>
+        </Button>
+      }
+      description={t(empty.description)}
+      message={t("DashboardEarn.core.noOperationsTitle")}
+    />
+  );
 }
 
 /**
@@ -731,6 +766,7 @@ function EarnActivityBody({
   filterFailed,
   filterLoading,
   linkedIds,
+  nothingYet,
   older,
   onClear,
   onReview,
@@ -744,6 +780,7 @@ function EarnActivityBody({
   filterFailed: boolean;
   filterLoading: boolean;
   linkedIds: ReadonlySet<string>;
+  nothingYet: boolean;
   older: EarnActivityOlder | undefined;
   onClear: () => void;
   onReview: (operation: Operation) => void;
@@ -768,7 +805,7 @@ function EarnActivityBody({
   if (filterLoading) return <EarnTableSkeleton columns={HOLDINGS_MOVEMENT_COLUMNS} rows={4} />;
   if (total === 0) {
     return (
-      <div className={EARN_ACTIVITY_CENTERED}>
+      <div className={nothingYet ? EARN_ACTIVITY_NOTHING_YET : EARN_ACTIVITY_CENTERED}>
         <EarnActivityEmpty
           filterFailed={filterFailed}
           older={older}
@@ -1072,6 +1109,7 @@ function EarnMovementList({
         filterFailed={filterFailed}
         filterLoading={filterLoading}
         linkedIds={linkedIds}
+        nothingYet={nothingYet}
         older={older}
         onClear={() => changeQuery({})}
         onReview={onReview}
