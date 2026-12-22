@@ -73,20 +73,33 @@ export function parseSdpTermsMarkdown(markdown: string): SdpTermsSection[] {
  * binding in English, so it is not a translated catalog. An organization that accepted an earlier
  * version is asked again (`OrganizationTerms`).
  *
- * Changing a word means a new `version`: `apps/sdp-api/src/services/sdp-terms.test.ts` pins each
+ * Changing a word means a new `version` and a new `enforcedFrom`: `apps/sdp-api/src/services/sdp-terms.test.ts` pins each
  * version to a hash of its text.
  */
 export const SDP_TERMS: {
   version: string;
   title: string;
   effectiveDate: string;
+  /**
+   * The instant (UTC) this version is enforced from: the dashboard then holds every organization
+   * that has not accepted it, and the API Worker emails their admins. Before it, an admin can
+   * already accept at `ACCEPT_TERMS_PATH`. Leave a few days, so both apps serve the version first.
+   * Null enforces nothing and emails nobody.
+   */
+  enforcedFrom: string | null;
   sections: readonly SdpTermsSection[];
 } = {
   version: "2026-12-22",
   title: "Terms of Use",
   effectiveDate: "Last Modified: December 22, 2026",
+  enforcedFrom: null,
   sections: parseSdpTermsMarkdown(SDP_TERMS_MARKDOWN),
 };
+
+/** Whether the current terms are enforced at `now` (`SDP_TERMS.enforcedFrom`). */
+export function isTermsAcceptanceEnforced(now: Date): boolean {
+  return SDP_TERMS.enforcedFrom !== null && Date.parse(SDP_TERMS.enforcedFrom) <= now.getTime();
+}
 
 /** Where an admin accepts the current terms for their organization; the updated-terms email links it. */
 export const ACCEPT_TERMS_PATH = "/accept-terms";

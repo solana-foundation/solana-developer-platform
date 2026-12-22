@@ -130,7 +130,7 @@ export const organizationTermsSchema = z
     }),
     acceptanceRequired: withOpenApi(organizationTermsSchemaBase.shape.acceptanceRequired, {
       description:
-        "True until an admin accepts this version for the organization. The dashboard waits for it; API requests don't.",
+        "True until an admin accepts this version for the organization. The dashboard waits for it once the version is enforced; API requests don't.",
       example: false,
     }),
   })

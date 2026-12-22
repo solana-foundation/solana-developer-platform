@@ -125,9 +125,9 @@ export function defineDashboardFlags({
     key: "terms-acceptance-gate",
     adapter: vercel(),
     identify,
-    defaultValue: flagDefault("SDP_FLAG_TERMS_ACCEPTANCE_GATE", false),
+    defaultValue: flagDefault("SDP_FLAG_TERMS_ACCEPTANCE_GATE", true),
     description:
-      "Hold the dashboard behind the current Terms of Use until an admin accepts them for the organization.",
+      "Emergency off switch for the Terms of Use screen. The terms' start date in code turns it on; nothing needs setting here.",
     options: [
       { value: false, label: "Not enforced" },
       { value: true, label: "Acceptance required" },

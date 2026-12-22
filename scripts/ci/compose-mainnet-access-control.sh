@@ -56,11 +56,11 @@ case "${ACTION}" in
     fi
     args=(payment-request-expiry "${ACTION#payment-expiry-}")
     ;;
-  terms-notice-check|terms-notice-send)
+  terms-notice-check)
     if [[ -n "${ORGANIZATION_ID}${COUNTRY}${REASON}${TICKET}${release_sha}" ]]; then
       echo 'Leave the other fields blank for the terms notice.' >&2; exit 1
     fi
-    args=(terms-notice "${ACTION#terms-notice-}")
+    args=(terms-notice check)
     ;;
   *) echo 'Invalid action.' >&2; exit 1 ;;
 esac

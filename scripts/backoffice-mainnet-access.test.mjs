@@ -171,26 +171,21 @@ for (const target of ["prod", "stage"]) {
 }
 
 for (const target of ["prod", "stage"]) {
-  for (const action of ["check", "send"]) {
-    test(`${target} terms notice ${action} needs approval only to send on prod`, (t) => {
-      const result = compose(t, {
-        TARGET: target,
-        ACTION: `terms-notice-${action}`,
-        ORGANIZATION_ID: "",
-        REASON: "",
-        TICKET: "",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(
-        result.output,
-        `args=terms-notice|${action}\ngated=${target === "prod" && action === "send"}\nrelease_sha=\n`
-      );
+  test(`${target} terms notice check needs no approval`, (t) => {
+    const result = compose(t, {
+      TARGET: target,
+      ACTION: "terms-notice-check",
+      ORGANIZATION_ID: "",
+      REASON: "",
+      TICKET: "",
     });
-  }
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "args=terms-notice|check\ngated=false\nrelease_sha=\n");
+  });
 }
 
 test("the terms notice takes no other field", (t) => {
-  assert.equal(compose(t, { ACTION: "terms-notice-send" }).status, 1);
+  assert.equal(compose(t, { ACTION: "terms-notice-check" }).status, 1);
 });
 
 for (const target of ["prod", "stage"]) {

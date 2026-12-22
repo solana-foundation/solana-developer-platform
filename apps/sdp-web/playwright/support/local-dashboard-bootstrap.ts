@@ -42,6 +42,7 @@ const PLAYWRIGHT_LOCAL_USER_ID = "usr_e2e_dashboard_admin";
 const PLAYWRIGHT_LOCAL_MEMBER_ID = "mem_e2e_dashboard_admin";
 const PLAYWRIGHT_ORGANIZATION_BASE_SETTINGS = {
   enableProductionProject: true,
+  testAutomationOrg: true,
 } satisfies OrganizationSettings;
 const PLAYWRIGHT_LOCAL_ORG_AUTH_ID = "aoi_e2e_dashboard";
 const PLAYWRIGHT_LOCAL_USER_AUTH_ID = "aui_e2e_dashboard";

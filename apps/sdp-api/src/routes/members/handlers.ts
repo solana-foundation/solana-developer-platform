@@ -150,10 +150,10 @@ export const getCurrentMember = async (c: AppContext) => {
   if (!member) {
     throw unauthorized("Organization membership is inactive");
   }
-  const exempt = c.get("organizationEntitlements")?.termsAcceptanceExempt === true;
+  const isTestAutomation = c.get("organizationEntitlements")?.testAutomationOrg === true;
   const terms: OrganizationTerms = {
     version: SDP_TERMS.version,
-    acceptanceRequired: !accepted && !exempt && isOrganizationAdmitted(c),
+    acceptanceRequired: !accepted && !isTestAutomation && isOrganizationAdmitted(c),
   };
   return success(c, {
     memberId: member.memberId,

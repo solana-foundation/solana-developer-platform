@@ -15,7 +15,8 @@ const TERMS_TEXT_BY_VERSION = {
 } as const satisfies Record<string, string>;
 
 function textHash(): string {
-  const { version: _version, ...text } = SDP_TERMS;
+  // The date it is enforced from is set or moved without changing what anyone accepts.
+  const { version: _version, enforcedFrom: _enforcedFrom, ...text } = SDP_TERMS;
   return createHash("sha256").update(JSON.stringify(text)).digest("hex");
 }
 
@@ -25,6 +26,11 @@ describe("SDP Terms and Conditions", () => {
       version: SDP_TERMS.version,
       hash: new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION)).get(SDP_TERMS.version),
     });
+  });
+
+  it("is enforced from a UTC instant, or not yet", () => {
+    const { enforcedFrom } = SDP_TERMS;
+    if (enforcedFrom !== null) expect(new Date(enforcedFrom).toISOString()).toBe(enforcedFrom);
   });
 
   it("reads every line of the source text into a section", () => {

@@ -15,6 +15,8 @@
  *   schedule), or an operation failed with it. One alert per wallet, flow and UTC day, so a
  *   flow that keeps failing emails once.
  *
+ * - The updated Terms of Use, once per organization and version from the moment they are enforced.
+ *
  * Each alert is written once per source (`source_key` is unique) with a delivery row per
  * recipient: every active admin who has not turned its topic off (`ADMIN_ALERT_KIND_TOPICS`), in the transaction that moves its cursor; `deliver.ts` sends them after that commits.
  */
@@ -22,7 +24,7 @@
 import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
-import { SDP_TERMS } from "@sdp/types/mainnet-access";
+import { isTermsAcceptanceEnforced, SDP_TERMS } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_ROLES, type OrganizationRole } from "@sdp/types/roles";
 import { normalizeStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
@@ -825,71 +827,86 @@ const termsNoticeOrganizationSchema = z.object({
 });
 
 /**
- * The active organizations the dashboard asks to accept the current terms. On a mainnet-only
- * deployment one still waiting for mainnet is left out: it accepts them with its request. So is an
- * organization exempt from accepting (`termsAcceptanceExempt`).
+ * Who the updated terms email still has to reach: every admin of an active organization that owes
+ * an acceptance and has had no email about this version. An organization created after the terms
+ * were enforced is left out, since nothing was updated for it. So is one still waiting for mainnet
+ * on a mainnet-only deployment, which accepts them with its request, and a test automation one.
  */
-async function organizationsOwingTerms(env: Env, db: DatabaseExecutor) {
+async function termsNoticeRecipients(env: Env, db: DatabaseExecutor) {
   const rows = await db.queryMany<Record<string, unknown>>(
     `SELECT o.id, o.name, o.settings, clerk.provider_org_id AS clerk_organization_id
        FROM organizations o
        JOIN LATERAL (
          SELECT i.provider_org_id FROM auth_organization_identities i
           WHERE i.organization_id = o.id AND i.provider = 'clerk'
-          ORDER BY i.created_at DESC LIMIT 1
+          ORDER BY sdp_try_parse_timestamp(i.created_at) DESC NULLS LAST, i.id DESC LIMIT 1
        ) clerk ON TRUE
       WHERE o.status = 'active'
+        AND (?::timestamptz IS NULL OR sdp_try_parse_timestamp(o.created_at) < ?::timestamptz)
         AND NOT EXISTS (
           SELECT 1 FROM organization_terms_acceptances a
            WHERE a.organization_id = o.id AND a.terms_version = ? AND a.status = 'accepted'
         )
+        AND NOT EXISTS (
+          SELECT 1 FROM admin_alerts sent WHERE sent.source_key = 'terms:' || o.id || ':' || ?
+        )
       ORDER BY o.id`,
-    [SDP_TERMS.version]
+    [SDP_TERMS.enforcedFrom, SDP_TERMS.enforcedFrom, SDP_TERMS.version, SDP_TERMS.version]
   );
-  return rows
-    .map((row) => termsNoticeOrganizationSchema.parse(row))
-    .filter(({ settings }) => {
-      const entitlements = parseOrganizationEntitlements(settings, productionProjectsAllowed(env));
-      if (entitlements.termsAcceptanceExempt) return false;
-      return sandboxProjectsAllowed(env) || entitlements.enableProductionProject === true;
-    });
+  const notices = [];
+  for (const row of rows) {
+    const organization = termsNoticeOrganizationSchema.parse(row);
+    const entitlements = parseOrganizationEntitlements(
+      organization.settings,
+      productionProjectsAllowed(env)
+    );
+    if (entitlements.testAutomationOrg) continue;
+    if (!sandboxProjectsAllowed(env) && entitlements.enableProductionProject !== true) continue;
+    const recipients = adminsFor("terms_updated", await organizationAdmins(db, organization.id));
+    if (recipients.length > 0) notices.push({ organization, recipients });
+  }
+  return notices;
 }
 
 /** Aggregate counts, safe for the back-office job's public log. */
 export const termsNoticeOutcomeSchema = z.strictObject({
-  operation: z.enum(["terms-check", "terms-send"]),
+  operation: z.literal("terms-check"),
   termsVersion: z.string(),
-  /** Organizations that have not accepted the current version and have an admin to email. */
+  /** When the email goes out by itself; null while no date is set. */
+  enforcedFrom: z.string().nullable(),
+  /** Organizations with an admin the email has yet to reach. */
   organizations: z.number().int().nonnegative(),
   admins: z.number().int().nonnegative(),
-  /** Organizations this run wrote an email for; one already emailed about this version is not. */
-  queued: z.number().int().nonnegative(),
 });
 
-/**
- * Emails every admin of the organizations that have yet to accept the current Terms of Use, once
- * per organization and version, so running it again reaches only organizations it has not. An
- * operator starts it (`backoffice-ops`); the Worker then delivers like any admin alert.
- * `terms-check` counts who would be emailed and writes nothing.
- */
-export async function runTermsNotice(
-  env: Env,
-  operation: z.infer<typeof termsNoticeOutcomeSchema>["operation"]
+/** Counts who the updated terms email has yet to reach, and writes nothing. */
+export async function checkTermsNotice(
+  env: Env
 ): Promise<z.infer<typeof termsNoticeOutcomeSchema>> {
-  const db = getDb(env);
-  const outcome = {
-    operation,
+  const notices = await termsNoticeRecipients(env, getDb(env));
+  return {
+    operation: "terms-check",
     termsVersion: SDP_TERMS.version,
-    organizations: 0,
-    admins: 0,
-    queued: 0,
+    enforcedFrom: SDP_TERMS.enforcedFrom,
+    organizations: notices.length,
+    admins: notices.reduce((total, { recipients }) => total + recipients.length, 0),
   };
-  for (const organization of await organizationsOwingTerms(env, db)) {
-    const recipients = adminsFor("terms_updated", await organizationAdmins(db, organization.id));
-    if (recipients.length === 0) continue;
-    outcome.organizations += 1;
-    outcome.admins += recipients.length;
-    if (operation === "terms-check") continue;
+}
+
+/**
+ * Writes the updated terms email for each organization that owes an acceptance, once per version,
+ * from the moment the terms are enforced (`SDP_TERMS.enforcedFrom`).
+ *
+ * @returns The organizations it wrote one for.
+ */
+export async function enqueueTermsNotices(
+  env: Env,
+  now: Date = new Date()
+): Promise<{ alerts: number }> {
+  if (!isTermsAcceptanceEnforced(now)) return { alerts: 0 };
+  const db = getDb(env);
+  let alerts = 0;
+  for (const { organization, recipients } of await termsNoticeRecipients(env, db)) {
     const inserted = await db.transaction((tx) =>
       insertAlert(
         tx,
@@ -906,12 +923,12 @@ export async function runTermsNotice(
             termsVersion: SDP_TERMS.version,
             clerkOrganizationId: organization.clerk_organization_id,
           },
-          occurredAt: new Date().toISOString(),
+          occurredAt: now.toISOString(),
         },
         recipients
       )
     );
-    if (inserted) outcome.queued += 1;
+    if (inserted) alerts += 1;
   }
-  return outcome;
+  return { alerts };
 }

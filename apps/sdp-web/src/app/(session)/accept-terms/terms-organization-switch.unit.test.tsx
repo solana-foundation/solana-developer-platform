@@ -22,16 +22,22 @@ vi.mock("@clerk/nextjs", () => ({
 }));
 
 import AcceptTermsPage from "./page";
+import { TermsAcceptanceScreen } from "./terms-acceptance-screen";
 
-async function open(organization: string) {
+function acceptTermsPage(organization: string | string[]) {
   vi.spyOn(sdpAuth, "getSdpAuth").mockResolvedValue(
     // SAFETY: the page reads only the session's organization.
     { orgId: "org_b" } as Awaited<ReturnType<typeof sdpAuth.getSdpAuth>>
   );
   const owed = vi.spyOn(sdpApi, "requestOrganizationOwingTerms").mockResolvedValue("org_sdp_b");
+  return { owed, page: AcceptTermsPage({ searchParams: Promise.resolve({ organization }) }) };
+}
+
+async function open(organization: string) {
+  const { owed, page } = acceptTermsPage(organization);
   render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      {await AcceptTermsPage({ searchParams: Promise.resolve({ organization }) })}
+      {await page}
     </I18nProvider>
   );
   return owed;
@@ -58,6 +64,15 @@ describe("a terms link for another organization", () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/dashboard"));
     expect(mocks.setActive).not.toHaveBeenCalled();
   });
+
+  it.each([[""], [["org_a", "org_stranger"]]])(
+    "stays in the session's organization when the link names none (%j)",
+    async (organization) => {
+      expect(await acceptTermsPage(organization).page).toMatchObject({
+        type: TermsAcceptanceScreen,
+      });
+    }
+  );
 
   it("goes to the dashboard when the switch fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

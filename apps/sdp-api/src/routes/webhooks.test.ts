@@ -175,11 +175,11 @@ describe("Clerk webhooks", () => {
     ]);
   });
 
-  it("stores and audits the terms exemption when Clerk grants it, and again when it is removed", async () => {
+  it("stores and audits a test automation organization when Clerk marks it, and again when it is unmarked", async () => {
     await seedKnownOrganization();
     const clerk = stubClerkBackend(env);
     const settings: unknown[] = [];
-    for (const sdp of [{ termsAcceptanceExempt: true }, {}]) {
+    for (const sdp of [{ testAutomationOrg: true }, {}]) {
       clerk.answer({
         status: 200,
         body: { id: KNOWN_CLERK_ORG_ID, name: "Org", slug: "org", private_metadata: { sdp } },
@@ -192,7 +192,7 @@ describe("Clerk webhooks", () => {
       settings.push((await knownOrganizationState())?.settings);
     }
 
-    expect(settings).toEqual(['{"termsAcceptanceExempt":true}', null]);
+    expect(settings).toEqual(['{"testAutomationOrg":true}', null]);
     const entries = await getDb(env).queryMany<{ metadata: string }>(
       `SELECT metadata FROM audit_logs
         WHERE organization_id = ? AND action = 'update' AND resource_type = 'organization'
@@ -200,10 +200,10 @@ describe("Clerk webhooks", () => {
       [KNOWN_ORGANIZATION.id]
     );
     expect(entries.map((entry) => JSON.parse(entry.metadata))).toEqual(
-      [true, false].map((exempt) => ({
-        event: "terms_acceptance_exemption_changed",
-        enabled: exempt,
-        termsAcceptanceExempt: exempt,
+      [true, false].map((marked) => ({
+        event: "test_automation_org_changed",
+        enabled: marked,
+        testAutomationOrg: marked,
         source: "clerk",
       }))
     );

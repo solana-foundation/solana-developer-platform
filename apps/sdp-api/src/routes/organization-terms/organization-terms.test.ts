@@ -1,10 +1,10 @@
 import { SDP_TERMS } from "@sdp/types/mainnet-access";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { app } from "@/index";
 import { deliverAdminAlerts } from "@/services/admin-alerts/deliver";
-import { runTermsNotice } from "@/services/admin-alerts/enqueue";
+import { checkTermsNotice, enqueueTermsNotices } from "@/services/admin-alerts/enqueue";
 import { TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
@@ -57,10 +57,28 @@ function acceptanceAudits() {
   );
 }
 
-function notice(operation: "terms-check" | "terms-send", bindings: typeof env = env) {
-  return runWithSystemDatabaseIdentity("script:backoffice-ops", () =>
-    runTermsNotice(bindings, operation)
+const ENFORCED_FROM = "2026-12-22T00:00:00.000Z";
+const { enforcedFrom } = SDP_TERMS;
+afterEach(() => {
+  SDP_TERMS.enforcedFrom = enforcedFrom;
+});
+
+function check(bindings: typeof env = env) {
+  return runWithSystemDatabaseIdentity("script:backoffice-ops", () => checkTermsNotice(bindings));
+}
+
+function enqueue(now: string) {
+  return runWithSystemDatabaseIdentity("admin-alert-emails", () =>
+    enqueueTermsNotices(env, new Date(now))
   );
+}
+
+/** Seeded organizations are created now, so the ones the terms were updated for are backdated. */
+function createdAt(instant: string) {
+  return getDb(env).execute("UPDATE organizations SET created_at = ? WHERE id = ?", [
+    instant,
+    ORGANIZATION_ID,
+  ]);
 }
 
 beforeEach(async () => {
@@ -150,13 +168,13 @@ describe("Terms of Use acceptance", () => {
     expect(await terms()).toMatchObject({ acceptanceRequired: true });
   });
 
-  it("asks nothing of an exempt organization, emails it nothing, and keeps the exemption when its settings change", async () => {
+  it("asks nothing of a test automation organization, emails it nothing, and keeps the mark when its settings change", async () => {
     await getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-      JSON.stringify({ termsAcceptanceExempt: true }),
+      JSON.stringify({ testAutomationOrg: true }),
       ORGANIZATION_ID,
     ]);
     expect(await terms(viewerToken)).toMatchObject({ acceptanceRequired: false });
-    expect(await notice("terms-check")).toMatchObject({ organizations: 0, admins: 0 });
+    expect(await check()).toMatchObject({ organizations: 0, admins: 0 });
 
     const updated = await app.request(
       `/v1/organizations/${ORGANIZATION_ID}`,
@@ -175,7 +193,7 @@ describe("Terms of Use acceptance", () => {
     // Copied here because seeding the members adds the Clerk issuer to `env`.
     const mainnetOnly = { ...env, SDP_ALLOW_SANDBOX_PROJECTS: "false" };
     expect(await terms(adminToken, mainnetOnly)).toMatchObject({ acceptanceRequired: false });
-    expect(await notice("terms-check", mainnetOnly)).toMatchObject({ organizations: 0 });
+    expect(await check(mainnetOnly)).toMatchObject({ organizations: 0 });
   });
 });
 
@@ -188,11 +206,20 @@ describe("updated terms email", () => {
     FRONTEND_URL: "https://dashboard.example.com",
   };
 
-  it("counts without writing, then emails each admin once with a link to accept", async () => {
-    const counts = { termsVersion: SDP_TERMS.version, organizations: 1, admins: 1 };
-    expect(await notice("terms-check")).toEqual({ operation: "terms-check", ...counts, queued: 0 });
-    expect(await notice("terms-send")).toEqual({ operation: "terms-send", ...counts, queued: 1 });
-    expect(await notice("terms-send")).toMatchObject({ queued: 0 });
+  it("emails each admin once from the moment the terms are enforced, with a link to accept", async () => {
+    SDP_TERMS.enforcedFrom = ENFORCED_FROM;
+    await createdAt("2026-12-01T00:00:00.000Z");
+    expect(await check()).toEqual({
+      operation: "terms-check",
+      termsVersion: SDP_TERMS.version,
+      enforcedFrom: ENFORCED_FROM,
+      organizations: 1,
+      admins: 1,
+    });
+    expect(await enqueue("2026-12-21T23:59:59.000Z")).toEqual({ alerts: 0 });
+    expect(await enqueue(ENFORCED_FROM)).toEqual({ alerts: 1 });
+    expect(await enqueue(ENFORCED_FROM)).toEqual({ alerts: 0 });
+    expect(await check()).toMatchObject({ organizations: 0, admins: 0 });
 
     const iterable = vi
       .spyOn(globalThis, "fetch")
@@ -212,8 +239,19 @@ describe("updated terms email", () => {
     );
   });
 
-  it("leaves out an organization that already accepted", async () => {
-    await accept(ACCEPTANCE);
-    expect(await notice("terms-send")).toMatchObject({ organizations: 0, queued: 0 });
+  it("emails nobody while no date is set", async () => {
+    SDP_TERMS.enforcedFrom = null;
+    expect(await check()).toMatchObject({ enforcedFrom: null, organizations: 1 });
+    expect(await enqueue("2999-01-01T00:00:00.000Z")).toEqual({ alerts: 0 });
+  });
+
+  it("leaves out an organization that accepted early or was created after the date", async () => {
+    SDP_TERMS.enforcedFrom = ENFORCED_FROM;
+    await createdAt("2026-12-23T00:00:00.000Z");
+    expect(await enqueue("2026-12-24T00:00:00.000Z")).toEqual({ alerts: 0 });
+
+    await createdAt("2026-12-01T00:00:00.000Z");
+    expect((await accept(ACCEPTANCE)).status).toBe(200);
+    expect(await enqueue("2026-12-24T00:00:00.000Z")).toEqual({ alerts: 0 });
   });
 });

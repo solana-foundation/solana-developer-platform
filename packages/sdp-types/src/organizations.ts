@@ -194,11 +194,11 @@ export interface OrganizationSettings {
    */
   earnApiJurisdictionExempt?: true;
   /**
-   * Set from Clerk org `private_metadata.sdp.termsAcceptanceExempt` by the Clerk webhook sync:
-   * the organization never owes a Terms of Use acceptance.
+   * Set from Clerk org `private_metadata.sdp.testAutomationOrg` by the Clerk webhook sync:
+   * SDP's own automation signs in to this organization, so nothing in it waits for a person.
    * See `organizationEntitlementsSchema`.
    */
-  termsAcceptanceExempt?: true;
+  testAutomationOrg?: true;
   /**
    * Set from Clerk org `private_metadata.sdp.previewModules` by the Clerk webhook
    * sync: the `beta` modules a `stable` deployment serves this organization as a

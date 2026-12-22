@@ -106,7 +106,7 @@ export async function syncClerkOrganization(params: {
       productionEntitlementChangedTo: boolean | null;
       previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
       earnApiJurisdictionExemptChangedTo: boolean | null;
-      termsAcceptanceExemptChangedTo: boolean | null;
+      testAutomationOrgChangedTo: boolean | null;
     })
   | null
 > {
@@ -128,6 +128,6 @@ export async function syncClerkOrganization(params: {
       : null,
     previewModulesChange: synced.previewModulesChange,
     earnApiJurisdictionExemptChangedTo: synced.earnApiJurisdictionExemptChangedTo,
-    termsAcceptanceExemptChangedTo: synced.termsAcceptanceExemptChangedTo,
+    testAutomationOrgChangedTo: synced.testAutomationOrgChangedTo,
   };
 }

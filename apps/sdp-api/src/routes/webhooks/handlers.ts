@@ -83,11 +83,11 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
       synced.earnApiJurisdictionExemptChangedTo === null
         ? null
         : { earnApiJurisdictionExempt: synced.earnApiJurisdictionExemptChangedTo };
-    // And the Terms of Use exemption.
-    const termsExemptionChange =
-      synced.termsAcceptanceExemptChangedTo === null
+    // And whether SDP's own automation runs in it.
+    const testAutomationChange =
+      synced.testAutomationOrgChangedTo === null
         ? null
-        : { termsAcceptanceExempt: synced.termsAcceptanceExemptChangedTo };
+        : { testAutomationOrg: synced.testAutomationOrgChangedTo };
     const event = entitlementAuditEvent(entitlementChangeOf(synced));
     return {
       entry: event
@@ -100,7 +100,7 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
               ...event,
               ...previewChange,
               ...earnApiExemptionChange,
-              ...termsExemptionChange,
+              ...testAutomationChange,
               source: "clerk",
             },
           }
@@ -115,7 +115,7 @@ type EntitlementChange =
   | { kind: "production"; enabled: boolean }
   | { kind: "preview" }
   | { kind: "earn_api_exemption"; enabled: boolean }
-  | { kind: "terms_exemption"; enabled: boolean }
+  | { kind: "test_automation_org"; enabled: boolean }
   | { kind: "none" };
 
 function entitlementChangeOf(
@@ -124,7 +124,7 @@ function entitlementChangeOf(
     | "productionEntitlementChangedTo"
     | "previewModulesChange"
     | "earnApiJurisdictionExemptChangedTo"
-    | "termsAcceptanceExemptChangedTo"
+    | "testAutomationOrgChangedTo"
   >
 ): EntitlementChange {
   if (synced.productionEntitlementChangedTo !== null) {
@@ -134,8 +134,8 @@ function entitlementChangeOf(
   if (synced.earnApiJurisdictionExemptChangedTo !== null) {
     return { kind: "earn_api_exemption", enabled: synced.earnApiJurisdictionExemptChangedTo };
   }
-  if (synced.termsAcceptanceExemptChangedTo !== null) {
-    return { kind: "terms_exemption", enabled: synced.termsAcceptanceExemptChangedTo };
+  if (synced.testAutomationOrgChangedTo !== null) {
+    return { kind: "test_automation_org", enabled: synced.testAutomationOrgChangedTo };
   }
   return { kind: "none" };
 }
@@ -150,8 +150,8 @@ function entitlementAuditEvent(
       return { event: "preview_modules_changed" };
     case "earn_api_exemption":
       return { event: "earn_api_jurisdiction_exemption_changed", enabled: change.enabled };
-    case "terms_exemption":
-      return { event: "terms_acceptance_exemption_changed", enabled: change.enabled };
+    case "test_automation_org":
+      return { event: "test_automation_org_changed", enabled: change.enabled };
     case "none":
       return null;
     default: {

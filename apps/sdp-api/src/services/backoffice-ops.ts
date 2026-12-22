@@ -10,8 +10,7 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { adminAlertEmailsEnabled } from "@/services/admin-alerts/deliver";
-import { runTermsNotice, termsNoticeOutcomeSchema } from "@/services/admin-alerts/enqueue";
+import { checkTermsNotice, termsNoticeOutcomeSchema } from "@/services/admin-alerts/enqueue";
 import {
   changeEarnStrategyPause,
   earnPauseCommandSchema,
@@ -31,7 +30,7 @@ import type { Env } from "@/types/env";
 const USAGE = [
   "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]",
   "       backoffice-ops payment-request-expiry <check|backfill>",
-  "       backoffice-ops terms-notice <check|send>",
+  "       backoffice-ops terms-notice check",
   "       backoffice-ops earn-strategy <pause|resume> --environment <env> --scope <id> [flags]",
 ].join("\n");
 
@@ -158,11 +157,8 @@ export async function runBackofficeCommand(
   if ("scope" in command) {
     return backofficeOutcomeSchema.parse(await changeEarnStrategyPause(env, command));
   }
-  if (command.operation === "terms-check" || command.operation === "terms-send") {
-    if (command.operation === "terms-send" && !adminAlertEmailsEnabled(env)) {
-      throw new Error("This deployment sends no email, so it has no one to notify");
-    }
-    return backofficeOutcomeSchema.parse(await runTermsNotice(env, command.operation));
+  if (command.operation === "terms-check") {
+    return backofficeOutcomeSchema.parse(await checkTermsNotice(env));
   }
   if (!("organizationId" in command)) {
     return backofficeOutcomeSchema.parse(

@@ -1,3 +1,4 @@
+import { isTermsAcceptanceEnforced } from "@sdp/types/mainnet-access";
 import { INVITATION_EXPIRED_REASON, ORGANIZATION_SUSPENDED_REASON } from "@sdp/types/organizations";
 import type { ReactNode } from "react";
 import { z } from "zod";
@@ -75,7 +76,11 @@ export default async function DashboardLayout({ children }: { children: ReactNod
     );
   }
 
-  if ((await termsAcceptanceGate()) && (await requestOrganizationOwingTerms())) {
+  if (
+    isTermsAcceptanceEnforced(new Date()) &&
+    (await termsAcceptanceGate()) &&
+    (await requestOrganizationOwingTerms())
+  ) {
     return <TermsAcceptanceScreen />;
   }
 
