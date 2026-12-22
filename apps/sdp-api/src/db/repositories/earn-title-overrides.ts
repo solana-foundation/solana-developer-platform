@@ -8,24 +8,34 @@ type EarnTitleTable = "earn_strategies" | "earn_positions";
  * mapping so catalogue and holding reads share the TypeScript rule instead of
  * a hand-written copy that can drift from it.
  */
-function environmentClusterSql(table: EarnTitleTable): string {
+function environmentClusterSql(row: string): string {
   const whens = Object.entries(CLUSTER_BY_SDP_ENVIRONMENT)
     .map(([environment, cluster]) => `WHEN '${environment}' THEN '${cluster}'`)
     .join(" ");
-  return `CASE ${table}.environment ${whens} END`;
+  return `CASE ${row}.environment ${whens} END`;
+}
+
+function vaultOverrideMatchSql(row: string): string {
+  return `title_override.provider = ${row}.provider
+         AND title_override.provider_reference = ${row}.vault_address
+         AND title_override.host_cluster = ${environmentClusterSql(row)}
+         AND title_override.status = 'active'`;
 }
 
 /** The active override matching one row on its composite key. */
 function overrideMatchSql(table: EarnTitleTable): string {
-  const isStrategy = table === "earn_strategies";
-  const reference = isStrategy ? "provider_reference" : "vault_address";
-  const cluster = isStrategy
-    ? `COALESCE(${table}.host_cluster, ${environmentClusterSql(table)})`
-    : environmentClusterSql(table);
+  if (table === "earn_positions") return vaultOverrideMatchSql(table);
   return `title_override.provider = ${table}.provider
-         AND title_override.provider_reference = ${table}.${reference}
-         AND title_override.host_cluster = ${cluster}
+         AND title_override.provider_reference = ${table}.provider_reference
+         AND title_override.host_cluster = COALESCE(${table}.host_cluster, ${environmentClusterSql(table)})
          AND title_override.status = 'active'`;
+}
+
+export const EARN_VAULT_TITLE_SQL = "title_override.title";
+
+export function earnVaultTitleJoinSql(row: string): string {
+  return `LEFT JOIN earn_strategy_title_overrides AS title_override
+               ON ${vaultOverrideMatchSql(row)}`;
 }
 
 function displayColumnOf(table: EarnTitleTable): string {
@@ -62,10 +72,13 @@ export function earnTitleListReadSql(table: EarnTitleTable): {
   columns: string;
   /** FROM fragment: the table and its active-override join. */
   from: string;
+  title: string;
 } {
-  const title = table === "earn_strategies" ? "name" : "label";
+  const column = table === "earn_strategies" ? "name" : "label";
+  const title = `COALESCE(title_override.title, ${table}.${column})`;
   return {
-    columns: `${table}.*, COALESCE(title_override.title, ${table}.${title}) AS ${displayColumnOf(table)}`,
+    columns: `${table}.*, ${title} AS ${displayColumnOf(table)}`,
+    title,
     from: `${table}
         LEFT JOIN earn_strategy_title_overrides AS title_override
                ON ${overrideMatchSql(table)}`,

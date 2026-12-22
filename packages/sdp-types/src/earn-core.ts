@@ -165,10 +165,81 @@ export const customerHistorySchema = z.object({
   references: z.record(z.string(), z.string()),
 });
 
+export const EARN_CUSTOMER_VIEWS = ["active", "closed", "all"] as const;
+export type EarnCustomerView = (typeof EARN_CUSTOMER_VIEWS)[number];
+export const EARN_CUSTOMER_STATUSES = ["active", "closed"] as const;
+export type EarnCustomerStatus = (typeof EARN_CUSTOMER_STATUSES)[number];
+export const EARN_CUSTOMER_VIEW_STATUSES: Record<EarnCustomerView, readonly EarnCustomerStatus[]> =
+  {
+    active: ["active"],
+    closed: ["closed"],
+    all: EARN_CUSTOMER_STATUSES,
+  };
+export const EARN_CUSTOMER_STATUS_HOLDS_POSITIONS = {
+  active: true,
+  closed: false,
+} as const satisfies Record<EarnCustomerStatus, boolean>;
+
+export const earnCustomerAmountSchema = z.object({
+  tokenMint: z.string(),
+  value: z
+    .string()
+    .nullable()
+    .describe("Signed decimal sum in this token. Null when any amount it adds is unknown."),
+});
+export type EarnCustomerAmount = z.infer<typeof earnCustomerAmountSchema>;
+export const earnCustomerStrategyCountSchema = z.object({
+  provider: z.string(),
+  providerReference: z.string(),
+  label: z.string(),
+  tokenMint: z.string(),
+  walletCount: z.number().int().nonnegative(),
+});
+export type EarnCustomerStrategyCount = z.infer<typeof earnCustomerStrategyCountSchema>;
+export const earnCustomerViewTotalsSchema = z.object({
+  walletCount: z.number().int().nonnegative().describe("Wallets in this view."),
+  deposits: z
+    .array(earnCustomerAmountSchema)
+    .describe("Finalized deposits of the view's tracked records, by token."),
+  withdrawals: z
+    .array(earnCustomerAmountSchema)
+    .describe("Observed payouts of the view's tracked records, by token."),
+  earned: z
+    .array(earnCustomerAmountSchema)
+    .describe(
+      "Earnings of the view's records, by token. Null for a token with a pending, untracked or unknown record, or an open holding with no record."
+    ),
+  strategies: z
+    .array(earnCustomerStrategyCountSchema)
+    .describe("Strategies the view's wallets hold or held, with how many of its wallets each has."),
+  parIntermediatePositionCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Open holdings in this view that hold intermediate tokens."),
+});
+export type EarnCustomerViewTotals = z.infer<typeof earnCustomerViewTotalsSchema>;
+
+export interface EarnCustomer {
+  ownerAddress: string;
+  reference: string | null;
+  status: EarnCustomerStatus;
+  positions: EarnCoreSummaryPosition[];
+  history: CustomerLedger[];
+}
+
+export interface EarnCustomersResponse {
+  customers: EarnCustomer[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
   customerHistory?: z.infer<typeof customerHistorySchema>;
+  customerTotals?: Record<EarnCustomerView, EarnCustomerViewTotals>;
   costBasisCoverage: "complete" | "unknown";
   unknownCostBasisPositionCount: number;
   totalsByStrategy: Array<

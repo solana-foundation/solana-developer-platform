@@ -31,13 +31,13 @@ import {
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { conflict } from "@/lib/errors";
-import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
+import { CUSTOMER_DEPOSIT_ROUTE_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
-import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
+import { pendingOwnerTransactionPositionsSql } from "./earn-owner-transaction-scans";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
@@ -319,6 +319,7 @@ export interface EarnMovementsRepository {
     projectId: string;
     environment: SdpEnvironment;
     ownerAddress?: string;
+    ownerAddresses?: readonly string[];
     limit: number;
     before: EarnMovementCursor | null;
   }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
@@ -1061,7 +1062,7 @@ async function getFulfilledQueueMovement(
  * imported holding (unknown cost basis, claimed from a verified live balance)
  * needs no movement: its balance, not SDP history, made it a holding.
  */
-const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
+export const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
                AND activated_at IS NOT NULL
                AND (
                  closed_at IS NULL
@@ -1097,6 +1098,148 @@ const POSITION_COLUMNS_SQL = `${earnTitleColumnsSql("earn_positions")},
 const POSITION_LIST_READ_SQL = earnTitleListReadSql("earn_positions");
 const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
   COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
+
+function positionLedgerFactsSql(positionIds: string, changedSince: string) {
+  return `
+             SELECT position_id,
+                    CASE WHEN direction = 'deposit' AND status = 'finalized'
+                         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
+                                          AND deposit_receipt_observed_at IS NULL
+                                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
+                         ELSE 0::numeric END AS finalized_deposits,
+                    CASE WHEN direction = 'deposit' AND status = 'finalized'
+                               AND (amount_settled IS NULL OR (
+                                 provider = 'kamino' AND execution_model = 'vault_direct'
+                                 AND deposit_receipt_observed_at IS NULL))
+                         THEN 1 ELSE 0 END AS unvalued_deposit_count,
+                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+                         THEN COALESCE(token_amount_settled, '0')::numeric
+                         ELSE 0::numeric END AS finalized_withdrawals,
+                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+                         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
+                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+                               AND token_amount_settled IS NULL
+                         THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
+                    CASE WHEN status IN ('requested', 'submitted', 'confirmed')
+                         THEN 1 ELSE 0 END AS unsettled_movement_count,
+                    0 AS open_withdrawal_request_count,
+                    CASE WHEN updated_at >= ${changedSince} THEN 1 ELSE 0 END AS recent_change_count,
+                    CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
+                         WHEN direction = 'deposit' THEN shares_out::numeric
+                         -- A recovery can pay out intermediate tokens without
+                         -- burning any more shares. Use the original request.
+                         WHEN withdrawal_request_id IS NOT NULL THEN -(
+                           SELECT q.shares::numeric FROM earn_vault_withdrawal_requests q
+                            WHERE q.id = earn_movements.withdrawal_request_id
+                              AND q.position_id = earn_movements.position_id
+                         )
+                         ELSE -amount_settled::numeric END AS share_delta
+               FROM earn_movements
+              WHERE organization_id = ?
+                AND environment = ?
+                AND position_id = ANY(${positionIds})
+              UNION ALL
+              -- Its own counter, not an unsettled movement: an open request can
+              -- stay open for days, and the reason it drives says so.
+              SELECT request.position_id,
+                     0::numeric,
+                     0,
+                     CASE WHEN request.status = 'fulfilled'
+                          THEN COALESCE(request.assets_paid, '0')::numeric
+                          ELSE 0::numeric END,
+                     CASE WHEN request.status = 'fulfilled' THEN 1 ELSE 0 END,
+                     CASE WHEN request.status = 'fulfilled' AND request.assets_paid IS NULL
+                          THEN 1 ELSE 0 END,
+                     0,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
+                     -- Requests the filter below drops count through the
+                     -- updated_at their fulfilment movement copies.
+                     CASE WHEN request.updated_at >= ${changedSince} THEN 1 ELSE 0 END,
+                     -- An operator redemption burns its shares into the
+                     -- intermediate when it lands, so a cancel hands back the
+                     -- intermediate and the shares stay gone.
+                     CASE WHEN request.status = 'fulfilled'
+                            OR (request.status = 'cancelled'
+                                AND request.mechanism = 'operator_redemption')
+                          THEN -request.shares::numeric ELSE 0 END
+                FROM earn_vault_withdrawal_requests request
+               WHERE request.organization_id = ?
+                 AND request.environment = ?
+                 AND request.position_id = ANY(${positionIds})
+                 -- A fulfilled request whose payout was persisted into
+                 -- earn_movements is already counted by the ledger half of this
+                 -- union; counting the queue projection too would double the
+                 -- withdrawal and its payout. The prefix is the one the writer
+                 -- (advanceRequest) keys the movement on.
+                 AND NOT EXISTS (
+                   SELECT 1 FROM earn_movements persisted
+                    WHERE persisted.id =
+                      '${QUEUED_FULFILLMENT_MOVEMENT_PREFIX}' || request.id
+                 )
+               UNION ALL
+               -- An execution the custody provider owns is a movement in
+               -- flight: while it is open the provider may still settle it,
+               -- and a completed one whose ledger row is not yet recorded
+               -- already raises the live position value. Either way the
+               -- ledger withholds it, so an in-flight deposit never counts
+               -- as yield. Failed and cancelled executions settle nothing.
+               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
+                      0::numeric,
+                      0,
+                      0::numeric,
+                      0,
+                      0,
+                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
+                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
+                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
+                                              THEN queued.release_finalized_at IS NULL
+                                              WHEN queued.id IS NOT NULL
+                                              THEN queued.consumed_action_id IS NULL
+                                              ELSE direct.movement_id IS NULL END))
+                           THEN 1 ELSE 0 END,
+                      0,
+                      CASE WHEN execution.updated_at >= ${changedSince} THEN 1 ELSE 0 END,
+                      0::numeric
+                 FROM custody_async_transactions execution
+                 JOIN operation_attempts attempt
+                       ON attempt.id = execution.external_id
+                      AND attempt.organization_id = execution.organization_id
+                      AND attempt.project_id = execution.project_id
+                      AND attempt.environment = execution.environment
+                 LEFT JOIN earn_wallet_transactions direct
+                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
+                      AND attempt.build_ref ->> 'id' = direct.id
+                      AND direct.organization_id = attempt.organization_id
+                      AND direct.project_id = attempt.project_id
+                      AND direct.environment = attempt.environment
+                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
+                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = queued.id
+                      AND queued.organization_id = attempt.organization_id
+                      AND queued.project_id = attempt.project_id
+                      AND queued.environment = attempt.environment
+                 LEFT JOIN earn_positions pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
+                      AND pending_position.kind = 'vault_direct'
+                      AND pending_position.organization_id = execution.organization_id
+                      -- The position key is wallet-scoped, including historical rows with no project.
+                      AND pending_position.environment = execution.environment
+                      AND pending_position.provider = direct.provider
+                      AND pending_position.vault_address = direct.vault_address
+                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
+                WHERE execution.organization_id = ?
+                  AND execution.environment = ?
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(${positionIds})
+               UNION ALL
+               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, 1, 0, 0, 0::numeric
+                 FROM (${pendingOwnerTransactionPositionsSql(positionIds)}) pending`;
+}
+
+export function pendingLedgerPositionsSql(positionIds: string) {
+  return `SELECT position_id FROM (${positionLedgerFactsSql(positionIds, "NULL")}) facts
+    GROUP BY position_id
+    HAVING SUM(unsettled_movement_count) > 0 OR SUM(open_withdrawal_request_count) > 0`;
+}
 
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
@@ -1228,17 +1371,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
 
     async listWalletPositions(params) {
       const beforeClause = params.before ? "AND (created_at, id) < (?, ?)" : "";
-      // A watch survives handoff as evidence of a preparation. Deposits in
-      // the ledger also qualify holdings opened before watches existed.
       const customerClause = params.customerDepositRoutesOnly
-        ? `AND (EXISTS (SELECT 1 FROM earn_movements m
-                         WHERE m.position_id = earn_positions.id AND m.direction = 'deposit')
-                OR EXISTS (SELECT 1 FROM earn_customer_routes r
-                            WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}))`
+        ? `AND ${CUSTOMER_DEPOSIT_ROUTE_POSITION_SQL}`
         : "";
       const ownerClause = params.ownerAddress ? "AND owner_address = ?" : "";
+      const ownersClause = params.ownerAddresses ? "AND owner_address = ANY(?::text[])" : "";
       const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
+      const ownersValues = params.ownerAddresses ? [params.ownerAddresses] : [];
       const result = await db
         .prepare(
           `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
@@ -1249,6 +1389,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                AND ${VISIBLE_VAULT_POSITION_SQL}
                ${customerClause}
                ${ownerClause}
+               ${ownersClause}
                ${beforeClause}
              ORDER BY created_at DESC, id DESC
              LIMIT ?`
@@ -1258,6 +1399,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.projectId,
           params.environment,
           ...ownerValues,
+          ...ownersValues,
           ...beforeValues,
           params.limit + 1
         )
@@ -1461,139 +1603,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       // idx_earn_vault_withdrawal_requests_position).
       const result = await db
         .prepare(
-          `WITH facts AS (
-             SELECT position_id,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
-                                          AND deposit_receipt_observed_at IS NULL
-                                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
-                         ELSE 0::numeric END AS finalized_deposits,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                               AND (amount_settled IS NULL OR (
-                                 provider = 'kamino' AND execution_model = 'vault_direct'
-                                 AND deposit_receipt_observed_at IS NULL))
-                         THEN 1 ELSE 0 END AS unvalued_deposit_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN COALESCE(token_amount_settled, '0')::numeric
-                         ELSE 0::numeric END AS finalized_withdrawals,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                               AND token_amount_settled IS NULL
-                         THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
-                    CASE WHEN status IN ('requested', 'submitted', 'confirmed')
-                         THEN 1 ELSE 0 END AS unsettled_movement_count,
-                    0 AS open_withdrawal_request_count,
-                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count,
-                    CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
-                         WHEN direction = 'deposit' THEN shares_out::numeric
-                         -- A recovery can pay out intermediate tokens without
-                         -- burning any more shares. Use the original request.
-                         WHEN withdrawal_request_id IS NOT NULL THEN -(
-                           SELECT q.shares::numeric FROM earn_vault_withdrawal_requests q
-                            WHERE q.id = earn_movements.withdrawal_request_id
-                              AND q.position_id = earn_movements.position_id
-                         )
-                         ELSE -amount_settled::numeric END AS share_delta
-               FROM earn_movements
-              WHERE organization_id = ?
-                AND environment = ?
-                AND position_id = ANY(?::text[])
-              UNION ALL
-              -- Its own counter, not an unsettled movement: an open request can
-              -- stay open for days, and the reason it drives says so.
-              SELECT request.position_id,
-                     0::numeric,
-                     0,
-                     CASE WHEN request.status = 'fulfilled'
-                          THEN COALESCE(request.assets_paid, '0')::numeric
-                          ELSE 0::numeric END,
-                     CASE WHEN request.status = 'fulfilled' THEN 1 ELSE 0 END,
-                     CASE WHEN request.status = 'fulfilled' AND request.assets_paid IS NULL
-                          THEN 1 ELSE 0 END,
-                     0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
-                     -- Requests the filter below drops count through the
-                     -- updated_at their fulfilment movement copies.
-                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END,
-                     -- An operator redemption burns its shares into the
-                     -- intermediate when it lands, so a cancel hands back the
-                     -- intermediate and the shares stay gone.
-                     CASE WHEN request.status = 'fulfilled'
-                            OR (request.status = 'cancelled'
-                                AND request.mechanism = 'operator_redemption')
-                          THEN -request.shares::numeric ELSE 0 END
-                FROM earn_vault_withdrawal_requests request
-               WHERE request.organization_id = ?
-                 AND request.environment = ?
-                 AND request.position_id = ANY(?::text[])
-                 -- A fulfilled request whose payout was persisted into
-                 -- earn_movements is already counted by the ledger half of this
-                 -- union; counting the queue projection too would double the
-                 -- withdrawal and its payout. The prefix is the one the writer
-                 -- (advanceRequest) keys the movement on.
-                 AND NOT EXISTS (
-                   SELECT 1 FROM earn_movements persisted
-                    WHERE persisted.id =
-                      '${QUEUED_FULFILLMENT_MOVEMENT_PREFIX}' || request.id
-                 )
-               UNION ALL
-               -- An execution the custody provider owns is a movement in
-               -- flight: while it is open the provider may still settle it,
-               -- and a completed one whose ledger row is not yet recorded
-               -- already raises the live position value. Either way the
-               -- ledger withholds it, so an in-flight deposit never counts
-               -- as yield. Failed and cancelled executions settle nothing.
-               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
-                      0::numeric,
-                      0,
-                      0::numeric,
-                      0,
-                      0,
-                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
-                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
-                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
-                                              THEN queued.release_finalized_at IS NULL
-                                              WHEN queued.id IS NOT NULL
-                                              THEN queued.consumed_action_id IS NULL
-                                              ELSE direct.movement_id IS NULL END))
-                           THEN 1 ELSE 0 END,
-                      0,
-                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END,
-                      0::numeric
-                 FROM custody_async_transactions execution
-                 JOIN operation_attempts attempt
-                       ON attempt.id = execution.external_id
-                      AND attempt.organization_id = execution.organization_id
-                      AND attempt.project_id = execution.project_id
-                      AND attempt.environment = execution.environment
-                 LEFT JOIN earn_wallet_transactions direct
-                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
-                      AND attempt.build_ref ->> 'id' = direct.id
-                      AND direct.organization_id = attempt.organization_id
-                      AND direct.project_id = attempt.project_id
-                      AND direct.environment = attempt.environment
-                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
-                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
-                      AND attempt.build_ref ->> 'id' = queued.id
-                      AND queued.organization_id = attempt.organization_id
-                      AND queued.project_id = attempt.project_id
-                      AND queued.environment = attempt.environment
-                 LEFT JOIN earn_positions pending_position
-                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
-                      AND pending_position.kind = 'vault_direct'
-                      AND pending_position.organization_id = execution.organization_id
-                      -- The position key is wallet-scoped, including historical rows with no project.
-                      AND pending_position.environment = execution.environment
-                      AND pending_position.provider = direct.provider
-                      AND pending_position.vault_address = direct.vault_address
-                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
-                WHERE execution.organization_id = ?
-                  AND execution.environment = ?
-                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
-               UNION ALL
-               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, 1, 0, 0, 0::numeric
-                 FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
+          `WITH facts AS (${positionLedgerFactsSql("?::text[]", "?")}
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,

@@ -27,6 +27,9 @@ and six WisdomTree onboarding operations:
   `unverifiedSwapMints` so the picker can hold the input until its next read.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
+- `GET /customers`: dashboard sessions only (an API key gets 403), internal
+  document only. Pages the Customers tab's wallets in SQL; see "Positions and
+  provider reads".
 
 Shared `/v1/operations` supplies list, detail, submit, refresh and cancellation.
 There are no other Earn catalogue, preview, build, submit, movement or program
@@ -459,6 +462,37 @@ The ledger writer consumes the build in the same transaction as
 the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
+
+A wallet's status and which wallets belong to a strategy in a view have one
+SQL definition (`earn-customer-page.repository.ts`), read paged by
+`GET /customers` and unpaged for the summary's `customerTotals`. A live read
+never changes either. `GET /customers` decides each wallet's status in one statement
+(`listEarnCustomerPage`): `active` while it has an open holding (a position
+`listWalletPositions` returns with `customerDepositRoutesOnly`, or an active
+watch no such position claims) or a pending ledger on a tracked history
+position (`pendingLedgerPositionsSql`, the facts `aggregatePositionLedgers`
+sums); `closed` while it is only in `listCustomerHistory`. Reuse the exported
+SQL fragments; never copy a predicate. Wallets sort by their newest holding,
+open or exited, then address, and `total` counts the same filtered set. The strategy filter
+matches what puts a wallet in the view: an open holding or a pending record
+for `active`, any record for `closed` and `all`, through the same builder that
+counts `customerTotals`' strategies. Only the page's open
+holdings are read live, through `hydrateEarnPositionRows` as the summary reads
+them; membership never depends on that read. A holding the read proves empty
+is left out, one it could not read stays without values, and a closed page or
+a wallet with no open holding makes no RPC call.
+With `includeCustomerRoutes`, the summary's `customerTotals`
+(`earnCustomerTotals`) takes each view's wallets, wallet count and strategies
+(wallet count, label and token mint) from `listEarnCustomerMembership`, read
+after the live reads and before `listCustomerHistory`, so a position the read
+just closed counts as closed and every member wallet's history rows are there.
+A history record whose wallet is not in that membership (it appeared between
+the two statements) belongs to no view in that read. Deposits, withdrawals,
+earnings and `parIntermediatePositionCount` sum the member wallets' history and
+counted live holdings, with no extra RPC call; `customerHistory` still needs
+`includeOwnerAddresses`. A watch names its strategy as a tracked holding
+does: the vault's saved title when one is active (`earnVaultTitleJoinSql`),
+then the stored build label, then the vault address.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

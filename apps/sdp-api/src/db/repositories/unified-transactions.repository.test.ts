@@ -16,6 +16,7 @@ import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedEarnCustomerReference } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -270,10 +271,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     expect(treasury.rows.map((row) => row.activityWallet)).toEqual(
       Array(2).fill({ address: "UnifiedWallet111" })
     );
-    await db.execute(
-      "INSERT INTO earn_customer_references (organization_id, project_id, environment, owner_address, external_id) VALUES (?, ?, 'sandbox', ?, 'customer_12345')",
-      [TEST_ORG.id, PROJECT, owner]
-    );
+    await seedEarnCustomerReference(env, tenant, owner, "customer_12345");
     const combined = await repo.list({ ...dashboard, scope: "all" });
     for (const row of combined.rows) {
       expect(row.activityWallet).toEqual(

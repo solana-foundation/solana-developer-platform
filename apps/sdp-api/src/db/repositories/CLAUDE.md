@@ -72,8 +72,14 @@ builds on the same watch. Only a verified finalized receipt consumes a build.
 Pin a matching signature before reading its receipt so retries survive missing
 history pages. A finalized receipt that contradicts its build ends the scan as
 `held`, never claimed again; it stays pinned, and
-`PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
+`pendingOwnerTransactionPositionsSql` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
+
+A Customers wallet's status and its strategies in each view are decided once,
+in `earn-customer-page.repository.ts`: the status CTE chain, the view predicate
+and the view's strategy membership are builders that `listEarnCustomerPage`
+and `listEarnCustomerMembership` share. Never restate them in another query or
+in JavaScript; `EARN_CUSTOMER_VIEW_STATUSES` (`@sdp/types/earn-core`) is the only view-to-status mapping.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its

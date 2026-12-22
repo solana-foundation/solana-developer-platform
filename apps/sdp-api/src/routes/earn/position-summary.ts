@@ -69,7 +69,7 @@ export interface EarnPositionHolding {
   updatedAt: string;
 }
 
-function toWalletPositionWire(
+export function toWalletPositionWire(
   holding: EarnPositionHolding,
   hydrated: HydratedVaultPositionValue | undefined
 ): EarnCoreSummaryPosition {
@@ -89,6 +89,10 @@ function toWalletPositionWire(
     tokenValue: hydrated?.tokenValue,
     parIntermediate: hydrated?.parIntermediate,
   };
+}
+
+export function countsInSummary(hydrated: HydratedVaultPositionValue | undefined): boolean {
+  return hydrated === undefined || !isEarnVaultHoldingEmpty(hydrated);
 }
 
 interface MutableTokenTotal {
@@ -139,7 +143,7 @@ export function summarizeEarnPositions(
     // A holding the live read proves empty holds nothing to count: its first
     // deposit has not landed, or it exited while a movement keeps the close-out
     // waiting. An unreadable holding still counts, as unavailable, never as zero.
-    if (hydrated !== undefined && isEarnVaultHoldingEmpty(hydrated)) continue;
+    if (!countsInSummary(hydrated)) continue;
     positionCount += 1;
     owners.add(holding.ownerAddress);
     const value = hydratedHoldingTokenValue(hydrated);
@@ -246,7 +250,7 @@ function tokenTotalOrder(left: EarnCoreTokenTotal, right: EarnCoreTokenTotal) {
   return compareWireStrings(left.tokenMint, right.tokenMint);
 }
 
-function compareWireStrings(left: string, right: string): number {
+export function compareWireStrings(left: string, right: string): number {
   if (left < right) return -1;
   if (left > right) return 1;
   return 0;
