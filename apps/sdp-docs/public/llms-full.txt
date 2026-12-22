@@ -37488,7 +37488,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Use `sourceKind=rwa` to find real-world assets, including Veda’s mainnet PRIME vaults. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda.
+`sourceKind=rwa` includes Veda's mainnet PRIME vaults. Check `fundable` and `capabilities.deposit`. Veda skips the [mainnet TVL floor](/docs/earn/strategies#minimum-mainnet-vault-size).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
