@@ -10,7 +10,11 @@ import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import type { EarnPositionRow } from "./earn-movements.repository";
 import { earnOrganizationIdsSql } from "./earn-organizations";
-import { earnTitleListReadSql } from "./earn-title-overrides";
+import {
+  EARN_VAULT_TITLE_SQL,
+  earnTitleListReadSql,
+  earnVaultTitleJoinSql,
+} from "./earn-title-overrides";
 import type { EarnWalletTransactionRow } from "./earn-wallet-transactions.repository";
 import type { OperationRecord, OperationScope } from "./operations.repository";
 
@@ -223,10 +227,11 @@ export const CUSTOMER_HISTORY_POSITION_SQL = `${OWNER_POSITION}
       WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${WATCH_EVIDENCE}))`;
 
 export const CUSTOMER_ROUTE_LABEL_SQL = {
-  label: "COALESCE(b.label, r.vault_address)",
+  label: `COALESCE(${EARN_VAULT_TITLE_SQL}, b.label, r.vault_address)`,
   join: `LEFT JOIN earn_wallet_transactions b ON b.id = r.build_id
         AND b.organization_id = r.organization_id AND b.project_id = r.project_id
-        AND b.environment = r.environment AND b.owner_address = r.owner_address`,
+        AND b.environment = r.environment AND b.owner_address = r.owner_address
+        ${earnVaultTitleJoinSql("r")}`,
 };
 
 export function customerHistoryRowsSql(
