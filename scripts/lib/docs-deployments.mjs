@@ -1,7 +1,4 @@
-import {
-  DEFAULT_SDP_SANDBOX_WEB_URL,
-  DEFAULT_SDP_WEB_URL,
-} from "../../packages/sdp-types/src/site.ts";
+import { DEFAULT_SDP_SANDBOX_WEB_URL, DEFAULT_SDP_WEB_URL } from "@sdp/types/site";
 
 // Public origins where clients reach the docs through the web proxy.
 export const deployments = {
