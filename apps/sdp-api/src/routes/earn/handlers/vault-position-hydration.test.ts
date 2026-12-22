@@ -810,6 +810,131 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     expect(JSON.stringify(warning)).not.toContain(OTHER_OWNER);
   });
 
+  it("confirms each empty batched holding with one single-owner read of only its empty references", async () => {
+    mocks.readVaultPositionsForOwners.mockResolvedValue({
+      snapshots: [
+        snapshot(OWNER, "vault-a", EMPTY),
+        snapshot(OWNER, "vault-b"),
+        snapshot(OTHER_OWNER, "vault-c", EMPTY),
+      ],
+      failures: [],
+    } satisfies EarnVaultOwnerPositionsRead);
+    mocks.readVaultPositions.mockImplementation(
+      async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) =>
+        input.providerReferences.map((reference) =>
+          snapshot(input.owner, reference, input.owner === OWNER ? VALUE : EMPTY)
+        )
+    );
+
+    const live = await hydrate([
+      holding("p1", "vault-a"),
+      holding("p2", "vault-b"),
+      holding("p3", "vault-c", OTHER_OWNER),
+    ]);
+
+    expect(mocks.readVaultPositions).toHaveBeenCalledTimes(2);
+    expect(mocks.readVaultPositions).toHaveBeenCalledWith(expect.anything(), {
+      owner: OWNER,
+      providerReferences: ["vault-a"],
+    });
+    expect(mocks.readVaultPositions).toHaveBeenCalledWith(expect.anything(), {
+      owner: OTHER_OWNER,
+      providerReferences: ["vault-c"],
+    });
+    expect(live).toEqual(
+      new Map([
+        ["p1", VALUE],
+        ["p2", VALUE],
+        ["p3", EMPTY],
+      ])
+    );
+  });
+
+  it("confirms an empty batched holding at the batch's minimum slot and commitment", async () => {
+    const observeAccountsRead = () => {
+      const request = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
+      observeRpcRead(request, { result: { context: { slot: 300 } } });
+      return { minimumSlot: currentMinimumRpcSlot(), request };
+    };
+    mocks.readVaultPositionsForOwners.mockImplementation(async () => {
+      observeAccountsRead();
+      return { snapshots: [snapshot(OWNER, "vault-a", EMPTY)], failures: [] };
+    });
+    const confirmedAt: Array<ReturnType<typeof observeAccountsRead>> = [];
+    mocks.readVaultPositions.mockImplementation(
+      async (_ctx: EarnRuntimeContext, input: EarnVaultPositionInput) => {
+        confirmedAt.push(observeAccountsRead());
+        return [snapshot(input.owner, "vault-a")];
+      }
+    );
+
+    const live = await hydrate([holding("p1", "vault-a"), holding("p2", "vault-b", OTHER_OWNER)], {
+      commitment: "finalized",
+      minimumSlotByPositionId: new Map([
+        ["p1", 200],
+        ["p2", 200],
+      ]),
+    });
+
+    expect(confirmedAt).toEqual([
+      {
+        minimumSlot: 200,
+        request: {
+          method: "getMultipleAccounts",
+          params: [[], { commitment: "finalized", minContextSlot: 200 }],
+        },
+      },
+    ]);
+    expect(live).toEqual(new Map([["p1", VALUE]]));
+  });
+
+  it("leaves a holding unavailable when its confirming read fails, and values the rest", async () => {
+    mocks.readVaultPositionsForOwners.mockResolvedValue({
+      snapshots: [snapshot(OWNER, "vault-a", EMPTY), snapshot(OTHER_OWNER, "vault-b")],
+      failures: [],
+    } satisfies EarnVaultOwnerPositionsRead);
+    mocks.readVaultPositions.mockRejectedValue(new Error(`read failed for ${OWNER}`));
+
+    const live = await hydrate([holding("p1", "vault-a"), holding("p2", "vault-b", OTHER_OWNER)], {
+      sourceType: "address",
+    });
+
+    expect(live).toEqual(new Map([["p2", VALUE]]));
+    const warning = required(
+      lines.find((line) => line.message === "vault position: live hydration unavailable")
+    );
+    expect(warning).toMatchObject({ positionCount: 1, error: "read failed for [owner]" });
+    expect(JSON.stringify(warning)).not.toContain(OWNER);
+  });
+
+  it("attaches a batched zero unconfirmed only when every position of that holding skips confirmation", async () => {
+    mocks.readVaultPositionsForOwners.mockResolvedValue({
+      snapshots: [snapshot(OWNER, "vault-a", EMPTY), snapshot(OTHER_OWNER, "vault-b", EMPTY)],
+      failures: [],
+    } satisfies EarnVaultOwnerPositionsRead);
+
+    const live = await hydrate(
+      [
+        holding("p1", "vault-a"),
+        holding("p2", "vault-b", OTHER_OWNER),
+        holding("p3", "vault-b", OTHER_OWNER),
+      ],
+      { skipEmptyConfirmationFor: new Set(["p1", "p2"]) }
+    );
+
+    expect(mocks.readVaultPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      owner: OTHER_OWNER,
+      providerReferences: ["vault-b"],
+    });
+    expect(live).toEqual(
+      new Map([
+        ["p1", EMPTY],
+        ["p2", VALUE],
+        ["p3", VALUE],
+      ])
+    );
+  });
+
   it("shares one batched read between overlapping hydrations of the same holdings, never another set", async () => {
     const pending: Array<{ input: EarnVaultOwnerPositionsInput; release: () => void }> = [];
     mocks.readVaultPositionsForOwners.mockImplementation(
