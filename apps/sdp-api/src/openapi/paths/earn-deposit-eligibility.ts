@@ -26,7 +26,11 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
           "An ineligible wallet returns `eligible=false`. Only an authorized dashboard session can see `restriction=fund_frozen`. Dashboard route checks return verified mints in `swapMints` and inconclusive checks in `unverifiedSwapMints`. API keys receive the generic reason.",
         content: jsonContent(successResponseSchema(earnDepositEligibilitySchema)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], EARN_QUOTAS.eligibility),
+      ...earnErrorResponses(
+        [400, 401, 403, 404, 429, 500, 503],
+        "walletId",
+        EARN_QUOTAS.eligibility
+      ),
     },
   });
 }

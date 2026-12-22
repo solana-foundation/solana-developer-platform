@@ -3,6 +3,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { Address, Instruction } from "@solana/kit";
 import { kaminoClusterConfig, kaminoProgramAllowlist } from "./programs";
 import type { KaminoInstructionPlan } from "./types";
+import { KVAULT_DISCRIMINATORS } from "./vault-instruction";
 
 /**
  * Programs that are the same on every cluster and may appear in a plan without
@@ -41,9 +42,8 @@ export class KaminoProgramMismatchError extends Error {
  * hashed at runtime so this module stays free of klend-sdk AND of node builtins;
  * `guards.test.ts` recomputes it from the name so a typo cannot survive.
  */
-const KVAULT_DEPOSIT_WITH_MIN_SHARES_OUT_DISCRIMINATOR: readonly number[] = [
-  74, 127, 128, 80, 4, 221, 193, 91,
-];
+const KVAULT_DEPOSIT_WITH_MIN_SHARES_OUT_DISCRIMINATOR =
+  KVAULT_DISCRIMINATORS.deposit_with_min_shares_out;
 
 export class KaminoUnsupportedInstructionError extends Error {
   constructor(

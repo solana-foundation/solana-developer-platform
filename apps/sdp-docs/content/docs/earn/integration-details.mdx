@@ -14,7 +14,7 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 | `sign_transaction` | Sign the unchanged `transaction` with the owner's wallet and any `feePayer`. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is available and pays nothing. Choose an `id` from `terms.options`. Send it as `optionId` to `/refresh` and review the new terms. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
+| `submit` | SDP custody wallets only. [Review the transaction](#review-a-custody-transaction). Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
 | `sign_in_provider` | Follow `instructions` or `handoffUrl` to approve with your provider before `expiresAt` if supplied. Keep polling. Don't submit again. |
 | `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
@@ -36,6 +36,39 @@ check the operation first. Only submit the same signed bytes, and only if
 the wallet kept the original message and blockhash. Never prepare a
 replacement just because the status is still `prepared`.
 
+## Review a custody transaction
+
+When `nextAction.type` is `submit`, read `terms.transactionSummary` before
+authorizing the deposit or withdrawal. Log it with the operation ID, `actionId`,
+`version` and the rest of `terms`. A refresh replaces the action and version.
+Review the new pair before submitting, even if the amount stayed the same.
+
+1. Check `walletId` and `network`. Compare the mint and decimal value in
+   `terms.inputAmount` with the amount you intend to spend. Check
+   `terms.estimate`, `terms.minimum` and any `terms.swap` or `terms.payout`
+   for the output assets and limits. A recovery can have no payout.
+2. Check `feePayer` against the expected Solana address. `feeKind` identifies
+   who pays even when `terms.fees` is `null`. A missing quote leaves the
+   fee unknown. Account rent is separate.
+3. Compare each `instructions` entry with your policy in order. Check
+   `programAddress` and each account's `address`, `signer` and `writable`
+   flags. These permissions apply across the message. Repeated accounts
+   keep their positions. The list covers top-level calls only.
+4. Compare `dataLength` and `dataSha256` with the raw instruction data in
+   the custody request when available. Hash the bytes before any base64
+   encoding and compare lowercase hex. A `null` `name` means SDP couldn't
+   identify the instruction. A matching program alone doesn't verify a call.
+
+`providerChanges` is `none` when the provider signs the reviewed message
+unchanged. Its `lastValidBlockHeight` limits that message. With `unknown`,
+the provider can add instructions and set fees. Check the final request at
+the provider and follow the [approval deadline](#async-custody-execution).
+
+The summary contains no signing bytes. It's absent for owner signing,
+route selection, older preparations and wallets outside the API key's
+scope. Project history can still show the operation. If your policy
+requires a review and details are missing, stop before submitting.
+
 ## Async custody execution
 
 For async custody, approve the request at the provider. The provider
@@ -46,10 +79,10 @@ provider can add instructions and set a priority fee, so `terms.fees` is
 
 1. Call `/submit` once without `signedTransaction`. Keep polling the same
    operation, even if you don't know whether the provider got the request.
-2. For `sign_in_provider`, approve at the provider. Send
-   `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
-   a comma-separated list. SDP ignores unknown features.
+2. For `sign_in_provider`, check `nextAction.expiresAt` before approving
+   at the provider. Both operation `GET` endpoints return the UTC deadline
+   to API keys when known. The `custody-deadline` feature header is optional.
+   There's no approval deadline at preparation.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -190,6 +223,44 @@ when planning polling and refreshes. On a quota `429`, wait for
 [`Retry-After`](/docs/reference/conventions/rate-limits#handling-a-429)
 before retrying with the same key and body.
 
+## Field errors
+
+When an Earn or operation request returns `400 BAD_REQUEST` with `error.details.errors`, use each `path` to find the input and `reason` to decide how to fix it.
+Nested fields use dots. A path of `$` refers to the whole request.
+Show the `message` to the caller. Its wording can change. See [Errors](/docs/reference/conventions/errors) for the shared response format.
+
+```json
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
+  },
+  "meta": { "requestId": "req_..." }
+}
+```
+
+| Reason | What to check |
+| --- | --- |
+| `invalid_address` | The base58 address must decode to 32 bytes. |
+| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
+| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
+| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
+| `unrecognized_key` | Remove the unknown field. |
+
+For `signedTransaction`, check that the base64 string decodes to a Solana
+transaction. Sign the exact message in `nextAction.transaction`. Include the
+owner's signature and any partner fee payer's signature. For sponsored fees,
+leave SDP's signature slot empty.
+
 ## Retries and idempotency
 
 Generate a new `Idempotency-Key` for each distinct `POST`. Save it with the body
@@ -232,6 +303,26 @@ SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Losing access stops new
 steps. Keep tracking any transaction that might already have gone through.
 
+### Transaction expiry
+
+SDP can accept a signed transaction after its blockhash expires because
+the wallet may have sent it while it was valid. A `202` from `/submit`
+means SDP accepted it for tracking. Keep polling the same operation while
+`nextAction.type` is `wait`. A timeout, a missing receipt or a blockhash
+error on a later broadcast doesn't prove the transaction never ran.
+
+When `status` is `failed` and `nextAction` is `null`, check `error.code`
+in the operation detail or list.
+
+| Code | What to do |
+| --- | --- |
+| `TRANSACTION_EXPIRED` | The transaction expired without landing. Prepare a new operation with a new `Idempotency-Key`, review the terms and sign the new transaction. |
+| `TRANSACTION_FAILED` | Check the error message and transaction history. A transaction that landed and failed on chain keeps this code even if confirmation arrived late. Resolve the cause before retrying. |
+
+If you never submitted or sent the transaction, you can prepare again once
+the network passes its `lastValidBlockHeight`. If you broadcast a different
+transaction yourself, check that signature separately before retrying.
+
 ### Signing failures
 
 | Error | What to do |
@@ -241,11 +332,6 @@ steps. Keep tracking any transaction that might already have gone through.
 
 A fee payer lookup failure, sponsor authentication error or uncertain
 response leaves the reservation and recovery process in place.
-
-A timeout, an expired blockhash, an unknown provider response or missing RPC
-history doesn't prove a submitted transaction never ran. Keep tracking until
-SDP knows. A transaction you never submitted or sent can't land once the
-network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
 For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired
