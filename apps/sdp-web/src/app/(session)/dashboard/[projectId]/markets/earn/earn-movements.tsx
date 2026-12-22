@@ -49,13 +49,11 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   type EarnActivityOwners,
-  type EarnActivityWalletPick,
+  earnActivityWallet,
   earnActivityWalletOptions,
-  earnActivityWalletPick,
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
-  resolveActivityWallet,
 } from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
 import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
@@ -179,27 +177,20 @@ function earnActivityRow<Strategy extends EarnStrategy>(
   };
 }
 
-/** What the Filter holds: the query, but for a pasted address no wallet has claimed yet. */
-interface EarnActivityPicks extends Omit<EarnMovementQuery, "wallet"> {
-  wallet?: EarnActivityWalletPick;
-}
-
 /** Filter (Direction, Status, Strategy, Wallet). */
 function EarnActivityToolbar({
   onQueryChange,
-  owners,
   query,
   strategyOptions,
   walletOptions,
   wallets,
+  walletsFailed,
 }: {
-  onQueryChange: (change: EarnActivityPicks) => void;
-  owners: EarnActivityOwners;
+  onQueryChange: (change: EarnMovementQuery) => void;
   query: EarnMovementQuery;
   strategyOptions: readonly { value: string; label: string }[];
   walletOptions: readonly FilterMenuSearchOption[];
-  wallets: EarnMovementsProps["wallets"];
-}) {
+} & Pick<EarnMovementsProps, "wallets" | "walletsFailed">) {
   const t = useTranslations();
   const locale = useLocale();
   const scope = useActivityScope();
@@ -213,11 +204,15 @@ function EarnActivityToolbar({
     })).sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, t]);
   const wallet = query.wallet && earnActivityWalletValue(query.wallet);
-  // Organization lists its own wallets, so an address that is none of them may be a customer's.
-  const foreignAddress = (text: string) =>
-    scope === "organization" && walletOptions.length > 0 && BASE58_ADDRESS_PATTERN.test(text)
+  // A failed read leaves no custody wallet to wait for.
+  const custodyWallets = wallets ?? (walletsFailed ? [] : undefined);
+  const noWalletLabel = (text: string) => {
+    if (scope !== "customers" && !custodyWallets) return t("Shared.SharedComponents.loading");
+    // Organization lists its own wallets, so an address that is none of them may be a customer's.
+    return scope === "organization" && walletOptions.length > 0 && BASE58_ADDRESS_PATTERN.test(text)
       ? t("DashboardEarn.activity.walletNotOrganization")
       : undefined;
+  };
   const sections: FilterMenuSection[] = [
     {
       id: "direction",
@@ -269,15 +264,12 @@ function EarnActivityToolbar({
       content: (
         <FilterMenuSearchOptions
           anyLabel={anyLabel}
-          emptyLabel={foreignAddress}
+          emptyLabel={noWalletLabel}
           onChange={(value) =>
-            onQueryChange({
-              wallet:
-                value === undefined ? undefined : earnActivityWalletPick(value, wallets, owners),
-            })
+            onQueryChange({ wallet: value === undefined ? undefined : earnActivityWallet(value) })
           }
           options={walletOptions}
-          queryOption={(text) => pastedActivityWallet(text, scope, wallets)}
+          queryOption={(text) => pastedActivityWallet(text, scope, custodyWallets)}
           searchPlaceholder={t("DashboardEarn.activity.walletSearch")}
           value={wallet}
         />
@@ -787,6 +779,8 @@ export interface EarnMovementsProps {
   strategies?: readonly EarnStrategy[];
   /** The custody wallets, to name a row's wallet and offer it in the Filter. */
   wallets?: readonly EarnFundingWallet[];
+  /** Their read failed, so the Filter waits for none it has not read. */
+  walletsFailed?: boolean;
 }
 
 /** A scoped read determines membership. All may refresh its custody rows
@@ -933,19 +927,19 @@ function ScopedMovements({
   shelf,
   strategies,
   wallets,
+  walletsFailed,
 }: EarnMovementsProps) {
   const t = useTranslations();
   const locale = useLocale();
   const scope = useActivityScope();
   const treasury = scope === "organization";
   const feed = useEarnOperations();
-  const [picks, setPicks] = useState<EarnActivityPicks>({});
-  const query = { ...picks, wallet: resolveActivityWallet(picks.wallet, scope, wallets) };
+  const [query, setQuery] = useState<EarnMovementQuery>({});
   // A newer link lands on an unfiltered list.
   const [queriedFor, setQueriedFor] = useState(link.movementId);
   if (link.movementId !== queriedFor) {
     setQueriedFor(link.movementId);
-    if (link.movementId !== null) setPicks({});
+    if (link.movementId !== null) setQuery({});
   }
   const { reads, history, listed, owners, filterFailed, filterLoading } = useEarnActivityRows(
     feed,
@@ -991,12 +985,12 @@ function ScopedMovements({
 
   if (treasury && feed.operations === undefined && !feed.error) return <EarnMovementsSkeleton />;
 
-  const changeQuery = (change: EarnActivityPicks) => {
-    setPicks((current) => ({ ...current, ...change }));
+  const changeQuery = (change: EarnMovementQuery) => {
+    setQuery((current) => ({ ...current, ...change }));
     reset();
   };
   const clearQuery = () => {
-    setPicks({});
+    setQuery({});
     reset();
   };
   const older = earnActivityOlder(reads, query, history, feed);
@@ -1009,11 +1003,11 @@ function ScopedMovements({
       {(!treasury || feed.operations !== undefined) && !nothingYet ? (
         <EarnActivityToolbar
           onQueryChange={changeQuery}
-          owners={owners}
           query={query}
           strategyOptions={strategyOptions}
           walletOptions={walletOptions}
           wallets={wallets}
+          walletsFailed={walletsFailed}
         />
       ) : null}
       {treasury && feed.error && feed.operations !== undefined ? (

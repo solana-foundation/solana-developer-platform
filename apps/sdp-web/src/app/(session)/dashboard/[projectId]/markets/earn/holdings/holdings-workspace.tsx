@@ -215,7 +215,8 @@ export function EarnHoldingsWorkspace({
           positions={positions}
           shelf={shelf.strategies}
           strategies={catalogueStrategies}
-          wallets={activeWallets}
+          wallets={wallets}
+          walletsFailed={Boolean(walletsError)}
         />
       );
       break;

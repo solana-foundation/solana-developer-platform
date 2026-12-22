@@ -1043,6 +1043,38 @@ describe("Activity filter", () => {
     });
   });
 
+  it("offers All a pasted address only once the wallets are read, as it may be one of theirs", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [deposit("treasurys", "completed")];
+    const props: Partial<ActivityProps> = { wallets: undefined };
+    const view = renderActivity(props);
+    const user = userEvent.setup();
+
+    await pasteWallet(user, treasuryWallet.publicKey);
+    expect(screen.getByText("Loading…")).toBeDefined();
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.some((filter) => filter?.ownerAddress !== undefined)).toBe(false);
+
+    props.wallets = [treasuryWallet, opsWallet];
+    view.rerender();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(walletChoices().listed).toEqual(["Treasury Treasu…111111"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "all", walletId: "cwlt_treasury" });
+  });
+
+  it("takes a pasted address as a customer's when the wallets could not be read", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [deposit("treasurys", "completed")];
+    renderActivity({ wallets: undefined, walletsFailed: true });
+    const user = userEvent.setup();
+
+    await pasteWallet(user, OWNER);
+    expect(walletChoices().listed).toEqual(["9WzDXw…YtAWWM"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "all", ownerAddress: OWNER });
+  });
+
   it("holds the table's place while a filter reads, and says when it could not", async () => {
     feed.operations = [deposit("in", "completed")];
     reads.history.isLoading = true;

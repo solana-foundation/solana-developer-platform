@@ -3,12 +3,11 @@ import type { ActivityScope } from "@sdp/types/unified-transactions";
 import { describe, expect, it } from "vitest";
 import {
   type EarnActivityOwners,
+  earnActivityWallet,
   earnActivityWalletOptions,
-  earnActivityWalletPick,
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
-  resolveActivityWallet,
 } from "./earn-activity-wallets";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 
@@ -93,51 +92,44 @@ describe("pastedActivityWallet", () => {
   it("leaves a custody wallet's address to that wallet, where the scope lists it", () => {
     expect(pastedActivityWallet(TREASURY, "all", wallets)).toBeNull();
     expect(pastedActivityWallet(UNNAMED, "organization", wallets)).toBeNull();
-  });
-});
-
-describe("earnActivityWalletPick", () => {
-  it("goes back from a listed value to the wallet it names", () => {
-    for (const wallet of [{ walletId: "cwlt_treasury" }, { ownerAddress: ACME }]) {
-      expect(earnActivityWalletPick(earnActivityWalletValue(wallet), wallets, owners)).toEqual({
-        kind: "listed",
-        wallet,
-      });
-    }
-  });
-
-  it("keeps an address no row has named apart, until one does", () => {
-    const pasted = { kind: "pasted", address: TREASURY };
-    expect(earnActivityWalletPick(TREASURY, undefined, owners)).toEqual(pasted);
-    // The pick stays listed, and choosing it again there names no customer.
-    expect(values("all", { ownerAddress: TREASURY })).toContain(TREASURY);
-    expect(earnActivityWalletPick(TREASURY, wallets, owners)).toEqual(pasted);
-    expect(earnActivityWalletPick(TREASURY, wallets, new Map([[TREASURY, "acme"]]))).toEqual({
-      kind: "listed",
-      wallet: { ownerAddress: TREASURY },
-    });
-  });
-});
-
-describe("resolveActivityWallet", () => {
-  it("turns a pasted custody address into its wallet, once the wallets are read", () => {
-    const pasted = { kind: "pasted", address: TREASURY } as const;
-    const customer = { ownerAddress: TREASURY };
-    expect(resolveActivityWallet(pasted, "all", undefined)).toEqual(customer);
-    expect(resolveActivityWallet(pasted, "all", [])).toEqual(customer);
-    expect(resolveActivityWallet(pasted, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
     // Customers takes no custody wallet, so there the address is only ever a customer's.
-    expect(resolveActivityWallet(pasted, "customers", wallets)).toEqual(customer);
-    expect(resolveActivityWallet({ kind: "pasted", address: ACME }, "all", wallets)).toEqual({
-      ownerAddress: ACME,
-    });
+    expect(pastedActivityWallet(TREASURY, "customers", wallets)?.value).toBe(TREASURY);
   });
 
-  it("leaves a wallet picked from the list alone, a customer at a custody address included", () => {
-    for (const wallet of [{ ownerAddress: TREASURY }, { walletId: "cwlt_ops" }]) {
-      expect(resolveActivityWallet({ kind: "listed", wallet }, "all", wallets)).toBe(wallet);
-    }
-    expect(resolveActivityWallet(undefined, "all", wallets)).toBeUndefined();
+  it("makes none in All until the custody wallets are read, since the address may be theirs", () => {
+    expect(pastedActivityWallet(TREASURY, "all", undefined)).toBeNull();
+    expect(pastedActivityWallet(UNNAMED, "all", undefined)).toBeNull();
+    expect(pastedActivityWallet(UNNAMED, "all", [])?.value).toBe(UNNAMED);
+    expect(pastedActivityWallet(UNNAMED, "customers", undefined)?.value).toBe(UNNAMED);
+  });
+});
+
+describe("earnActivityWallet", () => {
+  it("goes back from every value the Filter lists to the wallet it names", () => {
+    const named = values("all").map(earnActivityWallet);
+    expect(named).toEqual([
+      { walletId: "cwlt_ops" },
+      { walletId: "cwlt_treasury" },
+      { ownerAddress: ACME },
+      { ownerAddress: UNNAMED },
+    ]);
+    expect(named.map(earnActivityWalletValue)).toEqual(values("all"));
+  });
+
+  it("reads an address as a customer's, a custody wallet's own included", () => {
+    const shared = earnActivityWalletOptions({
+      scope: "all",
+      wallets,
+      owners: new Map([[TREASURY, "acme"]]),
+      picked: undefined,
+      locale: "en",
+    });
+    const wallet = (label: string) =>
+      shared
+        .filter((option) => option.label === label)
+        .map(({ value }) => earnActivityWallet(value));
+    expect(wallet("acme")).toEqual([{ ownerAddress: TREASURY }]);
+    expect(wallet("Treasury")).toEqual([{ walletId: "cwlt_treasury" }]);
   });
 });
 
