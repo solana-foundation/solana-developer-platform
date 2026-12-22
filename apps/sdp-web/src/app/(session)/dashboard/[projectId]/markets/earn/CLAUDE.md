@@ -42,7 +42,9 @@ rows sort largest first, unread last: by the dollar part, then by what they
 hold in other currencies. By wallet sends its view, strategy filter, search
 (after 300 ms) and page to the API, and any change but the page starts again
 at page 1, as does undoing one. A page past the last, after a poll shrinks the
-total, returns to the last page. Unread positions still count, and a total that includes one reads
+total, returns to the last page. The first page is asked for alongside the
+totals, never after them, and not at all behind a customer's page or an empty
+view. Unread positions still count, and a total that includes one reads
 Could not read, never a short sum. An open strategy reads its first five
 wallets: Show all filters By wallet to it, and Open the strategy links to its
 record. A customer's page reads that one wallet (`ownerAddress`, view `all`).

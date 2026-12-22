@@ -410,33 +410,43 @@ function walletListRead(
   };
 }
 
+export function useCustomerWalletRead(
+  list: ReturnType<typeof useCustomerWalletList>,
+  strategies: readonly CustomerStrategyRow[] | undefined,
+  { refreshInterval, enabled }: { refreshInterval: number; enabled: boolean }
+) {
+  const strategy = strategies?.find((row) => row.id === list.query.strategyId);
+  return useEarnCustomers(
+    enabled
+      ? {
+          view: list.view,
+          provider: strategy?.provider,
+          providerReference: strategy?.providerReference,
+          search: list.search === "" ? undefined : list.search,
+          page: list.page,
+          pageSize: list.pageSize,
+        }
+      : null,
+    { refreshInterval }
+  );
+}
+
 export function CustomersByWallet({
   list,
   strategies,
-  refreshInterval,
+  customers,
 }: {
   list: ReturnType<typeof useCustomerWalletList>;
   strategies: readonly CustomerStrategyRow[];
-  refreshInterval: number;
+  customers: ReturnType<typeof useCustomerWalletRead>;
 }) {
   const t = useTranslations();
   const compact = useCompactViewport();
-  const { view, query, search, pageSize, page, setPage, updateQuery, resize } = list;
+  const { view, query, pageSize, page, setPage, updateQuery, resize } = list;
   const strategy = strategies.find((row) => row.id === query.strategyId);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
-  );
-  const customers = useEarnCustomers(
-    {
-      view,
-      provider: strategy?.provider,
-      providerReference: strategy?.providerReference,
-      search: search === "" ? undefined : search,
-      page,
-      pageSize,
-    },
-    { refreshInterval }
   );
   const read = walletListRead(view, customers);
   const held = useHeldHeight(strategy !== undefined || query.search.trim() !== "");

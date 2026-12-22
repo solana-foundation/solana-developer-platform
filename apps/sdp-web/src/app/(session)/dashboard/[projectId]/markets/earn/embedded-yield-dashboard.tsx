@@ -22,12 +22,17 @@ import { customerViewFigures, useCustomerStats } from "./customer-summary";
 import { CustomerTotalsBlock, CustomerTotalsWithoutCustomers } from "./customer-totals";
 import {
   type CustomerDollarTotal,
+  type CustomerStrategyRow,
   customerStrategyRows,
   dollarTotal,
   liveStrategiesInView,
 } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
-import { CustomersByWallet, useCustomerWalletList } from "./earn-customers-wallets";
+import {
+  CustomersByWallet,
+  useCustomerWalletList,
+  useCustomerWalletRead,
+} from "./earn-customers-wallets";
 import {
   type EarnCustomersSummary,
   earnWalletSummaryRefreshInterval,
@@ -192,6 +197,10 @@ interface CustomersPortfolioProps {
   onRetry: () => void;
   integrationHref: string;
   refreshInterval: number;
+  view: EarnCustomerView;
+  rows: readonly CustomerStrategyRow[] | undefined;
+  wallets: ReturnType<typeof useCustomerWalletList>;
+  walletRead: ReturnType<typeof useCustomerWalletRead>;
 }
 
 /**
@@ -207,14 +216,14 @@ function CustomersPortfolio({
   onRetry,
   integrationHref,
   refreshInterval,
+  view,
+  rows,
+  wallets,
+  walletRead,
 }: CustomersPortfolioProps) {
   const t = useTranslations();
   const walletHeading = useRef<HTMLSpanElement>(null);
-  const filter = useDashboardSearchParam("customers");
   const address = useDashboardSearchParam("customer");
-  const view = filter === "closed" || filter === "all" ? filter : "active";
-  const rows = useMemo(() => summary && customerStrategyRows(summary, view), [summary, view]);
-  const wallets = useCustomerWalletList(view);
 
   if (!summary || !rows) {
     return (
@@ -286,7 +295,7 @@ function CustomersPortfolio({
           </span>
         }
       >
-        <CustomersByWallet list={wallets} refreshInterval={refreshInterval} strategies={rows} />
+        <CustomersByWallet customers={walletRead} list={wallets} strategies={rows} />
       </RecordBlock>
     </>
   );
@@ -302,6 +311,18 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
   const detailsVisible = selectedId !== null;
   const { summary, error, isInitialLoading, readAt, refresh } = useEarnWalletPositionSummary({
     detailsVisible,
+  });
+  const filter = useDashboardSearchParam("customers");
+  const view = filter === "closed" || filter === "all" ? filter : "active";
+  const rows = useMemo(() => summary && customerStrategyRows(summary, view), [summary, view]);
+  const wallets = useCustomerWalletList(view);
+  const refreshInterval = earnWalletSummaryRefreshInterval(detailsVisible);
+  const walletsListed =
+    !address &&
+    (summary === undefined ? error === undefined : summary.customerTotals[view].walletCount > 0);
+  const walletRead = useCustomerWalletRead(wallets, rows, {
+    refreshInterval,
+    enabled: walletsListed,
   });
 
   if (isInitialLoading) return <EmbeddedYieldPortfolioSkeleton />;
@@ -331,10 +352,14 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
           integrationHref={integrationHref}
           onRetry={() => void refresh()}
           onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
-          refreshInterval={earnWalletSummaryRefreshInterval(detailsVisible)}
+          refreshInterval={refreshInterval}
+          rows={rows}
           selectedId={selectedId}
           strategies={strategyError ? undefined : strategies}
           summary={summary}
+          view={view}
+          walletRead={walletRead}
+          wallets={wallets}
         />
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>
