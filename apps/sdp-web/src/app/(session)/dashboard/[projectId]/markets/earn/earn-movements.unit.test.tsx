@@ -598,13 +598,40 @@ describe("Activity rows", () => {
 });
 
 describe("Activity states", () => {
-  it("says there is no activity yet without a toolbar, and loads in its footprint until read", () => {
-    const view = renderActivity();
-    expect(screen.getByText("No activity yet")).toBeDefined();
-    expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+  it.each([
+    [
+      "organization",
+      "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+    [
+      "customers",
+      "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "Open Embed",
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration",
+    ],
+    [
+      "all",
+      "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "View strategies",
+      "/dashboard/prj_test_sandbox/markets/earn",
+    ],
+  ] as const)(
+    "says %s has no activity yet without a toolbar, and links to the tab where it starts",
+    (scope, line, action, href) => {
+      window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
+      renderActivity();
+      expect(screen.getByText("No activity yet")).toBeDefined();
+      expect(screen.getByText(line)).toBeDefined();
+      expect(screen.getByRole("link", { name: action }).getAttribute("href")).toBe(href);
+      expect(screen.queryByRole("button", { name: /^Filter/ })).toBeNull();
+    }
+  );
 
+  it("loads in its footprint until the feed reads", () => {
     feed.operations = undefined;
-    view.rerender();
+    renderActivity();
     expect(document.querySelector('[data-earn-loading="movements"]')).not.toBeNull();
     expect(screen.queryByText("No activity yet")).toBeNull();
   });
@@ -839,6 +866,7 @@ describe("Activity filter and search", () => {
     reads.history.hasMore = false;
     view.rerender();
     expect(screen.getByText("Drop a filter or change the search to widen the list.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "View strategies" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(["in"]);

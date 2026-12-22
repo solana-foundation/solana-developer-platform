@@ -382,8 +382,9 @@ SDP checks the scope each time it signs, together with the key's grants and whet
   Otherwise SDP returns `wallet_out_of_scope` before saving the change.
 
 For a key with `execute`, the dashboard defaults to **Selected wallets**.
-Leave it empty for owner-signed transactions. Add the wallets your
-provider should sign with, or choose **All wallets** for the project.
+Leave it empty, or choose **No wallets**, for owner-signed transactions.
+Add the wallets your provider should sign with, or choose **All wallets**
+for the project.
 
 ## Recurring payments outlive the key
 
@@ -413,7 +414,7 @@ create a new schedule with an active recipient.
 2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
-   - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
+   - **Access**: **All wallets**, **Selected wallets**, or **No wallets**. **No wallets**, like an empty selection, permits no SDP wallet signing.
 
    ![Key details step of the new API key page](/images/getting-started/api-key-create.png)
 
