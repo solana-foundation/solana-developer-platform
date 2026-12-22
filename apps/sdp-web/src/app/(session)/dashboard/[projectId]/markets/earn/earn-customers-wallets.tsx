@@ -33,7 +33,6 @@ import {
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useDashboardUrlState } from "@/lib/dashboard-url-state";
-import { useDebounce } from "@/lib/use-debounce";
 import {
   CUSTOMER_HOLDING_SEPARATOR,
   type CustomerHolding,
@@ -357,7 +356,15 @@ export function useCustomerWalletList(view: EarnCustomerView) {
   const [query, setQuery] = useState<WalletQuery>({ search: "", strategyId: null });
   const [pageSize, setPageSize] = useState<number>(WALLET_PAGE_SIZES[0]);
   const typed = query.search.trim();
-  const settled = useDebounce(typed, SEARCH_DEBOUNCE_MS);
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    if (typed === "") {
+      setSettled("");
+      return;
+    }
+    const timer = setTimeout(() => setSettled(typed), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
   const search = typed === "" ? "" : settled;
   const scope = JSON.stringify([view, query.strategyId, search, pageSize]);
   const [paging, setPaging] = useState({ scope, page: 1 });
