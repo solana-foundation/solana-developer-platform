@@ -477,9 +477,6 @@ function ExamplePreview({
           </h2>
           {switcher}
         </div>
-        <p className="max-w-md text-body text-secondary">
-          {t("DashboardMarkets.embeddedYield.embedExampleHint")}
-        </p>
       </div>
       <div className="flex justify-center rounded-card bg-surface-tile p-4 @md:p-6 dark:bg-surface-sunken">
         <div className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-border-default bg-surface-sunken p-5 dark:bg-surface-tile">

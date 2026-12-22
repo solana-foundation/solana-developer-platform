@@ -37,7 +37,12 @@ import {
   tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
 import type { EarnProviderRedemptionMode } from "@sdp/types/earn-provider-orders";
-import { PLUME_PROGRAMS, PLUME_VAULTS, plumeVault } from "@sdp/types/plume-programs";
+import {
+  PLUME_LAYERZERO_SEND_PROGRAMS,
+  PLUME_PROGRAMS,
+  PLUME_VAULTS,
+  plumeVault,
+} from "@sdp/types/plume-programs";
 import { EARN_PROVIDER_DESCRIPTORS } from "@sdp/types/provider-access";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -121,6 +126,7 @@ export class PlumeVaultDirectClient
     if (!PLUME_VAULTS.some((v) => v.cluster === cluster)) return [];
     return [
       ...Object.values(PLUME_PROGRAMS),
+      ...Object.values(PLUME_LAYERZERO_SEND_PROGRAMS),
       MEMO_PROGRAM_ADDRESS,
       SPL_TOKEN_PROGRAMS["spl-token"],
       // biome-ignore lint/security/noSecrets: canonical associated-token program address.

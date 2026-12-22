@@ -153,6 +153,7 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/dvp/trades/:tradeId/cancel": { refusedEarly: { file: DVP, test: DVP_ACTIONS } },
 
   // Earn
+  "PUT /v1/earn/customer-reference": { exempt: SIGNS_NOTHING },
   "POST /v1/earn/deposit": {
     refusedEarly: {
       file: "routes/earn.vault.test.ts",

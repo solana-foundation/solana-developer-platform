@@ -17,6 +17,7 @@ import type { Env } from "@/types/env";
 interface RecoveryRow {
   action_status: EarnVaultWithdrawalRequestActionRow["status"];
   signature: string;
+  failure_code: EarnVaultWithdrawalRequestActionRow["failure_code"];
   failure_reason: string | null;
   request_status: EarnVaultWithdrawalRequestRow["status"];
   cancel_signature: string | null;
@@ -38,7 +39,7 @@ export async function projectWithdrawalRecovery(
   actionId: string
 ): Promise<Operation> {
   const row = await getDb(env).queryOne<RecoveryRow>(
-    `SELECT action.status AS action_status, action.signature, action.failure_reason,
+    `SELECT action.status AS action_status, action.signature, action.failure_code, action.failure_reason,
             request.status AS request_status, request.cancel_signature, request.closing_signature,
             request.position_id, request.custody_wallet_id, request.owner_address,
             request.share_mint, request.shares, position.strategy_id, operation.source
@@ -131,7 +132,7 @@ function recoveryError(evidence: RecoveryEvidence, row: RecoveryRow): Operation[
   switch (evidence) {
     case "failed":
       return {
-        code: "TRANSACTION_FAILED",
+        code: row.failure_code ?? "TRANSACTION_FAILED",
         message: row.failure_reason ?? "This recovery did not return the escrowed shares",
       };
     case "returned":

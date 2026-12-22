@@ -57,10 +57,6 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-function readsAs(): string | null {
-  return required(screen.getByText("Reads as").nextElementSibling).textContent;
-}
-
 beforeEach(() => {
   window.sessionStorage.clear();
   resetIdempotencyKeyStoresForTests();
@@ -77,7 +73,7 @@ describe("New request page", () => {
   it("says there is nowhere to be paid into when the project has no wallet", () => {
     render(<PaymentRequestCreateWorkspace wallets={[]} walletsError={null} />, { wrapper });
 
-    expect(screen.getByText("There is no wallet to be paid into")).toBeTruthy();
+    expect(screen.getByText("Create a wallet to request a payment")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open Wallets" }).getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/wallets"
     );
@@ -101,14 +97,18 @@ describe("New request page", () => {
     const create = () => screen.getByRole("button", { name: "Create and copy link" });
 
     expect(create().hasAttribute("disabled")).toBe(true);
-    expect(readsAs()).toBe("Anyone with the link can pay an amount into a wallet.");
-    expect(screen.getByText("The link stays live until it is paid.")).toBeTruthy();
+    expect(screen.queryByText(/Anyone with the link/)).toBeNull();
+    expect(
+      screen.getByText("The link stays active until the request is paid or canceled.")
+    ).toBeTruthy();
 
     await user.type(screen.getByRole("textbox", { name: "Amount" }), "25");
     await user.click(screen.getByRole("button", { name: "Destination wallet" }));
     await user.click(screen.getByRole("button", { name: /Treasury/ }));
 
-    expect(readsAs()).toBe("Anyone with the link can pay 25.00 USDC into Treasury.");
+    expect(screen.getByText(/Anyone with the link/).textContent).toBe(
+      "Anyone with the link can pay 25.00 USDC into Treasury."
+    );
     await waitFor(() => expect(create().hasAttribute("disabled")).toBe(false));
     await user.click(create());
 

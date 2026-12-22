@@ -552,5 +552,16 @@ exports[`OpenAPI spec > documents counterparty ramp requirements 1`] = `
     },
   },
   "description": "Counterparty ramp requirements",
+  "headers": {
+    "X-RateLimit-Limit": {
+      "$ref": "#/components/headers/X-RateLimit-Limit",
+    },
+    "X-RateLimit-Remaining": {
+      "$ref": "#/components/headers/X-RateLimit-Remaining",
+    },
+    "X-RateLimit-Reset": {
+      "$ref": "#/components/headers/X-RateLimit-Reset",
+    },
+  },
 }
 `;

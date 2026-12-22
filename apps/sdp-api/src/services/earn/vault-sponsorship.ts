@@ -11,6 +11,7 @@ import {
   custodyProviderCanUseSponsorship,
   custodyWalletExecutionProfile,
 } from "@/services/custody/execution-mode";
+import { PREFUND_PROVIDERS } from "@/services/sponsor-lamport-transfers";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -90,10 +91,12 @@ export interface ResolveVaultSponsorshipInput {
   movement: MovementOf<"earn">;
   provider: EarnProviderId | undefined;
   swapLeg?: boolean;
+  /** The signing wallet's address: the only account a prefund may pay. */
+  owner: Address;
   organizationId: string;
   projectId: string;
-  /** Custody wallet id, used as the sponsorship quota actor. */
-  walletId: string;
+  /** Null only for explicit owner sponsorship. All external owners share the project quota. */
+  walletId: string | null;
   deadline: VaultDeadline;
 }
 
@@ -133,17 +136,19 @@ export async function resolveVaultSponsorship(
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
   const { cluster } = currentClusterScope();
-  const execution = await custodyWalletExecutionProfile(env, {
-    organizationId: input.organizationId,
-    projectId: input.projectId,
-    custodyWalletId: input.walletId,
-    movement: input.movement,
-  });
-  if (execution.mode === "async")
-    return {
-      kind: "provider-executed",
-      additionalTransactionBytes: execution.additionalTransactionBytes,
-    };
+  if (input.walletId !== null) {
+    const execution = await custodyWalletExecutionProfile(env, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: input.walletId,
+      movement: input.movement,
+    });
+    if (execution.mode === "async")
+      return {
+        kind: "provider-executed",
+        additionalTransactionBytes: execution.additionalTransactionBytes,
+      };
+  }
   if (
     !isEarnVaultSponsorshipEnabled(env, {
       cluster,
@@ -159,14 +164,21 @@ export async function resolveVaultSponsorship(
     await resolveProjectSponsorshipScope(env, {
       organizationId: input.organizationId,
       projectId: input.projectId,
-      actor: { type: "wallet", id: input.walletId },
+      actor:
+        input.walletId === null
+          ? { type: "project", id: input.projectId }
+          : { type: "wallet", id: input.walletId },
     }),
     input.movement,
-    { custodyWalletId: input.walletId }
+    { custodyWalletId: input.walletId },
+    input.provider !== undefined && PREFUND_PROVIDERS.has(input.provider)
+      ? { provider: input.provider, owner: input.owner }
+      : null
   );
   const sponsor = await input.deadline.run("Resolving the sponsored fee payer", () =>
     feePayment.getFeePayer()
   );
+  if (input.walletId === null && sponsor === input.owner) return { kind: "wallet-pays" };
   return { kind: "sponsored", feePayment, sponsor };
 }
 

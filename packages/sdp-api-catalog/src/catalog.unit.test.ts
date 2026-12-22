@@ -83,11 +83,13 @@ const operation: ApiOperation = {
   request: { path: "/v1/wallets/wallet_123/transfers", body: { amount: 10 } },
   responses: [
     {
+      headers: [],
       status: "201",
       description: "Created",
       body: { kind: "json", schema: schema("object"), example: { id: "transfer_123" } },
     },
     {
+      headers: [],
       status: "400",
       description: "Bad request",
       body: { kind: "json", schema: schema("object"), example: { code: "BAD_REQUEST" } },
@@ -180,7 +182,9 @@ describe("API catalog", () => {
       ...operation,
       requestBody: null,
       request: { path: operation.path, body: null },
-      responses: [{ status: "204", description: "No content", body: { kind: "empty" } }],
+      responses: [
+        { headers: [], status: "204", description: "No content", body: { kind: "empty" } },
+      ],
     });
 
     expect(endpoint.bodyFields).toEqual([]);

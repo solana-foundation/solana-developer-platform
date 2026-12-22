@@ -1,6 +1,7 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
 import {
+  activityWalletSchema,
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
   type UnifiedTransactionsTokenTotal,
@@ -37,6 +38,34 @@ const UNIFIED_TRANSACTION_COLUMNS = `id, module, ledger_kind AS kind, module_id 
   status AS "status", organization_id AS "organizationId", project_id AS "projectId",
   custody_wallet_id AS "custodyWalletId", custody_wallet_label AS "custodyWalletLabel", token, amount, counterparty_id AS "counterpartyId", signature,
   created_at AS "rawCreatedAt", sdp_format_timestamp(sdp_try_parse_timestamp(created_at)) AS "createdAt"`;
+
+// Use the same tenant and source evidence for the filter and the displayed owner.
+const EARN_OWNER = "COALESCE(m.owner_address, p.owner_address)";
+const EARN_CUSTODY = "COALESCE(m.custody_wallet_id, p.custody_wallet_id)";
+const EARN_SOURCE = `FROM earn_movements m
+  LEFT JOIN earn_positions p ON p.id = m.position_id
+    AND p.organization_id = m.organization_id AND p.project_id = m.project_id
+    AND p.environment = m.environment`;
+const EARN_MATCH = `m.id = unified_transactions.module_id
+  AND m.organization_id = unified_transactions.organization_id
+  AND m.project_id IS NOT DISTINCT FROM unified_transactions.project_id`;
+
+// A scalar projection keeps references out of pagination, counts and the public response.
+// Never use a transfer's counterparty, a sponsor or an arbitrary wallet with the same address.
+const ACTIVITY_WALLET = `CASE WHEN custody_wallet_id IS NOT NULL THEN (
+    SELECT jsonb_build_object('address', cw.public_key)
+    FROM custody_wallets cw
+    WHERE cw.id = unified_transactions.custody_wallet_id
+      AND cw.organization_id = unified_transactions.organization_id
+      AND cw.project_id = unified_transactions.project_id AND cw.public_key <> ''
+  ) WHEN module = 'earn' THEN (
+    SELECT jsonb_strip_nulls(jsonb_build_object('address', ${EARN_OWNER}, 'externalId', ref.external_id))
+    ${EARN_SOURCE}
+    LEFT JOIN earn_customer_references ref ON ref.status = 'active' AND ref.organization_id = m.organization_id
+      AND ref.project_id = m.project_id AND ref.environment = m.environment
+      AND ref.owner_address = ${EARN_OWNER}
+    WHERE ${EARN_MATCH} AND ${EARN_CUSTODY} IS NULL AND ${EARN_OWNER} <> ''
+  ) END AS "activityWallet"`;
 
 const CREATED_INSTANT = "sdp_try_parse_timestamp(created_at)";
 
@@ -128,6 +157,17 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
     clauses.push("project_id = ?");
     values.push(input.projectId);
   }
+  // The signer of a vault movement owns the assets. A legacy movement can
+  // inherit ownership only from the same project's position. Unattributed
+  // Earn rows remain in All. Non-Earn sources record project activity.
+  if (input.scope === "organization" || input.scope === "customers") {
+    const customer = input.scope === "customers";
+    clauses.push(`(module ${customer ? "= 'earn' AND" : "<> 'earn' OR"} EXISTS (
+      SELECT 1 ${EARN_SOURCE} WHERE ${EARN_MATCH}
+        AND ${customer ? EARN_OWNER : EARN_CUSTODY} IS NOT NULL
+        AND ${customer ? EARN_CUSTODY : EARN_OWNER} IS NULL
+    ))`);
+  }
   const equalFilters = [
     ["module", input.module],
     // `kind` is what the previous API revision parses; this one reads `ledger_kind` (0319).
@@ -211,7 +251,9 @@ export function createPostgresUnifiedTransactionsRepository(
       const where = clauses.join(" AND ");
       const fetchLimit = input.limit + 1;
       const window = order === "instant" ? storedTimestampPageWindowSql("created_at", where) : "";
-      const statement = `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions
+      const identity =
+        input.includeWalletIdentity && input.projectId !== null ? `, ${ACTIVITY_WALLET}` : "";
+      const statement = `SELECT ${UNIFIED_TRANSACTION_COLUMNS}${identity} FROM unified_transactions
         WHERE ${where} ${window} ORDER BY ${orderKey} DESC, module DESC, id DESC LIMIT ?`;
       const result =
         order === "legacy"
@@ -223,7 +265,13 @@ export function createPostgresUnifiedTransactionsRepository(
               return tx.queryMany(statement, [...values, ...values, fetchLimit, fetchLimit]);
             });
       const page = result.slice(0, input.limit);
-      const rows = page.map((row) => unifiedTransactionSchema.parse(row));
+      const rows = page.map((row) => {
+        const transaction = unifiedTransactionSchema.parse(row);
+        if (identity && row.activityWallet != null) {
+          return { ...transaction, activityWallet: activityWalletSchema.parse(row.activityWallet) };
+        }
+        return transaction;
+      });
       if (result.length <= input.limit) {
         return { rows, nextCursor: null };
       }

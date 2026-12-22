@@ -8,6 +8,7 @@ import {
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
 } from "@sdp/types/jupiter-lend-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
+import { KAMINO_DEVNET_KVAULT_PROGRAM_ID } from "@sdp/types/kamino-programs";
 import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
@@ -27,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
+import { custodyTransactionSummary } from "./transaction-summary";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
@@ -470,8 +472,32 @@ describe("vault execution validation", () => {
         statusCode: 400,
         code: "BAD_REQUEST",
         message: expect.stringContaining(field),
+        details: { errors: [{ path: field, reason: "invalid_signing_address" }] },
       });
       expect(factory.createClusterRpc).not.toHaveBeenCalled();
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["caller-provided", "sponsored"] as const)(
+    "rejects an invoked owner even with a %s fee payer",
+    async (kind) => {
+      const owner = address("11111111111111111111111111111111");
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: planForOwner(owner),
+          owner,
+          fee:
+            kind === "sponsored"
+              ? { kind, sponsor: feePayerAddress, feePayment: feePayment() }
+              : { kind, feePayer: feePayerAddress },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
+      });
       expect(simulateSend).not.toHaveBeenCalled();
     }
   );
@@ -716,6 +742,14 @@ describe("vault lookup-table reads", () => {
       });
     }
 
+    /** `swapped`, too large for v0 even with its tables, so a v1-capable build moves to v1. */
+    const oversizedSwapped: EarnVaultTransactionPlan = {
+      ...swapped,
+      instructions: swapped.instructions.map((instruction, index) =>
+        index === 0 ? { ...instruction, data: Buffer.alloc(1_300).toString("base64") } : instruction
+      ),
+    };
+
     it("resolves loaded addresses in message order and permits the vault's own CPI", async () => {
       lookupTableSend.mockResolvedValue(
         tableResponse([venue, plan.assetIdentity.depositTokenMint])
@@ -749,6 +783,9 @@ describe("vault lookup-table reads", () => {
     });
 
     it("checks a v1 swap's inner programs against its static accounts", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -761,17 +798,21 @@ describe("vault lookup-table reads", () => {
       const result = await simulateVaultPlan({
         deadline: createVaultDeadline(),
         expectedAssetIdentity: plan.assetIdentity,
-        plan: swapped,
+        plan: oversizedSwapped,
         owner: ownerAddress,
         fee: depositFee("sponsored", feePayerAddress),
         sponsoredSwapPrograms: programs,
         allowedVersion: 1,
       });
       expect(result).toMatchObject({ ok: true, prepared: { version: 1, lookupTables: {} } });
-      expect(lookupTableSend).not.toHaveBeenCalled();
+      // v0 is tried first with its tables; the oversized result moves to v1 without them.
+      expect(lookupTableSend).toHaveBeenCalledOnce();
     });
 
     it("lets a payout swap's Lighthouse snapshot create its memory account", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -785,9 +826,9 @@ describe("vault lookup-table reads", () => {
         deadline: createVaultDeadline(),
         expectedAssetIdentity: plan.assetIdentity,
         plan: {
-          ...swapped,
+          ...oversizedSwapped,
           instructions: [
-            ...swapped.instructions,
+            ...oversizedSwapped.instructions,
             {
               programAddress: LIGHTHOUSE_PROGRAM_ADDRESS,
               accounts: [
@@ -807,6 +848,9 @@ describe("vault lookup-table reads", () => {
     });
 
     it("refuses a v1 swap whose inner programs include one not approved for its step", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
       simulateSend.mockResolvedValue({
         value: {
           err: null,
@@ -819,7 +863,7 @@ describe("vault lookup-table reads", () => {
         simulateVaultPlan({
           deadline: createVaultDeadline(),
           expectedAssetIdentity: plan.assetIdentity,
-          plan: swapped,
+          plan: oversizedSwapped,
           owner: ownerAddress,
           fee: depositFee("sponsored", feePayerAddress),
           sponsoredSwapPrograms: programs,
@@ -829,7 +873,8 @@ describe("vault lookup-table reads", () => {
         code: "BAD_REQUEST",
         details: { reason: "atomic_swap_route_unavailable" },
       });
-      expect(lookupTableSend).not.toHaveBeenCalled();
+      // v0 is tried first with its tables; the oversized result moves to v1 without them.
+      expect(lookupTableSend).toHaveBeenCalledOnce();
     });
 
     it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
@@ -921,6 +966,27 @@ describe("vault lookup-table reads", () => {
             feePayer: ownerPays ? undefined : payer,
             prepared: simulation.prepared,
           });
+          if (kind !== "caller-provided") {
+            const review = inSandbox(custodyTransactionSummary)({
+              ...unsigned,
+              walletId: "cwlt_deposit",
+              providerExecuted: kind === "provider-executed",
+              feeMode: ownerPays ? "wallet" : "sponsored",
+            });
+            expect(review.feePayer).toBe(payer);
+            expect(review.feeKind).toBe(ownerPays ? "network_wallet" : "network_sponsored");
+            expect(review.instructions).toMatchObject([
+              {
+                programAddress: SYSTEM_PROGRAM_ADDRESS,
+                accounts: [
+                  { address: ownerAddress, signer: true, writable: ownerPays },
+                  ...accounts.map((address) => ({ address, signer: false, writable: false })),
+                ],
+                dataLength: dataBytes,
+              },
+              { name: "Memo", accounts: [] },
+            ]);
+          }
           expect(lookupTableSend).toHaveBeenCalledTimes(reads);
           expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
           const transaction = getTransactionDecoder().decode(unsigned.bytes);
@@ -990,6 +1056,46 @@ describe("vault lookup-table reads", () => {
   });
 });
 
+it("labels the Kamino deposit only for its program and leaves opaque calls reviewable", () => {
+  // Anchor deposit of 100 USDC. The same discriminator alone is insufficient to label a call.
+  const data = Buffer.from("f223c68952e1f2b600e1f50500000000", "hex").toString("base64");
+  const deposit = {
+    ...plan,
+    instructions: [KAMINO_DEVNET_KVAULT_PROGRAM_ID, JUPITER_AGGREGATOR_PROGRAM_ID].map(
+      (programAddress) => ({
+        programAddress,
+        data,
+        accounts: [{ address: ownerAddress, role: AccountRole.WRITABLE_SIGNER }],
+      })
+    ),
+  };
+  const unsigned = compileUnsignedVaultTransaction({
+    deadline: createVaultDeadline(),
+    expectedAssetIdentity: deposit.assetIdentity,
+    plan: deposit,
+    owner: ownerAddress,
+    prepared: {
+      plan: deposit,
+      version: 0,
+      lookupTables: {},
+      blockhash,
+      lastValidBlockHeight: 100n,
+    },
+  });
+  const review = inSandbox(custodyTransactionSummary)({
+    ...unsigned,
+    walletId: "cwlt_kamino",
+    providerExecuted: true,
+    feeMode: "wallet",
+  });
+  expect(review.instructions).toMatchObject([
+    { name: "deposit", programAddress: KAMINO_DEVNET_KVAULT_PROGRAM_ID, dataLength: 16 },
+    { name: null, programAddress: JUPITER_AGGREGATOR_PROGRAM_ID, dataLength: 16 },
+  ]);
+  expect(review.instructions[0]?.dataSha256).toBe(review.instructions[1]?.dataSha256);
+  expect(JSON.stringify(review)).not.toContain(data);
+});
+
 describe("v1 vault transactions", () => {
   const lookupTable = "11111111111111111111111111111113";
 
@@ -1014,12 +1120,59 @@ describe("v1 vault transactions", () => {
     return getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   }
 
-  it("simulates and compiles v1 without reading the plan's lookup tables", async () => {
+  /** A plan over the v0 limit: one instruction carries 1,300 bytes of data. */
+  function oversized(): EarnVaultTransactionPlan {
+    return {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_300).toString("base64"),
+        },
+      ],
+    };
+  }
+
+  it("reads each lookup table once across retries that share their reads", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
+    const tableReads = new Map();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const simulation = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: tabled.assetIdentity,
+        plan: tabled,
+        owner: ownerAddress,
+        fee: { kind: "caller-provided", feePayer: feePayerAddress },
+        tableReads,
+      });
+      if (!simulation.ok) throw new Error(simulation.error);
+      expect(Object.keys(simulation.prepared.lookupTables)).toEqual([lookupTable]);
+    }
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a plan that fits v0 at v0 even when every signer takes v1", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
     const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
     const simulation = await simulateAt(tabled, 1);
     if (!simulation.ok) throw new Error(simulation.error);
+    expect(simulation.prepared.version).toBe(0);
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(simulatedMessage().version).toBe(0);
+  });
+
+  it("moves a plan its lookup tables leave oversized to v1, compiled without them", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...oversized(), lookupTables: [lookupTable] };
+    const simulation = await simulateAt(tabled, 1);
+    if (!simulation.ok) throw new Error(simulation.error);
     expect(simulation.prepared).toMatchObject({ version: 1, lookupTables: {} });
-    expect(lookupTableSend).not.toHaveBeenCalled();
+    // The tables are read once for the v0 attempt; the blockhash is kept for v1.
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
+    expect(simulateSend).toHaveBeenCalledOnce();
     expect(simulatedMessage().version).toBe(1);
     const unsigned = compileUnsignedVaultTransaction({
       deadline: createVaultDeadline(),
@@ -1033,13 +1186,23 @@ describe("v1 vault transactions", () => {
       getTransactionDecoder().decode(unsigned.bytes).messageBytes
     );
     expect(message.version).toBe(1);
+    const review = inSandbox(custodyTransactionSummary)({
+      ...unsigned,
+      walletId: "cwlt_v1",
+      providerExecuted: false,
+      feeMode: "sponsored",
+    });
+    expect(review.feePayer).toBe(feePayerAddress);
+    expect(review.instructions).toMatchObject([
+      { programAddress: SYSTEM_PROGRAM_ADDRESS, dataLength: 1300 },
+    ]);
   });
 
   it("carries the limits its own simulation measured into the compiled v1 message", async () => {
     simulateSend.mockResolvedValueOnce({
       value: { err: null, logs: [], unitsConsumed: 50_000n, loadedAccountsDataSize: 200_000 },
     });
-    const simulation = await simulateAt(planForOwner(ownerAddress), 1);
+    const simulation = await simulateAt(oversized(), 1);
     if (!simulation.ok) throw new Error(simulation.error);
     expect(simulation.prepared.computeBudget).toEqual({
       computeUnitLimit: 61_000,
@@ -1050,16 +1213,7 @@ describe("v1 vault transactions", () => {
   });
 
   it("fits a plan over the v0 limit into one v1 transaction", async () => {
-    const large: EarnVaultTransactionPlan = {
-      ...planForOwner(ownerAddress),
-      instructions: [
-        {
-          programAddress: "11111111111111111111111111111111",
-          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
-          data: Buffer.alloc(1_300).toString("base64"),
-        },
-      ],
-    };
+    const large = oversized();
     await expect(simulateAt(large, 0)).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
     await expect(simulateAt(large, 1)).resolves.toMatchObject({
       ok: true,

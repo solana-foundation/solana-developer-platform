@@ -47,7 +47,9 @@ Each route lists its own retry rules.
 - A new operation needs a new key, even when its request is identical to an earlier one.
 - Keys are scoped to your organization, project, HTTP method and route, and bound to the credential that sent them. The same key value on two different routes is two separate keys.
 
-A money request, saved with its key before the first send and retried under that key:
+Save a money request with its key before the first send. If this example
+returns a `429`, coordinate the pause across workers before retrying with
+the same key. See [Rate limits](/docs/reference/conventions/rate-limits#handling-a-429).
 
 ```typescript title="send-transfer.ts"
 // Save the key with the operation first, so a restarted worker retries under it.
@@ -71,8 +73,13 @@ async function sendTransfer(payout: Payout): Promise<Response> {
       await backoff(attempt);
       continue;
     }
-    if (!(await isRetryable(response))) return response;
-    await backoff(attempt, response.headers.get("Retry-After"));
+    if (attempt === 8 || !(await isRetryable(response))) return response;
+    const seconds = Number(response.headers.get("Retry-After"));
+    if (seconds > 60) return response; // Schedule longer waits outside this worker.
+    if (response.status === 429 && !(Number.isInteger(seconds) && seconds > 0)) {
+      return response; // A shared IP limit can outlast this worker's retries.
+    }
+    await backoff(attempt, seconds);
   }
   throw new Error(`Transfer ${payout.id} is still unanswered: retry later with the same key`);
 }
@@ -85,8 +92,9 @@ async function isRetryable(response: Response): Promise<boolean> {
   return error?.code === "IDEMPOTENCY_KEY_IN_FLIGHT";
 }
 
-function backoff(attempt: number, retryAfter?: string | null): Promise<void> {
-  const ms = Math.max(Number(retryAfter ?? 0) * 1000, 250 * 2 ** attempt);
+function backoff(attempt: number, seconds = 0): Promise<void> {
+  const wait = Number.isInteger(seconds) && seconds > 0 ? seconds * 1000 : 0;
+  const ms = Math.max(wait, 250 * 2 ** attempt) + Math.random() * 1000;
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 ```
@@ -95,6 +103,12 @@ function backoff(attempt: number, retryAfter?: string | null): Promise<void> {
 
 Reuse the same credential, path, query, body and key. Recipient order in
 a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
+
+SDP sends `Idempotent-Replayed: true` only when it returns a saved response
+or recovers the answer from the original record. A saved signing refusal can
+replay. A `422 IDEMPOTENCY_KEY_REUSED` mismatch happens before the handler
+runs and never carries `Idempotent-Replayed`.
+For an in-flight key, `Retry-After` gives the minimum wait in whole seconds.
 
 | What happened | What to do |
 | --- | --- |
@@ -142,9 +156,10 @@ read the current status with `GET`. A response recovered from the resource
 itself reflects its current state.
 
 - **Transfers and batches.** After a `5xx`, retry with the same key to recover
-  the record. A recorded failure such as `400 TRANSACTION_FAILED` or a signer
-  mismatch (`409`) replays the error. Only start a new payment after confirming
-  failure. Use `/retry` for failed batch recipients.
+  the record. A failed transfer can replay its recorded error code and status,
+  including `503`, with `Idempotent-Replayed: true`. A retry recovered from a
+  batch record returns the current batch. Only start a new payment after
+  confirming failure. Use `/retry` for failed batch recipients.
 - **Payment request cancellation.** After a `5xx`, retry with the same key.
 - **Other mutations.** Check the endpoint's retry rules. Some routes store
   the exact `5xx` after committing a change. A new key can repeat the change.

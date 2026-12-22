@@ -5,7 +5,6 @@ import {
   wisdomTreeWalletRegistrationMessage,
 } from "@sdp/earn/providers/wisdomtree/onboarding";
 import type { CustodyConnectionBindingLifecycle } from "@sdp/types/custody";
-import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { generateKeyPairSigner, getBase58Decoder, signBytes } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -21,7 +20,6 @@ import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { EarnOnboardingService } from "./earn-onboarding.service";
 
 const moderatorGuid = "a3c9d5b7-8a4d-4e35-9c1e-417cba654e2c";
@@ -558,7 +556,7 @@ describe("wallet onboarding and deposit admission", () => {
     expect(register).not.toHaveBeenCalled();
     expect(await repo.findByWallet(scope, wallet.address)).toBeNull();
   });
-  it("claims a wallet once, then passes only its stored child context to admission", async () => {
+  it("claims a wallet once, for its own project only", async () => {
     await linkBusiness();
     await activeBusiness();
     vi.spyOn(provider, "registerSolanaWallet").mockResolvedValue({});
@@ -568,19 +566,6 @@ describe("wallet onboarding and deposit admission", () => {
       /already claimed/
     );
     expect(provider.registerSolanaWallet).toHaveBeenCalledTimes(1);
-    const earn = new WisdomTreeEarnClient();
-    const check = vi.spyOn(earn, "checkDepositEligibility").mockResolvedValue({ eligible: true });
-    await assertVaultDepositEligible(
-      earn,
-      runtime,
-      { providerReference: "fund", owner },
-      { ...scope, database: env }
-    );
-    expect(check).toHaveBeenCalledWith(runtime, {
-      providerReference: "fund",
-      owner,
-      customer: { moderatorReference: moderatorGuid, customerReference: childGuid },
-    });
     expect(await repo.findByWallet({ ...scope, projectId: "other" }, owner)).toBeNull();
   });
   it("releases the shared address when WisdomTree rejects the registration", async () => {
@@ -613,23 +598,5 @@ describe("wallet onboarding and deposit admission", () => {
       /already claimed/
     );
     expect(provider.registerSolanaWallet).toHaveBeenCalledTimes(1);
-  });
-  it("refuses an unlinked wallet before contacting the eligibility provider", async () => {
-    const earn = new WisdomTreeEarnClient();
-    const check = vi.spyOn(earn, "checkDepositEligibility");
-    await expect(
-      assertVaultDepositEligible(
-        earn,
-        runtime,
-        { providerReference: "fund", owner: "owner" },
-        { ...scope, database: env }
-      )
-    ).rejects.toMatchObject({
-      statusCode: 409,
-      code: "CONFLICT",
-      message: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
-      details: { provider: "wisdomtree", owner: "owner", reason: "deposit_ineligible" },
-    });
-    expect(check).not.toHaveBeenCalled();
   });
 });

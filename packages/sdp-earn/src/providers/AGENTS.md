@@ -106,6 +106,14 @@ missing, string, negative and otherwise invalid values never establish
 eligibility. Devnet test vaults are exempt. The instrument's cluster decides,
 so a sandbox mainnet preview still applies the floor.
 
+Two provider lists in `earn-shelf.ts` narrow it on mainnet.
+`EARN_TVL_FLOOR_EXEMPT_PROVIDERS` (Plume) waives only the amount: a fresh,
+valid, non-negative figure is still required. `EARN_TVL_FIGURE_EXEMPT_PROVIDERS`
+(Veda) skips the figure, freshness and floor; shelf membership and every other
+deposit check still apply. Removing a provider from either list restores the
+full check on the next deploy. Providers on either list also skip the vault
+exposure cap's share-of-TVL bound; its absolute ceiling still applies.
+
 The API checks this beside shelf membership, before deposit state checks.
 Default discovery filters in SQL before counting and paging; the explicit
 catalogue-only view retains rows with deposits disabled. Preparation, submit
@@ -116,15 +124,15 @@ exits and observation of an already broadcast attempt do not acquire this gate.
 Use the existing provider snapshots; do not make a per-request TVL call or
 invent USD values from token supply or share price:
 
-| Provider     | Current USD TVL source                                                                                                                                                                                        | Healthy update cadence                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Kamino       | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`.                                                                                                                 | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Veda         | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL.                                                        |
-| Hastra       | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`).                                                                             | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| WisdomTree   | Issuer-reported AUM from DataSpan NAV with `WISDOMTREE_DATASPAN_API_KEY`.                                                                                                                                     | Daily market dates, read by the hourly catalogue and sandbox mirror. |
-| Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                        | Hourly catalogue and sandbox mirror.                                 |
-| Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals.                                                                                                                        | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                      | Hourly catalogue and sandbox mirror.                                 |
+| Provider     | Current USD TVL source                                                                                                                                                                                                             | Healthy update cadence                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Kamino       | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`.                                                                                                                                      | Five-minute production metrics; hourly catalogue and sandbox mirror.                  |
+| Veda         | Veda partner API `dailyData` `tvl_usd` with `VEDA_API_KEY` (mainnet only). Still admitted through `EARN_TVL_FIGURE_EXEMPT_PROVIDERS` until both mainnet rows carry a fresh figure; a later deploy moves it to the floor exemption. | Daily `as_of`, read by the hourly catalogue; figures over three days old are dropped. |
+| Hastra       | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`).                                                                                                  | Five-minute production metrics; hourly catalogue and sandbox mirror.                  |
+| WisdomTree   | Issuer-reported AUM from DataSpan NAV with `WISDOMTREE_DATASPAN_API_KEY`.                                                                                                                                                          | Daily market dates, read by the hourly catalogue and sandbox mirror.                  |
+| Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                                             | Hourly catalogue and sandbox mirror.                                                  |
+| Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals.                                                                                                                                             | Five-minute production metrics; hourly catalogue and sandbox mirror.                  |
+| Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                                           | Hourly catalogue and sandbox mirror.                                                  |
 
 WisdomTree's AUM describes the fund across all distribution channels. DataSpan's
 NAV and issuer share count corroborate whether the AUM is in

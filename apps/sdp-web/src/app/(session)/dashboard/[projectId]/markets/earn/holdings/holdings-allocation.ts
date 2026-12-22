@@ -99,7 +99,9 @@ export interface VaultShareMintVocabulary {
  * close-out uses. Shared with the Active-positions table so the summary and
  * the rows beneath it always describe the same set.
  */
-export function isOpenVaultPosition(position: HoldingsAllocationPosition): boolean {
+export function isOpenVaultPosition(
+  position: Pick<HoldingsAllocationPosition, "closedAt" | "shares" | "parIntermediate">
+): boolean {
   return (
     position.closedAt === null &&
     (position.shares === undefined ||
@@ -401,7 +403,7 @@ export function estimatedHoldingsApy({
   positions,
   strategies,
 }: {
-  positions: readonly HoldingsStrategyPosition[] | undefined;
+  positions: readonly Omit<HoldingsStrategyPosition, "custodyWalletId">[] | undefined;
   strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;
@@ -434,7 +436,8 @@ export function estimatedHoldingsApy({
   const validValues = values as string[];
   const validRates = rates as string[];
   const valueScale = Math.max(...validValues.map(decimalScale));
-  const rateScale = Math.max(...validRates.map(decimalScale));
+  // Even whole-percent input rates can blend to fractional percentages.
+  const rateScale = Math.max(4, ...validRates.map(decimalScale));
   let totalValue = 0n;
   let weightedRate = 0n;
   for (const [index, value] of validValues.entries()) {

@@ -1,9 +1,11 @@
 ---
 title: Errors
-description: A failed request returns an HTTP error status and one error envelope, with a code to branch on.
+description: Read API error codes, recognize edge rejections and decide when to retry.
 ---
 
-A failed request returns an error status and this body. The health checks are the exception: each answers with its own body, as its page shows.
+Check the HTTP status and `Content-Type` before parsing a response. The API
+returns errors as JSON in this format. Health checks have their own bodies,
+and requests blocked before they reach the API can return HTML.
 
 ```json
 {
@@ -20,7 +22,29 @@ A failed request returns an error status and this body. The health checks are th
 - A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
+## Edge rejections
+
+The edge filters requests and limits traffic by public IP before the API
+checks your key. For an empty body, HTML or JSON without the API error
+fields, handle the HTTP status directly. Avoid displaying HTML as an API
+error message.
+
+- **`403` or `404`** can mean a filter rejected the path, an identifier or a
+  value in the body. Check all three before retrying. A non-JSON `403` alone
+  doesn't tell you whether the key has permission. Keep its grants unchanged.
+- **`429`** can affect all keys and endpoints sharing one public IP,
+  even after a previous API `Retry-After` has passed. Follow
+  [Rate limits](/docs/reference/conventions/rate-limits#handling-a-429)
+  before sending another request.
+
+An edge response can lack `meta.requestId` and `X-Request-ID`. When reporting
+a problem, include `X-Cloud-Trace-Id` if present, the UTC time, HTTP method,
+route and status. The trace header can also appear on API responses. Leave
+out credentials and sensitive values.
+
 ## Statuses
+
+When the API returns a JSON error, use its code to interpret the status.
 
 | Status | Means | Common codes |
 | --- | --- | --- |
@@ -61,11 +85,13 @@ or `5xx` can follow a committed change. Check the endpoint's
 
 | Response | What to do |
 | --- | --- |
-| `400`, `401`, `403`, `404`, `413` or `422` | Check the error code. Fix the request or access before trying again. |
+| `400`, `401`, `403`, `404`, `413` or `422` | Check the API code or [edge rejection](/docs/reference/conventions/errors#edge-rejections). Fix the cause before trying again. |
 | `422 CUSTODY_POLICY_REFUSED` | Review the wallet policy at the provider named in the message. |
 | `409 CONFLICT` | Read the current resource. For a stale `expectedUpdatedAt`, review the changes and send the new `updatedAt` with a new key. |
-| `409 IDEMPOTENCY_KEY_IN_FLIGHT` or `429` | Wait for `Retry-After` and repeat the same request with the same key. |
+| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait at least the number of seconds in `Retry-After` and repeat the same request with the same key. |
+| `429` | Follow [the retry guidance](/docs/reference/conventions/rate-limits#handling-a-429), including when `Retry-After` is missing. |
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | This key is blocked until expiry. Confirm the original didn't run before starting a new request. |
 | `503 RPC_UNAVAILABLE` | For `details.reason` of `upstream_unavailable`, wait for `Retry-After`. Report `not_configured` or `cluster_mismatch` with `meta.requestId`. |
+| `503 SERVICE_UNAVAILABLE` | A transient outage can include `Retry-After`. When present, wait at least that many seconds before retrying. |
 | `503 PROVIDER_NOT_CONFIGURED` | Check provider setup for the project's environment. Include `meta.requestId` when reporting the error. |
 | Other `5xx` | For money movements, keep the same key and body. A replay can return the original error. Check the current state before starting another operation. |

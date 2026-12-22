@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
@@ -38,7 +38,6 @@ import {
   createPostgresEarnMovementsRepository,
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
-import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
@@ -347,6 +346,14 @@ async function signBuiltTransaction(
   return Buffer.from(getTransactionEncoder().encode(signed)).toString("base64");
 }
 
+const invalidSignedTransaction = {
+  statusCode: 400,
+  code: "BAD_REQUEST",
+  details: {
+    errors: [{ path: "signedTransaction", reason: "invalid_value", message: expect.any(String) }],
+  },
+};
+
 function submitPrepared(
   built: WalletBuiltTransaction,
   signedTransaction: string,
@@ -598,44 +605,23 @@ beforeEach(async () => {
 
 describe("buildWalletDepositTransaction", () => {
   it("returns the same refusal for an issuer freeze and a frozen destination at build", async () => {
-    const db = getDb(env);
-    const repo = createPostgresEarnOnboardingRepository(db);
-    const scope = {
-      organizationId: ORG,
-      projectId: PROJECT,
-      environment: "sandbox",
-      provider: "wisdomtree",
-      counterpartyId: "cp_fund",
-    } as const;
-    await db.execute(
-      `INSERT INTO counterparties (id, organization_id, project_id, entity_type, display_name, status)
-       VALUES (?, ?, ?, 'business', 'Example', 'active')`,
-      [scope.counterpartyId, ORG, PROJECT]
-    );
-    const moderatorGuid = crypto.randomUUID();
-    const organizationGuid = crypto.randomUUID();
-    await repo.claim(scope, { moderatorGuid, entityType: "business" });
-    await repo.link(scope, { moderatorGuid, organizationGuid, personGuid: null });
-    await repo.claimWallet(scope, ownerAddress);
-    await repo.linkWallet(scope, ownerAddress);
-
-    const client = new WisdomTreeEarnClient();
-    const reason = client.depositEligibilityCustomerScope.ineligibleReason;
+    const provider = "wisdomtree";
+    const reason = EARN_DEPOSIT_INELIGIBLE_MESSAGE;
     const checkDepositEligibility = vi
       .fn()
       .mockResolvedValueOnce({ eligible: false, reason, restriction: "fund_frozen" })
       .mockResolvedValueOnce({ eligible: true });
     resolveVaultDirectClient.mockReturnValue({
-      ...client,
+      provider,
       checkDepositEligibility,
       buildVaultDeposit,
     });
-    const input = depositInput({ provider: scope.provider });
+    const input = depositInput({ provider });
     const refusal = {
       statusCode: 409,
       code: "CONFLICT",
       message: reason,
-      details: { provider: scope.provider, owner: ownerAddress, reason: "deposit_ineligible" },
+      details: { provider, owner: ownerAddress, reason: "deposit_ineligible" },
     };
     await expect(buildDepositRow(input)).rejects.toMatchObject(refusal);
     expect(buildVaultDeposit).not.toHaveBeenCalled();
@@ -648,7 +634,6 @@ describe("buildWalletDepositTransaction", () => {
       phase: "before_build",
       providerReference: VAULT,
       owner: ownerAddress,
-      customer: { moderatorReference: moderatorGuid, customerReference: organizationGuid },
     });
     expect(buildVaultDeposit).toHaveBeenCalledOnce();
     expect(simulateVaultPlan).not.toHaveBeenCalled();
@@ -1078,7 +1063,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
   });
 
   const swapTable = getAddressDecoder().decode(new Uint8Array(32).fill(13));
-  it("keeps the caller's fee and rent payer and adds the fallback table on compact retry", async () => {
+  it("keeps the caller's fee and rent payer and adds the fallback table on the same route first", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
     simulateVaultPlan.mockRejectedValueOnce(
       new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
@@ -1101,11 +1086,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       feePayer: VAULT,
     });
 
+    // The compact memo and fallback table fit on the full route, so Jupiter is asked once.
     const routing = { owner: ownerAddress, payer: VAULT, sponsored: false };
-    expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
-      routing,
-      { ...routing, ...compactSwapLimits },
-    ]);
+    expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([routing]);
     expect(simulateVaultPlan.mock.calls.map(([request]) => request.plan.lookupTables)).toEqual([
       [],
       [swapTable],
@@ -1180,7 +1163,9 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
           ],
         })
       );
-      simulateVaultPlan.mockRejectedValueOnce(error);
+      // The full request and its compact memo on the same route both overflow; only then is the
+      // route narrowed.
+      simulateVaultPlan.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
 
       const { built, swap } = await buildWalletDepositTransaction(env, swapDepositInput(input));
 
@@ -1191,10 +1176,11 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       ]);
       expect(buildVaultDeposit.mock.calls.map(([, request]) => request)).toMatchObject([
         { amount: "24.8", rentPayer: sponsor },
+        { amount: "24.8", rentPayer: sponsor },
         { amount: "24.6", rentPayer: sponsor },
       ]);
       expect(sponsoredPrograms).toHaveBeenCalledWith("devnet");
-      expect(simulateVaultPlan.mock.calls[2]?.[0].swapProbe).toEqual({
+      expect(simulateVaultPlan.mock.calls[3]?.[0].swapProbe).toEqual({
         lookupTables: {},
         blockhash: BLOCKHASH,
         lastValidBlockHeight: 361n,
@@ -1202,6 +1188,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       const compactPlan = { lookupTables: [swapTable, VAULT] };
       expect(simulateVaultPlan.mock.calls.map(([request]) => request)).toMatchObject([
         { fee: input.fee, plan: { lookupTables: [] } },
+        { fee: input.fee, plan: { lookupTables: [VAULT] } },
         { fee: input.fee, plan: compactPlan },
         { fee: input.fee, plan: compactPlan, sponsoredSwapPrograms: [MEMO_PROGRAM_ADDRESS] },
       ]);
@@ -1230,15 +1217,24 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     buildVaultDeposit.mockImplementation(async (_runtime, input) =>
       depositPlan({ accepted: { amount: input.amount }, lookupTableIfOversized: VAULT })
     );
-    simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, 1232, false);
-    });
+    // The full request and its compact memo on the same route both overflow.
+    simulateVaultPlan
+      .mockImplementationOnce(async () => {
+        throw new VaultTransactionTooLargeError(1_300, 1232, false);
+      })
+      .mockImplementationOnce(async () => {
+        throw new VaultTransactionTooLargeError(1_250, 1232, false);
+      });
 
     const result = await buildWalletDepositTransaction(env, swapDepositInput());
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
     expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
-    expect(buildVaultDeposit.mock.calls.map(([, input]) => input.amount)).toEqual(["24.8", "24.6"]);
+    expect(buildVaultDeposit.mock.calls.map(([, input]) => input.amount)).toEqual([
+      "24.8",
+      "24.8",
+      "24.6",
+    ]);
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
@@ -1257,9 +1253,13 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       .mockResolvedValueOnce(swapLeg())
       .mockResolvedValueOnce(swapLeg({ minOutAmount: "24.9" }));
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
-    simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, 1232, false);
-    });
+    simulateVaultPlan
+      .mockImplementationOnce(async () => {
+        throw new VaultTransactionTooLargeError(1_300, 1232, false);
+      })
+      .mockImplementationOnce(async () => {
+        throw new VaultTransactionTooLargeError(1_250, 1232, false);
+      });
 
     await expect(
       buildWalletDepositTransaction(
@@ -1272,8 +1272,8 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
     expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
-    expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
-    expect(simulateVaultPlan).toHaveBeenCalledTimes(1);
+    expect(buildVaultDeposit).toHaveBeenCalledTimes(2);
+    expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
     expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
@@ -1305,7 +1305,8 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       },
     });
 
-    // Both attempts include the swap and deposit; there is no standalone build.
+    // Every attempt includes the swap and deposit; there is no standalone build. The compact
+    // memo reuses the full route, so Jupiter is asked twice for three attempts.
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
     expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
     const usedCompactMemo = simulateVaultPlan.mock.calls.some(([input]) =>
@@ -1317,7 +1318,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     );
     expect(usedCompactMemo).toBe(true);
 
-    expect(simulateVaultPlan).toHaveBeenCalledTimes(4);
+    expect(simulateVaultPlan).toHaveBeenCalledTimes(6);
     expect(await countRows("earn_wallet_transactions")).toBe(0);
     expect(await countRows("earn_movements")).toBe(0);
   });
@@ -1350,7 +1351,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     });
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
-    expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+    expect(simulateVaultPlan).toHaveBeenCalledTimes(3);
     expect(await countRows("earn_wallet_transactions")).toBe(0);
     expect(await countRows("earn_movements")).toBe(0);
   });
@@ -1603,7 +1604,7 @@ describe("prepared strategy deposit submission", () => {
 
     await expect(
       submitPrepared(built, await signBuiltTransaction(other), crypto.randomUUID())
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject(invalidSignedTransaction);
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
@@ -1611,7 +1612,7 @@ describe("prepared strategy deposit submission", () => {
     const built = await buildDepositRow(depositInput());
     await expect(
       submitPrepared(built, built.unsigned_transaction, crypto.randomUUID())
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject(invalidSignedTransaction);
   });
 
   it("rejects a forged owner signature", async () => {
@@ -1629,9 +1630,9 @@ describe("prepared strategy deposit submission", () => {
     } as any;
     const bytes = Buffer.from(getTransactionEncoder().encode(forged)).toString("base64");
 
-    await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
+    await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject(
+      invalidSignedTransaction
+    );
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
@@ -1904,7 +1905,7 @@ describe("prepared strategy deposit submission", () => {
   });
 });
 
-describe("partner fee payer (caller-provided)", () => {
+describe("separate fee payer", () => {
   let partnerKeyPair: CryptoKeyPair;
   let partnerAddress: string;
 
@@ -1981,6 +1982,36 @@ describe("partner fee payer (caller-provided)", () => {
     await expect(buildDepositRow(depositInput({ feePayer: partnerAddress }))).rejects.toThrow(
       "must require exactly the fee-payer and owner signatures"
     );
+  });
+
+  it("binds both signer slots and rent to the sponsored build for an external owner", async () => {
+    const { feePayment } = await sponsoredDeposit();
+    const fee = { kind: "sponsored" as const, sponsor: address(partnerAddress), feePayment };
+    const built = await buildDepositRow(depositInput({ fee }));
+    expect(built).toMatchObject({
+      custody_wallet_id: null,
+      fee_mode: "sponsored",
+      fee_payer: partnerAddress,
+      share_ata_rent_funder: partnerAddress,
+    });
+    expect(simulateVaultPlan).toHaveBeenCalledWith(expect.objectContaining({ fee }));
+    expect(buildVaultDeposit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ rentPayer: partnerAddress })
+    );
+    const tx = getTransactionDecoder().decode(Buffer.from(built.unsigned_transaction, "base64"));
+    expect(Object.keys(tx.signatures)).toEqual([partnerAddress, ownerAddress]);
+    const partial = Buffer.from(
+      getTransactionEncoder().encode(await partiallySignTransaction([ownerKeyPair], tx))
+    ).toString("base64");
+    await expect(service.verifySponsoredOwnerTransaction(built, partial)).resolves.toBe(partial);
+    await expect(
+      service.verifySponsoredOwnerTransaction({ ...built, fee_mode: "partner" }, partial)
+    ).rejects.toThrow();
+    await expect(service.verifySignedWalletTransaction(built, partial)).rejects.toThrow(
+      "fee-payer signature"
+    );
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
   });
 
   it("builds a two-signer transaction, funds rent from the partner, and records both facts", async () => {
@@ -2097,7 +2128,7 @@ describe("partner fee payer (caller-provided)", () => {
     const ownerOnly = await signBuiltTransaction(built);
 
     await expect(submitPrepared(built, ownerOnly, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+      ...invalidSignedTransaction,
       message: expect.stringContaining("fee-payer signature"),
     });
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
@@ -2120,7 +2151,7 @@ describe("partner fee payer (caller-provided)", () => {
     const bytes = Buffer.from(getTransactionEncoder().encode(forged)).toString("base64");
 
     await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+      ...invalidSignedTransaction,
       message: expect.stringContaining("invalid fee-payer signature"),
     });
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
@@ -2379,6 +2410,34 @@ describe("wallet withdrawals", () => {
         payout_swap_input: "9.5",
         payout_swap_settled: null,
       });
+    });
+
+    it("tries a compact memo on the same route before narrowing it, then refuses too_large", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockImplementation(async () => {
+        throw new VaultTransactionTooLargeError(1_300, 1232, false);
+      });
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({ details: { cause: "too_large" } });
+
+      // Full, then the compact memo on the full route (no new Jupiter call), then the narrowed
+      // route: three builds, two route requests.
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(3);
+      expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
+      expect(fetchJupiterSwapLeg.mock.calls[0]?.[2]).not.toHaveProperty("maxAccounts");
+      expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject({
+        maxAccounts: 24,
+        maxBytes: 700,
+      });
+      const memos = simulateVaultPlan.mock.calls.map(([request]) =>
+        Buffer.from(request.plan.instructions.at(-1).data, "base64").toString("utf8")
+      );
+      expect(memos[0]).toMatch(/^sdp:earn:strategy-withdrawal:/);
+      expect(memos[1]).toMatch(/^sdp:e:sw:/);
+      expect(memos[2]).toMatch(/^sdp:e:sw:/);
     });
 
     it("checks the balance change inside the transaction, with no read ahead of it", async () => {

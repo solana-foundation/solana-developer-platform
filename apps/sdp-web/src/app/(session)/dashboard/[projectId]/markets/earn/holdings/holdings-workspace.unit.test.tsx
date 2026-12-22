@@ -29,6 +29,7 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-context";
+import { formatDate } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
   isEarnOperationTerminal,
@@ -120,7 +121,7 @@ const mocks = vi.hoisted(() => ({
       }>
     | undefined,
   livePositionTokenValue: "125.25" as string | undefined,
-  // The read's portfolio summary, behind net earnings.
+  // The read's portfolio summary, behind est. earnings.
   positionSummary: undefined as EarnCorePositionSummary | undefined,
   // The last certified summary a targeted read carries while it withholds its own.
   positionLastCertifiedSummary: undefined as EarnCorePositionSummary | undefined,
@@ -798,10 +799,10 @@ function summaryFigure(): string | undefined {
   return label.nextElementSibling?.textContent ?? undefined;
 }
 
-/** What net earnings shows: its figure, or its placeholder's words while it refreshes. */
+/** What est. earnings shows: its figure, or its placeholder's words while it refreshes. */
 function earnedReading(): string | undefined {
-  const reading = screen.getByText("net earnings").closest("div");
-  if (!reading) throw new Error("Expected the net earnings reading");
+  const reading = screen.getByText("est. earnings").closest("div");
+  if (!reading) throw new Error("Expected the est. earnings reading");
   return reading.firstElementChild?.textContent ?? undefined;
 }
 
@@ -1538,7 +1539,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
   });
 
-  it("counts a Mainnet swap source in stablecoins to deposit", () => {
+  it("counts a Mainnet swap source in supported stablecoins", () => {
     mocks.environment = "production";
     mocks.walletBalances = [
       {
@@ -1559,7 +1560,7 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+    expect(screen.getByText("supported stablecoins").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
   });
@@ -1579,10 +1580,14 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+    expect(screen.getByText("supported stablecoins").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
-    expect(screen.getByLabelText("USD stablecoins you can deposit into a strategy.")).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        "Wallet balances in stablecoins supported by these strategies. Deposit options depend on the wallet and available swap routes."
+      )
+    ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
@@ -1668,46 +1673,46 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
     expect(screen.getByRole("heading", { name: "In strategies" })).toBeTruthy();
     expect(screen.getByText("est. APY")).toBeTruthy();
-    expect(screen.getByText("stablecoins to deposit")).toBeTruthy();
-    expect(screen.getByText("net earnings")).toBeTruthy();
+    expect(screen.getByText("supported stablecoins")).toBeTruthy();
+    expect(screen.getByText("est. earnings")).toBeTruthy();
   });
 
-  it("keeps a sub-cent change in the net earnings hint and the balance unchanged", () => {
+  it("keeps a sub-cent change in the est. earnings hint and the balance unchanged", () => {
     mocks.positionSummary = liveStrategySummary("-0.000001", "125.250001");
     renderWorkspace();
 
     expect(earnedReading()).toBe("≈$0.00");
-    expect(screen.getByRole("button", { name: /Net earnings are −\$0\.000001\./ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000001\./ })).toBeDefined();
     expect(summaryFigure()).toBe("$125.25");
   });
 
-  it("holds only net earnings while the API withholds them after settlement", () => {
+  it("holds only est. earnings while the API withholds them after settlement", () => {
     // The API states the live value and cost basis but withholds earned for 30 s after a
     // movement settles.
     mocks.positionSummary = liveStrategySummary(null);
     renderWorkspace();
 
-    const earned = screen.getByText("net earnings").closest("div");
-    if (!earned) throw new Error("Expected the net earnings reading");
+    const earned = screen.getByText("est. earnings").closest("div");
+    if (!earned) throw new Error("Expected the est. earnings reading");
     expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
     // In strategies, APY and cash never wait on earned.
     expect(summaryFigure()).toBe("$125.25");
     expect(section("In strategies").querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  it("holds net earnings while a targeted read withholds a summary read mid-deposit", () => {
+  it("holds est. earnings while a targeted read withholds a summary read mid-deposit", () => {
     // A poll landed while the deposit settled, so the last certified summary has no cost basis;
     // the deposit's targeted read then withholds the summary until the next full read.
     mocks.positionLastCertifiedSummary = liveStrategySummary(null, null);
     renderWorkspace();
 
-    const earned = screen.getByText("net earnings").closest("div");
-    if (!earned) throw new Error("Expected the net earnings reading");
+    const earned = screen.getByText("est. earnings").closest("div");
+    if (!earned) throw new Error("Expected the est. earnings reading");
     expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
     expect(summaryFigure()).toBe("$125.25");
   });
 
-  it("holds net earnings from a read mid-deposit until a read after the deposit", async () => {
+  it("holds est. earnings from a read mid-deposit until a read after the deposit", async () => {
     // A poll landed while SDP confirmed a deposit, so the read states no cost basis for its
     // strategy. Unexplained, that reads as unavailable.
     const midDeposit = liveStrategySummary(null, null);
@@ -1737,7 +1742,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(earnedReading()).toBe("+$0.25");
   });
 
-  it("holds net earnings after a deposit fails until the next read", async () => {
+  it("holds est. earnings after a deposit fails until the next read", async () => {
     // A failed deposit starts no settlement refresh, so the read from before it waits on the
     // next poll rather than reading as unavailable.
     mocks.positionSummary = liveStrategySummary(null, null);
@@ -1758,7 +1763,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(earnedReading()).toBe("+$0.25");
   });
 
-  it("leaves net earnings unavailable once a withdrawal waits on its provider", async () => {
+  it("leaves est. earnings unavailable once a withdrawal waits on its provider", async () => {
     mocks.positionSummary = liveStrategySummary(null, null);
     renderWorkspace();
     await observe(liveExit({ status: "submitted" }));
@@ -2037,7 +2042,7 @@ describe("EarnHoldingsWorkspace", () => {
     const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     expect(within(block).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
@@ -2073,11 +2078,17 @@ describe("EarnHoldingsWorkspace", () => {
     // No shelf lists the exited position's strategy, so there is no record: the row opens the
     // route choice waiting on its position, whose review offers the recovery.
     expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
+    // Midnight UTC is the prior calendar day for viewers west of UTC.
+    const deadline = formatDate(
+      "en",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      "2026-11-25T00:00:00Z"
+    );
     expect(
-      within(row).getByText("Operating treasury was not paid by Nov 25, 2026. Get the shares back.")
+      within(row).getByText(`Operating treasury was not paid by ${deadline}. Get the shares back.`)
     ).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
@@ -2109,7 +2120,7 @@ describe("EarnHoldingsWorkspace", () => {
     });
     await publishFeed([unpaid]);
     expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid&scope=organization"
     );
 
     // The request's review offers Recovery options, though the position keeps its own exit.
@@ -2143,7 +2154,7 @@ describe("EarnHoldingsWorkspace", () => {
       unpaid,
     ]);
     expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice&scope=organization"
     );
   });
 
@@ -2179,22 +2190,29 @@ describe("EarnHoldingsWorkspace", () => {
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
     ).not.toContain(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
     );
     expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit&scope=organization"
     );
   });
 
   it("links Strategies to the Movements row of an exit its provider request holds", async () => {
-    renderWorkspace();
+    window.history.replaceState(
+      null,
+      "",
+      "/dashboard/prj_test_sandbox/markets/earn?scope=customers"
+    );
+    const view = renderWorkspace();
     // The exited fixture is off the table, but nothing waits on its provider yet.
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
 
     await observe(escrowedExit());
-    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
-    );
+    const recovery = screen.getByRole("link", { name: "Recovery options" });
+    fireEvent.click(recovery);
+    expect(new URLSearchParams(window.location.search).get("scope")).toBe("organization");
+    view.rerender(workspaceElement("movements"));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
   });
 
   it("links no recovery for an exit that settles directly, or for a viewer", async () => {
@@ -2504,6 +2522,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
   });
 
   it("reads positions and wallets once each, both shelves and the feed, from the tab row's read stamp", async () => {
+    window.history.replaceState(null, "", "/?scope=customers&activityPage=3");
     const user = userEvent.setup();
     renderWorkspace();
     vi.clearAllMocks();
@@ -2514,6 +2533,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalledOnce());
     expect(mocks.refreshPositions).toHaveBeenCalledOnce();
     expect(mocks.refreshStrategies).toHaveBeenCalledTimes(2);
+    expect(window.location.search).toBe("?scope=customers");
     // The activity feed reads again too, so Movements needs no Refresh of its own.
     await waitFor(() => expect(earnDashboardClient.operations).toHaveBeenCalled());
     // The stamp is the shelf's one refresh now.
@@ -2573,7 +2593,7 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   });
 
   it("judges the deposits hint by the project's own shelf, never the mainnet preview", () => {
-    const closed = /No provider takes deposits here yet/;
+    const closed = /Deposits are unavailable for the listed strategies/;
     renderWithAccess(everyProvider);
     expect(screen.queryByLabelText(closed)).toBeNull();
     expect(screen.getByLabelText(/Rates are provider-reported and can change/)).toBeTruthy();

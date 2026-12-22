@@ -42,6 +42,7 @@ const TERMS = {
   discountBps: 0,
   deadlineSeconds: 60,
 } as const;
+const SCALE = { shareDecimals: 9, assetDecimals: 6 };
 const CUSTODY_WALLET = "cwlt_packet_size";
 const ACTOR = { organizationId: "org_packet_size", projectId: "prj_packet_size" };
 const POSITION = {
@@ -96,6 +97,7 @@ const REDEMPTION_REQUEST: EarnVaultWithdrawalRequestRow = {
   cancel_signature: null,
   closing_signature: null,
   assets_paid: null,
+  failure_code: null,
   failure_reason: null,
   last_index_error: null,
   fulfilled_at: null,
@@ -147,6 +149,7 @@ function prepareSponsored() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: CUSTODY_WALLET },
       terms: TERMS,
+      scale: SCALE,
       custodyWalletId: CUSTODY_WALLET,
       fee: SPONSORED,
     })
@@ -160,6 +163,7 @@ function preparePartnerPaid() {
       actor: ACTOR,
       position: { ...POSITION, custodyWalletId: null },
       terms: TERMS,
+      scale: SCALE,
       feePayer: SPONSOR,
     })
   );
@@ -215,17 +219,6 @@ function oversizedPlan(): EarnVaultQueuedWithdrawalRequestPlan {
 
 beforeEach(() => {
   mocks = spyOnCollaborators();
-  mocks.quote.mockResolvedValue({
-    assetMint: POSITION.tokenMint,
-    shares: "0.000001",
-    shareDecimals: 6,
-    assets: "0.000001",
-    assetDecimals: 6,
-    discountBps: 0,
-    maturityTimestamp: PLAN.expectedRequest.maturityTimestamp,
-    deadlineTimestamp: PLAN.expectedRequest.deadlineTimestamp,
-    blockingIssues: [],
-  });
   mocks.build.mockResolvedValue(PLAN);
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
@@ -247,10 +240,10 @@ afterEach(() => {
 });
 
 describe("sponsored queued withdrawal packet size", () => {
-  it("puts the full binding on a sponsored first request at 1248 bytes, past the limit", () => {
+  it("puts the full binding on a sponsored first request at 1290 bytes, past the limit", () => {
     // The fixture is still the plan the Veda budget test pins by digest.
     expect(createHash("sha256").update(JSON.stringify(PLAN)).digest("hex")).toBe(
-      "bcd7e783f04ef7fa0c6b505ba93a205f392c10cc2c6fd57d5a875cd0979729d2"
+      "efd0688b3d085486f17d43e53593eb2fb537950e771c80e67c996f2c72215b60"
     );
     const id = "earn_wallet_withdrawal_request_transaction_00000000-0000-4000-8000-000000000000";
     const plan = appendVaultRequestMemo(PLAN, "strategy-withdrawal-request", id);
@@ -276,10 +269,10 @@ describe("sponsored queued withdrawal packet size", () => {
       refusal = error;
     }
     expect(refusal).toBeInstanceOf(VaultTransactionTooLargeError);
-    expect(refusal).toMatchObject({ bytes: 1248 });
+    expect(refusal).toMatchObject({ bytes: 1290 });
   });
 
-  it("prepares it with the compact binding in 1163 bytes and one simulation", async () => {
+  it("prepares it with the compact binding in 1205 bytes and one simulation", async () => {
     await prepareSponsored();
 
     // The oversized full binding is refused before any read: one blockhash,
@@ -291,14 +284,17 @@ describe("sponsored queued withdrawal packet size", () => {
       expect.anything(),
       expect.objectContaining({ owner: OWNER, rentPayer: SPONSOR })
     );
+    expect(mocks.quote).not.toHaveBeenCalled();
     const stored = storedTransaction();
     expect(stored).toMatchObject({
       feeMode: "sponsored",
       feePayer: SPONSOR,
       custodyWalletId: CUSTODY_WALLET,
+      shareDecimals: 9,
+      assetDecimals: 6,
     });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
-    expect(bytes.length).toBe(1163);
+    expect(bytes.length).toBe(1205);
     expect(memoOf(bytes)).toBe(`sdp:e:sr:${compactId(stored.id)}`);
     expect(Object.keys(getTransactionDecoder().decode(bytes).signatures)).toEqual([SPONSOR, OWNER]);
     // The owner signs exactly the message that simulated.
@@ -362,7 +358,7 @@ describe("sponsored queued withdrawal packet size", () => {
     const stored = storedTransaction();
     expect(stored).toMatchObject({ action: "cancel", feeMode: "sponsored" });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
-    expect(bytes.length).toBe(1163);
+    expect(bytes.length).toBe(1205);
     expect(memoOf(bytes)).toBe(`sdp:e:sc:${compactId(stored.id)}`);
   });
 });

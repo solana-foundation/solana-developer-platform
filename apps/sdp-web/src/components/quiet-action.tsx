@@ -57,11 +57,20 @@ export function QuietLink({ children, href }: { children: ReactNode; href: strin
  * @param props - The link's props.
  * @param props.children - Its words.
  * @param props.href - The project-scoped href, its `?tab=` included.
+ * @param props.clears - Filters to reset when switching tabs.
  * @returns The link.
  */
-export function QuietTabLink({ children, href }: { children: ReactNode; href: string }) {
+export function QuietTabLink({
+  children,
+  href,
+  clears,
+}: {
+  children: ReactNode;
+  href: string;
+  clears?: readonly string[];
+}) {
   return (
-    <DashboardTabLink className={QUIET_ACTION} href={href}>
+    <DashboardTabLink className={QUIET_ACTION} href={href} clears={clears}>
       {children}
       <QuietActionArrow />
     </DashboardTabLink>
