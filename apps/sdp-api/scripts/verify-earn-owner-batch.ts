@@ -195,6 +195,11 @@ await runInEnvironmentClusterScope(
         : earnShelfEntries(cluster).filter(
             ({ provider }) => !args.provider || provider === args.provider
           );
+    if (strategies.length === 0) {
+      throw new Error(
+        `No ${cluster} shelf strategy for ${args.provider ?? "any provider"}; name one with --reference`
+      );
+    }
     for (const { provider, providerReference } of strategies) {
       await verify(provider, providerReference);
     }
