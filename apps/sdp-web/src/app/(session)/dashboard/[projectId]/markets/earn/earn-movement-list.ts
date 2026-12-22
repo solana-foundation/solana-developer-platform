@@ -1,4 +1,5 @@
 import type { Operation, OperationStatusFilter } from "@sdp/types/operations";
+import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import {
   type EarnMovement,
   type EarnMovementWord,
@@ -18,14 +19,34 @@ export interface EarnMovementQuery {
   search: string;
 }
 
+/** The URL fields a switch to unfiltered Activity must reset. */
+export function earnActivityParams(query: EarnMovementQuery, page = 1) {
+  return {
+    [EARN_MOVEMENT_PARAM]: null,
+    activityKind: query.kind ?? null,
+    activityStatus: query.word ?? null,
+    activityStrategy: query.strategyId ?? null,
+    activitySearch: query.search || null,
+    activityPage: activityPageParam(page),
+  };
+}
+
+export function activityPageParam(page: number) {
+  return page > 1 ? String(page) : null;
+}
+
 /**
  * Movement history the operations list narrows on the server: the stored status (`movement` for
  * every one), the direction and the strategy. `word` never reaches the API: several words share
  * one stored status, so the reader counts the rows it names to know when a page is full.
  */
 export interface EarnMovementHistoryFilter {
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   kind?: Operation["kind"];
-  status: Extract<OperationStatusFilter, "movement" | "completed" | "failed" | "cancelled">;
+  status: Extract<
+    OperationStatusFilter,
+    "active" | "movement" | "completed" | "failed" | "cancelled"
+  >;
   strategyId?: string;
   word?: EarnMovementWord;
 }
@@ -71,7 +92,10 @@ const WORD_READS = {
  * @param query - The Filter and search.
  * @returns The reads, null where the feed answers alone; `never` when nothing can match.
  */
-export function earnMovementReads(query: EarnMovementQuery): {
+export function earnMovementReads(
+  query: EarnMovementQuery,
+  scope: import("@sdp/types/unified-transactions").ActivityScope = "organization"
+): {
   history: EarnMovementHistoryFilter | null;
   active: EarnMovementActiveFilter | null;
   never: boolean;
@@ -83,6 +107,13 @@ export function earnMovementReads(query: EarnMovementQuery): {
   }
   const kind = query.kind ?? wordKind;
   const { strategyId } = query;
+  // The live treasury feed must never seed a customer or combined page.
+  if (scope !== "organization")
+    return {
+      history: { scope, kind, status: word?.status ?? "movement", strategyId, word: query.word },
+      active: null,
+      never: false,
+    };
   const active = strategyId === undefined ? null : { kind, strategyId };
   if (word?.status === "active") return { history: null, active, never: false };
   if (word === undefined && kind === undefined && strategyId === undefined) {

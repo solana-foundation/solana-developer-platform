@@ -51,7 +51,11 @@ export function startOfViewersDay(now = new Date()): string {
 export async function fetchTodaysVolume(
   options: { signal?: AbortSignal } = {}
 ): Promise<UnifiedTransactionsSummaryResponse> {
-  const query = new URLSearchParams({ module: "payments", createdAtFrom: startOfViewersDay() });
+  const query = new URLSearchParams({
+    module: "payments",
+    scope: "organization",
+    createdAtFrom: startOfViewersDay(),
+  });
   const response = await dashboardRequest(`/api/dashboard/payments/transactions/summary?${query}`, {
     method: "GET",
     cache: "no-store",

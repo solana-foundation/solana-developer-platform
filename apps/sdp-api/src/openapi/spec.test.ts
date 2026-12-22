@@ -17,6 +17,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ERROR_CODES } from "@/lib/errors";
+import { invalidFields } from "@/lib/field-errors";
 import {
   declaredIdempotency,
   declaredIdempotencyRecovery,
@@ -27,6 +28,11 @@ import {
   API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
+import {
+  earnDepositEligibilityQuerySchema,
+  earnPositionParamsSchema,
+} from "@/routes/earn/core/read-schemas";
+import { operationIdParamsSchema } from "@/routes/operations/schemas";
 import { routeOwnerOf } from "@/routes/route-modules";
 import { stableMutatingRouteSteps } from "@/test/helpers/route-owners";
 import {
@@ -297,6 +303,7 @@ describe("OpenAPI spec", () => {
       .sort();
     expect(operations).toEqual(
       [
+        "PUT /v1/earn/customer-reference",
         "GET /v1/earn/deposit-eligibility",
         "GET /v1/earn/discovery",
         "GET /v1/earn/positions",
@@ -320,10 +327,67 @@ describe("OpenAPI spec", () => {
       if (!path.startsWith("/v1/earn") && !path.startsWith("/v1/operations")) continue;
       for (const method of OPERATION_METHODS) {
         if (!item[method]) continue;
-        expect(item[method]?.security, `${method} ${path}`).toEqual([
-          { apiKeyAuth: [] },
-          { clerkBearerAuth: [] },
-        ]);
+        expect(item[method]?.security, `${method} ${path}`).toEqual(
+          path === "/v1/earn/customer-reference"
+            ? [{ clerkBearerAuth: [] }]
+            : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
+        );
+      }
+    }
+  });
+
+  it("uses the actual ID length errors in Earn examples", () => {
+    const { paths } = createOpenApiDocument();
+    for (const [path, schema, input] of [
+      [
+        "/v1/earn/positions/{positionId}",
+        earnPositionParamsSchema,
+        { positionId: "p".repeat(1025) },
+      ],
+      ["/v1/operations/{operationId}", operationIdParamsSchema, { operationId: "o".repeat(257) }],
+      [
+        "/v1/earn/deposit-eligibility",
+        earnDepositEligibilityQuerySchema,
+        { strategyId: "strategy", walletId: "w".repeat(129) },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error(`Expected an oversized ID for ${path}`);
+      const { code, message, details } = invalidFields(parsed.error);
+      const response = paths[path].get?.responses["400"];
+      expect(getJsonSchema(response).example, path).toMatchObject({
+        error: { code, message, details },
+      });
+    }
+  });
+
+  it("documents field errors across public Earn reads, preparations and operations", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    for (const [path, item] of Object.entries(paths)) {
+      for (const method of OPERATION_METHODS) {
+        const operation = item[method];
+        if (!operation?.tags?.includes("Earn")) continue;
+        const schema = getJsonSchema(operation.responses["400"]);
+        const error = schema.properties?.error;
+        const field = error?.properties?.details?.properties?.errors?.items;
+        expect(field?.required, path).toEqual(["path", "reason", "message"]);
+        expect(schema.example, path).toMatchObject({
+          error: {
+            code: "BAD_REQUEST",
+            details: {
+              errors: [
+                {
+                  path: expect.any(String),
+                  reason: expect.any(String),
+                  message: expect.any(String),
+                },
+              ],
+            },
+          },
+        });
+        expect(field?.properties?.reason?.enum, path).toEqual(
+          expect.arrayContaining(["invalid_address", "invalid_signing_address"])
+        );
       }
     }
   });

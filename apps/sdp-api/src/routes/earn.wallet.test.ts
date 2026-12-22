@@ -1,5 +1,6 @@
 import { JupiterLendVaultDirectClient } from "@sdp/jupiter-lend/client";
 import * as earnShelf from "@sdp/types/earn-shelf";
+import { generateKeyPair, getAddressFromPublicKey } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow, UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
@@ -432,7 +433,7 @@ describe("core deposit preparation replaces legacy deposit builds", () => {
   it("preserves a valid partner payer in its immutable intent and build", async () => {
     await seedAuth();
     const strategy = await seedStrategy();
-    const feePayer = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
+    const feePayer = await getAddressFromPublicKey((await generateKeyPair()).publicKey);
     const response = await prepareDeposit(depositBody(strategy.id, { feePayer }));
     expect(response.status).toBe(202);
     expect((await response.json()).data.operation.intent.feePayer).toBe(feePayer);

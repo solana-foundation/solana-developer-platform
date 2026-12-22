@@ -261,8 +261,8 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
     qualifiedOnly: [],
     sources: [{ url: "https://hastra.io/terms", reviewedAt: "2026-12-11" }],
   },
-  // WisdomTree Connect onboarding (`/onboarding/wisdomtree`) runs KYC/KYB on
-  // every owner, and deposits move only from an eligibility-checked wallet.
+  // WisdomTree runs KYC/KYB on every owner before it issues the on-chain
+  // credential, and deposits move only from a wallet that holds one.
   wisdomtree: PROVIDER_RUNS_ELIGIBILITY,
   plume: {
     // Nest's Geographic Restrictions page bars users located in, organised in

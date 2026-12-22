@@ -14,6 +14,11 @@
       "import": "./src/deposit-receipt.ts",
       "default": "./src/deposit-receipt.ts"
     },
+    "./vault-instruction": {
+      "types": "./src/vault-instruction.ts",
+      "import": "./src/vault-instruction.ts",
+      "default": "./src/vault-instruction.ts"
+    },
     "./errors": {
       "types": "./src/errors.ts",
       "import": "./src/errors.ts",

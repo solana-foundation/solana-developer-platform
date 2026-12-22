@@ -1,13 +1,13 @@
 "use client";
 
-import { assertNever, type PaymentTransferStatus } from "@sdp/types/payments";
+import { assertNever, isRampTransferType, type PaymentTransferStatus } from "@sdp/types/payments";
 import type { PersistedRampProviderId } from "@sdp/types/provider-access";
 import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { Button } from "@sdp/ui/button";
+import { isAddress } from "@solana/kit";
 import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { formatShareAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnMovementStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
@@ -31,6 +31,7 @@ import {
   RecordStateBand,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { rampPhaseCopy } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-phase";
+import { DashboardIdentity, type IdentityTarget } from "@/components/dashboard-identity";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
@@ -44,10 +45,12 @@ import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
+import { scopedHref, useActivityScope } from "./activity-scope";
 import { RampOpenSale, useLiveRampTransfer } from "./ramp-open-sale";
 import type { PaymentTransferDetail } from "./transaction-detail.data";
 import { TRANSACTION_MODULE_HREFS, walletHref } from "./transaction-module-hrefs";
 import { isPaymentTransferStatus, useTransactionStatus } from "./transaction-status";
+import { transactionWalletTarget, walletLabelOf } from "./transaction-wallet";
 import { usePendingPaymentRefresh } from "./use-pending-payment-refresh";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -67,11 +70,6 @@ function lamportsToSol(lamports: number): string {
     .padStart(9, "0")
     .replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : String(whole);
-}
-
-/** A Solana address or signature, which the page shortens and offers to copy; bank text is not. */
-function isChainValue(value: string): boolean {
-  return !value.includes(" ") && value.length > 20;
 }
 
 /**
@@ -132,11 +130,13 @@ function memoText(transfer: PaymentTransferDetail | null): string | null {
   return entries.length === 0 ? null : entries.map(([key, value]) => `${key}=${value}`).join(", ");
 }
 
-/** A chain value shortened with a copy of the whole; anything else as it reads. */
-function chainRow(label: string, value: string): ReactNode {
-  return isChainValue(value) ? (
+/** Ramp and bank descriptions stay local. Only Solana public keys can open Explorer. */
+function chainRow(label: string, value: string, target: IdentityTarget | null) {
+  return isAddress(value) ? (
     <RecordRow label={label} copy={value}>
-      <span className="tabular-nums">{shortenAddress(value)}</span>
+      <DashboardIdentity target={target ?? { kind: "address", address: value }}>
+        <span className="tabular-nums">{shortenAddress(value)}</span>
+      </DashboardIdentity>
     </RecordRow>
   ) : (
     <RecordRow label={label}>{value}</RecordRow>
@@ -311,6 +311,7 @@ function hasTransactionAction(transaction: UnifiedTransaction): boolean {
 
 /** The band's actions: the design's outline buttons, 30px, at its end. */
 function TransactionActions({ transaction }: { transaction: UnifiedTransaction }) {
+  const scope = useActivityScope();
   const t = useTranslations();
   const href = useProjectHref();
   const cluster = useSolanaCluster();
@@ -343,7 +344,14 @@ function TransactionActions({ transaction }: { transaction: UnifiedTransaction }
       ) : null}
       {transaction.module === "payments" ? null : (
         <Button asChild variant="outline" size="sm">
-          <Link href={href(TRANSACTION_MODULE_HREFS[transaction.module](transaction.moduleId))}>
+          <Link
+            href={href(
+              scopedHref(
+                TRANSACTION_MODULE_HREFS[transaction.module](transaction.moduleId),
+                transaction.module === "earn" ? scope : "organization"
+              )
+            )}
+          >
             {t("DashboardPayments.transactions.viewInModule", { module: moduleName })}
           </Link>
         </Button>
@@ -366,30 +374,82 @@ function NetworkFee({ fee }: { fee: number | null | undefined }) {
     : `${formatExactDecimalAmount(lamportsToSol(fee), locale)} SOL`;
 }
 
-/** The record's two columns: how it moved (direction, fee, source, memo) and between whom. */
-/** The wallet a transaction moved through: its label, else its shortened id. */
-function walletLabelOf(transaction: UnifiedTransaction): string | null {
-  return transaction.custodyWalletId === null
-    ? null
-    : (transaction.custodyWalletLabel ?? shortenAddress(transaction.custodyWalletId));
+type PartyProps = {
+  transaction: UnifiedTransaction;
+  transfer: PaymentTransferDetail | null;
+  direction: "inbound" | "outbound" | null;
+  contact: string | null;
+};
+
+function TransactionIdentities({ transaction, transfer, contact, direction }: PartyProps) {
+  const t = useTranslations();
+  const wallet = walletLabelOf(transaction);
+  const walletTarget = transactionWalletTarget(transaction);
+  const contactId = transaction.counterpartyId ?? transfer?.counterpartyId;
+  const contactTarget: IdentityTarget | null = contactId
+    ? { kind: "contact", id: contactId }
+    : null;
+  return (
+    <RecordList>
+      {contact ? (
+        <RecordRow label={t("DashboardPayments.transactions.contact")}>
+          {contactTarget ? (
+            <DashboardIdentity target={contactTarget}>{contact}</DashboardIdentity>
+          ) : (
+            contact
+          )}
+        </RecordRow>
+      ) : null}
+      {wallet ? (
+        <RecordRow label={t("DashboardPayments.transactions.wallet")}>
+          <span className="wrap-anywhere" title={transaction.activityWallet?.address}>
+            {walletTarget ? (
+              <DashboardIdentity
+                target={walletTarget}
+                copyAddress={transaction.activityWallet?.address}
+              >
+                {wallet}
+              </DashboardIdentity>
+            ) : (
+              wallet
+            )}
+          </span>
+        </RecordRow>
+      ) : null}
+      {transfer?.destination
+        ? chainRow(
+            t("DashboardPayments.transactionDetail.destination"),
+            transfer.destination,
+            partyTarget(transaction, transfer, transfer.destination, direction === "outbound")
+          )
+        : null}
+    </RecordList>
+  );
 }
 
+function partyTarget(
+  transaction: UnifiedTransaction,
+  transfer: PaymentTransferDetail,
+  value: string,
+  otherSide: boolean
+): IdentityTarget | null {
+  if (value === transaction.activityWallet?.address) return transactionWalletTarget(transaction);
+  // The ramp provider settles crypto on chain. The contact names the fiat side.
+  if (transfer.type !== undefined && isRampTransferType(transfer.type)) return null;
+  const id = transaction.counterpartyId ?? transfer.counterpartyId;
+  return otherSide && id ? { kind: "contact", id } : null;
+}
+
+/** The record's two columns: how it moved (direction, fee, source, memo) and between whom. */
 function TransactionParties({
   transaction,
   transfer,
   direction,
   contact,
   strategy,
-}: {
-  transaction: UnifiedTransaction;
-  transfer: PaymentTransferDetail | null;
-  direction: "inbound" | "outbound" | null;
-  contact: string | null;
-  strategy: EarnMovementStrategy | undefined;
-}) {
+}: PartyProps & { strategy: EarnMovementStrategy | undefined }) {
   const t = useTranslations();
   const href = useProjectHref();
-  const wallet = walletLabelOf(transaction);
   const memo = memoText(transfer);
   return (
     <RecordColumns>
@@ -423,23 +483,22 @@ function TransactionParties({
           </RecordRow>
         ) : null}
         {transfer?.source
-          ? chainRow(t("DashboardPayments.transactionDetail.source"), transfer.source)
+          ? chainRow(
+              t("DashboardPayments.transactionDetail.source"),
+              transfer.source,
+              partyTarget(transaction, transfer, transfer.source, direction === "inbound")
+            )
           : null}
         {memo ? (
           <RecordRow label={t("DashboardPayments.transactionDetail.memo")}>{memo}</RecordRow>
         ) : null}
       </RecordList>
-      <RecordList>
-        {contact ? (
-          <RecordRow label={t("DashboardPayments.transactions.contact")}>{contact}</RecordRow>
-        ) : null}
-        {wallet ? (
-          <RecordRow label={t("DashboardPayments.transactions.wallet")}>{wallet}</RecordRow>
-        ) : null}
-        {transfer?.destination
-          ? chainRow(t("DashboardPayments.transactionDetail.destination"), transfer.destination)
-          : null}
-      </RecordList>
+      <TransactionIdentities
+        transaction={transaction}
+        transfer={transfer}
+        contact={contact}
+        direction={direction}
+      />
     </RecordColumns>
   );
 }
@@ -494,7 +553,9 @@ function ProofSection({
               label={t("DashboardPayments.transactions.signature")}
               copy={transaction.signature}
             >
-              <span className="tabular-nums">{shortenAddress(transaction.signature)}</span>
+              <DashboardIdentity target={{ kind: "signature", signature: transaction.signature }}>
+                <span className="tabular-nums">{shortenAddress(transaction.signature)}</span>
+              </DashboardIdentity>
             </RecordRow>
           ) : null}
           <RecordRow
@@ -586,7 +647,8 @@ function useEarnMovementStrategy(
   transaction: UnifiedTransaction
 ): EarnMovementStrategy | undefined {
   const operation = useEarnLinkedOperation(
-    transaction.module === "earn" ? transaction.moduleId : null
+    transaction.module === "earn" ? transaction.moduleId : null,
+    "all"
   );
   const { strategies } = useEarnStrategies({ enabled: Boolean(operation) });
   if (!operation) return undefined;

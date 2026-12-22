@@ -4,6 +4,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { Fragment, type ReactNode } from "react";
+import { ActivityScopeSkeleton } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope-skeleton";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -18,7 +19,6 @@ import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
 import {
-  CUSTOMER_READINGS,
   CUSTOMER_STRATEGY_ROW,
   CUSTOMER_TABLE_FRAME,
   CUSTOMER_WALLET_COLUMNS,
@@ -42,7 +42,7 @@ import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-fr
 import { marketsOverviewTiles } from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
-const CUSTOMER_READING_IDS = ["wallets", "positions", "held"];
+
 const CUSTOMER_STRATEGY_SKELETON_ROW_IDS = ["first", "second"];
 
 /**
@@ -235,7 +235,10 @@ export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
       <TabRowReadStampHold />
-      <EarnMovementsSkeleton />
+      <div className="flex min-w-0 flex-col gap-5">
+        <ActivityScopeSkeleton />
+        <EarnMovementsSkeleton />
+      </div>
     </DashboardWorkspaceOverviewPanel>
   );
 }
@@ -249,17 +252,9 @@ export function EmbeddedYieldPortfolioSkeleton() {
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="portfolio">
       <TabRowReadStampHold />
       <RecordStack>
-        <div className={CUSTOMER_READINGS} data-earn-loading="customer-readings">
-          {CUSTOMER_READING_IDS.map((id) => (
-            <div className="flex flex-col gap-1" key={id}>
-              <div className="flex h-4 items-center">
-                <SkeletonBlock className="h-3 w-24" />
-              </div>
-              <div className="flex h-8 items-center">
-                <SkeletonBlock className="h-6 w-16" />
-              </div>
-            </div>
-          ))}
+        <div data-earn-loading="customer-readings">
+          <SkeletonBlock className="mb-6 h-7 w-44" />
+          <EarnSummarySkeleton />
         </div>
         <section className="flex min-w-0 flex-col gap-4">
           <div className="flex min-h-6 items-center justify-between gap-4">

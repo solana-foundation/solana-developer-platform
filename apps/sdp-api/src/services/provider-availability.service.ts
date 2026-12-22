@@ -252,14 +252,15 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
     stripe: managedRampDefinition("stripe"),
   },
   earn: {
-    // Keyless like Kamino, though for a cluster reason rather than Kamino's
-    // account one: Veda's vaults are read and written entirely on-chain through
-    // `@sdp/veda`, so there is no provider API to authenticate against, and no
-    // credential to declare here. Veda's sandbox/production split is devnet vs
-    // mainnet, with the vaults deployed at the same addresses on both clusters,
-    // so this gate always passes and a vault absent from the selected cluster
-    // fails in the SDK call rather than at this gate.
-    veda: publicApiDefinition("Veda"),
+    // Veda's vaults are read and written on-chain through `@sdp/veda`, so the
+    // gate always passes: a vault absent from the selected cluster fails in the
+    // SDK call rather than here. `VEDA_API_KEY` is declared but not required;
+    // it adds Veda's published mainnet TVL to the catalogue.
+    veda: {
+      label: "Veda",
+      credentialEnvKeys: ["VEDA_API_KEY"],
+      isConfigured: () => true,
+    },
     upshift: keyPairCredentialDefinition("Upshift", "UPSHIFT"),
     perena: keyPairCredentialDefinition("Perena", "PERENA"),
     kamino: publicApiDefinition("Kamino"),

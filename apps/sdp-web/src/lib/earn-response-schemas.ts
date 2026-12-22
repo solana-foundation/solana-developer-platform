@@ -5,6 +5,7 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
@@ -53,6 +54,7 @@ const tokenTotal = z.object({
 
 /** Explicit address opt-in preserves the existing project-summary privacy boundary. */
 export const earnCoreSummarySchema: z.ZodType<EarnCorePositionSummary> = z.object({
+  customerHistory: customerHistorySchema.optional(),
   costBasisCoverage: z.enum(["complete", "unknown"]),
   unknownCostBasisPositionCount: z.number().int().nonnegative(),
   walletCount: z.number().int().nonnegative(),

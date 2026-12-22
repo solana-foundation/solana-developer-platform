@@ -29,6 +29,7 @@ import {
   operationSourceSchema,
   operationSwapTermsSchema,
   operationTermsSchema,
+  operationTransactionSummarySchema,
   operationTransitionRequiresResourceReference,
   SDP_PROGRESS_OPERATION_STATUSES,
   splitOperationQuote,
@@ -76,7 +77,9 @@ export interface OperationScope {
 export interface OperationListFilters {
   kind?: Operation["kind"];
   status?: OperationStatusFilter;
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   ownerAddress?: string;
+  includeLegacy?: "true";
   walletId?: string;
   positionId?: string;
   /** Deposits into the strategy and withdrawals from its positions. */
@@ -94,6 +97,8 @@ export interface OperationAttempt {
   version: number;
   principal: MoneyPrincipal;
   buildRef: OperationReference | null;
+  /** Verified owner-only bytes for an explicitly sponsored attempt. Never broadcast these. */
+  embeddedSigning?: z.infer<typeof embeddedSigningSchema> | null;
   signedTransaction: string | null;
   signature: string | null;
   lastValidBlockHeight: string | null;
@@ -109,11 +114,24 @@ export interface OperationAttempt {
 }
 
 /** Exact bytes already verified against the stored unsigned action. */
-export interface OperationSignedAttempt {
-  signedTransaction: string;
-  signature: string;
-  lastValidBlockHeight: string;
-}
+const ownerAuthorization = z.strictObject({
+  stage: z.literal("owner_signed"),
+  ownerSignedTransaction: z.string().min(1),
+});
+const embeddedSigningSchema = z.discriminatedUnion("stage", [
+  ownerAuthorization,
+  ownerAuthorization.extend({ stage: z.literal("sponsored") }),
+]);
+const authorizationSchema = z.discriminatedUnion("stage", [
+  ownerAuthorization,
+  z.strictObject({
+    stage: z.literal("fully_signed"),
+    signedTransaction: z.string(),
+    signature: z.string(),
+    lastValidBlockHeight: z.string(),
+  }),
+]);
+export type OperationAuthorization = z.infer<typeof authorizationSchema>;
 
 /** Internal identity and concurrency state never cross the public response boundary. */
 export interface OperationRecord {
@@ -152,6 +170,7 @@ export interface PreparedOperationAction {
 
 /** First-write-wins request input; preparation never initiates signing. */
 export interface CreateOperationInput extends OperationScope {
+  externalId?: string;
   intent: OperationIntent;
   source: OperationSource;
   principal: MoneyPrincipal;
@@ -182,17 +201,27 @@ function reviewTermsForWrite(input: OperationTerms) {
   const { terms: withSwap, details } = splitOperationQuote(
     operationTermsForWriteSchema.parse(input)
   );
-  const { swap, payout, ...terms } = withSwap;
-  return { swap, payout, details, terms };
+  const { swap, payout, transactionSummary, ...terms } = withSwap;
+  return { swap, payout, details, transactionSummary, terms };
 }
 
 /** The review columns kept beside the strict terms JSON, each bound to its action. */
-function reviewColumns(actionId: string, review: ReturnType<typeof reviewTermsForWrite>) {
+function reviewColumns(
+  actionId: string,
+  version: number,
+  review: ReturnType<typeof reviewTermsForWrite>
+) {
   const bind = (key: "swap" | "payout" | "details") => {
     const value = review[key];
     return sqlJson(value === undefined ? null : { actionId, [key]: value });
   };
-  return [bind("swap"), bind("payout"), bind("details")];
+  const summary = review.transactionSummary;
+  return [
+    bind("swap"),
+    bind("payout"),
+    bind("details"),
+    sqlJson(summary === undefined ? null : { actionId, version, summary }),
+  ];
 }
 
 const payoutIntentSchema = z.strictObject({
@@ -263,11 +292,19 @@ const rowSchema = z.object({
   action_purpose: z.enum(["execute", "cancel"]),
   next_action: storedOperationNextActionSchema.nullable(),
   terms: storedOperationTermsSchema,
+  transaction_summary: z
+    .strictObject({
+      actionId: z.string(),
+      version: z.number().int().positive(),
+      summary: operationTransactionSummarySchema,
+    })
+    .nullable(),
   quote_details: z
     .strictObject({ actionId: z.string(), details: operationQuoteDetailsSchema })
     .nullable(),
   swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
   payout_intent: payoutIntentSchema.nullable(),
+  sponsor_fees: z.boolean().nullable(),
   payout_terms: z
     .strictObject({ actionId: z.string(), payout: operationPayoutTermsSchema })
     .nullable(),
@@ -290,6 +327,7 @@ const attemptRowSchema = z.object({
   action_version: z.number(),
   principal: moneyPrincipalSchema,
   build_ref: operationReferenceSchema.nullable(),
+  embedded_signing: embeddedSigningSchema.nullable(),
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
@@ -303,9 +341,18 @@ const attemptRowSchema = z.object({
   resource_ref: operationReferenceSchema.nullable(),
 });
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
+const ATTEMPT_COLUMNS = `id, operation_id, action_id, action_version, principal, build_ref,
+  signed_transaction, signature, last_valid_block_height, execution_lane, execution_refusal,
+  dispatch_started_at, execution_requested_at, audit_intent_id, observation_only, proposal_binding, resource_ref,
+  (SELECT jsonb_build_object('stage', auth.stage, 'ownerSignedTransaction', auth.owner_signed_transaction)
+    FROM operation_attempt_owner_signatures auth
+    WHERE auth.attempt_id = operation_attempts.id AND auth.status = 'active'
+      AND auth.organization_id = operation_attempts.organization_id
+      AND auth.project_id = operation_attempts.project_id
+      AND auth.environment = operation_attempts.environment) AS embedded_signing`;
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
-  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, quote_details, build_ref, resource_ref,
+  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, sponsor_fees, quote_details, transaction_summary, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
@@ -320,6 +367,33 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
     WHERE attempt.operation_id = operations.id AND attempt.execution_lane = 'async'
       AND attempt.action_id = operations.action_id AND attempt.action_version = operations.action_version
       AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_CANCELLABLE_STATUSES)})) AS has_cancellable_async_execution`;
+/** A combined page must still enforce the custody allow-list on its wallet branch. */
+function appendSourceFilters(input: OperationListFilters, filters: string[], values: unknown[]) {
+  const wallet = "source ->> 'walletId'";
+  if (input.ownerAddress !== undefined) {
+    // Match owner-address history: one explicitly addressed owner,
+    // exact project, and a proven address source. Never list an address book.
+    const owner = "source ->> 'ownerAddress'";
+    filters.push(`(${wallet} IS NULL AND ${owner} = ?)`);
+    values.push(input.ownerAddress);
+  } else {
+    const customer = `(${wallet} IS NULL AND source ->> 'ownerAddress' IS NOT NULL)`;
+    if (input.scope === "customers") {
+      filters.push(customer);
+    } else {
+      const custody =
+        input.allowedWalletIds === undefined
+          ? `${wallet} IS NOT NULL`
+          : `${wallet} = ANY(?::text[])`;
+      if (input.allowedWalletIds !== undefined) values.push(input.allowedWalletIds);
+      filters.push(input.scope === "all" ? `(${custody} OR ${customer})` : custody);
+    }
+  }
+  if (input.walletId !== undefined) {
+    filters.push(`${wallet} = ?`);
+    values.push(input.walletId);
+  }
+}
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
@@ -406,12 +480,22 @@ function parseRecord(value: unknown): OperationRecord {
     kind: row.kind,
     status: row.status,
     environment: row.environment,
-    intent: mergedIntent(row.intent, row.payout_intent),
+    intent: mergedIntent(
+      row.sponsor_fees ? { ...row.intent, sponsorFees: true } : row.intent,
+      row.payout_intent
+    ),
     actionId: row.action_id,
     version: row.action_version,
     nextAction: actionAfterCancellation(row.next_action, row.cancel_requested_at),
     terms: {
       ...terms,
+      transactionSummary:
+        row.transaction_summary?.actionId === row.action_id &&
+        row.transaction_summary.version === row.action_version &&
+        "walletId" in row.source &&
+        row.transaction_summary.summary.walletId === row.source.walletId
+          ? row.transaction_summary.summary
+          : undefined,
       swap: row.swap_terms?.actionId === row.action_id ? row.swap_terms.swap : undefined,
       payout: row.payout_terms?.actionId === row.action_id ? row.payout_terms.payout : undefined,
     },
@@ -460,6 +544,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     version: row.action_version,
     principal: row.principal,
     buildRef: row.build_ref,
+    embeddedSigning: row.embedded_signing,
     signedTransaction: row.signed_transaction,
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
@@ -537,7 +622,7 @@ export function createOperationsRepository(db: DatabaseClient) {
   }
   async function currentAttempt(tx: DatabaseExecutor, scope: OperationScope, operation: Operation) {
     const row = await tx.queryOne(
-      `SELECT * FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
+      `SELECT ${ATTEMPT_COLUMNS} FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
       [operation.id, operation.actionId, operation.version, ...scopeValues(scope)]
     );
     return row === null ? null : parseAttempt(row);
@@ -601,8 +686,27 @@ export function createOperationsRepository(db: DatabaseClient) {
     tx: DatabaseExecutor,
     scope: OperationScope,
     attempt: OperationAttempt,
-    signed: OperationSignedAttempt
+    signed: OperationAuthorization
   ): Promise<OperationAttempt> {
+    if (signed.stage === "owner_signed") {
+      // The parent operation is locked and the claim fenced by requireClaim.
+      if (attempt.embeddedSigning != null) {
+        if (attempt.embeddedSigning.ownerSignedTransaction !== signed.ownerSignedTransaction)
+          throw conflict("Operation attempt already has a different owner signature");
+        return attempt;
+      }
+      if (attempt.signedTransaction !== null || attempt.dispatchStartedAt !== null)
+        throw conflict("Operation attempt already signed");
+      const inserted = await tx.queryOne(
+        `INSERT INTO operation_attempt_owner_signatures
+           (attempt_id, organization_id, project_id, environment, stage, owner_signed_transaction)
+         VALUES (?, ?, ?, ?, 'owner_signed', ?)
+         ON CONFLICT (attempt_id) DO NOTHING RETURNING attempt_id`,
+        [attempt.id, ...scopeValues(scope), signed.ownerSignedTransaction]
+      );
+      if (inserted === null) throw conflict("Operation owner authorization is no longer active");
+      return { ...attempt, embeddedSigning: signed };
+    }
     if (attempt.signedTransaction !== null) {
       if (
         attempt.signedTransaction !== signed.signedTransaction ||
@@ -612,9 +716,17 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Operation attempt already has different signed bytes");
       return attempt;
     }
+    if (attempt.embeddedSigning != null) {
+      const advanced = await tx.queryOne(
+        `UPDATE operation_attempt_owner_signatures SET stage = 'sponsored'
+         WHERE attempt_id = ? AND ${scopeSql} AND status = 'active' AND stage = 'owner_signed' RETURNING attempt_id`,
+        [attempt.id, ...scopeValues(scope)]
+      );
+      if (advanced === null) throw conflict("Operation sponsorship changed");
+    }
     const updated = await tx.queryOne(
       `UPDATE operation_attempts SET signed_transaction = ?, signature = ?, last_valid_block_height = ?
-       WHERE id = ? AND ${scopeSql} RETURNING *`,
+       WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
       [
         signed.signedTransaction,
         signed.signature,
@@ -785,7 +897,10 @@ export function createOperationsRepository(db: DatabaseClient) {
       admit?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<{ record: OperationRecord; replayed: boolean }> {
       const intent = operationIntentSchema.parse(input.intent);
-      const { stored, payoutIntent } = splitPayoutIntent(intent);
+      const {
+        stored: { sponsorFees, ...stored },
+        payoutIntent,
+      } = splitPayoutIntent(intent);
       const source = operationSourceSchema.parse(input.source);
       if (intent.kind === "earn.deposit" && !sameJson(source, intent.source))
         throw conflict("Deposit source does not match its authorized operation source");
@@ -814,9 +929,9 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, payout_intent, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
-             ${insertedAt}, ${insertedAt})
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, transaction_summary, build_ref, payout_intent, sponsor_fees, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
+             ?, ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
@@ -831,14 +946,31 @@ export function createOperationsRepository(db: DatabaseClient) {
             actionId,
             JSON.stringify(nextAction),
             JSON.stringify(review.terms),
-            ...reviewColumns(actionId, review),
+            ...reviewColumns(actionId, 1, review),
             sqlJson(buildRef),
             sqlJson(payoutIntent),
+            sponsorFees === true ? true : null,
           ]
         );
         if (row !== null) {
           const record = parseRecord(row);
           await watchEarnCustomerRoute(tx, record);
+          if (
+            input.externalId !== undefined &&
+            intent.kind === "earn.deposit" &&
+            "ownerAddress" in source
+          ) {
+            const bound = await tx.queryOne(
+              `INSERT INTO earn_customer_references AS ref
+                (organization_id, project_id, environment, owner_address, external_id)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (organization_id, project_id, environment, owner_address)
+               DO UPDATE SET external_id = EXCLUDED.external_id
+               WHERE ref.status='active' AND ref.external_id = EXCLUDED.external_id RETURNING owner_address`,
+              [...scopeValues(input), source.ownerAddress, input.externalId]
+            );
+            if (!bound) throw conflict("This wallet already has a different externalId");
+          }
           return { record, replayed: false };
         }
         const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
@@ -872,25 +1004,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         filters.push("status = ?");
         values.push(input.status);
       }
-      const wallet = "source ->> 'walletId'";
-      if (input.ownerAddress !== undefined) {
-        // Match owner-address history: one explicitly addressed owner,
-        // exact project, and a proven address source. Never list an address book.
-        const owner = "source ->> 'ownerAddress'";
-        filters.push(`(${wallet} IS NULL AND ${owner} = ?)`);
-        values.push(input.ownerAddress);
-      } else {
-        // The authorized immutable source survives option selection and every continuation.
-        filters.push(`${wallet} IS NOT NULL`);
-        if (input.allowedWalletIds !== undefined) {
-          filters.push(`${wallet} = ANY(?::text[])`);
-          values.push(input.allowedWalletIds);
-        }
-      }
-      if (input.walletId !== undefined) {
-        filters.push(`${wallet} = ?`);
-        values.push(input.walletId);
-      }
+      appendSourceFilters(input, filters, values);
       /**
        * The position an operation moves, as its intent, build, movement or provider request
        * names it, each row in the operation's own scope. `matches` tests a position id column;
@@ -968,13 +1082,18 @@ export function createOperationsRepository(db: DatabaseClient) {
             AND movement.project_id = ? AND movement.environment = ?))`);
         values.push(input.movementId, ...scopeValues(scope));
       }
+      // Match legacy history at wire precision. Other feeds keep their indexed keyset.
+      const clock = input.includeLegacy
+        ? "date_trunc('milliseconds',sdp_parse_timestamp(created_at))"
+        : "created_at";
       if (input.before !== null) {
-        filters.push("(created_at, id) < (?, ?)");
+        const boundary = input.includeLegacy ? "sdp_parse_timestamp(?)" : "?";
+        filters.push(`(${clock}, id) < (${boundary}, ?)`);
         values.push(input.before.createdAt, input.before.id);
       }
       values.push(input.limit);
       const rows = await db.queryMany(
-        `${strategyPositions?.sql ?? ""}SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        `${strategyPositions?.sql ?? ""}SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY ${clock} DESC, id DESC LIMIT ?`,
         [...(strategyPositions?.values ?? []), ...values]
       );
       return rows.map(parseRecord);
@@ -1016,7 +1135,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             throw conflict("Operation has no executable action");
           const created = await tx.queryOne(
             `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment, action_id, action_version, build_ref, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING *`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING ${ATTEMPT_COLUMNS}`,
             [
               `opat_${randomUUID()}`,
               id,
@@ -1217,7 +1336,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (attempt.dispatchStartedAt !== null)
           throw conflict("Cannot change a dispatched operation attempt");
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING *`,
+          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [JSON.stringify(binding), attempt.id, ...scopeValues(scope)]
         );
         return parseAttempt(updated);
@@ -1233,7 +1352,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const row = await requireClaim(tx, scope, claim);
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
-        return writeSignedAttempt(tx, scope, attempt, signed);
+        return writeSignedAttempt(tx, scope, attempt, { ...signed, stage: "fully_signed" });
       });
     },
 
@@ -1243,7 +1362,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       scope: OperationScope,
       claim: OperationClaim,
       auditIntentId: string,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<boolean> {
       const row = await requireClaim(tx, scope, claim);
       const attempt = await currentAttempt(tx, scope, row.operation);
@@ -1271,7 +1390,7 @@ export function createOperationsRepository(db: DatabaseClient) {
     async requestExecution(
       scope: OperationScope,
       claim: OperationClaim,
-      signed?: OperationSignedAttempt
+      signed?: OperationAuthorization
     ): Promise<OperationAttempt> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);
@@ -1286,7 +1405,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation cancellation was requested");
         const updated = await tx.queryOne(
           `UPDATE operation_attempts SET execution_requested_at = COALESCE(execution_requested_at, sdp_iso_now())
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
         await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
@@ -1310,7 +1429,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           `UPDATE operation_attempts SET observation_only = TRUE,
             execution_refusal = CASE WHEN execution_lane = 'async'
               THEN COALESCE(execution_refusal, ?::jsonb) ELSE execution_refusal END
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [sqlJson(error), attempt.id, ...scopeValues(scope)]
         );
         if (error !== null) {
@@ -1559,7 +1678,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,
              status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, swap_terms = ?::jsonb,
-             payout_terms = ?::jsonb, quote_details = ?::jsonb, build_ref = ?::jsonb,
+             payout_terms = ?::jsonb, quote_details = ?::jsonb, transaction_summary = ?::jsonb, build_ref = ?::jsonb,
              action_principal = ?::jsonb, resource_ref = NULL, error = NULL,
              claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now()
            WHERE id = ? AND ${scopeSql} AND action_id = ? AND action_version = ? RETURNING ${OPERATION_COLUMNS}`,
@@ -1568,7 +1687,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             purpose,
             JSON.stringify(nextAction),
             JSON.stringify(review.terms),
-            ...reviewColumns(actionId, review),
+            ...reviewColumns(actionId, row.operation.version + 1, review),
             sqlJson(buildRef),
             JSON.stringify(principal),
             id,

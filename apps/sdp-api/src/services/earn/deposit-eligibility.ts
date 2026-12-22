@@ -11,12 +11,8 @@ import {
   EARN_DEPOSIT_INELIGIBLE_MESSAGE,
   type EarnDepositEligibility,
 } from "@sdp/types/earn-deposit-eligibility";
-import { type DatabaseBindings, getDb } from "@/db/client";
-import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { conflict } from "@/lib/errors";
 import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
-
-type WalletEligibilityInput = Omit<EarnDepositEligibilityInput, "customer">;
 
 /** Preparation accepts arbitrary owner addresses, so never expose a restriction here. */
 export function depositIneligible(
@@ -49,10 +45,9 @@ export function depositIneligible(
 export async function assertVaultDepositEligible(
   client: EarnVaultProvider,
   runtime: EarnRuntimeContext,
-  input: WalletEligibilityInput,
-  customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
+  input: EarnDepositEligibilityInput
 ): Promise<void> {
-  const verdict = await readVaultDepositEligibility(client, runtime, input, customerScope);
+  const verdict = await readVaultDepositEligibility(client, runtime, input);
   if (!verdict.eligible) {
     throw depositIneligible(client.provider, input.owner, verdict.reason);
   }
@@ -62,35 +57,13 @@ export async function assertVaultDepositEligible(
 export async function readVaultDepositEligibility(
   client: EarnVaultProvider,
   runtime: EarnRuntimeContext,
-  input: WalletEligibilityInput,
-  customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
+  input: EarnDepositEligibilityInput
 ): Promise<EarnDepositEligibility> {
   if (!supportsDepositEligibility(client)) {
     return { eligible: true };
   }
-  let customer: { moderatorReference: string; customerReference: string } | undefined;
-  if (client.depositEligibilityCustomerScope !== undefined) {
-    const reason = client.depositEligibilityCustomerScope.ineligibleReason;
-    if (customerScope === undefined) return { eligible: false, reason };
-    const row = await createPostgresEarnOnboardingRepository(
-      getDb(customerScope.database)
-    ).findByWallet(
-      {
-        ...customerScope,
-        environment: runtime.environment,
-        // The onboarding tables are provider-scoped: another provider's
-        // verification of the same wallet never satisfies this gate.
-        provider: client.provider,
-      },
-      input.owner
-    );
-    if (row === null || row.organization_guid === null) return { eligible: false, reason };
-    customer = { moderatorReference: row.moderator_guid, customerReference: row.organization_guid };
-  }
   try {
-    return customer === undefined
-      ? await client.checkDepositEligibility(runtime, input)
-      : await client.checkDepositEligibility(runtime, { ...input, customer });
+    return await client.checkDepositEligibility(runtime, input);
   } catch (error) {
     if (error instanceof RpcUnavailableError || isRpcUpstreamUnavailable(error)) throw error;
     // A verdict reads live issuer state, so an unreadable compliance config is

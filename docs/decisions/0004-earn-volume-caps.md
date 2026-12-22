@@ -100,7 +100,9 @@ shares outside SDP. The TVL check compares deposit-token units with the
 catalogue's USD TVL at a dollar per token. The default uses the lower of the
 TVL share and the absolute ceiling when TVL is fresh. Both cap evaluations
 use the catalogue freshness windows (15 minutes for live metrics, two hours
-otherwise). Missing or stale TVL leaves only the absolute ceiling.
+otherwise). Missing or stale TVL leaves only the absolute ceiling, and so does
+a provider exempt from the mainnet TVL floor (`isEarnTvlFloorExempt`): its
+vaults launch small, so a share of their TVL would flag every deposit.
 
 The builder checks before building vault instructions. The worker checks
 again before recording a new deposit for broadcast or reserving it for

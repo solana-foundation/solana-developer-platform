@@ -1,8 +1,8 @@
 import { serviceUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
-import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
+import type { ValidatedContext } from "@/middleware/validate";
+import { requireEarnStrategyForCaller } from "@/routes/earn/context";
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
-import { parseQuery } from "@/routes/earn/handlers/shared";
 import { custodyExecutionProfile } from "@/services/custody/execution-mode";
 import { custodyProviderMaxTransactionVersion } from "@/services/custody/transaction-version";
 import { readVaultDepositEligibility } from "@/services/earn/deposit-eligibility";
@@ -13,16 +13,18 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import {
   assertCustodyWalletExecutable,
   earnOperationActor,
-  resolveStrategySource,
+  resolveStrategyWallet,
 } from "./prepare";
-import { earnDepositEligibilityQuerySchema } from "./read-schemas";
+import type { earnDepositEligibilityQuerySchema } from "./read-schemas";
 
 /** Authenticated, metered advisory read. It never prepares or authorizes a transfer. */
-export async function getEarnDepositEligibility(c: AppContext) {
-  const query = parseQuery(c, earnDepositEligibilityQuerySchema);
+export async function getEarnDepositEligibility(
+  c: ValidatedContext<{ query: typeof earnDepositEligibilityQuerySchema }>
+) {
+  const query = c.req.valid("query");
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, query.strategyId);
-  const source = await resolveStrategySource(c, actor, { walletId: query.walletId });
+  const source = await resolveStrategyWallet(c, actor, query.walletId);
   // The wallet lookup above returns every active wallet, including one whose
   // custody provider was disabled. Share preparation's runtime check before
   // the issuer is called, so this read never approves a wallet that
@@ -32,12 +34,10 @@ export async function getEarnDepositEligibility(c: AppContext) {
   const deadline = createVaultDeadline();
   const client = resolveEarnExecutionClient(c.env, provider, deadline);
   if (client === null) throw serviceUnavailable("This deposit provider is unavailable");
-  const verdict = await readVaultDepositEligibility(
-    client,
-    earnRuntime(c.env),
-    { providerReference: strategy.provider_reference, owner: source.ownerAddress },
-    { organizationId: actor.organizationId, projectId: actor.projectId, database: c.env }
-  );
+  const verdict = await readVaultDepositEligibility(client, earnRuntime(c.env), {
+    providerReference: strategy.provider_reference,
+    owner: source.ownerAddress,
+  });
   const dashboard = actor.auth.authType === "clerk";
   const routes =
     dashboard && verdict.eligible && query.swapMints && source.wallet
