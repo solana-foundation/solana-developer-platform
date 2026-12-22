@@ -93,6 +93,26 @@ describe("Combobox disabled options", () => {
 });
 
 describe("Combobox search", () => {
+  // Safari ends the word before the Enter that accepts it, so there only the key's code says so.
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves the keys an input method is using to it: %o",
+    async (composing) => {
+      const user = userEvent.setup();
+      const { onChange } = renderCombobox();
+      await user.click(screen.getByRole("button", { name: "Wallet" }));
+      const search = screen.getByPlaceholderText("Search wallets");
+      for (const key of ["ArrowDown", "ArrowUp"]) {
+        fireEvent.keyDown(search, { key, ...composing });
+        expect(search.getAttribute("aria-activedescendant")).toBeNull();
+      }
+      await user.type(search, "Trea");
+      fireEvent.keyDown(search, { key: "Enter", ...composing });
+      expect(onChange).not.toHaveBeenCalled();
+      await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledWith("ok");
+    }
+  );
+
   it("finds an option by its description, and offers one typed whole that none carries", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

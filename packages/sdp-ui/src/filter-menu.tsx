@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu";
 import { useUiTranslations } from "./i18n";
+import { isComposing } from "./is-composing";
 import { searchOptions } from "./option-search";
 
 export interface FilterMenuSection {
@@ -60,16 +61,27 @@ function useCompactMenu() {
 
 const MENU_ITEM = '[role^="menuitem"]';
 
-function firstMenuItem(container: Element | null | undefined) {
-  return container?.querySelector<HTMLElement>(MENU_ITEM);
-}
-
-/** The last item above an element in its menu: at phone width, the section before's. */
-function menuItemAbove(element: Element) {
-  const items = element.closest('[role="menu"]')?.querySelectorAll<HTMLElement>(MENU_ITEM) ?? [];
-  return [...items]
-    .filter((item) => element.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_PRECEDING)
-    .at(-1);
+/**
+ * The arrows stop at a menu's search fields as well as its items, which are all Radix moves between.
+ * A key an input method is using stays in its field. Runs before Radix sees the key, in the menu and
+ * in each submenu.
+ */
+function handleMenuKey(event: KeyboardEvent<HTMLElement>) {
+  if (isComposing(event)) {
+    event.stopPropagation();
+    return;
+  }
+  const isUp = event.key === "ArrowUp";
+  const from = event.target;
+  if (!(isUp || event.key === "ArrowDown") || !(from instanceof HTMLElement)) return;
+  const menu = from.closest('[role="menu"]');
+  const stops = [...(menu?.querySelectorAll<HTMLElement>(`input, ${MENU_ITEM}`) ?? [])];
+  const index = stops.indexOf(from);
+  // A menu holds focus itself as it opens, and Radix takes the first step from there.
+  const next = index === -1 ? undefined : stops[isUp ? index - 1 : index + 1];
+  if (!next || !(from instanceof HTMLInputElement || next instanceof HTMLInputElement)) return;
+  event.preventDefault();
+  next.focus();
 }
 
 /** A menu's search field: the menu's own search over its sections, or one section's. */
@@ -83,7 +95,7 @@ function MenuSearchField({
 }: {
   value: string;
   onChange: (value: string) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   placeholder: string;
   className?: string;
   ref?: Ref<HTMLInputElement>;
@@ -96,7 +108,7 @@ function MenuSearchField({
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          onKeyDown(event);
+          onKeyDown?.(event);
           // With nothing to move through, the left arrow still closes the field's submenu.
           const leaves = event.key === "ArrowLeft" && value === "";
           if (!MENU_KEYS.has(event.key) && !leaves) event.stopPropagation();
@@ -152,18 +164,10 @@ export function FilterMenu({
       <DropdownMenuContent
         align="start"
         collisionPadding={8}
+        onKeyDownCapture={handleMenuKey}
         className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
       >
-        <MenuSearchField
-          value={query}
-          onChange={setQuery}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowDown") return;
-            event.preventDefault();
-            firstMenuItem(event.currentTarget.closest('[role="menu"]'))?.focus();
-          }}
-          placeholder={searchPlaceholder}
-        />
+        <MenuSearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} />
         <div className="p-1.5">
           {visible.map((section) =>
             compact ? (
@@ -270,8 +274,8 @@ function guardHoverFocus(event: PointerEvent) {
  * whose values are pasted: a wallet by its name or its whole address. The field takes focus as
  * its submenu opens, the arrows move between it and the list, and Enter picks the only match,
  * which is highlighted and announced. Once the list has focus the pointer moves it too, so Enter
- * always picks the one row highlighted. In the phone's one panel the up arrow goes on to the
- * section above.
+ * always picks the one row highlighted. In the phone's one panel the arrows go on to the sections
+ * around it.
  */
 export function FilterMenuSearchOptions({
   value,
@@ -326,19 +330,9 @@ export function FilterMenuSearchOptions({
         value={query}
         onChange={setQuery}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            firstMenuItem(list.current)?.focus();
-          }
-          const above = event.key === "ArrowUp" ? menuItemAbove(event.currentTarget) : undefined;
-          if (above) {
-            event.preventDefault();
-            above.focus();
-          }
-          if (event.key === "Enter") {
-            event.preventDefault();
-            if (onlyMatch) firstMenuItem(list.current)?.click();
-          }
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (onlyMatch) list.current?.querySelector<HTMLElement>(MENU_ITEM)?.click();
         }}
         placeholder={searchPlaceholder}
         className="max-sm:mb-1 max-sm:rounded-control max-sm:border sm:-mx-1.5 sm:-mt-1.5 sm:mb-1.5"
@@ -349,15 +343,10 @@ export function FilterMenuSearchOptions({
         onValueChange={(next) => onChange(next === "" ? undefined : next)}
         className="group/choices sm:max-h-60 sm:overflow-y-auto"
       >
-        {rows.map((option, index) => (
+        {rows.map((option) => (
           <DropdownMenuRadioItem
             key={option.value}
             value={option.value}
-            onKeyDown={(event) => {
-              if (index > 0 || event.key !== "ArrowUp") return;
-              event.preventDefault();
-              field.current?.focus();
-            }}
             onPointerLeave={keepFocus}
             onPointerMove={guardHoverFocus}
             className={cn(
