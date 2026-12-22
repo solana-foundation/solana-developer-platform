@@ -1706,6 +1706,10 @@
       "errorDescription": "Actualisez pour réessayer.",
       "readFailed": "Toute l'activité de ce filtre n'a pas pu être lue. Actualisez pour réessayer.",
       "olderFailed": "Les activités plus anciennes n'ont pas pu être lues. Réessayez.",
+      "emptyOrganizationLine": "Une fois que votre organisation a déposé dans une stratégie, ses dépôts et retraits apparaissent ici.",
+      "emptyCustomersLine": "Après avoir préparé un dépôt pour un wallet client, ses dépôts et retraits apparaissent ici.",
+      "emptyAllLine": "Une fois que votre organisation ou un client a déposé dans une stratégie, chaque mouvement apparaît ici.",
+      "viewStrategies": "Voir les stratégies",
       "openTransaction": "Ouvrir {movement}"
     },
     "needsYou": {
