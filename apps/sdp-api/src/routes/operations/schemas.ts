@@ -5,7 +5,7 @@ import { solanaAddressFilterSchema } from "@/routes/earn/schemas";
 
 /** Every lifecycle mutation names an exact prepared operation. */
 export const operationIdParamsSchema = z.object({
-  operationId: z.string().min(1).max(256),
+  operationId: z.string().min(1).max(256, "Use an operation ID of at most 256 characters"),
 });
 
 /** Cancellation derives intent from the stored operation. */

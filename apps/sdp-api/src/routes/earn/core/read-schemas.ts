@@ -219,7 +219,7 @@ export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
 
 /** A detail read accepts every durable or discovered position ID returned by the list. */
 export const earnPositionParamsSchema = z.object({
-  positionId: z.string().min(1).max(1024),
+  positionId: z.string().min(1).max(1024, "Use a position ID of at most 1024 characters"),
 });
 
 /** A position detail can request the same confirmation floor as the list. */
@@ -234,7 +234,7 @@ export const earnPositionQuerySchema = z
 /** The dashboard's deposit-eligibility preflight: custody wallets only, resolved within the caller's project. */
 export const earnDepositEligibilityQuerySchema = z.strictObject({
   strategyId: z.string().min(1).max(128),
-  walletId: z.string().min(1).max(128),
+  walletId: z.string().min(1).max(128, "Use a wallet ID of at most 128 characters"),
   swapMints: z
     .string()
     .max(45 * EARN_SWAP_SOURCE_TOKEN_SYMBOLS.length)

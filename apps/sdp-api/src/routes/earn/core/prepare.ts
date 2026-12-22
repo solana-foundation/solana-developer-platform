@@ -158,20 +158,28 @@ export function earnOperationActor(c: AppContext): EarnOperationActor {
   };
 }
 
-export async function resolveStrategySource(
+async function resolveStrategySource(
   c: AppContext,
   actor: EarnOperationActor,
   source: { walletId: string } | { ownerAddress: string },
-  ownerField: "source.ownerAddress" | "positionId" = "source.ownerAddress"
+  ownerField: "source.ownerAddress" | "positionId"
 ): Promise<EarnStrategySource> {
   if ("ownerAddress" in source) {
     assertSigningAddress(source.ownerAddress, ownerField);
     return { source, ownerAddress: source.ownerAddress, wallet: null };
   }
+  return resolveStrategyWallet(c, actor, source.walletId);
+}
+
+export async function resolveStrategyWallet(
+  c: AppContext,
+  actor: EarnOperationActor,
+  walletId: string
+): Promise<EarnStrategySource> {
   const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets(actor);
-  const wallet = resolveEarnCustodyWallet(wallets, source.walletId);
+  const wallet = resolveEarnCustodyWallet(wallets, walletId);
   assertCallerWalletInScope(actor.auth, wallet.id);
-  return { source, ownerAddress: wallet.publicKey, wallet };
+  return { source: { walletId }, ownerAddress: wallet.publicKey, wallet };
 }
 
 /** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
@@ -217,7 +225,7 @@ export async function authorizeEarnDeposit(
     throw badRequest("externalId requires an ownerAddress");
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, body.strategyId);
-  const source = await resolveStrategySource(c, actor, body.source);
+  const source = await resolveStrategySource(c, actor, body.source, "source.ownerAddress");
   if (!isAddress(body.amount.mint))
     throw invalidField(
       "amount.mint",
@@ -278,7 +286,7 @@ export async function authorizeStoredEarnWithdrawal(
     });
     if (position === null || position.kind !== "vault_direct") throw notFound("Earn position");
     if (position.custody_wallet_id !== null) {
-      source = await resolveStrategySource(c, actor, { walletId: position.custody_wallet_id });
+      source = await resolveStrategyWallet(c, actor, position.custody_wallet_id);
     } else {
       if (position.project_id !== actor.projectId || position.owner_address === null)
         throw notFound("Earn position");

@@ -14,6 +14,7 @@ import {
   MAX_V1_TRANSACTION_ACCOUNTS,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
+import { assertNever } from "@sdp/types/payments";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
@@ -486,7 +487,16 @@ function validatedVaultFeePayer(
   fee: VaultFeeMode
 ): Address {
   const payer = vaultRentPayer(fee) ?? owner;
-  if (fee.kind === "provider-executed") return payer;
+  switch (fee.kind) {
+    case "provider-executed":
+      return payer;
+    case "wallet-pays":
+    case "sponsored":
+    case "caller-provided":
+      break;
+    default:
+      return assertNever(fee);
+  }
   // A sponsored external wallet still signs as owner.
   if (plan.instructions.some((instruction) => instruction.programAddress === owner)) {
     throw invalidField(

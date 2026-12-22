@@ -13,7 +13,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import {
   assertCustodyWalletExecutable,
   earnOperationActor,
-  resolveStrategySource,
+  resolveStrategyWallet,
 } from "./prepare";
 import type { earnDepositEligibilityQuerySchema } from "./read-schemas";
 
@@ -24,7 +24,7 @@ export async function getEarnDepositEligibility(
   const query = c.req.valid("query");
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, query.strategyId);
-  const source = await resolveStrategySource(c, actor, { walletId: query.walletId });
+  const source = await resolveStrategyWallet(c, actor, query.walletId);
   // The wallet lookup above returns every active wallet, including one whose
   // custody provider was disabled. Share preparation's runtime check before
   // the issuer is called, so this read never approves a wallet that

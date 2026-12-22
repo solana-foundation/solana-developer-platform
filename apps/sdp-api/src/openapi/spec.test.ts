@@ -17,6 +17,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ERROR_CODES } from "@/lib/errors";
+import { invalidFields } from "@/lib/field-errors";
 import {
   declaredIdempotency,
   declaredIdempotencyRecovery,
@@ -27,6 +28,11 @@ import {
   API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
+import {
+  earnDepositEligibilityQuerySchema,
+  earnPositionParamsSchema,
+} from "@/routes/earn/core/read-schemas";
+import { operationIdParamsSchema } from "@/routes/operations/schemas";
 import { routeOwnerOf } from "@/routes/route-modules";
 import { stableMutatingRouteSteps } from "@/test/helpers/route-owners";
 import {
@@ -327,6 +333,31 @@ describe("OpenAPI spec", () => {
             : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
         );
       }
+    }
+  });
+
+  it("uses the actual ID length errors in Earn examples", () => {
+    const { paths } = createOpenApiDocument();
+    for (const [path, schema, input] of [
+      [
+        "/v1/earn/positions/{positionId}",
+        earnPositionParamsSchema,
+        { positionId: "p".repeat(1025) },
+      ],
+      ["/v1/operations/{operationId}", operationIdParamsSchema, { operationId: "o".repeat(257) }],
+      [
+        "/v1/earn/deposit-eligibility",
+        earnDepositEligibilityQuerySchema,
+        { strategyId: "strategy", walletId: "w".repeat(129) },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error(`Expected an oversized ID for ${path}`);
+      const { code, message, details } = invalidFields(parsed.error);
+      const response = paths[path].get?.responses["400"];
+      expect(getJsonSchema(response).example, path).toMatchObject({
+        error: { code, message, details },
+      });
     }
   });
 
