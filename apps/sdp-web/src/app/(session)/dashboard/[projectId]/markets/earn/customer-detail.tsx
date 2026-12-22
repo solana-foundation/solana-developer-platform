@@ -255,17 +255,11 @@ function customerStrategies(customer: EarnCustomer) {
 }
 
 function CustomerRecord({
-  address,
   customer,
   definitions,
-  referenceState,
-  onReferenceChange,
 }: {
-  address: string;
   customer: EarnCustomer;
   definitions: readonly EarnCoreStrategy[] | undefined;
-  referenceState: ReferenceState;
-  onReferenceChange: (next: ReferenceState) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -287,21 +281,6 @@ function CustomerRecord({
   ] as const;
   return (
     <>
-      <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
-        <p className="break-all">
-          <DashboardIdentity target={{ kind: "address", address }} copyAddress={address}>
-            {address}
-          </DashboardIdentity>
-        </p>
-        {strategies.length > 0 && (
-          <CustomerReference
-            address={address}
-            reference={customer.reference}
-            state={referenceState}
-            onChange={onReferenceChange}
-          />
-        )}
-      </RecordBlock>
       {strategies.length > 0 && (
         <>
           <EarnSummary
@@ -370,18 +349,12 @@ function strategyIdsByReference(definitions: readonly EarnCoreStrategy[] | undef
 }
 
 function CustomerReadState({
-  address,
   read,
   definitions,
-  referenceState,
-  onReferenceChange,
   onRetry,
 }: {
-  address: string;
   read: CustomerRead;
   definitions: readonly EarnCoreStrategy[] | undefined;
-  referenceState: ReferenceState;
-  onReferenceChange: (next: ReferenceState) => void;
   onRetry: () => void;
 }) {
   const t = useTranslations();
@@ -396,17 +369,9 @@ function CustomerReadState({
         </Callout>
       );
     case "missing":
-      return <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>;
+      return null;
     case "read":
-      return (
-        <CustomerRecord
-          address={address}
-          customer={read.customer}
-          definitions={definitions}
-          onReferenceChange={onReferenceChange}
-          referenceState={referenceState}
-        />
-      );
+      return <CustomerRecord customer={read.customer} definitions={definitions} />;
     default: {
       const exhaustive: never = read;
       throw new Error(`Unhandled customer read: ${JSON.stringify(exhaustive)}`);
@@ -441,14 +406,22 @@ function CustomerWallet({
           <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
         </div>
       ) : null}
-      <CustomerReadState
-        address={address}
-        definitions={definitions}
-        onReferenceChange={onReferenceChange}
-        onRetry={customers.retry}
-        read={read}
-        referenceState={referenceState}
-      />
+      <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
+        <p className="break-all">
+          <DashboardIdentity target={{ kind: "address", address }} copyAddress={address}>
+            {address}
+          </DashboardIdentity>
+        </p>
+        {read.status === "read" ? (
+          <CustomerReference
+            address={address}
+            reference={read.customer.reference}
+            state={referenceState}
+            onChange={onReferenceChange}
+          />
+        ) : null}
+      </RecordBlock>
+      <CustomerReadState definitions={definitions} onRetry={customers.retry} read={read} />
       {/* An operation can precede the first settled position. */}
       <CustomerOperations
         key={address}
