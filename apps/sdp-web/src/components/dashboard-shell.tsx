@@ -895,7 +895,7 @@ export function DashboardShell({
                   <div
                     aria-hidden
                     data-dashboard-scroll-fade=""
-                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-7 bg-linear-to-t from-transparent to-surface-raised backdrop-blur-[2px] [mask-image:linear-gradient(to_bottom,black_25%,transparent)] md:h-9"
+                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-7 bg-linear-to-t from-transparent to-surface-raised mask-b-from-25% backdrop-blur-xs md:h-9"
                   />
                 ) : null}
               </div>
