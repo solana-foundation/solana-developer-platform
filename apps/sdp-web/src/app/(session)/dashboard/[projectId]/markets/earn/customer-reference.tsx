@@ -127,7 +127,7 @@ export function CustomerReference({
               }}
             />
             <div className="flex gap-2">
-              <Button size="sm" type="submit" disabled={busy || !state.value}>
+              <Button size="sm" type="submit" loading={busy} disabled={!state.value}>
                 {t("DashboardMarkets.customers.saveReference")}
               </Button>
               <Button size="sm" variant="outline" type="button" disabled={busy} onClick={close}>

@@ -950,6 +950,8 @@ it("validates and saves a permanent reference only once", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Add reference" }));
   const input = screen.getByRole("textbox", { name: "Customer reference" });
   const submit = screen.getByRole("button", { name: "Save reference" });
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  expect(submit.getAttribute("aria-busy")).not.toBe("true");
   fireEvent.change(input, { target: { value: "name@example.org" } });
   fireEvent.click(submit);
   expect(screen.getByRole("alert").textContent).toContain("1 to 128");
@@ -965,7 +967,10 @@ it("validates and saves a permanent reference only once", async () => {
   });
   const back = screen.getByRole("button", { name: "Back to customers" });
   expect(back.hasAttribute("disabled")).toBe(true);
-  expect(submit.hasAttribute("disabled")).toBe(true);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(submit.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(submit);
+  expect(save).toHaveBeenCalledTimes(1);
   fireEvent.click(back);
   expect(input.hasAttribute("disabled")).toBe(true);
   pending.resolve({ ok: true, status: 200, data: { data: { reference: "customer_2" } } });
@@ -999,6 +1004,10 @@ it.each([
   });
   fireEvent.click(screen.getByRole("button", { name: "Save reference" }));
   expect(await screen.findByText(expected)).toBeDefined();
+  const retry = screen.getByRole("button", { name: "Save reference" });
+  expect(retry.getAttribute("aria-busy")).not.toBe("true");
+  expect(retry.hasAttribute("disabled")).toBe(false);
+  expect(retry.getAttribute("aria-disabled")).not.toBe("true");
 });
 
 it("weights the selected wallets by current dollar holdings and keeps lifetime earnings separate", async () => {
