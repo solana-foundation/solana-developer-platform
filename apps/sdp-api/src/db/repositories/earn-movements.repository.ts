@@ -1158,6 +1158,60 @@ const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
                    AND request.creation_signature IS NOT NULL
                ))`;
 
+// Use the same tenant, wallet and instrument identity for replay and writes.
+const POSITION_SIBLINGS_SQL = `
+-- Even a closed sibling can be waiting for a new deposit
+-- or hold intermediate units. Check its ledger on detail reads too.
+SELECT p.id, other.id AS sibling_id,
+       p.closed_at IS NULL AND other.closed_at IS NULL AND other.cost_basis_known
+         AS both_open
+  FROM requested p
+  JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
+   AND (wallet.id = p.custody_wallet_id OR
+        (wallet.project_id = p.project_id AND wallet.public_key = p.owner_address))
+  JOIN earn_positions other ON other.organization_id = p.organization_id
+   AND other.environment = p.environment AND other.provider = p.provider
+   AND other.vault_address = p.vault_address AND other.share_mint = p.share_mint
+   AND other.token_mint = p.token_mint AND other.kind = 'vault_direct'
+   AND ((p.owner_address IS NOT NULL AND other.custody_wallet_id = wallet.id)
+     OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
+         AND other.project_id = wallet.project_id))`;
+
+/** Lock every claim on each requested balance in the same order. After a
+ * concurrent writer commits, the next statement sees its observation in a
+ * fresh READ COMMITTED snapshot, whichever claim the writer could see. */
+async function lockObservationClaims(
+  tx: DatabaseExecutor,
+  organizationId: string,
+  positionIds: readonly string[],
+  environment?: SdpEnvironment
+) {
+  const rows = await tx.queryMany<{ position_id: string; claim_id: string }>(
+    `WITH requested AS (
+       SELECT * FROM earn_positions
+        WHERE id = ANY(?::text[]) AND organization_id = ? AND kind = 'vault_direct'
+          AND environment = COALESCE(?, environment)
+     ), siblings AS (
+       ${POSITION_SIBLINGS_SQL}
+     ), claims AS (
+       SELECT id, id AS claim_id FROM requested
+       UNION ALL
+       SELECT id, sibling_id FROM siblings
+     )
+     SELECT claims.id AS position_id, p.id AS claim_id
+       FROM claims JOIN earn_positions p ON p.id = claims.claim_id
+      ORDER BY p.id FOR UPDATE OF p`,
+    [positionIds, organizationId, environment ?? null]
+  );
+  const claims = new Map<string, string[]>();
+  for (const { position_id, claim_id } of rows) {
+    const ids = claims.get(position_id) ?? [];
+    ids.push(claim_id);
+    claims.set(position_id, ids);
+  }
+  return claims;
+}
+
 /** Binds organization, environment and the project's readable custody wallet IDs. */
 const CUSTODY_VAULT_CLAIM_VISIBILITY_SQL = `organization_id = ?
                AND environment = ?
@@ -1346,18 +1400,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const { zero } = params;
       return db.transaction(async (executor) => {
         const transaction = asTransactionalClient(executor);
-        // Same lock advanceVaultMovement takes: a deposit transition for this
-        // holding cannot interleave between the caller's observation and this
-        // write, and one that runs after re-opens the row.
-        const locked = await transaction
-          .prepare(
-            `SELECT id FROM earn_positions
-              WHERE id = ? AND organization_id = ? AND kind = 'vault_direct'
-              FOR UPDATE`
-          )
-          .bind(params.positionId, params.organizationId)
-          .first<{ id: string }>();
-        if (!locked) return false;
+        const claims = await lockObservationClaims(transaction, params.organizationId, [
+          params.positionId,
+        ]);
+        const claimIds = claims.get(params.positionId);
+        if (!claimIds) return false;
         // `updated_at = ?` is the snapshot boundary: a deposit transition that
         // landed after the caller observed zero shares bumped it (and cleared
         // closed_at), so the stale observation cannot close the refilled row.
@@ -1370,7 +1417,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 AND updated_at = ?
                 AND NOT EXISTS (
                   SELECT 1 FROM earn_position_observations snapshot
-                   WHERE snapshot.position_id = earn_positions.id AND snapshot.status = 'active'
+                   WHERE snapshot.position_id = ANY(?::text[]) AND snapshot.status = 'active'
                      AND NOT (snapshot.observed_at = ?::timestamptz AND snapshot.newest_slot = ?
                               AND snapshot.shares::numeric = 0 AND snapshot.intermediate_amount::numeric = 0)
                      AND (snapshot.newest_slot > bank.oldest_slot
@@ -1404,6 +1451,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             params.positionId,
             params.organizationId,
             params.observedUpdatedAt,
+            claimIds,
             zero.observedAt,
             zero.newestSlot,
             zero.readStartedAt
@@ -1602,33 +1650,35 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     },
 
     async recordPositionObservations(params) {
-      // Lock in a stable order, then check in a fresh READ COMMITTED snapshot.
-      // Only accept a balance if the last recorded read finished before this
-      // one started. Request start times alone cannot order overlapping reads.
       return db.transaction(async (tx) => {
-        await tx.queryMany(
-          `SELECT id FROM earn_positions WHERE organization_id = ? AND environment = ?
-            AND id = ANY(?::text[]) ORDER BY id FOR UPDATE`,
-          [params.organizationId, params.environment, params.observations.map((o) => o.positionId)]
+        const claims = await lockObservationClaims(
+          tx,
+          params.organizationId,
+          params.observations.map((o) => o.positionId),
+          params.environment
         );
+        const observations = params.observations.flatMap((observation) => {
+          const claimIds = claims.get(observation.positionId);
+          return claimIds ? [{ ...observation, claimIds }] : [];
+        });
         const recorded = await tx.queryMany<{ position_id: string }>(
           `INSERT INTO earn_position_observations
            (organization_id, environment, position_id, provider, observed_at, newest_slot, shares,
             intermediate_mint, intermediate_amount)
          SELECT p.organization_id, p.environment, p.id, p.provider, ?::timestamptz,
                 o."newestSlot", o.shares, o."intermediateMint", o."intermediateAmount"
-           FROM jsonb_to_recordset(?::jsonb) AS o("positionId" text, "oldestSlot" bigint, "newestSlot" bigint, shares text,
+           FROM jsonb_to_recordset(?::jsonb) AS o("positionId" text, "claimIds" text[], "oldestSlot" bigint, "newestSlot" bigint, shares text,
                 "intermediateMint" text, "intermediateAmount" text)
            JOIN earn_positions p ON p.id = o."positionId"
           WHERE p.organization_id = ? AND p.environment = ? AND p.cost_basis_known
             AND NOT EXISTS (SELECT 1 FROM earn_position_observations newer
-                             WHERE newer.position_id = p.id AND newer.status = 'active'
+                             WHERE newer.position_id = ANY(o."claimIds") AND newer.status = 'active'
                                AND (newer.observed_at >= ?::timestamptz
                                     OR newer.newest_slot > o."oldestSlot"))
          ON CONFLICT DO NOTHING RETURNING position_id`,
           [
             params.observedAt,
-            JSON.stringify(params.observations),
+            JSON.stringify(observations),
             params.organizationId,
             params.environment,
             params.readStartedAt,
@@ -1648,26 +1698,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const result = await db
         .prepare(
           `WITH requested AS (
-             SELECT unnest(?::text[]) AS id
+             SELECT * FROM earn_positions
+              WHERE id = ANY(?::text[]) AND organization_id = ? AND environment = ?
            ), siblings AS (
-             -- Even a closed sibling can be waiting for a new deposit
-             -- or hold intermediate units. Check its ledger on detail reads too.
-             SELECT p.id, other.id AS sibling_id,
-                    p.closed_at IS NULL AND other.closed_at IS NULL AND other.cost_basis_known
-                      AS both_open
-               FROM earn_positions p
-               JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
-                AND (wallet.id = p.custody_wallet_id OR
-                     (wallet.project_id = p.project_id AND wallet.public_key = p.owner_address))
-               JOIN earn_positions other ON other.organization_id = p.organization_id
-                AND other.environment = p.environment AND other.provider = p.provider
-                AND other.vault_address = p.vault_address AND other.share_mint = p.share_mint
-                AND other.token_mint = p.token_mint AND other.kind = 'vault_direct'
-                AND ((p.owner_address IS NOT NULL AND other.custody_wallet_id = wallet.id)
-                  OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
-                      AND other.project_id = wallet.project_id))
-              WHERE p.id IN (SELECT id FROM requested)
-                AND p.organization_id = ? AND p.environment = ?
+             ${POSITION_SIBLINGS_SQL}
            ), holdings AS (
              SELECT id FROM requested UNION SELECT sibling_id FROM siblings
            ), facts AS (

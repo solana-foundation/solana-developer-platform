@@ -476,7 +476,7 @@ realized gains across a full exit. Sum attributed values per physical holding
 before grouping by deposit token. Full wallet totals and withdrawal limits
 still include external units. Free intermediates have a separate inventory.
 
-Record sparse balance changes only for settled, single-claim positions.
+Record sparse balance changes only for settled holdings.
 Sum `count` on `sdp_api_earn_external_positions_detected` for first verified
 external discoveries. Deduplicate by organization, environment and physical
 holding across list and detail reads. Never log wallet identifiers.
@@ -486,8 +486,12 @@ on one visible claim so the next summary can replay it. For a filtered list
 or detail read, include settled, open siblings in that comparison only.
 Never project their principal onto the visible claim. A sibling exit
 alone cannot make that balance exclusive. Check the combined history for
-unpriced outflows and matching ownership before replaying one claim. Both hydration and
-settlement close a tracked row only with a versioned zero. The close saves
+unpriced outflows and matching ownership before replaying one claim. A
+receipt pre-balance can prove an outflow even without a prior read.
+Lock all claims on the holding in position ID order before saving a change
+or closing at zero. Check each claim for overlapping or newer observations
+in a fresh snapshot after locking. Both hydration and settlement close a
+tracked row only with a versioned zero. The close saves
 that zero in the same transaction if hydration skipped it. If a write
 fails or loses a race, keep the row visible for the next list or detail read.
 After an exit with no pre-balance, save the first matching balance too. An

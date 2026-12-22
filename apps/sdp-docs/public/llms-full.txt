@@ -2261,10 +2261,16 @@ share a holding, SDP compares their combined shares with that balance. For
 example, positions with 3 and 2 shares can explain a balance of 5 together.
 The summary can show earnings even when neither position can on its own.
 
-If SDP sees shares leave that holding without a known payout, a later
-increase in shares can't restore the estimate for that period. This also
-applies when only a wallet-filtered list or a position detail read saw
+If shares leave that holding without a known payout, a later increase
+can't restore the estimate for that period. A wallet-filtered list, a
+position detail read or the balance just before a withdrawal can reveal
 the decrease, even if the other position has since closed.
+
+For example, two positions deposit 100 shares each. A receipt shows only
+100 shares remained before a withdrawal burned them all. SDP can't price
+the first 100 shares that left, even if nobody checked the balance between
+the deposits and the withdrawal. SDP also checks for overlapping reads and
+older balances across both positions before saving a change.
 
 If a cancelled withdrawal returns intermediate tokens, the summary keeps
 counting the deposits behind them even when that position has no shares
@@ -36492,7 +36498,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-        Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.
+        Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown. A wallet or position detail read or the balance on a withdrawal receipt can reveal the outflow. SDP rejects stale or overlapping balance updates across positions sharing a holding.
 
     - **`hasMore`** · `boolean` · required
 
@@ -37030,7 +37036,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-      Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.
+      Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown. A wallet or position detail read or the balance on a withdrawal receipt can reveal the outflow. SDP rejects stale or overlapping balance updates across positions sharing a holding.
 
     - **`balanceReadContext`** · `object`
 

@@ -76,30 +76,46 @@ describe("Earn position ledger", () => {
     const cancelled = {
       kind: "cancelled" as const,
       id: "operator",
-      at: "2026-11-22T00:00:00.000Z",
-      closedAt: "2026-11-23T00:00:00.000Z",
+      at: "2026-11-17T00:00:00.000Z",
+      closedAt: "2026-11-18T00:00:00.000Z",
       before: "2",
       shares: "2",
       amount: null,
       intermediateMint: mint,
       intermediateAmount: "3",
     };
-    const events = [...settled.events, cancelled];
+    // This claim owns its own receipts. The other deposit in `settled`
+    // lands after the recovery, when the wallet can start a new period.
+    const events = [
+      {
+        kind: "deposit" as const,
+        id: "operator-deposit",
+        at: "2026-11-16T00:00:00.000Z",
+        amount: "3",
+        shares: "2",
+        before: "0",
+      },
+      cancelled,
+    ];
     expect(settledPrincipal({ ...settled, siblingEvents: [events] }, mint)?.sharedHolding).toBe(
       true
     );
     const empty = {
       kind: "balance" as const,
       id: "after-recovery",
-      at: "2026-11-24T00:00:00.000Z",
+      at: "2026-11-19T00:00:00.000Z",
       newestSlot: 10,
       shares: "0",
       intermediateMint: mint,
       intermediateAmount: "0",
     };
+    const recovered = settledPrincipal({ ...settled, siblingEvents: [[...events, empty]] }, mint);
+    expect(recovered?.sharedHolding).toBe(false);
+    if (!recovered) throw new Error("Missing recovered claim");
     expect(
-      settledPrincipal({ ...settled, siblingEvents: [[...events, empty]] }, mint)?.sharedHolding
-    ).toBe(false);
+      replayHolding([recovered], { shares: "2", withdrawableShares: "2", tokenValue: "3" })
+        .principal
+    ).toMatchObject({ deposits: "4", payouts: "1.5" });
   });
 
   it("replays shared claims together and never substitutes the whole wallet value", () => {

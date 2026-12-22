@@ -157,7 +157,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown, even if only a wallet or position detail read observed it.",
+      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown. A wallet or position detail read or the balance on a withdrawal receipt can reveal the outflow. SDP rejects stale or overlapping balance updates across positions sharing a holding.",
     example: "0.37",
   }),
 });

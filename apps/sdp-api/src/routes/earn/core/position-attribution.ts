@@ -502,10 +502,9 @@ function hasSiblingExposure(events: readonly PositionAccountingEvent[]): boolean
   return ledger === null || ledger.ambiguous || ledger.hasExposure();
 }
 
-/** A nonzero observation belongs to the physical holding, even when it was
- * stored under one claim and the other claim has since exited. Before using
- * one ledger alone, verify that the full history prices this period and
- * assigns it the same remaining units. A verified zero needs no split. */
+/** A receipt pre-balance and a saved nonzero balance both describe the
+ * physical holding. Either can prove a loss before a sibling exited. Only
+ * value the remaining claim alone if combined replay explains its units. */
 export function requiresSharedReplay(
   own: readonly PositionAccountingEvent[],
   siblings: readonly PositionAccountingEvent[][]
@@ -514,10 +513,10 @@ export function requiresSharedReplay(
   if (siblings.some(hasSiblingExposure)) return true;
   const history = [...own, ...siblings.flat()];
   if (
-    !history.some(
-      (event) =>
-        event.kind === "balance" &&
-        (compare(event.shares, "0") > 0 || compare(event.intermediateAmount, "0") > 0)
+    !history.some((event) =>
+      event.kind === "balance"
+        ? compare(event.shares, "0") > 0 || compare(event.intermediateAmount, "0") > 0
+        : event.before !== null
     )
   )
     return false;

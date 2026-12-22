@@ -2577,6 +2577,66 @@ describe("Earn position earnings", () => {
     ).toBe(true);
   });
 
+  it("orders overlapping observations across the custody and address claims of a holding", async () => {
+    const reference = "shared-overlap";
+    const custody = await seedSettledHistory({
+      reference,
+      deposit: "100",
+      walletId: await seedWallet(),
+    });
+    const address = await seedSettledHistory({ reference, deposit: "100", walletId: null });
+    const other = await seedSettledHistory({
+      reference: "different-vault",
+      deposit: "10",
+      walletId: null,
+    });
+    const time = (second: number) => new Date(Date.UTC(2026, 11, 1, 12, 0, second)).toISOString();
+    const save = (positionId: string, start: number, end: number, slot: number) =>
+      ledger().recordPositionObservations({
+        organizationId: tenant.org.id,
+        environment: "sandbox",
+        readStartedAt: time(start),
+        observedAt: time(end),
+        observations: [
+          {
+            positionId,
+            shares: "4",
+            intermediateMint: null,
+            intermediateAmount: "0",
+            oldestSlot: slot,
+            newestSlot: slot,
+          },
+        ],
+      });
+    const [first, second] = await Promise.all([save(custody, 0, 3, 100), save(address, 1, 2, 100)]);
+    expect(first.size + second.size).toBe(1);
+    const sibling = first.has(custody) ? address : custody;
+    expect((await save(sibling, 4, 5, 99)).size).toBe(0);
+    expect(await save(other, 0, 3, 99)).toContain(other);
+    const row = await getDb(env).queryOne<{ updated_at: string }>(
+      "SELECT updated_at FROM earn_positions WHERE id = ?",
+      [sibling]
+    );
+    if (!row) throw new Error("Missing sibling");
+    expect(
+      await ledger().closeVaultPositionIfEmpty({
+        positionId: sibling,
+        organizationId: tenant.org.id,
+        observedUpdatedAt: row.updated_at,
+        oldestSlot: 99,
+        zero: {
+          readStartedAt: time(4),
+          observedAt: time(5),
+          newestSlot: 99,
+          intermediateMint: null,
+        },
+      })
+    ).toBe(false);
+    expect(await save(sibling, 4, 5, 101)).toContain(sibling);
+    const original = sibling === custody ? address : custody;
+    expect((await save(original, 6, 7, 100)).size).toBe(0);
+  });
+
   it("leaves realized earnings in lifetime history after reopening the same position", async () => {
     const reference = "reopened";
     const positionId = await seedSettledHistory({
@@ -3083,6 +3143,42 @@ describe("Earn position earnings", () => {
       });
     }
   );
+
+  it("uses the sibling withdrawal pre-balance without an intervening portfolio read", async () => {
+    const walletId = await seedWallet();
+    const deposit = { reference: "shared-exit-receipt", sharesOut: "100", deposit: "100" };
+    const custody = await seedSettledHistory({ ...deposit, walletId });
+    const address = await seedSettledHistory({ ...deposit, walletId: null });
+    const movementId = await signExit({
+      reference: deposit.reference,
+      positionId: address,
+      walletId: null,
+      shares: "100",
+    });
+    // The receipt proves that half of the 200 deposited shares had already left.
+    await ledger().advanceVaultMovement({
+      movementId,
+      organizationId: tenant.org.id,
+      toStatus: "finalized",
+      confirmedAt: SETTLED_AT,
+      settledAt: SETTLED_AT,
+      tokenAmountSettled: "100",
+      sharesBefore: "100",
+      receiptSlot: "200",
+    });
+    await backdateLedger(address);
+    nextHolding("150", "180");
+    expect(await (await get(`positions/${custody}`)).json()).toMatchObject({
+      data: { tokenValue: "180", costBasis: null, earned: null },
+    });
+    nextHolding("150", "180");
+    const result = await readPositions("?includeSummary=true");
+    expect(result.summary?.totalsByToken[0]).toMatchObject({
+      tokenValue: "180",
+      costBasis: null,
+      earned: null,
+    });
+  });
 
   it("withholds earned when a deposit settles during the live read", async () => {
     const walletId = await seedWallet();
