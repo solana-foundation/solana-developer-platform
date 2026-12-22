@@ -19,7 +19,7 @@ import {
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { address, type Signature } from "@solana/kit";
+import { address, isAddress, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
   EARN_RECOVERY_LEASE_SECONDS,
@@ -1504,6 +1504,29 @@ async function observeHistoryNewestFirst<T>(
   return null;
 }
 
+function hasReadableInnerInstructions({
+  transaction,
+  meta,
+}: EarnVaultQueuedWithdrawalReceipt): boolean {
+  const { innerInstructions, loadedAddresses } = meta;
+  if (!innerInstructions) return false;
+  if (innerInstructions.length === 0) return true;
+
+  // The decoder skips unknown emitters. A missing lookup key can hide a
+  // solver fill, so every program index must resolve before we infer absence.
+  const keys = [
+    ...transaction.message.accountKeys,
+    ...(loadedAddresses?.writable ?? []),
+    ...(loadedAddresses?.readonly ?? []),
+  ];
+  return innerInstructions.every(({ instructions }) =>
+    instructions.every(({ programIdIndex }) => {
+      const program = keys[Number(programIdIndex)];
+      return program !== undefined && isAddress(program);
+    })
+  );
+}
+
 export async function findClosingEventInHistoryPage(
   env: Env,
   rpc: HistoryRpc,
@@ -1530,7 +1553,7 @@ export async function findClosingEventInHistoryPage(
     if (observation.logs === null || observation.logs.includes("Log truncated")) {
       throw new Error(`Queued withdrawal history ${signature} has no readable finalized logs`);
     }
-    if (!Array.isArray(observation.receipt.meta.innerInstructions)) {
+    if (!hasReadableInnerInstructions(observation.receipt)) {
       throw new Error(
         `Queued withdrawal history ${signature} has no readable finalized inner instructions`
       );

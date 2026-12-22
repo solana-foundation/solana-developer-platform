@@ -654,15 +654,12 @@ describe("queued withdrawal reconciliation", () => {
     return new VedaVaultDirectClient(unexpected, unexpected);
   }
 
-  it("projects a finalized Veda solver CPI even when no lifecycle logs exist", async () => {
-    // USDC PRIME on Dec 18. Keep the actual Anchor event bytes and vary the emitter.
-    const signature =
-      "5PSYHmCid31V6RCnkKPs5svG3YbQJmbpCey9acdDE1XkKS9Ub8niDCFd5psZnmKrbNkXK3u99eFUDvvwKeKY6rgT";
-    const data =
-      "TDnKDSh5uyn9oBkmxuWioZskQoV3DvqY6i2Y2dvfTVs1UeXNLYgfa2iH4iuB8XWHigPuJRJe4XLJ2uBcuuAbom2iBTfEFNh2bEyJSgLuVRTP7mLDnRhCLZ5Ny7M4zgRjzBAoMri7xshBAMdVdef8mAG71TAetbsK65sjkGCdBhiCWGsbPzVxpcysz3GRjABGVw6ZExnJyVM41oAxKsuXryYVType4mYVAGY4jjkYPajyhH8WF8PyrFa3cdosBWSaRCMjkBngk4pwVj5Avs5axRHxgKN5D1n6uXcqsNXaRgkRLaoBJx5437tcisSis";
-    const program = "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh";
-    const foreign = "11111111111111111111111111111111";
-    const current = request({
+  // USDC PRIME on Dec 18. Keep the actual Anchor event bytes and vary the emitter.
+  const solverEventData =
+    "TDnKDSh5uyn9oBkmxuWioZskQoV3DvqY6i2Y2dvfTVs1UeXNLYgfa2iH4iuB8XWHigPuJRJe4XLJ2uBcuuAbom2iBTfEFNh2bEyJSgLuVRTP7mLDnRhCLZ5Ny7M4zgRjzBAoMri7xshBAMdVdef8mAG71TAetbsK65sjkGCdBhiCWGsbPzVxpcysz3GRjABGVw6ZExnJyVM41oAxKsuXryYVType4mYVAGY4jjkYPajyhH8WF8PyrFa3cdosBWSaRCMjkBngk4pwVj5Avs5axRHxgKN5D1n6uXcqsNXaRgkRLaoBJx5437tcisSis";
+
+  function solverRequest() {
+    return request({
       environment: "production",
       vault_address: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
       request_address: "23yErkGLvhCD5HY1f9B7YhPnvFQpE8pKt1jp8TrhYWkY",
@@ -672,14 +669,22 @@ describe("queued withdrawal reconciliation", () => {
       shares: "0.998522",
       quoted_assets: "0.999999",
     });
+  }
+
+  it("projects a finalized Veda solver CPI even when no lifecycle logs exist", async () => {
+    const signature =
+      "5PSYHmCid31V6RCnkKPs5svG3YbQJmbpCey9acdDE1XkKS9Ub8niDCFd5psZnmKrbNkXK3u99eFUDvvwKeKY6rgT";
+    const program = "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh";
+    const foreign = "11111111111111111111111111111111";
+    const current = solverRequest();
     const client = offlineVeda();
     const eventLog =
       "Program data: " +
-      Buffer.from(getBase58Encoder().encode(data)).subarray(8).toString("base64");
+      Buffer.from(getBase58Encoder().encode(solverEventData)).subarray(8).toString("base64");
     const lookup = (
       emitter: string,
       logMessages: string[] | null = null,
-      payload: string | null = data
+      payload: string | null = solverEventData
     ) => {
       clusterRpc.answer("getTransaction", {
         transaction: { signatures: [signature], message: { accountKeys: [foreign] } },
@@ -706,7 +711,7 @@ describe("queued withdrawal reconciliation", () => {
         `Program ${program} success`,
       ])
     ).resolves.toBeNull();
-    await expect(lookup(program, [], `1${data}`)).resolves.toBeNull();
+    await expect(lookup(program, [], `1${solverEventData}`)).resolves.toBeNull();
     await expect(lookup(foreign)).rejects.toThrow(/no readable finalized logs/);
     await expect(
       lookup(
@@ -732,11 +737,19 @@ describe("queued withdrawal reconciliation", () => {
   });
 
   it.each<{ name: string; fields: Record<string, JsonRpcResult> }>([
+    {
+      name: "an unresolved lookup-table program",
+      fields: {
+        innerInstructions: [
+          { index: 0, instructions: [{ programIdIndex: 1, accounts: [], data: solverEventData }] },
+        ],
+      },
+    },
     { name: "null inner instructions", fields: { innerInstructions: null } },
     { name: "omitted inner instructions", fields: {} },
     { name: "truncated logs", fields: { innerInstructions: [], logMessages: ["Log truncated"] } },
   ])("never records an absent create from solver history with $name", async ({ fields }) => {
-    const current = request({ request_address: PAR_REQUEST_ADDRESS });
+    const current = solverRequest();
     const ledger = fakeLedger(current);
     const client = offlineVeda();
     provider.client = {
@@ -749,13 +762,30 @@ describe("queued withdrawal reconciliation", () => {
         client.decodeQueuedWithdrawalLifecycleEvents.bind(client),
     };
     const receipt = historicalTransaction(1_700_000_000, null, "closing");
-    clusterRpc.answer("getSignaturesForAddress", [{ signature: "closing", err: null }]);
+    const message = {
+      ...receipt.transaction.message,
+      accountKeys: [PAR_REQUEST_ADDRESS],
+      addressTableLookups: [
+        { accountKey: current.vault_address, writableIndexes: [], readonlyIndexes: [0] },
+      ],
+    };
+    clusterRpc.answer("getSignaturesForAddress", [{ signature: "closing", err: null, slot: 123 }]);
     clusterRpc.respond("getTransaction", ({ params }) => ({
-      result: params[0] === "closing" ? { ...receipt, meta: { ...receipt.meta, ...fields } } : null,
+      result:
+        params[0] === "closing"
+          ? {
+              ...receipt,
+              transaction: { ...receipt.transaction, message },
+              meta: { ...receipt.meta, ...fields },
+            }
+          : null,
     }));
     const sweep = () =>
-      inSandboxScope(() =>
-        reconcileAction(env, ledger, action(), null, { rpc: createClusterRpc(), currentHeight: 2n })
+      runInClusterScope({ projectId: null, environment: current.environment }, () =>
+        reconcileAction(env, ledger, action({ environment: current.environment }), null, {
+          rpc: createClusterRpc({ corroborateFinalizedReceipts: true }),
+          currentHeight: 2n,
+        })
       );
     await expect(sweep()).rejects.toThrow(/no readable finalized/);
     await expect(sweep()).rejects.toThrow(/no readable finalized/);
