@@ -3,6 +3,7 @@ import { supportsVaultOwnerBatchRead } from "@sdp/earn/capabilities";
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { setRpcTelemetrySink } from "@sdp/rpc/telemetry";
+import { parseDecimalAmount } from "@sdp/solana/amount";
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { address, getBase64Encoder } from "@solana/kit";
@@ -37,17 +38,13 @@ if (process.env.JUPITER_SWAP_API_KEY) {
   env.JUPITER_SWAP_API_KEY = process.env.JUPITER_SWAP_API_KEY;
 }
 
-interface Holder {
-  owner: string;
-  heldInAssociatedAccount: boolean;
-}
-
-type Phase = "discover" | "single" | "batched";
+type Phase = "discover" | "single" | "batched" | "explain";
 let phase: Phase = "discover";
 const requests: Record<Phase, Map<string, number>> = {
   discover: new Map(),
   single: new Map(),
   batched: new Map(),
+  explain: new Map(),
 };
 setRpcTelemetrySink((event) => {
   if (event.event !== "sdp_rpc_attempt") return;
@@ -66,32 +63,76 @@ function client(provider: string) {
   return resolved;
 }
 
-async function largestHolders(shareMint: string): Promise<Holder[]> {
+async function largestHolders(shareMint: string): Promise<string[]> {
   const rpc = createClusterRpc();
-  const mint = address(shareMint);
-  const { value: largest } = await rpc.getTokenLargestAccounts(mint).send();
+  const { value: largest } = await rpc.getTokenLargestAccounts(address(shareMint)).send();
   const accounts = largest.slice(0, holderLimit).map((account) => account.address);
   const { value } = await rpc.getMultipleAccounts(accounts, { encoding: "base64" }).send();
-  const holders = new Map<string, Holder>();
-  await Promise.all(
-    value.map(async (account, index) => {
-      const tokenAccount = accounts[index];
-      if (!account || !tokenAccount) return;
-      const { owner } = getTokenDecoder().decode(getBase64Encoder().encode(account.data[0]));
-      const [associated] = await findAssociatedTokenPda({
-        owner,
-        mint,
-        tokenProgram: account.owner,
-      });
-      const known = holders.get(owner);
-      holders.set(owner, {
-        owner,
-        heldInAssociatedAccount:
-          associated === tokenAccount && (known?.heldInAssociatedAccount ?? true),
-      });
-    })
+  const owners = value.flatMap((account) =>
+    account ? [getTokenDecoder().decode(getBase64Encoder().encode(account.data[0])).owner] : []
   );
-  return [...holders.values()];
+  return [...new Set<string>(owners)];
+}
+
+async function sharesOutsideAssociatedAccount(
+  owner: string,
+  shareMint: string
+): Promise<{ baseUnits: bigint; decimals: number } | undefined> {
+  const mint = address(shareMint);
+  const { value } = await createClusterRpc()
+    .getTokenAccountsByOwner(address(owner), { mint }, { encoding: "jsonParsed" })
+    .send();
+  const [first] = value;
+  if (!first) return undefined;
+  let baseUnits = 0n;
+  for (const { pubkey, account } of value) {
+    const [associated] = await findAssociatedTokenPda({
+      owner: address(owner),
+      mint,
+      tokenProgram: account.owner,
+    });
+    if (pubkey !== associated) baseUnits += BigInt(account.data.parsed.info.tokenAmount.amount);
+  }
+  return { baseUnits, decimals: first.account.data.parsed.info.tokenAmount.decimals };
+}
+
+async function differsOnlyByOutsideShares(
+  single: EarnVaultPositionSnapshot,
+  batched: EarnVaultPositionSnapshot
+): Promise<boolean> {
+  const identity = ({
+    shares,
+    withdrawableShares,
+    tokenValue,
+    ...rest
+  }: EarnVaultPositionSnapshot) => rest;
+  if (!isDeepStrictEqual(identity(single), identity(batched))) return false;
+  const outside = await sharesOutsideAssociatedAccount(single.owner, single.shareMint);
+  if (!outside || outside.baseUnits === 0n) return false;
+  const missing = (whole: string, counted: string) =>
+    parseDecimalAmount(whole, outside.decimals) - parseDecimalAmount(counted, outside.decimals);
+  return (
+    missing(single.shares, batched.shares) === outside.baseUnits &&
+    missing(single.withdrawableShares, batched.withdrawableShares) === outside.baseUnits
+  );
+}
+
+async function compare(
+  single: PromiseSettledResult<EarnVaultPositionSnapshot | undefined> | undefined,
+  snapshot: EarnVaultPositionSnapshot | undefined
+): Promise<string> {
+  if (single?.status !== "fulfilled" || single.value === undefined) {
+    return snapshot ? "single-unreadable" : "unreadable";
+  }
+  if (!snapshot) return "BATCH-FAILED";
+  const { tokenValue: singleValue, ...singleFields } = single.value;
+  const { tokenValue: batchedValue, ...batchedFields } = snapshot;
+  if (isDeepStrictEqual(singleFields, batchedFields)) {
+    return (singleValue === undefined) === (batchedValue === undefined) ? "match" : "VALUE-MISSING";
+  }
+  return (await differsOnlyByOutsideShares(single.value, snapshot))
+    ? "outside-associated-account"
+    : "MISMATCH";
 }
 
 async function verify(provider: string, providerReference: string): Promise<void> {
@@ -104,11 +145,9 @@ async function verify(provider: string, providerReference: string): Promise<void
   for (const counts of Object.values(requests)) counts.clear();
 
   phase = "discover";
-  let holders: Holder[];
+  let holders: string[];
   if (args.owners) {
-    holders = args.owners
-      .split(",")
-      .map((owner) => ({ owner: owner.trim(), heldInAssociatedAccount: true }));
+    holders = args.owners.split(",").map((owner) => owner.trim());
   } else {
     const [probe] = await client(provider).readVaultPositions(earnRuntime(env), {
       providerReferences: [providerReference],
@@ -120,7 +159,7 @@ async function verify(provider: string, providerReference: string): Promise<void
 
   phase = "single";
   const singleStarted = performance.now();
-  const singles = await mapSettledWithConcurrency(holders, 4, async ({ owner }) => {
+  const singles = await mapSettledWithConcurrency(holders, 4, async (owner) => {
     const [position] = await client(provider).readVaultPositions(earnRuntime(env), {
       providerReferences: [providerReference],
       owner,
@@ -134,32 +173,19 @@ async function verify(provider: string, providerReference: string): Promise<void
   const batchedClient = client(provider);
   if (!supportsVaultOwnerBatchRead(batchedClient)) throw new Error("Missing multi-owner read");
   const batched = await batchedClient.readVaultPositionsForOwners(earnRuntime(env), {
-    holdings: holders.map(({ owner }) => ({ owner, providerReference })),
+    holdings: holders.map((owner) => ({ owner, providerReference })),
   });
   const batchedMs = Math.round(performance.now() - batchedStarted);
   const batchedByOwner = new Map<string, EarnVaultPositionSnapshot>(
     batched.snapshots.map((snapshot) => [snapshot.owner, snapshot])
   );
 
+  phase = "explain";
   const tally = new Map<string, number>();
-  holders.forEach(({ owner, heldInAssociatedAccount }, index) => {
+  for (const [index, owner] of holders.entries()) {
     const single = singles[index];
     const snapshot = batchedByOwner.get(owner);
-    let verdict: string;
-    if (single?.status !== "fulfilled" || single.value === undefined) {
-      verdict = snapshot ? "single-unreadable" : "unreadable";
-    } else if (!snapshot) {
-      verdict = "BATCH-FAILED";
-    } else {
-      const { tokenValue: singleValue, ...singleFields } = single.value;
-      const { tokenValue: batchedValue, ...batchedFields } = snapshot;
-      if (isDeepStrictEqual(singleFields, batchedFields)) {
-        verdict =
-          (singleValue === undefined) === (batchedValue === undefined) ? "match" : "VALUE-MISSING";
-      } else {
-        verdict = heldInAssociatedAccount ? "MISMATCH" : "outside-associated-account";
-      }
-    }
+    const verdict = await compare(single, snapshot);
     tally.set(verdict, (tally.get(verdict) ?? 0) + 1);
     if (verdict === verdict.toUpperCase()) process.exitCode = 1;
     const own = single?.status === "fulfilled" ? single.value : undefined;
@@ -167,7 +193,7 @@ async function verify(provider: string, providerReference: string): Promise<void
       `${label} ${owner} ${verdict} shares=${own?.shares ?? "none"}/${snapshot?.shares ?? "none"} ` +
         `value=${own?.tokenValue ?? "none"}/${snapshot?.tokenValue ?? "none"}\n`
     );
-  });
+  }
   process.stdout.write(
     `${label} owners=${holders.length} ${[...tally].map(([verdict, count]) => `${verdict}=${count}`).join(" ")}\n` +
       `${label} per-owner: ${requestSummary("single")} in ${singleMs} ms\n` +
