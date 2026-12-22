@@ -87,7 +87,9 @@ separate selection column or preparation-only submission is needed.
 Swap review terms and provider quote details live in `operations.swap_terms`
 and `operations.quote_details` alongside the strict `terms` JSON for rollback
 compatibility. Project them into the public terms only when their action ID
-matches the current action.
+matches the current action. For `operations.transaction_summary`, match
+the action ID, version and source wallet. An older revision can replace
+the action without touching this column.
 
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the
@@ -226,7 +228,7 @@ Things that will bite:
   Open and unknown requests reserve their amounts separately, never a second time
   through retained backing.
 - **A missing network fee is unknown, never zero.**
-  `operation_attempt_network_fees` (0323) holds what a landed transaction paid
+  `operation_attempt_network_fees` (0324) holds what a landed transaction paid
   the network and who paid it: one row per attempt, first write wins, payer
   taken from the attempt's own build. A null `landed_at` means no read had
   the block time yet, and only a later read fills it. `recordNetworkFee`
@@ -238,7 +240,7 @@ Things that will bite:
   is reporting only: a failed write logs
   `sdp_api_earn_network_fee_write_failed`, settlement carries on, and nothing
   that moves money reads the table. Known gaps: anything that landed before
-  0323, an owner's own broadcast or a custody execution that failed on chain, a
+  0324, an owner's own broadcast or a custody execution that failed on chain, a
   custody execution another account paid for, and a queued cancel proven by its
   closing event instead of its receipt.
 - **Ids are heterogeneous by design.** History keeps the ids the projection

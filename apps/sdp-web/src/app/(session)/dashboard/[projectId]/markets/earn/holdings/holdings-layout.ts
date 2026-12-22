@@ -30,11 +30,11 @@ export const HOLDINGS_STRATEGY_COLUMNS = {
  * movement, and on phones the status also moves under the amount.
  */
 export const HOLDINGS_MOVEMENT_COLUMNS = {
-  movement: "w-[58%] @2xl:w-[26%] @3xl:w-[18%]",
+  movement: "w-[58%] @2xl:w-[26%] @3xl:w-[16%]",
   amount: "w-[42%] text-right @2xl:w-[16%] @3xl:w-[14%]",
   status: `${WIDE_ONLY} @2xl:w-[20%] @3xl:w-[15%]`,
-  strategy: "hidden @3xl:table-cell @3xl:w-[17%]",
-  wallet: `${WIDE_ONLY} @2xl:w-[16%]`,
+  strategy: "hidden @3xl:table-cell @3xl:w-[16%]",
+  wallet: `${WIDE_ONLY} @2xl:w-[16%] @3xl:w-[19%]`,
   created: `${WIDE_ONLY} text-right @2xl:w-[22%] @3xl:w-[20%]`,
 } as const;
 

@@ -451,7 +451,7 @@ export function custodyWalletName(
     : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
 }
 
-function movementSource(
+export function movementSource(
   operation: Pick<Operation, "intent" | "result">,
   position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined
 ) {

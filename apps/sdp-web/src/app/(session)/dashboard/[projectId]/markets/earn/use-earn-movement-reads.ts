@@ -2,7 +2,7 @@
 
 import type { Operation } from "@sdp/types/operations";
 import { useMemo, useState } from "react";
-import useSWR from "swr";
+import useSWR, { unstable_serialize, useSWRConfig } from "swr";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { OPERATIONS_HISTORY_PAGE_SIZE, walkActiveOperations } from "@/lib/earn-operations";
 import {
@@ -128,53 +128,87 @@ const READ_ONCE = {
  */
 export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null) {
   const key = filter === null ? null : earnQueryKeys.movementHistory(filter);
-  const pagesKey = key === null ? null : JSON.stringify(key);
-  const [older, setOlder] = useState<ReadonlyMap<string, EarnMovementOlderPages>>(() => new Map());
+  const { cache, compare } = useSWRConfig();
+  const pagesKey = key === null ? null : unstable_serialize(key);
+  // Use the same project-scoped SWR provider as the first page, so Back can restore
+  // later pages. Keep these cursors separate from reads of the newest page.
+  const { data: older, mutate: setOlder } = useSWR<ReadonlyMap<string, EarnMovementOlderPages>>(
+    earnQueryKeys.movementOlderPages(),
+    null,
+    // Maps have no enumerable keys. Each append creates a new map.
+    { ...READ_ONCE, compare: Object.is }
+  );
   const [paging, setPaging] = useState<{
     key: string;
     generation: number;
     stage: "loading" | "failed";
   } | null>(null);
-  const held = pagesKey === null ? undefined : older.get(pagesKey);
-  // A new first page invalidates its cursors. Keep the current read on
-  // focus while browsing or fetching older pages, until an explicit refresh.
+  const held = pagesKey === null ? undefined : older?.get(pagesKey);
+  // A first page may have finished while its filter was unmounted.
+  const currentFirst = (): EarnMovementHistoryPages | undefined =>
+    pagesKey === null ? undefined : cache.get(pagesKey)?.data;
+  // Recheck the newest page on return even after Load more. Don't race an
+  // in-flight cursor read for this filter.
   const loadingOlder = paging?.key === pagesKey && paging.stage === "loading";
-  const refreshOnReturn = filter?.scope && !held && !loadingOlder;
+  const refreshOnReturn = Boolean(filter?.scope) && !loadingOlder;
   const { data, error, isValidating } = useSWR(
     key,
     async (): Promise<EarnMovementHistoryPages | undefined> => {
       if (filter === null) return undefined;
       const pages = await readMovementHistory(filter);
+      // Preserve the cursor chain only if the first page still matches in full.
+      // An explicit refresh evicts the first page before starting this read.
+      const first = currentFirst();
+      if (
+        first &&
+        held?.generation === first.generation &&
+        first.nextCursor === pages.nextCursor &&
+        compare(first.operations, pages.operations)
+      ) {
+        return first;
+      }
       historyReads += 1;
       return { ...pages, generation: historyReads };
     },
-    refreshOnReturn ? { ...READ_ONCE, revalidateIfStale: true, revalidateOnFocus: true } : READ_ONCE
+    {
+      ...READ_ONCE,
+      revalidateIfStale: refreshOnReturn,
+      revalidateOnFocus: refreshOnReturn,
+      onSuccess: (newest) => {
+        if (!newest || pagesKey === null) return;
+        // Only an accepted first page supersedes the cursors for this filter.
+        void setOlder(
+          (current) => {
+            const pages = current?.get(pagesKey);
+            if (!pages || pages.generation >= newest.generation) return current;
+            const remaining = new Map(current);
+            remaining.delete(pagesKey);
+            return remaining;
+          },
+          { revalidate: false }
+        );
+      },
+    }
   );
-  // Each filter keeps its older pages, as SWR keeps its newest page. They and paging belong to the
-  // read they follow: a refresh that read the newest page again leaves them behind with any page
-  // or failure still to land.
-  const generation = data?.generation;
-  if (
-    generation !== undefined &&
-    held !== undefined &&
-    held.generation < generation &&
-    pagesKey !== null
-  ) {
-    const remaining = new Map(older);
-    remaining.delete(pagesKey);
-    setOlder(remaining);
+  // A refresh evicts even unmounted filters. Keep only the mounted first page's
+  // rows for display while it reloads or shows an error, never its old cursor.
+  const [last, setLast] = useState({ cache, pagesKey, rows: data?.operations });
+  const sameRead = last.cache === cache && last.pagesKey === pagesKey;
+  if (!sameRead || (data && last.rows !== data.operations)) {
+    setLast({ cache, pagesKey, rows: data?.operations });
   }
+  const firstRows = data?.operations ?? (sameRead ? last.rows : undefined);
+  // Cursors and failures belong only to the first page that supplied them.
+  const generation = data?.generation;
   const tail = held !== undefined && held.generation === generation ? held : null;
   const stage = paging !== null && paging.generation === generation ? paging.stage : undefined;
   const nextCursor = tail === null ? data?.nextCursor : tail.nextCursor;
   // A refresh is reading the newest page these would follow.
-  const refreshing = data !== undefined && isValidating;
+  const refreshing = firstRows !== undefined && isValidating;
   const operations = useMemo(
     () =>
-      data === undefined || tail === null
-        ? data?.operations
-        : [...data.operations, ...tail.operations],
-    [data, tail]
+      firstRows === undefined || tail === null ? firstRows : [...firstRows, ...tail.operations],
+    [firstRows, tail]
   );
   async function loadMore() {
     const cursor = nextCursor;
@@ -183,7 +217,14 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
     setPaging({ key: pagesKey, generation, stage: "loading" });
     try {
       const page = await readMovementHistory(filter, cursor);
-      setOlder((current) => appendOlderPage(current, pagesKey, generation, cursor, page));
+      await setOlder(
+        (current) => {
+          // A late Load more must not re-pin the previous snapshot after a refresh.
+          if (currentFirst()?.generation !== generation) return current;
+          return appendOlderPage(current ?? new Map(), pagesKey, generation, cursor, page);
+        },
+        { revalidate: false }
+      );
       setPaging((current) => (current?.generation === generation ? null : current));
     } catch {
       setPaging((current) =>
@@ -196,7 +237,7 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
   return {
     operations,
     error: error instanceof Error ? error : undefined,
-    isLoading: filter !== null && data === undefined && error === undefined,
+    isLoading: filter !== null && firstRows === undefined && error === undefined,
     hasMore: nextCursor !== null && nextCursor !== undefined,
     isLoadingMore: stage === "loading",
     olderFailed: stage === "failed",

@@ -64,6 +64,7 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DashboardIdentity } from "@/components/dashboard-identity";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
@@ -619,7 +620,12 @@ function HoldingsPositionsTable({
                     "truncate text-secondary"
                   )}
                 >
-                  {holdingsWalletName(walletById, position.custodyWalletId)}
+                  <DashboardIdentity
+                    target={{ kind: "wallet", id: position.custodyWalletId }}
+                    copyAddress={walletById.get(position.custodyWalletId)?.publicKey}
+                  >
+                    {holdingsWalletName(walletById, position.custodyWalletId)}
+                  </DashboardIdentity>
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
                   <StatusText className="block truncate" tone={status.tone}>

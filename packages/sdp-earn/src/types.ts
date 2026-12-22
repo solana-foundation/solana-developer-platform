@@ -358,6 +358,8 @@ export interface EarnVaultTransactionPlan {
   /** Already verified provider signatures bind this exact message. It cannot be recomposed. */
   providerTransaction?: {
     transactionBase64: string;
+    /** Lookup contents already read to verify this immutable message. */
+    resolvedLookupTables: Record<string, string[]>;
     additionalSigners: readonly string[];
     /** Conservative upper bound, proven against the managed pool after the build. */
     lastValidBlockHeight: string;

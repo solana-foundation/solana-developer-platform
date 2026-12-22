@@ -1,5 +1,13 @@
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
 import type { OperationReference } from "@sdp/types/operations";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import {
+  address,
+  blockhash,
+  compileTransaction,
+  getBase64EncodedWireTransaction,
+} from "@solana/kit";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import { type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
@@ -7,6 +15,21 @@ import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
+
+/** A decodable custody build for HTTP tests that stub the vault builder. */
+export function unsignedEarnTransaction(owner: string) {
+  const message = buildTransactionMessage({
+    feePayer: address(owner),
+    lifetime: {
+      blockhash: blockhash("11111111111111111111111111111111"),
+      lastValidBlockHeight: 100n,
+    },
+    instructions: [
+      { programAddress: MEMO_PROGRAM_ADDRESS, data: new TextEncoder().encode("test") },
+    ],
+  });
+  return getBase64EncodedWireTransaction(compileTransaction(message));
+}
 
 export interface EarnTestApiKey extends TestApiKeyMaterial {
   grants: Action[];
