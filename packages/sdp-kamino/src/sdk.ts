@@ -308,8 +308,13 @@ function isObject(value: unknown): value is object {
 }
 
 /** The payload of an account returned as base64, else undefined. */
-function base64Data(value: object): string | undefined {
-  const data: unknown = "data" in value ? value.data : undefined;
+interface BatchedAccount {
+  owner?: unknown;
+  data?: unknown;
+}
+
+function base64Data(value: BatchedAccount): string | undefined {
+  const { data } = value;
   if (!Array.isArray(data)) return undefined;
   const [payload, encoding]: unknown[] = data;
   return encoding === "base64" && typeof payload === "string" ? payload : undefined;
@@ -391,18 +396,17 @@ function configuredFarms(state: { vaultFarm: unknown; firstLossCapitalFarm: unkn
  * lists: a 165-byte, initialized Token-program account of `mint` owned by
  * `owner`.
  */
-function listsAsShareAccount(value: object | null, owner: Address, mint: Address): boolean {
+function listsAsShareAccount(value: BatchedAccount | null, owner: Address, mint: Address): boolean {
   return listedShareAccount(value, owner, mint) !== undefined;
 }
 
-function listedShareAccount(value: object | null, owner: Address, mint: Address) {
+function listedShareAccount(value: BatchedAccount | null, owner: Address, mint: Address) {
   if (value === null) return undefined;
   const data = base64Data(value);
   if (data === undefined) {
     throw new Error("Kamino share account was not returned as base64");
   }
-  const program: unknown = "owner" in value ? value.owner : undefined;
-  if (String(program) !== TOKEN_PROGRAM_ADDRESS) return undefined;
+  if (String(value.owner) !== TOKEN_PROGRAM_ADDRESS) return undefined;
   const bytes = getBase64Encoder().encode(data);
   if (bytes.length !== getTokenSize()) return undefined;
   const token = getTokenDecoder().decode(bytes);
@@ -1354,6 +1358,8 @@ export async function readKaminoPositionsForOwners(
       });
       const farmStates = await Promise.all(
         vaultRead.value.farms.map(async (farm) =>
+          // SAFETY: The SDK's Kit 2 takes this RPC client and these address
+          // strings unchanged at runtime; only the two Kit copies' types differ.
           String(await getFarmUserStatePDA(rpc as Kit2, owner as Kit2, farm as Kit2))
         )
       );

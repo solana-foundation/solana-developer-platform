@@ -17,6 +17,7 @@ import {
 } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { isDecimalString } from "@sdp/solana/amount";
+import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/kit";
@@ -225,7 +226,7 @@ export async function hydrateVaultPositions(
 interface VaultPositionHydration {
   env: AppContext["env"];
   options: VaultPositionHydrationOptions;
-  environment: string;
+  environment: SdpEnvironment;
   cluster: SolanaCluster;
   deadline: VaultDeadline;
   live: Map<string, HydratedVaultPositionValue>;

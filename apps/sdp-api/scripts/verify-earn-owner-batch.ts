@@ -32,12 +32,10 @@ if (args.cluster !== "mainnet-beta" && args.cluster !== "devnet") {
 if (args.reference && !args.provider) throw new Error("--reference needs --provider");
 const cluster: SolanaCluster = args.cluster;
 const holderLimit = Number.parseInt(args.holders, 10);
-const jupiterSwapApiKey = process.env.JUPITER_SWAP_API_KEY;
-const env: Env = {
-  ENVIRONMENT: "development",
-  API_VERSION: "v1",
-  ...(jupiterSwapApiKey ? { JUPITER_SWAP_API_KEY: jupiterSwapApiKey } : {}),
-};
+const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
+if (process.env.JUPITER_SWAP_API_KEY) {
+  env.JUPITER_SWAP_API_KEY = process.env.JUPITER_SWAP_API_KEY;
+}
 
 interface Holder {
   owner: string;
@@ -94,15 +92,6 @@ async function largestHolders(shareMint: string): Promise<Holder[]> {
     })
   );
   return [...holders.values()];
-}
-
-function valueDrift(single: string | undefined, batched: string | undefined): string {
-  if (single === undefined || batched === undefined) {
-    return single === batched ? "value=none" : `value=${single ?? "none"}/${batched ?? "none"}`;
-  }
-  const base = Number(single);
-  const drift = base === 0 ? Number(batched) : Math.abs(Number(batched) - base) / base;
-  return `value=${single}/${batched} drift=${drift.toExponential(2)}`;
 }
 
 async function verify(provider: string, providerReference: string): Promise<void> {
@@ -176,7 +165,7 @@ async function verify(provider: string, providerReference: string): Promise<void
     const own = single?.status === "fulfilled" ? single.value : undefined;
     process.stdout.write(
       `${label} ${owner} ${verdict} shares=${own?.shares ?? "none"}/${snapshot?.shares ?? "none"} ` +
-        `${valueDrift(own?.tokenValue, snapshot?.tokenValue)}\n`
+        `value=${own?.tokenValue ?? "none"}/${snapshot?.tokenValue ?? "none"}\n`
     );
   });
   process.stdout.write(
