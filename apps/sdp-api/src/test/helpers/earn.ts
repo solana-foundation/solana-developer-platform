@@ -7,14 +7,20 @@ import type {
 } from "@sdp/types/earn";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
-import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import {
+  CLUSTER_BY_SDP_ENVIRONMENT,
+  VEDA_DEVNET_USDC_SHARE_MINT,
+  WELL_KNOWN_TOKENS,
+} from "@sdp/types/well-known-tokens";
 import {
   address,
   blockhash,
   compileTransaction,
   getBase64EncodedWireTransaction,
 } from "@solana/kit";
+import { onTestFinished } from "vitest";
 import { getDb } from "@/db/client";
+import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import { type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
@@ -246,6 +252,7 @@ interface EarnCustomerWatchSeed {
   preparedAt: string;
   status: EarnCustomerRouteStatus;
   observedHolding: boolean;
+  buildLabel: string | null;
 }
 
 export async function seedEarnCustomerWatch(
@@ -260,9 +267,26 @@ export async function seedEarnCustomerWatch(
     preparedAt: "2026-02-01T00:00:00.000Z",
     status: "active",
     observedHolding: true,
+    buildLabel: null,
     ...overrides,
   };
+  const buildId = `earn_build_${crypto.randomUUID()}`;
   const { provider, vaultAddress, tokenMint, shareMint } = input.instrument;
+  if (input.buildLabel !== null) {
+    await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
+      ...scope,
+      ...input.instrument,
+      id: buildId,
+      direction: "deposit",
+      ownerAddress,
+      label: input.buildLabel,
+      denomination: tokenMint,
+      amountRequested: "4",
+      createsShareAccount: false,
+      unsignedTransaction: "AQ==",
+      lastValidBlockHeight: "100",
+    });
+  }
   await getDb(env).execute(
     `INSERT INTO earn_customer_routes
        (build_id, organization_id, project_id, environment, owner_address, strategy_id, provider,
@@ -270,7 +294,7 @@ export async function seedEarnCustomerWatch(
         observed_holding)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, ?)`,
     [
-      `earn_build_${crypto.randomUUID()}`,
+      buildId,
       scope.organizationId,
       scope.projectId,
       scope.environment,
@@ -298,5 +322,26 @@ export async function seedEarnCustomerReference(
        (organization_id, project_id, environment, owner_address, external_id)
      VALUES (?, ?, ?, ?, ?)`,
     [scope.organizationId, scope.projectId, scope.environment, ownerAddress, reference]
+  );
+}
+
+export async function seedEarnVaultTitle(
+  env: Env,
+  environment: OperationScope["environment"],
+  { provider, vaultAddress }: EarnCustomerInstrument,
+  title: string
+): Promise<void> {
+  const override = [provider, vaultAddress, CLUSTER_BY_SDP_ENVIRONMENT[environment]];
+  onTestFinished(async () => {
+    await getDb(env).execute(
+      `DELETE FROM earn_strategy_title_overrides
+        WHERE provider = ? AND provider_reference = ? AND host_cluster = ?`,
+      override
+    );
+  });
+  await getDb(env).execute(
+    `INSERT INTO earn_strategy_title_overrides (provider, provider_reference, host_cluster, title)
+     VALUES (?, ?, ?, ?)`,
+    [...override, title]
   );
 }
