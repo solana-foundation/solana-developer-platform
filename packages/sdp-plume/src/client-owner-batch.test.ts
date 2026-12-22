@@ -12,6 +12,8 @@ const ctx = { env: {}, environment: "production" } as const;
 const holderA = fixtureOwner,
   holderB = "11111111111111111111111111111113",
   emptyHolder = "11111111111111111111111111111114";
+const unknownReference = usdc;
+const notConfigured = { code: "DEPLOYMENT_NOT_CONFIGURED" };
 const priceUnavailable = new SdpEarnError("PROVIDER_UNAVAILABLE", "Plume price unavailable");
 const pricePath = (vault: PlumeVaultDeployment) => `/vaults/${vault.slug}/price`;
 const sorted = (keys: readonly string[]) => [...keys].sort();
@@ -146,6 +148,30 @@ describe("Plume multi-owner position read", () => {
     }
   );
 
+  it("fails only the holding whose reference is not an approved vault, without reading it", async () => {
+    const f = await chainWith([nOpal]);
+    const price = priceVaults();
+    const shareAccount = await f.setHolding(holderA, nOpal.shareMint, 10_000_000n);
+
+    const read = await readForOwners([
+      holding(holderA, nOpal),
+      { owner: holderB, providerReference: unknownReference },
+    ]);
+
+    expect(read).toMatchObject({
+      snapshots: [{ owner: holderA, providerReference: nOpal.shareMint, shares: "10" }],
+      failures: [{ owner: holderB, providerReference: unknownReference, cause: notConfigured }],
+    });
+    expect(f.batches.map(sorted)).toEqual(
+      expect.arrayContaining([
+        sorted([nOpal.oftStore, nOpal.tokenEscrow, nOpal.shareMint, usdc]),
+        [shareAccount],
+      ])
+    );
+    expect(f.batches).toHaveLength(2);
+    expect(price.mock.calls.map(([path]) => path)).toEqual([pricePath(nOpal)]);
+  });
+
   it("throws VAULT_UNREADABLE when no holding can be read", async () => {
     const f = await chainWith([nOpal]);
     priceVaults([nOpal]);
@@ -159,5 +185,22 @@ describe("Plume multi-owner position read", () => {
       message: "Plume could not read any of 2 requested vault positions",
       cause: priceUnavailable,
     });
+  });
+
+  it("throws VAULT_UNREADABLE without any request when no reference is an approved vault", async () => {
+    const f = await chainWith([nOpal]);
+    const price = priceVaults();
+
+    await expect(
+      readForOwners(
+        [holderA, holderB].map((owner) => ({ owner, providerReference: unknownReference }))
+      )
+    ).rejects.toMatchObject({
+      name: "SdpPlumeError",
+      code: "VAULT_UNREADABLE",
+      cause: notConfigured,
+    });
+    expect(f.methods).toEqual([]);
+    expect(price).not.toHaveBeenCalled();
   });
 });
