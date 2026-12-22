@@ -46,8 +46,10 @@ import { usePagedList } from "@/lib/use-paged-list";
 import { useUrlSearchInput } from "@/lib/use-url-search-input";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
 import {
+  activityPageParam,
   EARN_MOVEMENTS_PAGE_SIZE,
   type EarnMovementQuery,
+  earnActivityParams,
   earnMovementReads,
   isEarnMovementQueryActive,
   matchesEarnMovementQuery,
@@ -878,21 +880,6 @@ function useEarnActivityRows(
   };
 }
 
-function activityParams(query: EarnMovementQuery, page = 1) {
-  return {
-    [EARN_MOVEMENT_PARAM]: null,
-    activityKind: query.kind ?? null,
-    activityStatus: query.word ?? null,
-    activityStrategy: query.strategyId ?? null,
-    activitySearch: query.search || null,
-    activityPage: pageParam(page),
-  };
-}
-
-function pageParam(page: number) {
-  return page > 1 ? String(page) : null;
-}
-
 function useActivityQuery(shelf: EarnMovementsProps["shelf"]) {
   const { searchParams } = useDashboardUrlState();
   const landing = searchParams.has(EARN_MOVEMENT_PARAM);
@@ -942,7 +929,7 @@ export function EarnMovements(props: EarnMovementsProps) {
         value={scope}
         onChange={(next) =>
           replaceDashboardSearchParams({
-            ...activityParams({ search: "" }),
+            ...earnActivityParams({ search: "" }),
             scope: next === "organization" ? null : next,
           })
         }
@@ -1005,11 +992,11 @@ function ScopedMovements({
   useEffect(() => {
     if (!ready || (landing && !landed)) return;
     if (landed) {
-      replaceDashboardSearchParams(activityParams({ search: "" }, page));
+      replaceDashboardSearchParams(earnActivityParams({ search: "" }, page));
       return;
     }
     const updates: Parameters<typeof replaceDashboardSearchParams>[0] = {
-      activityPage: pageParam(page),
+      activityPage: activityPageParam(page),
     };
     if (invalidStrategy) updates.activityStrategy = null;
     replaceDashboardSearchParams(updates);
@@ -1033,21 +1020,21 @@ function ScopedMovements({
     reset();
     if (change.search !== undefined) {
       // A missing movement keeps its link for a retry until the reader takes over.
-      if (landing) replaceDashboardSearchParams(activityParams({ search: "" }));
+      if (landing) replaceDashboardSearchParams(earnActivityParams({ search: "" }));
       if (change.search === "") search.clear();
       else search.update(change.search);
       return;
     }
-    replaceDashboardSearchParams(activityParams({ ...query, ...change }));
+    replaceDashboardSearchParams(earnActivityParams({ ...query, ...change }));
   };
   const clearQuery = () => {
     search.update("");
     reset();
-    replaceDashboardSearchParams(activityParams({ search: "" }));
+    replaceDashboardSearchParams(earnActivityParams({ search: "" }));
   };
   const changePage = (next: number) => {
     setPage(next);
-    replaceDashboardSearchParams(activityParams(query, next));
+    replaceDashboardSearchParams(earnActivityParams(query, next));
   };
   const older = earnActivityOlder(reads, query, history, feed);
   const queryActive = isEarnMovementQueryActive(query);

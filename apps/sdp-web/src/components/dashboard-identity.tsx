@@ -81,7 +81,11 @@ function RecordLink({ target, children }: { target: RecordTarget; children: Reac
   } satisfies Record<RecordTarget["kind"], boolean>;
   if (!available[target.kind]) return children;
   return (
-    <EntityLink href={href(recordPath(target))} prefetch={false}>
+    <EntityLink
+      href={href(recordPath(target))}
+      prefetch={false}
+      tabDetail={target.kind === "customer"}
+    >
       {children}
     </EntityLink>
   );

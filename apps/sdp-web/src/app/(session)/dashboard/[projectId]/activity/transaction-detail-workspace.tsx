@@ -1,6 +1,6 @@
 "use client";
 
-import { assertNever, type PaymentTransferStatus } from "@sdp/types/payments";
+import { assertNever, type PaymentTransferStatus, RAMP_TRANSFER_TYPES } from "@sdp/types/payments";
 import type { PersistedRampProviderId } from "@sdp/types/provider-access";
 import type { UnifiedTransaction } from "@sdp/types/unified-transactions";
 import { Button } from "@sdp/ui/button";
@@ -434,6 +434,10 @@ function partyTarget(
   otherSide: boolean
 ): IdentityTarget | null {
   if (value === transaction.activityWallet?.address) return transactionWalletTarget(transaction);
+  // The ramp provider settles crypto on chain. The contact names the fiat side.
+  if (RAMP_TRANSFER_TYPES.some((type) => type === transfer.type || type === transaction.kind)) {
+    return null;
+  }
   const id = transaction.counterpartyId ?? transfer.counterpartyId;
   return otherSide && id ? { kind: "contact", id } : null;
 }

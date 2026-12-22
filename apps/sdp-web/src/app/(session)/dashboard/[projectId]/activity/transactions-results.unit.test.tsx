@@ -228,6 +228,40 @@ describe("TransactionsResults", () => {
     expect(explorer.getAttribute("target")).toBe("_blank");
   });
 
+  it.each(["onramp", "offramp"] as const)(
+    "opens the %s provider address in Explorer and the fiat recipient in Contacts",
+    (kind) => {
+      const wallet = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+      const provider = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
+      const inbound = kind === "onramp";
+      renderDetail(
+        { ...PAYMENT_WIRE, kind, activityWallet: { address: wallet } },
+        {
+          id: PAYMENT.id,
+          type: kind,
+          custodyWalletId: PAYMENT.custodyWalletId,
+          providerWalletId: "provider",
+          status: "finalized",
+          signature: PAYMENT.signature,
+          rampsMemo: {},
+          counterpartyDisplayName: "Acme Treasury",
+          direction: inbound ? "inbound" : "outbound",
+          source: inbound ? provider : wallet,
+          destination: inbound ? wallet : provider,
+        }
+      );
+      expect(screen.getByRole("link", { name: "7wypbX…goQ8" }).getAttribute("href")).toContain(
+        `/address/${provider}?cluster=devnet`
+      );
+      expect(screen.getByRole("link", { name: "Acme Treasury" }).getAttribute("href")).toContain(
+        "/payments/counterparty/cpty_test"
+      );
+      expect(screen.getByRole("link", { name: "9WzDXw…AWWM" }).getAttribute("href")).toContain(
+        "/wallets/cwlt_test"
+      );
+    }
+  );
+
   it("prefers a wallet label, then the customer reference, then a shortened Solana address", () => {
     const address = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
     const activityWallet = { address, externalId: "customer_12345" };

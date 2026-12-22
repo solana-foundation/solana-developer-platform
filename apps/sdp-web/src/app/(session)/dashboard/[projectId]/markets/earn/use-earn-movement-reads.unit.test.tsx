@@ -39,7 +39,7 @@ const REFRESHED: OperationsPage = {
 
 let read: MockInstance<typeof earnDashboardClient.operations>;
 
-/** The filtered history under the dashboard's SWR config, with the read stamp's refresh. */
+/** Filtered history with direct revalidation. Use renderStamp for the shared workspace refresh. */
 function renderHistory(filter: EarnMovementHistoryFilter = FILTER, cache = new Map()) {
   return renderHook(
     ({ filter }: { filter: EarnMovementHistoryFilter }) => {
@@ -65,6 +65,14 @@ function renderHistory(filter: EarnMovementHistoryFilter = FILTER, cache = new M
   );
 }
 
+function renderStamp(cache = new Map()) {
+  return renderHook(() => useEarnOperations(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+    ),
+  });
+}
+
 /** The ids a read lists, in order. */
 const idsOf = (operations: readonly { id: string }[] | undefined) =>
   operations?.map(({ id }) => id);
@@ -87,6 +95,49 @@ async function returnToTab() {
 
 describe("useEarnMovementHistory paging", () => {
   it.each(["customers", "all"] as const)(
+    "retains mounted %s rows while refreshing and on failure, without reusing stale cursors",
+    async (scope) => {
+      const cache = new Map();
+      const filter = { ...FILTER, scope };
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockResolvedValueOnce(OLDER)
+        .mockResolvedValue({ operations: [], nextCursor: null });
+      const view = renderHistory(filter, cache);
+      await waitFor(() => expect(view.result.current.history.operations).toHaveLength(30));
+      await act(() => view.result.current.history.loadMore());
+      expect(view.result.current.history.operations).toHaveLength(31);
+      const stamp = renderStamp(cache);
+      await waitFor(() => expect(stamp.result.current.operations).toBeDefined());
+      const pending = Promise.withResolvers<OperationsPage>();
+      read.mockImplementation(async (params) =>
+        params?.strategyId ? pending.promise : { operations: [], nextCursor: null }
+      );
+      let refreshing: Promise<unknown> | undefined;
+      act(() => {
+        refreshing = stamp.result.current.refresh();
+      });
+      await waitFor(() => expect(view.result.current.history.isRefreshing).toBe(true));
+      expect(view.result.current.history.operations).toEqual(NEWEST.operations);
+      expect(view.result.current.history.isLoading).toBe(false);
+      await act(async () => {
+        pending.reject(new Error("offline"));
+        await refreshing;
+      });
+      expect(view.result.current.history.error?.message).toBe("offline");
+      expect(view.result.current.history.operations).toEqual(NEWEST.operations);
+      expect(view.result.current.history.hasMore).toBe(false);
+      read.mockImplementation(async (params) =>
+        params?.strategyId ? REFRESHED : { operations: [], nextCursor: null }
+      );
+      await act(() => stamp.result.current.refresh());
+      await waitFor(() =>
+        expect(view.result.current.history.operations?.[0].id).toBe("deposit-new")
+      );
+    }
+  );
+
+  it.each(["customers", "all"] as const)(
     "discards unmounted %s pages on a refresh from Strategies",
     async (scope) => {
       const cache = new Map();
@@ -101,13 +152,7 @@ describe("useEarnMovementHistory paging", () => {
       expect(first.result.current.history.operations).toHaveLength(31);
       first.unmount();
 
-      const stamp = renderHook(() => useEarnOperations(), {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
-            {children}
-          </SWRConfig>
-        ),
-      });
+      const stamp = renderStamp(cache);
       await waitFor(() => expect(stamp.result.current.operations).toBeDefined());
       await act(() => stamp.result.current.refresh());
       stamp.unmount();
@@ -176,20 +221,54 @@ describe("useEarnMovementHistory paging", () => {
   );
 
   it.each(["customers", "all"] as const)(
-    "keeps older %s pages on focus until an explicit refresh",
+    "rechecks %s on focus and retains older rows only while the first page is unchanged",
     async (scope) => {
       vi.useFakeTimers();
-      read.mockResolvedValueOnce(NEWEST).mockResolvedValueOnce(OLDER).mockResolvedValue(REFRESHED);
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockResolvedValueOnce(OLDER)
+        .mockResolvedValueOnce(structuredClone(NEWEST))
+        .mockResolvedValue(REFRESHED);
       const { result } = renderHistory({ ...FILTER, scope });
       await act(() => vi.advanceTimersByTimeAsync(0));
       await act(() => result.current.history.loadMore());
+      await returnToTab();
+      expect(read).toHaveBeenCalledTimes(3);
       expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
       await returnToTab();
-      expect(read).toHaveBeenCalledTimes(2);
-      expect(result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
-      await act(() => result.current.refresh());
       expect(result.current.history.operations?.[0].id).toBe("deposit-new");
       expect(result.current.history.hasMore).toBe(true);
+      expect(idsOf(result.current.history.operations)).not.toContain("deposit-older");
+    }
+  );
+
+  it.each(["customers", "all"] as const)(
+    "rechecks a cached %s first page on remount and drops older rows if the cursor changes",
+    async (scope) => {
+      vi.useFakeTimers();
+      const cache = new Map();
+      const filter = { ...FILTER, scope };
+      read
+        .mockResolvedValueOnce(NEWEST)
+        .mockResolvedValueOnce(OLDER)
+        .mockResolvedValueOnce(structuredClone(NEWEST))
+        .mockResolvedValueOnce({ ...NEWEST, nextCursor: "changed" });
+      const first = renderHistory(filter, cache);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => first.result.current.history.loadMore());
+      first.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      const back = renderHistory(filter, cache);
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(back.result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
+      back.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      const latest = renderHistory(filter, cache);
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(latest.result.current.history.operations).toEqual(NEWEST.operations);
+      expect(latest.result.current.history.hasMore).toBe(true);
     }
   );
 
@@ -384,6 +463,7 @@ describe("useEarnMovementHistory paging", () => {
     await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
 
     rerender({ filter: RESERVE });
+    expect(result.current.history.operations).toBeUndefined();
     await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
     await act(() => result.current.history.loadMore());
     expect(result.current.history.operations).toHaveLength(31);

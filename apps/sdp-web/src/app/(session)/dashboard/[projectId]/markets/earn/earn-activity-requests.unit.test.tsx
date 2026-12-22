@@ -372,20 +372,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function addCustomerDeposit() {
+  server.operations.push(
+    deposit("external", "submitted", 7, {
+      resourceRef: { kind: "earn.movement", id: "external_move" },
+      intent: {
+        kind: "earn.deposit",
+        strategyId: "reserve",
+        source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
+        amount: { mint: USDC, value: "3" },
+      },
+    })
+  );
+}
+
 describe("Activity requests", () => {
+  it("opens an Earn customer in place and preserves the filtered Activity entry for Back", async () => {
+    flags.earn = true;
+    addCustomerDeposit();
+    const from =
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&scope=customers&activitySearch=customer_12345";
+    window.history.replaceState(null, "", from);
+    await renderActivity();
+    const customer = screen.getAllByRole("link", { name: "customer_12345" })[0];
+    expect(fireEvent.click(customer)).toBe(false);
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("tab")).toBe("customers");
+    expect(params.get("scope")).toBe("customers");
+    expect(params.get("activitySearch")).toBe("customer_12345");
+    expect(params.get("customers")).toBe("all");
+    expect(params.get("customer")).toBe("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
+    window.history.back();
+    await advance(20);
+    expect(window.location.pathname + window.location.search).toBe(from);
+  });
+
   it("isolates customer and all history from the treasury feed", async () => {
     flags.earn = true;
-    server.operations.push(
-      deposit("external", "submitted", 7, {
-        resourceRef: { kind: "earn.movement", id: "external_move" },
-        intent: {
-          kind: "earn.deposit",
-          strategyId: "reserve",
-          source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
-          amount: { mint: USDC, value: "3" },
-        },
-      })
-    );
+    addCustomerDeposit();
     await renderActivity();
     expect(rowIds()).not.toContain("external");
     expect(
