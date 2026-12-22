@@ -1037,6 +1037,31 @@ describe("View in Earn links", () => {
     );
   });
 
+  it("lets a search take over an unresolved link even if its movement arrives later", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing&activitySearch=old");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    const view = renderActivity();
+    const search = screen.getByRole("searchbox");
+    await userEvent.setup().type(search, "deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(rowIds()).toEqual(["entry"]);
+    linked.operation = withdrawal("missing", "completed");
+    view.rerender();
+    expect(rowIds()).toEqual(["entry"]);
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+  });
+
+  it("lets a direction filter take over when a linked movement is unavailable", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=missing");
+    feed.operations = [withdrawal("recent", "completed"), deposit("entry", "completed")];
+    linked.operation = null;
+    renderActivity();
+    await choose(userEvent.setup(), "Deposit");
+    expect(window.location.search).not.toContain("transaction=");
+    expect(reads.historyFilters.at(-1)?.kind).toBe("earn.deposit");
+    expect(rowIds()).toEqual(["entry"]);
+  });
+
   it("names nothing and keeps the link when no operation is behind its movement", () => {
     window.history.replaceState(null, "", "/?tab=movements&transaction=older-movement");
     feed.operations = [withdrawal("recent", "completed")];
