@@ -374,6 +374,70 @@ function NetworkFee({ fee }: { fee: number | null | undefined }) {
     : `${formatExactDecimalAmount(lamportsToSol(fee), locale)} SOL`;
 }
 
+type PartyProps = {
+  transaction: UnifiedTransaction;
+  transfer: PaymentTransferDetail | null;
+  direction: "inbound" | "outbound" | null;
+  contact: string | null;
+};
+
+function TransactionIdentities({ transaction, transfer, contact, direction }: PartyProps) {
+  const t = useTranslations();
+  const wallet = walletLabelOf(transaction);
+  const walletTarget = transactionWalletTarget(transaction);
+  const contactId = transaction.counterpartyId ?? transfer?.counterpartyId;
+  const contactTarget: IdentityTarget | null = contactId
+    ? { kind: "contact", id: contactId }
+    : null;
+  return (
+    <RecordList>
+      {contact ? (
+        <RecordRow label={t("DashboardPayments.transactions.contact")}>
+          {contactTarget ? (
+            <DashboardIdentity target={contactTarget}>{contact}</DashboardIdentity>
+          ) : (
+            contact
+          )}
+        </RecordRow>
+      ) : null}
+      {wallet ? (
+        <RecordRow label={t("DashboardPayments.transactions.wallet")}>
+          <span className="wrap-anywhere" title={transaction.activityWallet?.address}>
+            {walletTarget ? (
+              <DashboardIdentity
+                target={walletTarget}
+                copyAddress={transaction.activityWallet?.address}
+              >
+                {wallet}
+              </DashboardIdentity>
+            ) : (
+              wallet
+            )}
+          </span>
+        </RecordRow>
+      ) : null}
+      {transfer?.destination
+        ? chainRow(
+            t("DashboardPayments.transactionDetail.destination"),
+            transfer.destination,
+            partyTarget(transaction, transfer, transfer.destination, direction === "outbound")
+          )
+        : null}
+    </RecordList>
+  );
+}
+
+function partyTarget(
+  transaction: UnifiedTransaction,
+  transfer: PaymentTransferDetail,
+  value: string,
+  otherSide: boolean
+): IdentityTarget | null {
+  if (value === transaction.activityWallet?.address) return transactionWalletTarget(transaction);
+  const id = transaction.counterpartyId ?? transfer.counterpartyId;
+  return otherSide && id ? { kind: "contact", id } : null;
+}
+
 /** The record's two columns: how it moved (direction, fee, source, memo) and between whom. */
 function TransactionParties({
   transaction,
@@ -381,25 +445,9 @@ function TransactionParties({
   direction,
   contact,
   strategy,
-}: {
-  transaction: UnifiedTransaction;
-  transfer: PaymentTransferDetail | null;
-  direction: "inbound" | "outbound" | null;
-  contact: string | null;
-  strategy: EarnMovementStrategy | undefined;
-}) {
+}: PartyProps & { strategy: EarnMovementStrategy | undefined }) {
   const t = useTranslations();
   const href = useProjectHref();
-  const wallet = walletLabelOf(transaction);
-  const walletTarget = transactionWalletTarget(transaction);
-  const contactId = transaction.counterpartyId ?? transfer?.counterpartyId;
-  const contactTarget: IdentityTarget | null = contactId
-    ? { kind: "contact", id: contactId }
-    : null;
-  const partyTarget = (value: string, otherSide: boolean) => {
-    if (value === transaction.activityWallet?.address) return walletTarget;
-    return otherSide ? contactTarget : null;
-  };
   const memo = memoText(transfer);
   return (
     <RecordColumns>
@@ -436,47 +484,19 @@ function TransactionParties({
           ? chainRow(
               t("DashboardPayments.transactionDetail.source"),
               transfer.source,
-              partyTarget(transfer.source, direction === "inbound")
+              partyTarget(transaction, transfer, transfer.source, direction === "inbound")
             )
           : null}
         {memo ? (
           <RecordRow label={t("DashboardPayments.transactionDetail.memo")}>{memo}</RecordRow>
         ) : null}
       </RecordList>
-      <RecordList>
-        {contact ? (
-          <RecordRow label={t("DashboardPayments.transactions.contact")}>
-            {contactTarget ? (
-              <DashboardIdentity target={contactTarget}>{contact}</DashboardIdentity>
-            ) : (
-              contact
-            )}
-          </RecordRow>
-        ) : null}
-        {wallet ? (
-          <RecordRow label={t("DashboardPayments.transactions.wallet")}>
-            <span className="wrap-anywhere" title={transaction.activityWallet?.address}>
-              {walletTarget ? (
-                <DashboardIdentity
-                  target={walletTarget}
-                  copyAddress={transaction.activityWallet?.address}
-                >
-                  {wallet}
-                </DashboardIdentity>
-              ) : (
-                wallet
-              )}
-            </span>
-          </RecordRow>
-        ) : null}
-        {transfer?.destination
-          ? chainRow(
-              t("DashboardPayments.transactionDetail.destination"),
-              transfer.destination,
-              partyTarget(transfer.destination, direction === "outbound")
-            )
-          : null}
-      </RecordList>
+      <TransactionIdentities
+        transaction={transaction}
+        transfer={transfer}
+        contact={contact}
+        direction={direction}
+      />
     </RecordColumns>
   );
 }

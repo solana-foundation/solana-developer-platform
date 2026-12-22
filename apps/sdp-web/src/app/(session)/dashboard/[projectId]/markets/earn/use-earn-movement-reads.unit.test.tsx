@@ -197,6 +197,30 @@ describe("useEarnMovementHistory paging", () => {
     expect(result.current.history.hasMore).toBe(true);
   });
 
+  it("does not pause customer focus refresh when an old cursor resolves late", async () => {
+    vi.useFakeTimers();
+    const older = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValue(REFRESHED);
+    const { result } = renderHistory({ ...FILTER, scope: "customers" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = result.current.history.loadMore();
+    });
+    await act(() => result.current.refresh());
+    await act(async () => {
+      older.resolve(OLDER);
+      await loading;
+    });
+    expect(result.current.history.operations).toHaveLength(30);
+    await returnToTab();
+    expect(result.current.history.operations?.[0].id).toBe("deposit-new");
+  });
+
   it("drops an older page that lands after a refresh", async () => {
     const older = Promise.withResolvers<OperationsPage>();
     read

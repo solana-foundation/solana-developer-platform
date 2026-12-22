@@ -7,7 +7,6 @@ import { walletHref } from "@/app/(session)/dashboard/[projectId]/activity/trans
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { EntityLink } from "@/components/entity-link";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import type { DashboardFlags } from "@/flags/dashboard";
 import { DASHBOARD_PAYMENTS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
@@ -15,7 +14,10 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 
 export type IdentityTarget =
-  | { kind: "wallet" | "contact" | "strategy" | "token"; id: string }
+  | { kind: "wallet"; id: string }
+  | { kind: "contact"; id: string }
+  | { kind: "strategy"; id: string }
+  | { kind: "token"; id: string }
   | { kind: "customer"; address: string }
   | { kind: "address"; address: string }
   | { kind: "signature"; signature: string };
@@ -41,41 +43,52 @@ function ExplorerLink({ target, children }: { target: ExplorerTarget; children: 
   );
 }
 
+type RecordTarget = Exclude<IdentityTarget, ExplorerTarget>;
+
 /** Only route by a reference supplied by the current project's read. A display label is never an ID. */
-function dashboardPath(target: Exclude<IdentityTarget, ExplorerTarget>, flags: DashboardFlags) {
-  const earn = flags.markets && flags.earn;
+function recordPath(target: RecordTarget) {
   switch (target.kind) {
     case "customer":
-      return earn && isAddress(target.address)
-        ? earnTabHref("customers", { customers: "all", customer: target.address })
-        : null;
+      return earnTabHref("customers", { customers: "all", customer: target.address });
     case "wallet":
-      return flags.custody ? walletHref(target.id) : null;
+      return walletHref(target.id);
     case "contact":
-      return flags.payments
-        ? `${DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty}/${encodeURIComponent(target.id)}`
-        : null;
+      return `${DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty}/${encodeURIComponent(target.id)}`;
     case "strategy":
-      return earn ? earnStrategyHref(target.id) : null;
+      return earnStrategyHref(target.id);
     case "token":
-      return flags.issuance ? `/dashboard/issuance/${encodeURIComponent(target.id)}` : null;
+      return `/dashboard/issuance/${encodeURIComponent(target.id)}`;
+    default:
+      return target satisfies never;
   }
 }
 
-function IdentityLabel({ target, children }: { target: IdentityTarget; children: ReactNode }) {
+function RecordLink({ target, children }: { target: RecordTarget; children: ReactNode }) {
   const href = useProjectHref();
   const flags = useOptionalDashboardWorkspace()?.flags;
-  if (target.kind === "address" && !isAddress(target.address)) return children;
-  if (target.kind === "address" || target.kind === "signature") {
-    return <ExplorerLink target={target}>{children}</ExplorerLink>;
-  }
-  const path = flags && dashboardPath(target, flags);
-  if (!path) return children;
+  if (!flags) return children;
+  const earn = flags.markets && flags.earn;
+  const available = {
+    customer: earn,
+    wallet: flags.custody,
+    contact: flags.payments,
+    strategy: earn,
+    token: flags.issuance,
+  } satisfies Record<RecordTarget["kind"], boolean>;
+  if (!available[target.kind]) return children;
   return (
-    <EntityLink href={href(path)} prefetch={false}>
+    <EntityLink href={href(recordPath(target))} prefetch={false}>
       {children}
     </EntityLink>
   );
+}
+
+function IdentityLabel({ target, children }: { target: IdentityTarget; children: ReactNode }) {
+  if ("address" in target && !isAddress(target.address)) return children;
+  if (target.kind === "address" || target.kind === "signature") {
+    return <ExplorerLink target={target}>{children}</ExplorerLink>;
+  }
+  return <RecordLink target={target}>{children}</RecordLink>;
 }
 
 /** A secondary action above a stretched row link. Copy always uses the full public key. */

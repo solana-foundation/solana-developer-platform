@@ -154,11 +154,9 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     (source && "ownerAddress" in source ? source.ownerAddress : undefined);
   const custody = source && "walletId" in source ? walletById.get(source.walletId) : undefined;
   const address = owner ?? custody?.publicKey;
-  const walletTarget: IdentityTarget | undefined = owner
-    ? { kind: "customer", address: owner }
-    : custody
-      ? { kind: "wallet", id: custody.id }
-      : undefined;
+  let walletTarget: IdentityTarget | undefined;
+  if (owner) walletTarget = { kind: "customer", address: owner };
+  else if (custody) walletTarget = { kind: "wallet", id: custody.id };
   return {
     operation,
     asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
@@ -946,13 +944,6 @@ function ScopedMovements({
   const [query, setQuery] = useState<EarnMovementQuery>(() =>
     link.movementId ? { search: "" } : activityQuery(searchParams)
   );
-  const refreshes = useRef(feed.refreshes);
-  useEffect(() => {
-    if (refreshes.current !== feed.refreshes) {
-      refreshes.current = feed.refreshes;
-      replaceDashboardSearchParams({ activityPage: null });
-    }
-  }, [feed.refreshes]);
   // A newer link lands on an unfiltered list.
   const [queriedFor, setQueriedFor] = useState(link.movementId);
   if (link.movementId !== queriedFor) {
