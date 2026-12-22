@@ -38,6 +38,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
       ),
   });
+  const transactionFailure =
+    "For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).";
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,
@@ -53,8 +55,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     },
     responses: {
       200: {
-        description:
-          "Filters apply before pagination. An operation may have advanced since it matched the filter.",
+        description: `Filters apply before pagination. An operation may have advanced since it matched the filter. ${transactionFailure}`,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
@@ -72,7 +73,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     responses: {
       200: {
         description:
-          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
+          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). " +
+          transactionFailure,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
@@ -159,7 +161,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
                 description:
                   action === "refresh"
                     ? "Rebuilt preparation. Review the returned transaction."
-                    : "Submission accepted. Poll the operation until it finishes. If the result is uncertain, follow the [retry rules](/docs/earn/integration-details#retries-and-idempotency).",
+                    : "Submission accepted. A signed transaction may already have landed, so SDP accepts it for tracking even after blockhash expiry. Poll the operation until it finishes. Follow the [retry rules](/docs/earn/integration-details#transaction-expiry) before preparing a replacement.",
                 content: jsonContent(response),
               },
             }),

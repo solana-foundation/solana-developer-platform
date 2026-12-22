@@ -81,6 +81,7 @@ function request(
     cancel_signature: null,
     closing_signature: null,
     assets_paid: null,
+    failure_code: null,
     failure_reason: null,
     last_index_error: null,
     fulfilled_at: null,
@@ -111,6 +112,7 @@ function action(
     last_valid_block_height: "1",
     client_request_id: "request-key",
     idempotency_fingerprint: "request-fingerprint",
+    failure_code: null,
     failure_reason: null,
     confirmed_at: null,
     settled_at: null,
@@ -764,6 +766,7 @@ describe("queued withdrawal reconciliation", () => {
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         actionId: "earn_vault_withdrawal_action_test",
+        failureCode: "TRANSACTION_EXPIRED",
         nonce: "7",
         quotedAssets: "9.9",
       })
@@ -829,7 +832,9 @@ describe("queued withdrawal reconciliation", () => {
           );
           expect(rpc.getTransaction).toHaveBeenCalledTimes(2);
           expect(rpc.getSignaturesForAddress).toHaveBeenCalledTimes(2);
-          expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledTimes(1);
+          expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ failureCode: "TRANSACTION_EXPIRED" })
+          );
           expect(broadcast).not.toHaveBeenCalled();
         }
       );
@@ -1041,6 +1046,7 @@ describe("queued withdrawal reconciliation", () => {
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         actionId: "earn_vault_withdrawal_action_test",
+        failureCode: "TRANSACTION_EXPIRED",
         nonce: "7",
         quotedAssets: "9.9",
       })
@@ -1115,6 +1121,7 @@ describe("queued withdrawal reconciliation", () => {
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith({
       actionId: "earn_vault_withdrawal_action_test",
       organizationId: "org_test",
+      failureCode: "TRANSACTION_FAILED",
       failureReason: "AccountNotFound",
     });
     expect(ledger.advanceAction).not.toHaveBeenCalled();
@@ -1259,6 +1266,7 @@ describe("queued withdrawal reconciliation", () => {
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith({
       actionId: "earn_vault_withdrawal_action_test",
       organizationId: "org_test",
+      failureCode: "TRANSACTION_EXPIRED",
       failureReason: "Cancellation blockhash expired while the par redemption remained open",
       lastIndexError: null,
     });

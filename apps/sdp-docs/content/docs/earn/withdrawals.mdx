@@ -258,6 +258,11 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
+A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
+expired without landing. This differs from `expired_cancelable`, where shares
+remain in escrow. [Check the operation](/docs/earn/integration-details#transaction-expiry)
+before retrying.
+
 After submission you can't refresh. While `canCancel` is true, you can
 [request cancellation](/docs/earn/integration-details#cancellation) before
 custody dispatch or during approval. Keep polling the same operation. An

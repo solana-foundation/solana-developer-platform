@@ -1266,8 +1266,9 @@ Keep polling while `nextAction.type` is `wait`. If another action appears,
 follow [its instructions](/docs/earn/integration-details#next-actions).
 
 - `completed` means SDP verified the deposit. Read `result.positionId`.
-- For `failed`, read `error`. [Check the outcome](/docs/earn/api-overview#operation)
-  before preparing a replacement with a new key.
+- For `failed`, check `error.code`. If it's `TRANSACTION_EXPIRED`, [prepare again
+  with a new key](/docs/earn/integration-details#transaction-expiry). For other
+  errors, [check the outcome](/docs/earn/api-overview#operation) before retrying.
 - `cancelled` means nothing was deposited.
 
 ## Next steps
@@ -1599,7 +1600,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `prepared` | Waiting for a route choice, signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
 | `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
-| `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
+| `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
@@ -1615,7 +1616,9 @@ Check the final outcome before acting.
 | --- | --- |
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
 | `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
-| `failed` | Check `error`. Only prepare another operation with a new key after confirming the first didn't execute. |
+| `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
+| `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
+| `failed` with `TRANSACTION_FAILED` | Check the transaction and resolve the failure before retrying. An execution error keeps this code even after the blockhash expires. |
 | `failed` with `CUSTODY_EXECUTION_REFUSED` | Review found no effect on the position. Don't retry automatically. |
 | `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |
@@ -1956,7 +1959,9 @@ signs it without changing it, and so does the `feePayer` if you set one. Send th
 signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
-broadcasts it.
+broadcasts it. If you submit late, a `202` still means SDP accepted the
+transaction for tracking. [Check for expiry](/docs/earn/integration-details#transaction-expiry)
+on the operation before preparing another deposit.
 
 For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.
@@ -2453,6 +2458,11 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
+A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
+expired without landing. This differs from `expired_cancelable`, where shares
+remain in escrow. [Check the operation](/docs/earn/integration-details#transaction-expiry)
+before retrying.
+
 After submission you can't refresh. While `canCancel` is true, you can
 [request cancellation](/docs/earn/integration-details#cancellation) before
 custody dispatch or during approval. Keep polling the same operation. An
@@ -2562,10 +2572,11 @@ The customer still owns the position and signs each action.
    `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
    co-signs and broadcasts. Poll the operation for the result.
 
-**Keep the original blockhash.** If it expires before submission, prepare
-again with a new idempotency key and have the customer review and sign again.
-If submission timed out, retry with the same body and key. Check the original
-operation before starting over to avoid moving funds twice.
+**Keep the original blockhash.** If it expires before you send anything,
+prepare again with a new idempotency key and have the customer sign again.
+If submission timed out, retry with the same body and key. After `202`,
+keep polling. A [failed operation with `TRANSACTION_EXPIRED`](/docs/earn/integration-details#transaction-expiry)
+confirms that the transaction never landed.
 
 ## The flow
 
@@ -2936,6 +2947,26 @@ SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Losing access stops new
 steps. Keep tracking any transaction that might already have gone through.
 
+### Transaction expiry
+
+SDP can accept a signed transaction after its blockhash expires because
+the wallet may have sent it while it was valid. A `202` from `/submit`
+means SDP accepted it for tracking. Keep polling the same operation while
+`nextAction.type` is `wait`. A timeout, a missing receipt or a blockhash
+error on a later broadcast doesn't prove the transaction never ran.
+
+When `status` is `failed` and `nextAction` is `null`, check `error.code`
+in the operation detail or list.
+
+| Code | What to do |
+| --- | --- |
+| `TRANSACTION_EXPIRED` | The transaction expired without landing. Prepare a new operation with a new `Idempotency-Key`, review the terms and sign the new transaction. |
+| `TRANSACTION_FAILED` | Check the error message and transaction history. A transaction that landed and failed on chain keeps this code even if confirmation arrived late. Resolve the cause before retrying. |
+
+If you never submitted or sent the transaction, you can prepare again once
+the network passes its `lastValidBlockHeight`. If you broadcast a different
+transaction yourself, check that signature separately before retrying.
+
 ### Signing failures
 
 | Error | What to do |
@@ -2945,11 +2976,6 @@ steps. Keep tracking any transaction that might already have gone through.
 
 A fee payer lookup failure, sponsor authentication error or uncertain
 response leaves the reservation and recovery process in place.
-
-A timeout, an expired blockhash, an unknown provider response or missing RPC
-history doesn't prove a submitted transaction never ran. Keep tracking until
-SDP knows. A transaction you never submitted or sent can't land once the
-network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
 For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired
@@ -38473,7 +38499,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Filters apply before pagination. An operation may have advanced since it matched the filter.
+- **`200`** Filters apply before pagination. An operation may have advanced since it matched the filter. For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
 
   - **`data`** · `object` · required
 
@@ -39207,7 +39233,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
+- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
 
   - **`data`** · `object` · required
 
@@ -39884,7 +39910,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Responses
 
-- **`202`** Submission accepted. Poll the operation until it finishes. If the result is uncertain, follow the [retry rules](/docs/earn/integration-details#retries-and-idempotency).
+- **`202`** Submission accepted. A signed transaction may already have landed, so SDP accepts it for tracking even after blockhash expiry. Poll the operation until it finishes. Follow the [retry rules](/docs/earn/integration-details#transaction-expiry) before preparing a replacement.
 
   - **`data`** · `object` · required
 

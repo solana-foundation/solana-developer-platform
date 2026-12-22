@@ -677,6 +677,7 @@ async function recoverExpiredUnknownAction(
       await ledger.failActionAndRecoverRequest({
         actionId: actionRow.id,
         organizationId: actionRow.organization_id,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Cancellation blockhash expired while the queue request remained open",
         nonce: lookup.request.nonce,
         creationTimestamp: lookup.request.creationTimestamp,
@@ -775,6 +776,7 @@ async function recoverExpiredUnknownParAction(
       await ledger.failActionAndRecoverRequest({
         actionId: actionRow.id,
         organizationId: actionRow.organization_id,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Cancellation blockhash expired while the par redemption remained open",
         lastIndexError: null,
       });
@@ -890,6 +892,7 @@ async function recoverAbsentCreation(
   const recovered = await ledger.failActionAndRecoverRequest({
     actionId: actionRow.id,
     organizationId: actionRow.organization_id,
+    failureCode: "TRANSACTION_EXPIRED",
     failureReason:
       "Transaction blockhash expired without a provider request or finalized transaction",
   });
@@ -904,6 +907,7 @@ async function failAction(
   await ledger.failActionAndRecoverRequest({
     actionId: actionRow.id,
     organizationId: actionRow.organization_id,
+    failureCode: "TRANSACTION_FAILED",
     failureReason: reason,
   });
 }
