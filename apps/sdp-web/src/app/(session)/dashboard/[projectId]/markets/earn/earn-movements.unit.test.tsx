@@ -226,7 +226,7 @@ function LinkedActivity(props: ActivityProps) {
 
 function renderActivity(props: Partial<ActivityProps> = {}) {
   const onReview = vi.fn();
-  const element = (next: Partial<ActivityProps> = {}) => (
+  const element = () => (
     <EnglishTestI18n>
       <LinkedActivity
         onReview={onReview}
@@ -235,16 +235,11 @@ function renderActivity(props: Partial<ActivityProps> = {}) {
         strategies={[treasury, reserve]}
         wallets={[treasuryWallet, opsWallet]}
         {...props}
-        {...next}
       />
     </EnglishTestI18n>
   );
   const view = render(element());
-  return {
-    onReview,
-    rerender: (next?: Partial<ActivityProps>) => view.rerender(element(next)),
-    unmount: view.unmount,
-  };
+  return { onReview, rerender: () => view.rerender(element()), unmount: view.unmount };
 }
 
 /** Opens Filter and picks one choice; at phone width every section lists in one panel. */
@@ -422,6 +417,24 @@ describe("Activity rows", () => {
     const paid = (symbol: "USDG" | "USDY", value: string) => ({
       result: settled("delivered", { mint: requiredWellKnownMint(symbol, "mainnet-beta"), value }),
     });
+    /** Leaves a holding of one token and pays in another. */
+    const swapping = (from: string, to: string): Partial<Operation> => ({
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "treasury-position",
+        amount: { kind: "token", mint: from, value: "100" },
+      },
+      terms: {
+        ...deposit("terms", "queued").terms,
+        estimate: { mint: from, value: "100" },
+        payout: {
+          swapInput: { mint: from, value: "100" },
+          quotedOutput: { mint: to, value: "99.9" },
+          minimumOutput: { mint: to, value: "99" },
+        },
+      },
+    });
+    const usdg = requiredWellKnownMint("USDG", "mainnet-beta");
     feed.operations = [
       deposit("settled", "completed", {
         result: settled("delivered", { mint: USDC, value: "99.5" }),
@@ -434,6 +447,8 @@ describe("Activity rows", () => {
           estimate: { mint: USDC, value: "99.875" },
         },
       }),
+      withdrawal("to-usdg", "settling", swapping(USDC, usdg)),
+      withdrawal("to-usdc", "settling", swapping(usdg, USDC)),
       withdrawal("unquoted", "settling"),
       withdrawal("unpriced", "completed", paid("USDY", "1.5")),
     ];
@@ -449,20 +464,24 @@ describe("Activity rows", () => {
     expect(visible("settled-usdg")).toEqual(["+$105.50", "105.50 USDG"]);
     expect(visible("pending")).toEqual(["$100.00"]);
     expect(visible("estimated")).toEqual(["$99.87", "Estimate"]);
+    // Its mark still shows the token it leaves, so the row writes out the one it pays.
+    expect(visible("to-usdg")).toEqual(["$99.90", "Estimate\n99.90 USDG"]);
+    expect(visible("to-usdc")).toEqual(["$99.90", "Estimate\n99.90 USDC"]);
     expect(visible("unquoted")).toEqual(["Set when paid", "All holdings requested"]);
     expect(visible("unpriced")).toEqual(["+1.50 USDY", "No USD price"]);
     // USDC's mark is hidden from a screen reader, so its ticker is still there to read.
     expect(cell("settled")?.textContent).toContain("99.50 USDC");
+    expect(cell("estimated")?.textContent).toContain("99.87 USDC");
   });
 
   it.each([
-    ["fulfillable", "Estimate", "Waiting for provider settlement"],
-    ["expired_cancelable", "Requested", "Shares ready"],
-    ["cancelling", "Requested", "Returning shares"],
-    ["closed_or_unknown", "Requested", "Checking the outcome"],
+    ["fulfillable", "$25.80Estimate25.80 USDC", "Waiting for provider settlement"],
+    ["expired_cancelable", "All holdingsRequested", "Shares ready"],
+    ["cancelling", "All holdingsRequested", "Returning shares"],
+    ["closed_or_unknown", "All holdingsRequested", "Checking the outcome"],
   ] as const)(
     "says where a %s request stands, and estimates only a payout",
-    (status, note, why) => {
+    (status, stated, why) => {
       feed.operations = [
         withdrawal("on-request", "settling", {
           resourceRef: { kind: "earn.withdrawal_request", id: "request" },
@@ -476,9 +495,7 @@ describe("Activity rows", () => {
 
       const [, amount, state] = within(row("on-request")).getAllByRole("cell");
       // The Amount cell carries the phone's copy of the state, so nothing in it may disagree.
-      expect(amount?.textContent).toBe(
-        `${note === "Estimate" ? "$25.80" : "All holdings"}${note}Withdrawing${why}`
-      );
+      expect(amount?.textContent).toBe(`${stated}Withdrawing${why}`);
       expect(state?.textContent).toBe(`Withdrawing${why}`);
     }
   );
@@ -1024,29 +1041,6 @@ describe("Activity filter", () => {
       walletId: "cwlt_treasury",
       word: undefined,
     });
-  });
-
-  it("turns an address pasted before the wallets load into its custody wallet once they do", async () => {
-    window.history.replaceState(null, "", "/?tab=movements&scope=all");
-    reads.history.operations = [depositFrom({ ownerAddress: OWNER }, "customers", 1)];
-    const view = renderActivity({ wallets: [] });
-    const user = userEvent.setup();
-
-    await pasteWallet(user, treasuryWallet.publicKey);
-    await user.keyboard("{Enter}");
-    expect(reads.historyFilters.at(-1)).toMatchObject({ ownerAddress: treasuryWallet.publicKey });
-
-    view.rerender({ wallets: [treasuryWallet, opsWallet] });
-    expect(reads.historyFilters.at(-1)).toEqual({
-      kind: undefined,
-      scope: "all",
-      status: "movement",
-      strategyId: undefined,
-      walletId: "cwlt_treasury",
-      word: undefined,
-    });
-    await user.click(screen.getByRole("button", { name: /^Filter/ }));
-    expect(walletChoices().picked).toEqual(["Treasury Treasu…111111"]);
   });
 
   it("holds the table's place while a filter reads, and says when it could not", async () => {

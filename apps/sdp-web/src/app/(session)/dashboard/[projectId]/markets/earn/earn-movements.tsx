@@ -157,6 +157,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     tone: word.tone,
   };
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
+  const asset = mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint);
   const direction = t(DIRECTION_LABELS[operation.kind]);
   const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
   const source =
@@ -166,11 +167,11 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     (source && "ownerAddress" in source ? source.ownerAddress : undefined);
   return {
     operation,
-    asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
+    asset,
     direction,
     name: holding.name,
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
-    amount: earnMovementAmount(operation, locale, t),
+    amount: earnMovementAmount(operation, { markMint: asset?.mint, locale, t }),
     status,
     reason: movementReason(operation, t),
     wallet,
@@ -475,16 +476,11 @@ function EarnActivityRowView({
           {row.amount.figure}
         </span>
         {row.amount.note ? (
-          <span
-            className={
-              row.amount.noteHidden
-                ? "sr-only"
-                : "flex justify-end whitespace-pre-line text-tertiary"
-            }
-          >
+          <span className="flex justify-end whitespace-pre-line text-tertiary">
             {row.amount.note}
           </span>
         ) : null}
+        {row.amount.spokenNote ? <span className="sr-only">{row.amount.spokenNote}</span> : null}
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">

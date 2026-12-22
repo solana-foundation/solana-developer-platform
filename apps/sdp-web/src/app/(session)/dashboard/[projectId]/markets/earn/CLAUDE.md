@@ -83,8 +83,10 @@ and a row is still a movement. `earn-movements.tsx` lists every movement newest
 first, 25 a page. It shows the movement, amount, status, wallet and when it was
 created, in UTC as its header says, so everyone reads the same time off the list.
 Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
-face value, by its mint, with its token amount beneath, except USDC, whose line
-only a screen reader gets. A withdrawal under way shows its route's quote marked
+face value, by its mint, with its token amount beneath, an estimate's and a
+request's included. A USDC line goes to a screen reader alone where the row's
+mark shows USDC; a payout swap's mark shows the token it leaves, so the one it
+pays is always written out. A withdrawal under way shows its route's quote marked
 Estimate, or Set when paid over what was requested where the provider quotes
 none. Once its provider request can no longer be paid, or SDP is still checking
 how it closed (`providerRequestState`), it never shows that quote: Amount states
@@ -131,13 +133,14 @@ the API listed under one belongs to it (`matchesEarnMovementQuery`).
 Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
-custody wallets and, in Customers and All, the customers rows have named so far:
-no read lists every customer, so any other is found by pasting its address. One
-address can be a custody wallet's and a customer's at once: a customer picked by
-its entry stays that customer (`earnActivityWalletPick`), and only an address no
-row has named goes to the custody wallet it belongs to, even one pasted before
-the wallets are read (`resolveActivityWallet`). In Organization any other address
-says to switch to All.
+custody wallets (the API returns no inactive one, nor its movements) and, in
+Customers and All, the customers rows have named so far: no read lists every
+customer, so any other is found by pasting its address. One address can be a
+custody wallet's and a customer's at once: a customer picked by its entry stays
+that customer (`earnActivityWalletPick`), and only an address no row has named
+goes to the custody wallet it belongs to, even one pasted before the wallets are
+read (`resolveActivityWallet`). In Organization any other address says to switch
+to All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it

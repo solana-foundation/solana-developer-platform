@@ -38,9 +38,13 @@ type Ask = Extract<Operation["intent"], { kind: "earn.withdraw" }>["amount"];
 
 const { terms: noTerms } = testEarnOperation();
 
-function amountOf(operation: Operation) {
+/** The amount on a row whose mark shows USDC, unless the row's draws another token or none. */
+function amountOf(
+  operation: Operation,
+  { markMint }: { markMint: string | undefined } = { markMint: USDC }
+) {
   if (!isEarnMovement(operation)) throw new Error("Activity never lists a preparation");
-  return earnMovementAmount(operation, "en", translateEnglish);
+  return earnMovementAmount(operation, { markMint, locale: "en", t: translateEnglish });
 }
 
 const deposit = (overrides: Partial<Operation> = {}) => testEarnOperation(overrides);
@@ -78,14 +82,11 @@ describe("earnMovementAmount", () => {
   it("values a proven debit or payout at face value, and signs it", () => {
     expect(amountOf(deposit({ result: settled({ mint: USDC, value: "1234.567" }) }))).toEqual({
       figure: "−$1,234.56",
-      note: "1,234.56 USDC",
-      noteHidden: true,
+      spokenNote: "1,234.56 USDC",
     });
-    expect(amountOf(withdrawal({ result: settled({ mint: USDG, value: "105.5" }) }))).toEqual({
-      figure: "+$105.50",
-      note: "105.50 USDG",
-      noteHidden: false,
-    });
+    expect(
+      amountOf(withdrawal({ result: settled({ mint: USDG, value: "105.5" }) }), { markMint: USDG })
+    ).toEqual({ figure: "+$105.50", note: "105.50 USDG" });
   });
 
   it("values a swapped payout by what the swap delivered, never the exit before it", () => {
@@ -105,12 +106,14 @@ describe("earnMovementAmount", () => {
         withdrawal({
           terms,
           result: settled(exit, { settledPayout: { mint: PYUSD, value: "104.87" } }),
-        })
+        }),
+        { markMint: PYUSD }
       )
-    ).toEqual({ figure: "+$104.87", note: "104.87 PYUSD", noteHidden: false });
+    ).toEqual({ figure: "+$104.87", note: "104.87 PYUSD" });
+    // Until it pays, the row's mark shows the token it leaves, so the estimate names its own.
     expect(amountOf(withdrawal({ status: "settling", terms }))).toEqual({
       figure: "$104.90",
-      note: "Estimate",
+      note: "Estimate\n104.90 PYUSD",
     });
     // SDP has not observed the swap's output, so nothing is known to have been paid.
     expect(amountOf(withdrawal({ terms, result: settled(exit, { settledPayout: null }) }))).toEqual(
@@ -133,7 +136,6 @@ describe("earnMovementAmount", () => {
     expect(amountOf(deposit({ status: "submitted", terms }))).toEqual({
       figure: "$7.01",
       note: "7.01 PYUSD",
-      noteHidden: false,
     });
   });
 
@@ -144,8 +146,7 @@ describe("earnMovementAmount", () => {
       const terms = { ...noTerms, estimate: { mint: SHARES, value: "240" } };
       expect(amountOf(deposit({ status, terms }))).toEqual({
         figure: "$250.00",
-        note: "250.00 USDC",
-        noteHidden: true,
+        spokenNote: "250.00 USDC",
       });
     }
   );
@@ -154,21 +155,19 @@ describe("earnMovementAmount", () => {
     "labels a %s withdrawal's quote an estimate, whatever it asked for",
     (status) => {
       const terms = { ...noTerms, estimate: { mint: USDC, value: "99.875" } };
+      const estimate = { figure: "$99.87", note: "Estimate", spokenNote: "99.87 USDC" };
       const asks: Ask[] = [
         { kind: "all" },
         { kind: "shares", value: "12.5" },
         { kind: "token", mint: USDC, value: "100" },
       ];
       for (const ask of asks) {
-        expect(amountOf(withdrawal({ status, terms }, ask))).toEqual({
-          figure: "$99.87",
-          note: "Estimate",
-        });
+        expect(amountOf(withdrawal({ status, terms }, ask))).toEqual(estimate);
       }
       // A delivery recorded before the movement completes is not proof of one.
       expect(
         amountOf(withdrawal({ status, terms, result: settled({ mint: USDC, value: "5" }) }))
-      ).toEqual({ figure: "$99.87", note: "Estimate" });
+      ).toEqual(estimate);
     }
   );
 
@@ -202,7 +201,11 @@ describe("earnMovementAmount", () => {
         ],
         [
           { kind: "token", mint: USDC, value: "26" },
-          { figure: "$26.00", note: "Requested" },
+          { figure: "$26.00", note: "Requested", spokenNote: "26.00 USDC" },
+        ],
+        [
+          { kind: "token", mint: PYUSD, value: "26" },
+          { figure: "$26.00", note: "Requested\n26.00 PYUSD" },
         ],
         [
           { kind: "token", mint: USDY, value: "1.5" },
@@ -211,7 +214,9 @@ describe("earnMovementAmount", () => {
       ];
       for (const [ask, requested] of asked) {
         expect(waiting(ask)).toEqual(
-          STILL_PAYABLE[request] ? { figure: "$25.80", note: "Estimate" } : requested
+          STILL_PAYABLE[request]
+            ? { figure: "$25.80", note: "Estimate", spokenNote: "25.80 USDC" }
+            : requested
         );
       }
     }
@@ -225,6 +230,30 @@ describe("earnMovementAmount", () => {
     expect(amountOf(withdrawal({ status: "settling" }, ask))).toEqual({
       figure: "Set when paid",
       note,
+    });
+  });
+
+  it("writes USDC out where the row's mark shows another token, or none", () => {
+    const terms = {
+      ...noTerms,
+      estimate: { mint: USDG, value: "105" },
+      payout: {
+        swapInput: { mint: USDG, value: "105" },
+        quotedOutput: { mint: USDC, value: "104.9" },
+        minimumOutput: { mint: USDC, value: "104" },
+      },
+    };
+    const paying = withdrawal({ status: "settling", terms });
+    for (const markMint of [USDG, undefined]) {
+      expect(amountOf(paying, { markMint })).toEqual({
+        figure: "$104.90",
+        note: "Estimate\n104.90 USDC",
+      });
+    }
+    // A failed deposit never landed, so its mark is the strategy's token, not the USDC it asked for.
+    expect(amountOf(deposit({ status: "failed" }), { markMint: PYUSD })).toEqual({
+      figure: "$250.00",
+      note: "250.00 USDC",
     });
   });
 

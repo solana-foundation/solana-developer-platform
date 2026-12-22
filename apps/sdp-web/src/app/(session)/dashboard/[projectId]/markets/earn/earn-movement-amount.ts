@@ -20,8 +20,16 @@ export interface EarnMovementAmount {
   figure: string;
   /** Under the figure, a line each: how sure it is, the token it is in, why it has no dollars. */
   note?: string;
-  /** The note only spells out USDC, which the row's token mark shows but never says aloud. */
-  noteHidden?: boolean;
+  /** The token amount for a screen reader alone: USDC's, where the row's mark already shows USDC. */
+  spokenNote?: string;
+}
+
+/** What a row brings to the amount it states. */
+interface EarnMovementAmountContext {
+  /** The token the row's mark shows, undefined where it draws none. */
+  markMint: string | undefined;
+  locale: string;
+  t: (key: MessageKey, values?: TranslationValues) => string;
 }
 
 /** A withdrawal still on its way out. A recovery pays nothing, so it never is one. */
@@ -47,12 +55,30 @@ function statedTokenAmount(operation: EarnMovement): { mint: string; value: stri
   return "mint" in intent.amount ? intent.amount : undefined;
 }
 
+/**
+ * A USD stablecoin's amount in dollars, over its token amount. The design draws no line for USDC,
+ * which the row's mark shows and never says aloud, so there only a screen reader gets it. The mark
+ * of a payout swap shows the token it leaves, so its line stays.
+ */
+function dollarAmount(
+  amount: { mint: string; value: string },
+  { locale, markMint }: Pick<EarnMovementAmountContext, "locale" | "markMint">,
+  { certainty, sign = "" }: { certainty?: string; sign?: string }
+): EarnMovementAmount {
+  const figure = `${sign}${formatUsd(amount.value, locale)}`;
+  const tokens = formatReviewTokenQuantity(amount, locale);
+  if (amount.mint === markMint && tokenSymbol(amount.mint) === "USDC") {
+    return { figure, note: certainty, spokenNote: tokens };
+  }
+  return { figure, note: certainty === undefined ? tokens : `${certainty}\n${tokens}` };
+}
+
 /** A withdrawal still on its way out: what its route quoted, or what was asked where none did. */
 function pendingPayoutAmount(
   operation: EarnMovement,
-  locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  context: EarnMovementAmountContext
 ): EarnMovementAmount {
+  const { locale, t } = context;
   const quote = operation.terms.payout?.quotedOutput ?? operation.terms.estimate;
   if (!quote) {
     const amount = formatMovementTickerAmount(operation, locale, t);
@@ -63,7 +89,7 @@ function pendingPayoutAmount(
   }
   const estimate = t("DashboardEarn.activity.estimate");
   if (isWellKnownUsdStableMint(quote.mint)) {
-    return { figure: formatUsd(quote.value, locale), note: estimate };
+    return dollarAmount(quote, context, { certainty: estimate });
   }
   return {
     figure: formatReviewTokenQuantity(quote, locale),
@@ -77,13 +103,13 @@ function pendingPayoutAmount(
  */
 function requestedWithdrawalAmount(
   operation: EarnMovement,
-  locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  context: EarnMovementAmountContext
 ): EarnMovementAmount {
+  const { locale, t } = context;
   const requested = t("DashboardEarn.activity.requestedAmount");
   const amount = statedTokenAmount(operation);
   if (amount && isWellKnownUsdStableMint(amount.mint)) {
-    return { figure: formatUsd(amount.value, locale), note: requested };
+    return dollarAmount(amount, context, { certainty: requested });
   }
   return {
     figure: formatMovementTickerAmount(operation, locale, t),
@@ -100,29 +126,24 @@ function requestedWithdrawalAmount(
  * provider request stops waiting to be paid. Only a proven debit or credit is signed.
  *
  * @param operation - The movement (`isEarnMovement`).
- * @param locale - The viewer's locale.
- * @param t - The translator.
- * @returns The figure and the line under it.
+ * @param context - The token the row's mark shows, the viewer's locale and the translator.
+ * @returns The figure and the lines under it.
  */
 export function earnMovementAmount(
   operation: EarnMovement,
-  locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
+  context: EarnMovementAmountContext
 ): EarnMovementAmount {
   if (isPayoutPending(operation)) {
     return (providerRequestState(operation) ?? "waiting") === "waiting"
-      ? pendingPayoutAmount(operation, locale, t)
-      : requestedWithdrawalAmount(operation, locale, t);
+      ? pendingPayoutAmount(operation, context)
+      : requestedWithdrawalAmount(operation, context);
   }
+  const { locale, t } = context;
   const ticker = formatMovementTickerAmount(operation, locale, t);
   const amount = statedTokenAmount(operation);
   if (!amount) return { figure: ticker };
   if (!isWellKnownUsdStableMint(amount.mint)) {
     return { figure: ticker, note: t("DashboardEarn.activity.noUsdPrice") };
   }
-  return {
-    figure: `${movementAmountSign(operation)}${formatUsd(amount.value, locale)}`,
-    note: formatReviewTokenQuantity(amount, locale),
-    noteHidden: tokenSymbol(amount.mint) === "USDC",
-  };
+  return dollarAmount(amount, context, { sign: movementAmountSign(operation) });
 }

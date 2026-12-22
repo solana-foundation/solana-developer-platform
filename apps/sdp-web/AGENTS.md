@@ -73,7 +73,8 @@ browser cache timestamps in explicitly named Unix-millisecond fields. See the
 
 A date a viewer reads is formatted in their zone, passed as `timeZone`:
 `useTimeZone()` in a client component, `await getRequestTimeZone()` on the
-server (`src/i18n`). Left to the environment, the server formats in UTC and
+server (`src/i18n`). Only a time labelled UTC, for everyone to read alike, passes
+`"UTC"`. Left to the environment, the server formats in UTC and
 the browser in the viewer's zone, and the page fails to hydrate. The browser
 stores its zone in the `sdp-time-zone` cookie so the server renders the next
 page in it; without the cookie the server renders UTC and `useTimeZone`

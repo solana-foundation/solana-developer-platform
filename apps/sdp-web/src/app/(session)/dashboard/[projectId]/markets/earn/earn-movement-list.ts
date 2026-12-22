@@ -1,5 +1,6 @@
 import type { Operation, OperationSource, OperationStatusFilter } from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
+import type { EarnOperationsQuery } from "@/lib/earn-client";
 import {
   type EarnMovement,
   type EarnMovementWord,
@@ -21,10 +22,7 @@ export interface EarnMovementQuery {
 }
 
 /** A wallet as the operations list takes one: `EarnMovementQuery.wallet`, its keys optional. */
-interface EarnMovementWalletFilter {
-  walletId?: string;
-  ownerAddress?: string;
-}
+type EarnMovementWalletFilter = Pick<EarnOperationsQuery, "walletId" | "ownerAddress">;
 
 /**
  * Movement history the operations list narrows on the server: the stored status (`movement` for
