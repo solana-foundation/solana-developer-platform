@@ -1,8 +1,12 @@
-import type {
-  EarnVaultQueuedWithdrawalRequestLookup,
-  EarnVaultTransactionPlan,
-} from "@sdp/earn/types";
+import type { EarnVaultQueuedWithdrawalRequest, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import { HastraVaultDirectClient } from "@sdp/hastra/client";
+import { RpcTimeoutError, RpcUnavailableError } from "@sdp/rpc/errors";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalMechanism,
+} from "@sdp/types/earn";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
 import { blockhash } from "@solana/kit";
@@ -12,28 +16,14 @@ import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { env } from "@/test/helpers/env";
 import * as executionRegistry from "./execution-registry";
-import {
-  planStrategyWithdrawal,
-  prepareQueuedStrategyRecovery,
-  selectStrategyWithdrawal,
-} from "./strategy-queued-operations.service";
+import { prepareQueuedStrategyCancel } from "./strategy-queued-operations.service";
 import {
   assertExpiredStrategyEscrow,
-  assertStrategyRecoverySource,
-  readExpiredStrategyWithdrawalRecoveries,
+  assertWithdrawalCancelSource,
 } from "./strategy-withdrawal-recovery.service";
 import * as vaultExecution from "./vault-execution.service";
-import {
-  buildCurrentRedemptionRelease,
-  buildWalletQueuedWithdrawalRecovery,
-} from "./vault-queued-withdraw.service";
+import { buildWalletQueuedWithdrawalCancel } from "./vault-queued-withdraw.service";
 import * as reconciliation from "./vault-queued-withdrawal-reconciliation.service";
-
-/** One withdrawal preparation's routing: the plan, then SDP's rule. */
-async function routeWithdrawal(...args: Parameters<typeof planStrategyWithdrawal>) {
-  const planned = await planStrategyWithdrawal(...args);
-  return { options: selectStrategyWithdrawal(planned).options, choices: [...planned.recoveries] };
-}
 
 let mocks: ReturnType<typeof spyOnCollaborators>;
 
@@ -45,31 +35,23 @@ function spyOnCollaborators() {
     withdrawalRepositories,
     "createPostgresEarnVaultWithdrawalRequestsRepository"
   ).mockReturnValue(repository);
-  const client = new VedaVaultDirectClient(
-    async () => {
-      throw new Error("Unexpected provider RPC lookup");
-    },
-    async () => {
-      throw new Error("Unexpected provider execution");
-    }
-  );
-  const resolve = vi
-    .fn<typeof executionRegistry.resolveVaultQueuedWithdrawClient>()
-    .mockReturnValue(client);
-  vi.spyOn(executionRegistry, "resolveEarnExecutionClient").mockImplementation(resolve);
-  vi.spyOn(executionRegistry, "resolveVaultQueuedWithdrawClient").mockImplementation(resolve);
+  const unexpected = async () => {
+    throw new Error("Unexpected provider execution");
+  };
+  const queue = new VedaVaultDirectClient(unexpected, unexpected);
+  const operator = new HastraVaultDirectClient(unexpected, unexpected, () => {
+    throw new Error("Unexpected provider swap");
+  });
+  vi.spyOn(executionRegistry, "resolveVaultQueuedWithdrawClient").mockReturnValue(queue);
+  vi.spyOn(executionRegistry, "resolveVaultParRedemptionClient").mockReturnValue(operator);
   return {
-    resolve,
-    findOldestExpiredEscrow: vi.spyOn(repository, "findOldestExpiredEscrow"),
     getById: vi.spyOn(repository, "getById"),
-    advanceRequest: vi.spyOn(repository, "advanceRequest"),
     createWalletTransaction: vi.mocked(vi.spyOn(repository, "createWalletTransaction"), {
       partial: true,
     }),
-    read: vi.spyOn(client, "readQueuedWithdrawalRequest"),
-    withdrawalOptions: vi.spyOn(client, "getWithdrawalOptions"),
-    quoteWithdrawal: vi.spyOn(client, "quoteVaultWithdrawal"),
-    build: vi.spyOn(client, "buildQueuedWithdrawalCancel"),
+    build: vi.spyOn(queue, "buildQueuedWithdrawalCancel"),
+    buildRedemption: vi.spyOn(operator, "buildParRedemptionCancel"),
+    cycle: vi.spyOn(reconciliation, "currentRedemptionCycle"),
     simulate: vi.spyOn(vaultExecution, "simulateVaultPlan"),
     compile: vi.spyOn(vaultExecution, "compileUnsignedVaultTransaction"),
   };
@@ -139,25 +121,19 @@ function request(
   };
 }
 
-function lookup(): Exclude<EarnVaultQueuedWithdrawalRequestLookup, { status: "closedOrUnknown" }> {
-  return {
-    requestAddress: "request_address",
-    status: "expiredCancelable",
-    request: {
-      requestAddress: "request_address",
-      providerReference: position.vaultAddress,
-      owner: position.ownerAddress,
-      nonce: "7",
-      assetMint: position.tokenMint,
-      shares: "10",
-      assets: "9.9",
-      creationTimestamp: "1700000000",
-      maturityTimestamp: "1700000060",
-      deadlineTimestamp: "1700000120",
-      status: "expiredCancelable",
-    },
-  };
-}
+const escrow: EarnVaultQueuedWithdrawalRequest = {
+  requestAddress: "request_address",
+  providerReference: position.vaultAddress,
+  owner: position.ownerAddress,
+  nonce: "7",
+  assetMint: position.tokenMint,
+  shares: "10",
+  assets: "9.9",
+  creationTimestamp: "1700000000",
+  maturityTimestamp: "1700000060",
+  deadlineTimestamp: "1700000120",
+  status: "expiredCancelable",
+};
 
 const plan = {
   cluster: "devnet",
@@ -169,16 +145,10 @@ const plan = {
 
 beforeEach(() => {
   mocks = spyOnCollaborators();
-  mocks.findOldestExpiredEscrow.mockImplementation(async (input: { after?: { id: string } }) =>
-    input.after === undefined ? request() : null
-  );
-  mocks.getById.mockResolvedValue({ ...request(), payout_movement_id: null });
-  mocks.advanceRequest.mockResolvedValue(request());
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
   }));
-  mocks.read.mockResolvedValue(lookup());
-  mocks.build.mockResolvedValue(plan);
+  mocks.build.mockResolvedValue({ ...plan, request: escrow });
   mocks.simulate.mockImplementation(async ({ plan }) => ({
     ok: true,
     prepared: {
@@ -200,7 +170,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("expired strategy escrow recovery", () => {
+/** The build `/cancel` prepares for one request, from its authorized custody wallet. */
+const cancel = (
+  row: EarnVaultWithdrawalRequestRow,
+  input: Partial<Parameters<typeof buildWalletQueuedWithdrawalCancel>[1]> = {}
+) =>
+  inScope(() =>
+    buildWalletQueuedWithdrawalCancel(env, {
+      actor,
+      position,
+      request: row,
+      custodyWalletId: position.custodyWalletId,
+      ...input,
+    })
+  );
+
+function nonCancellableStatuses(mechanism: EarnVaultWithdrawalMechanism) {
+  return EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES.filter(
+    (status) => status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[mechanism]
+  );
+}
+
+describe("cancelling an expired queued withdrawal", () => {
   it.each([
     { organization_id: "foreign" },
     { project_id: "foreign" },
@@ -214,21 +205,18 @@ describe("expired strategy escrow recovery", () => {
     { share_mint: "foreign" },
   ])("rejects source or instrument substitution: %j", (changed) => {
     expect(() =>
-      inScope(() => assertStrategyRecoverySource(request(changed), actor, position))
+      inScope(() => assertWithdrawalCancelSource(request(changed), actor, position))
     ).toThrow("does not match");
   });
 
-  it.each([
-    { status: "fulfilled" as const },
-    { status: "cancelled" as const },
-    { status: "cancelling" as const },
-    { nonce: null },
-    { creation_timestamp: null },
-  ])("rejects unresolved or closed recorded cycles: %j", (changed) => {
-    expect(() => assertExpiredStrategyEscrow(request(changed), lookup())).toThrow(
-      "no proven expired"
-    );
-  });
+  it.each([{ nonce: null }, { creation_timestamp: null }, { deadline_timestamp: null }])(
+    "rejects a recorded cycle SDP never observed: %j",
+    (changed) => {
+      expect(() => assertExpiredStrategyEscrow(request(changed), escrow)).toThrow(
+        "can't be cancelled now"
+      );
+    }
+  );
 
   it.each([
     { nonce: "8" },
@@ -241,307 +229,28 @@ describe("expired strategy escrow recovery", () => {
     { creationTimestamp: "1700000001" },
     { maturityTimestamp: "1700000061" },
     { deadlineTimestamp: "1700000121" },
-  ])("rejects a different live request or quantity: %j", (changed) => {
-    const current = lookup();
-    current.request = { ...current.request, ...changed };
-    expect(() => assertExpiredStrategyEscrow(request(), current)).toThrow("identity or deadline");
-  });
-
-  it("requires actual provider expiry rather than elapsed local time", () => {
-    const current = lookup();
-    expect(() =>
-      assertExpiredStrategyEscrow(request(), {
-        ...current,
-        status: "fulfillable",
-        request: { ...current.request, status: "fulfillable" },
-      })
-    ).toThrow("no proven expired");
+    // Actual provider expiry, never elapsed local time alone.
+    { status: "fulfillable" as const },
+  ])("rejects a different live request, quantity or state: %j", (changed) => {
+    expect(() => assertExpiredStrategyEscrow(request(), { ...escrow, ...changed })).toThrow(
+      "can't be cancelled now"
+    );
   });
 
   it("refuses an expired verdict whose matching deadline is still in the future", () => {
     const future = String(Math.floor(Date.now() / 1000) + 600);
-    const current = lookup();
-    current.request.deadlineTimestamp = future;
     expect(() =>
-      assertExpiredStrategyEscrow(request({ deadline_timestamp: future }), current)
-    ).toThrow("identity or deadline");
-  });
-
-  it("keeps caller-signed recovery scoped to the exact address source", async () => {
-    const ownerPosition = { ...position, custodyWalletId: undefined };
-    mocks.findOldestExpiredEscrow.mockResolvedValue(request({ custody_wallet_id: null }));
-    await expect(
-      inScope(() =>
-        readExpiredStrategyWithdrawalRecoveries(env, {
-          actor,
-          position: ownerPosition,
-        })
-      )
-    ).resolves.toHaveLength(1);
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ownerAddress: position.ownerAddress,
-        custodyWalletId: null,
+      assertExpiredStrategyEscrow(request({ deadline_timestamp: future }), {
+        ...escrow,
+        deadlineTimestamp: future,
       })
-    );
-  });
-
-  it("does not manufacture recovery for closed or unavailable provider requests", async () => {
-    mocks.findOldestExpiredEscrow.mockResolvedValueOnce(request()).mockResolvedValueOnce(null);
-    mocks.read.mockResolvedValue({
-      requestAddress: "request_address",
-      status: "closedOrUnknown",
-      request: null,
-    });
-    await expect(
-      inScope(() => readExpiredStrategyWithdrawalRecoveries(env, { actor, position }))
-    ).resolves.toEqual([]);
-    mocks.read.mockRejectedValue(new Error("provider unavailable"));
-    await expect(
-      inScope(() => readExpiredStrategyWithdrawalRecoveries(env, { actor, position }))
-    ).rejects.toThrow("provider unavailable");
-  });
-
-  it("skips stale requests and reads each candidate once before offering live escrow", async () => {
-    const closed = request({ id: "closed", request_address: "closed_address" });
-    const unexpired = request({ id: "unexpired", request_address: "unexpired_address" });
-    const recoverable = request({ id: "recoverable", request_address: "recoverable_address" });
-    const proof = lookup();
-    proof.requestAddress = recoverable.request_address;
-    proof.request.requestAddress = recoverable.request_address;
-    const unexpiredProof = lookup();
-    mocks.findOldestExpiredEscrow
-      .mockResolvedValueOnce(closed)
-      .mockResolvedValueOnce(unexpired)
-      .mockResolvedValueOnce(recoverable);
-    mocks.read
-      .mockResolvedValueOnce({
-        requestAddress: closed.request_address,
-        status: "closedOrUnknown",
-        request: null,
-      })
-      .mockResolvedValueOnce({
-        ...unexpiredProof,
-        requestAddress: unexpired.request_address,
-        status: "fulfillable",
-        request: {
-          ...unexpiredProof.request,
-          requestAddress: unexpired.request_address,
-          status: "fulfillable",
-        },
-      })
-      .mockResolvedValueOnce(proof);
-
-    await expect(
-      inScope(() => readExpiredStrategyWithdrawalRecoveries(env, { actor, position }))
-    ).resolves.toEqual([{ request: recoverable, proof }]);
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ after: undefined })
-    );
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ after: { createdAt: closed.created_at, id: closed.id } })
-    );
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({ after: { createdAt: unexpired.created_at, id: unexpired.id } })
-    );
-    expect(mocks.read).toHaveBeenCalledTimes(3);
-    expect(mocks.read.mock.calls.map(([, input]) => input.requestAddress)).toEqual([
-      closed.request_address,
-      unexpired.request_address,
-      recoverable.request_address,
-    ]);
-    expect(mocks.resolve).toHaveBeenCalledTimes(1);
-    expect(mocks.build).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])(
-    "bounds stale escrow reads when later candidates remain: %s",
-    async (hasMore) => {
-      mocks.findOldestExpiredEscrow
-        .mockResolvedValueOnce(request({ id: "stale_1" }))
-        .mockResolvedValueOnce(request({ id: "stale_2" }))
-        .mockResolvedValueOnce(request({ id: "stale_3" }))
-        .mockResolvedValueOnce(hasMore ? request({ id: "later" }) : null);
-      const closed = {
-        requestAddress: "request_address",
-        status: "closedOrUnknown",
-        request: null,
-      } as const;
-      mocks.read
-        .mockResolvedValueOnce(closed)
-        .mockResolvedValueOnce(closed)
-        .mockResolvedValueOnce(closed);
-
-      const recovery = inScope(() =>
-        readExpiredStrategyWithdrawalRecoveries(env, { actor, position })
-      );
-      if (hasMore) {
-        await expect(recovery).rejects.toMatchObject({
-          code: "SERVICE_UNAVAILABLE",
-          statusCode: 503,
-        });
-      } else {
-        await expect(recovery).resolves.toEqual([]);
-      }
-      expect(mocks.read).toHaveBeenCalledTimes(3);
-      expect(mocks.findOldestExpiredEscrow).toHaveBeenCalledTimes(4);
-      expect(mocks.advanceRequest).not.toHaveBeenCalled();
-      expect(mocks.build).not.toHaveBeenCalled();
-    }
-  );
-
-  function deferRecoveryCandidates(): void {
-    mocks.findOldestExpiredEscrow
-      .mockResolvedValueOnce(request({ id: "stale_1" }))
-      .mockResolvedValueOnce(request({ id: "stale_2" }))
-      .mockResolvedValueOnce(request({ id: "stale_3" }))
-      .mockResolvedValueOnce(request({ id: "later" }));
-    mocks.read.mockResolvedValue({
-      requestAddress: "request_address",
-      status: "closedOrUnknown",
-      request: null,
-    });
-  }
-
-  function configureShareWithdrawal(instant: boolean): void {
-    mocks.withdrawalOptions.mockResolvedValue({
-      instant,
-      providerOrder: false,
-      queued: false,
-      withdrawAuthority: null,
-      queueState: null,
-      queueAsset: null,
-      parRedemption: null,
-    });
-    mocks.quoteWithdrawal.mockResolvedValue({
-      assetsOut: "9.9",
-      assetDecimals: 6,
-      blockingIssues: [],
-    });
-  }
-
-  it("keeps the direct share route when escrow recovery discovery is deferred", async () => {
-    deferRecoveryCandidates();
-    configureShareWithdrawal(true);
-
-    const choices = await inScope(() =>
-      routeWithdrawal(env, {
-        position,
-        shares: "10",
-        recovery: { actor },
-      })
-    );
-    expect(choices.options.map((option) => option.id)).toEqual(["direct"]);
-    expect(mocks.read).toHaveBeenCalledTimes(3);
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenCalledTimes(4);
-    expect(mocks.quoteWithdrawal).toHaveBeenCalledTimes(1);
-    expect(mocks.build).not.toHaveBeenCalled();
-    expect(mocks.advanceRequest).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])(
-    "keeps deferred recovery retryable when no other route survives, with shares: %s",
-    async (hasShares) => {
-      deferRecoveryCandidates();
-      configureShareWithdrawal(false);
-
-      await expect(
-        inScope(() =>
-          routeWithdrawal(env, {
-            position,
-            shares: hasShares ? "10" : undefined,
-            recovery: { actor },
-          })
-        )
-      ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", statusCode: 503 });
-      expect(mocks.read).toHaveBeenCalledTimes(3);
-      expect(mocks.findOldestExpiredEscrow).toHaveBeenCalledTimes(4);
-      expect(mocks.quoteWithdrawal).not.toHaveBeenCalled();
-      expect(mocks.build).not.toHaveBeenCalled();
-    }
-  );
-
-  it.each(["provider", "source", "proof"] as const)(
-    "fails closed on a recovery %s failure even with an available share route",
-    async (failure) => {
-      configureShareWithdrawal(true);
-      let code: "PROVIDER_UNAVAILABLE" | "CONFLICT";
-      switch (failure) {
-        case "provider":
-          mocks.read.mockRejectedValue(
-            Object.assign(new Error("Withdrawal request is unreadable"), {
-              code: "REQUEST_UNREADABLE",
-            })
-          );
-          code = "PROVIDER_UNAVAILABLE";
-          break;
-        case "source":
-          mocks.findOldestExpiredEscrow.mockResolvedValue(request({ owner_address: "foreign" }));
-          code = "CONFLICT";
-          break;
-        case "proof": {
-          const changed = lookup();
-          changed.request.nonce = "8";
-          mocks.read.mockResolvedValue(changed);
-          code = "CONFLICT";
-          break;
-        }
-        default: {
-          const exhaustive: never = failure;
-          throw new Error(`Unexpected recovery failure: ${exhaustive}`);
-        }
-      }
-
-      await expect(
-        inScope(() =>
-          routeWithdrawal(env, {
-            position,
-            shares: "10",
-            recovery: { actor },
-          })
-        )
-      ).rejects.toMatchObject({ code });
-      expect(mocks.quoteWithdrawal).not.toHaveBeenCalled();
-      expect(mocks.build).not.toHaveBeenCalled();
-    }
-  );
-
-  it("advertises returned shares with no wallet balance or provider payout", async () => {
-    const choices = await inScope(() => routeWithdrawal(env, { position, recovery: { actor } }));
-    expect(choices.options).toEqual([
-      expect.objectContaining({
-        mechanism: "recover_expired_escrow",
-        amount: { mint: position.shareMint, value: "10" },
-        minimum: { mint: position.shareMint, value: "10" },
-      }),
-    ]);
-    expect(mocks.findOldestExpiredEscrow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizationId: actor.organizationId,
-        projectId: actor.projectId,
-        ownerAddress: position.ownerAddress,
-        custodyWalletId: position.custodyWalletId,
-        positionId: position.id,
-      })
-    );
-    expect(mocks.read).toHaveBeenCalledTimes(1);
-    expect(mocks.resolve).toHaveBeenCalledTimes(1);
-    expect(mocks.build).not.toHaveBeenCalled();
+    ).toThrow("can't be cancelled now");
   });
 
   it("persists a private cancellation build under the same custody source", async () => {
-    await inScope(() =>
-      buildWalletQueuedWithdrawalRecovery(env, {
-        actor,
-        position,
-        request: request(),
-        custodyWalletId: position.custodyWalletId,
-      })
-    );
-    expect(mocks.build).toHaveBeenCalledWith(expect.anything(), {
+    await cancel(request());
+    // The build's own read proves the escrow, so nothing is read twice.
+    expect(mocks.build).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
       providerReference: position.vaultAddress,
       owner: position.ownerAddress,
       requestAddress: "request_address",
@@ -566,137 +275,128 @@ describe("expired strategy escrow recovery", () => {
     ]);
   });
 
-  it("reuses only the current planning proof and reads fresh evidence on a later preparation", async () => {
-    const choices = await inScope(() => routeWithdrawal(env, { position, recovery: { actor } }));
-    const selected = choices.choices[0];
-    const currentRequest = selected?.recovery;
-    const currentProof = selected?.recoveryProof;
-    if (currentRequest === undefined || currentProof === undefined)
-      throw new Error("Expected a live recovery choice");
-    await inScope(() =>
-      prepareQueuedStrategyRecovery(env, {
+  it.each(nonCancellableStatuses("solver_queue"))(
+    "refuses a queued request in %s before reading its provider",
+    async (status) => {
+      await expect(cancel(request({ status }))).rejects.toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "operation_not_cancellable" },
+      });
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+    }
+  );
+
+  const refused = { code: "CONFLICT", details: { reason: "operation_not_cancellable" } };
+  it.each([
+    // Paid or closed since the last sweep, or its window reopened by a clock a little behind SDP's.
+    ["WITHDRAWAL_REQUEST_NOT_FOUND", "already closed", refused],
+    [
+      "WITHDRAW_REFUSED",
+      "cannot be cancelled before its deadline",
+      { ...refused, message: "cannot be cancelled before its deadline" },
+    ],
+    ["REQUEST_UNREADABLE", "unreadable", { code: "PROVIDER_UNAVAILABLE" }],
+  ])("rechecks provider truth and stores nothing on %s", async (code, message, answer) => {
+    mocks.build.mockRejectedValue(Object.assign(new Error(message), { code }));
+    await expect(cancel(request())).rejects.toMatchObject(answer);
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a builder that changes the returned share amount", async () => {
+    mocks.build.mockResolvedValue({ ...plan, accepted: { shares: "11" }, request: escrow });
+    await expect(cancel(request())).rejects.toThrow("changed the shares it returns");
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it("reviews the exact shares that come back", async () => {
+    mocks.getById.mockResolvedValue({
+      ...request(),
+      payout_movement_id: null,
+      cancel_requested_at: null,
+    });
+    const prepared = await inScope(() =>
+      prepareQueuedStrategyCancel(env, {
         actor,
         position,
-        request: currentRequest,
-        proof: currentProof,
+        requestId: "request_recovery",
         custodyWalletId: position.custodyWalletId,
       })
     );
-    expect(mocks.read).toHaveBeenCalledTimes(1);
-    expect(mocks.createWalletTransaction.mock.calls[0]?.[0]).not.toHaveProperty("proof");
-    mocks.read.mockResolvedValue({
-      requestAddress: "request_address",
-      status: "closedOrUnknown",
-      request: null,
+    const shares = { mint: position.shareMint, value: "10" };
+    expect(prepared.option).toEqual({
+      id: "recover_expired_escrow:request_recovery",
+      label: "Cancel withdrawal",
+      settlement: "instant",
+      estimatedSeconds: null,
+      mechanism: "recover_expired_escrow",
+      amount: shares,
+      minimum: shares,
     });
-    await expect(
-      inScope(() =>
-        routeWithdrawal(env, {
-          position,
-          recovery: { actor },
-        })
-      )
-    ).rejects.toThrow("Withdrawals are unavailable right now.");
-    expect(mocks.read).toHaveBeenCalledTimes(2);
+    expect(prepared.description).toBe(
+      "Cancel the expired withdrawal of 10 shares. The shares return to the wallet and nothing is paid out."
+    );
+    expect(mocks.getById).toHaveBeenCalledExactlyOnceWith({
+      organizationId: actor.organizationId,
+      environment: "sandbox",
+      withdrawalRequestId: "request_recovery",
+    });
   });
 
-  it("rechecks provider truth when a selected request fills before building", async () => {
-    mocks.getById.mockResolvedValue({
-      ...request({ status: "fulfilled" }),
-      payout_movement_id: null,
-    });
+  it("answers 404 for a request outside the caller's organization", async () => {
+    mocks.getById.mockResolvedValue(null);
     await expect(
       inScope(() =>
-        buildWalletQueuedWithdrawalRecovery(env, {
+        prepareQueuedStrategyCancel(env, {
           actor,
           position,
-          request: request(),
-          proof: lookup(),
+          requestId: "request_recovery",
           custodyWalletId: position.custodyWalletId,
         })
       )
-    ).rejects.toThrow("no proven expired");
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(mocks.build).not.toHaveBeenCalled();
-    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
-  });
-
-  it("refuses a builder that changes the recovered share amount", async () => {
-    mocks.build.mockResolvedValue({ ...plan, accepted: { shares: "11" } });
-    await expect(
-      inScope(() =>
-        buildWalletQueuedWithdrawalRecovery(env, {
-          actor,
-          position,
-          request: request(),
-          custodyWalletId: position.custodyWalletId,
-        })
-      )
-    ).rejects.toThrow("builder changed");
-    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
-  });
-
-  it("loses safely to a concurrent fulfillment before persistence", async () => {
-    mocks.advanceRequest.mockResolvedValue(null);
-    await expect(
-      inScope(() =>
-        buildWalletQueuedWithdrawalRecovery(env, {
-          actor,
-          position,
-          request: request(),
-          custodyWalletId: position.custodyWalletId,
-        })
-      )
-    ).rejects.toThrow("changed while preparing");
-    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 });
 
-describe("current redemption release preparation", () => {
-  const releaseRequest = () =>
+describe("cancelling a pending redemption", () => {
+  const redemption = (overrides: Partial<EarnVaultWithdrawalRequestRow> = {}) =>
     request({
       provider: "hastra",
       mechanism: "operator_redemption",
       status: "pending",
       intermediate_mint: "wylds",
-      intermediate_amount: "9.9",
+      intermediate_amount: "11",
+      ...overrides,
     });
-  const releasePosition = { ...position, provider: "hastra" };
-  const releasePlan = {
-    ...plan,
-    redemptionAmount: "11",
-    cluster: "devnet" as const,
-    accepted: undefined,
+  const redemptionPosition = { ...position, provider: "hastra" };
+  const redemptionPlan = { ...plan, accepted: undefined, redemptionAmount: "11" };
+  const live = {
+    signature: "original_signature",
+    amount: "11",
+    mint: "wylds",
+    createdAt: "2026-12-01T00:00:00.000Z",
   };
+  const cancelRedemption = (row = redemption()) => cancel(row, { position: redemptionPosition });
 
   beforeEach(() => {
-    vi.spyOn(reconciliation, "currentRedemptionCycle").mockResolvedValue({
-      signature: "creation",
-      amount: "11",
-      mint: "wylds",
-      createdAt: "2026-12-01T00:00:00.000Z",
-    });
+    mocks.buildRedemption.mockResolvedValue(redemptionPlan);
+    mocks.cycle.mockResolvedValue(live);
   });
 
-  it("stores the live creation and amount independently of the historical request", async () => {
-    const historical = releaseRequest();
-    await inScope(() =>
-      buildCurrentRedemptionRelease(env, {
-        actor,
-        position: releasePosition,
-        request: historical,
-        plan: releasePlan,
-        custodyWalletId: position.custodyWalletId,
-      })
-    );
+  it("stores the live creation and amount the owner reviews, and changes no request", async () => {
+    const row = redemption();
+    await cancelRedemption(row);
     const built = mocks.createWalletTransaction.mock.calls[0]?.[0];
     expect(built).toMatchObject({
       action: "cancel",
       mechanism: "operator_redemption",
       operationOnly: true,
       positionId: position.id,
+      custodyWalletId: position.custodyWalletId,
       requestAddress: "request_address",
       releaseAmount: "11",
-      releaseCreationSignature: "creation",
+      releaseCreationSignature: "original_signature",
       releaseCreatedAt: "2026-12-01T00:00:00.000Z",
       intermediateMint: "wylds",
       shareDecimals: 6,
@@ -704,10 +404,66 @@ describe("current redemption release preparation", () => {
     });
     for (const field of ["withdrawalRequestId", "shares", "quotedAssets", "intermediateAmount"])
       expect(built).not.toHaveProperty(field);
-    expect(historical).toEqual(releaseRequest());
-    expect(mocks.advanceRequest).not.toHaveBeenCalled();
-    expect(mocks.build).not.toHaveBeenCalled();
+    expect(row).toEqual(redemption());
+    expect(mocks.buildRedemption).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      providerReference: position.vaultAddress,
+      owner: position.ownerAddress,
+      requestAddress: "request_address",
+    });
+    expect(mocks.cycle).toHaveBeenCalledTimes(1);
     expect(mocks.simulate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["no live request", null],
+    ["a later redemption at the reused address", { ...live, signature: "later_signature" }],
+    ["another intermediate", { ...live, mint: "other" }],
+  ])("refuses to cancel %s", async (_, cycle) => {
+    mocks.cycle.mockResolvedValue(cycle);
+    await expect(cancelRedemption()).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { reason: "operation_not_cancellable" },
+    });
+    expect(mocks.simulate).not.toHaveBeenCalled();
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "isn't final yet",
+      new RpcUnavailableError("upstream_unavailable", "No finalized evidence yet", {
+        cluster: "devnet",
+      }),
+    ],
+    ["took too long to read", new RpcTimeoutError(2_000)],
+  ])("answers 503 while the redemption's own history %s", async (_, failure) => {
+    mocks.cycle.mockRejectedValue(failure);
+    await expect(cancelRedemption()).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each(nonCancellableStatuses("operator_redemption"))(
+    "refuses a redemption in %s before reading its provider",
+    async (status) => {
+      await expect(cancelRedemption(redemption({ status }))).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      expect(mocks.buildRedemption).not.toHaveBeenCalled();
+    }
+  );
+
+  it("can't be cancelled once its operator has paid, before SDP records the payout", async () => {
+    mocks.buildRedemption.mockRejectedValue(
+      Object.assign(new Error("The Hastra request is already closed."), {
+        code: "WITHDRAWAL_REQUEST_NOT_FOUND",
+      })
+    );
+    await expect(cancelRedemption()).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { reason: "operation_not_cancellable" },
+    });
+    expect(mocks.cycle).not.toHaveBeenCalled();
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -721,21 +477,10 @@ describe("current redemption release preparation", () => {
     { vault_address: "foreign" },
     { token_mint: "foreign" },
     { share_mint: "foreign" },
-    { mechanism: "solver_queue" as const },
   ])("refuses a substituted request identity: %j", async (changed) => {
-    await expect(
-      inScope(() =>
-        buildCurrentRedemptionRelease(env, {
-          actor,
-          position: releasePosition,
-          request: { ...releaseRequest(), ...changed },
-          plan: releasePlan,
-          custodyWalletId: position.custodyWalletId,
-        })
-      )
-    ).rejects.toThrow("authorized position and source");
+    await expect(cancelRedemption(redemption(changed))).rejects.toThrow("does not match");
+    expect(mocks.buildRedemption).not.toHaveBeenCalled();
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
-    expect(mocks.simulate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -743,38 +488,52 @@ describe("current redemption release preparation", () => {
     { assetIdentity: { depositTokenMint: "foreign", shareMint: position.shareMint } },
     { assetIdentity: { depositTokenMint: position.tokenMint, shareMint: "foreign" } },
   ])("refuses a builder outside the reviewed instrument: %j", async (changed) => {
-    await expect(
-      inScope(() =>
-        buildCurrentRedemptionRelease(env, {
-          actor,
-          position: releasePosition,
-          request: releaseRequest(),
-          plan: { ...releasePlan, ...changed },
-          custodyWalletId: position.custodyWalletId,
-        })
-      )
-    ).rejects.toThrow("authorized position and source");
+    mocks.buildRedemption.mockResolvedValue({ ...redemptionPlan, ...changed });
+    await expect(cancelRedemption()).rejects.toThrow("changed the reviewed asset identity");
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
-  it("refuses failed simulation before exposing a release transaction", async () => {
+  it("refuses failed simulation before exposing a transaction", async () => {
     mocks.simulate.mockResolvedValue({
       ok: false,
       error: "changed current request",
       fault: "caller",
       logs: [],
     });
-    await expect(
-      inScope(() =>
-        buildCurrentRedemptionRelease(env, {
-          actor,
-          position: releasePosition,
-          request: releaseRequest(),
-          plan: releasePlan,
-          custodyWalletId: position.custodyWalletId,
-        })
-      )
-    ).rejects.toThrow("simulation failed");
+    await expect(cancelRedemption()).rejects.toThrow("simulation failed");
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it("reviews what is cancelled, and promises no amount", async () => {
+    mocks.getById.mockResolvedValue({
+      ...redemption(),
+      payout_movement_id: null,
+      cancel_requested_at: null,
+    });
+    mocks.createWalletTransaction.mockResolvedValue({
+      id: "build",
+      release_amount: live.amount,
+      release_creation_signature: live.signature,
+      release_created_at: live.createdAt,
+    });
+    const prepared = await inScope(() =>
+      prepareQueuedStrategyCancel(env, {
+        actor,
+        position: redemptionPosition,
+        requestId: "request_recovery",
+        custodyWalletId: position.custodyWalletId,
+      })
+    );
+    expect(prepared.option).toEqual({
+      id: "release_current_redemption",
+      label: "Cancel withdrawal",
+      settlement: "instant",
+      estimatedSeconds: null,
+      mechanism: "release_current_redemption",
+      minimum: null,
+    });
+    expect(prepared.description).toBe(
+      "Cancel the pending redemption of 11 wYLDS created at 2026-12-01T00:00:00.000Z. The wYLDS stays in the wallet and no USDC is paid."
+    );
   });
 });

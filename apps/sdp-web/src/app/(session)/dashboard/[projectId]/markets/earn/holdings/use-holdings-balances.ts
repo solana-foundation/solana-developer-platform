@@ -24,13 +24,23 @@ export function holdingsRefreshRetryDelay(failures: number): number {
   return Math.min(5_000 * 2 ** Math.max(failures - 1, 0), 60_000);
 }
 
-/** One coordinator for submission, confirmation, and both sides of a balance refresh. */
+/**
+ * One coordinator for submission, confirmation, and both sides of a balance refresh.
+ *
+ * @param activities - The movements whose balances a refresh must verify.
+ * @param operations - The shared feed, which says what each position has pending.
+ * @param feedError - Why the active feed is unavailable. A position's pending withdrawal
+ *   is unknown, so its balance would read whole: the positions read counts as failed.
+ */
 export function useHoldingsBalances(
   activities: readonly VaultActivity[],
-  operations?: readonly Operation[]
+  operations?: readonly Operation[],
+  feedError?: Error
 ) {
   const funding = useEarnFundingWallets();
-  const vaults = useEarnVaultPositions(operations);
+  const vaults = useEarnVaultPositions(operations, Boolean(feedError));
+  // Only once there are positions to doubt: until then the page is still loading them.
+  const positionsError = vaults.error ?? (vaults.positions ? feedError : undefined);
   const [submissions, setSubmissions] = useState<readonly SubmissionTarget[]>([]);
   const [refreshes, setRefreshes] = useState<readonly { movementIds: ReadonlySet<string> }[]>([]);
   const [refreshError, setRefreshError] = useState<Error>();
@@ -246,15 +256,15 @@ export function useHoldingsBalances(
       ) {
         return { value: undefined, syncing: true };
       }
-      return displayedVaultBalance(vaults.reads, position.id, activities, vaults.error);
+      return displayedVaultBalance(vaults.reads, position.id, activities, positionsError);
     },
     [
       activities,
       pairedMovementIds,
+      positionsError,
       unpairedPositionIds,
       submissions,
       refreshes,
-      vaults.error,
       vaults.reads,
     ]
   );
@@ -287,7 +297,7 @@ export function useHoldingsBalances(
 
   return {
     positions: vaults.positions,
-    positionsError: vaults.error,
+    positionsError,
     positionsLoading: vaults.isLoading,
     /** When the latest positions read landed, in epoch milliseconds. */
     positionsReadAt: latestRead?.landedAt,

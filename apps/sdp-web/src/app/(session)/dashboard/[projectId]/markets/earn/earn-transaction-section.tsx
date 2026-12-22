@@ -11,10 +11,11 @@ import { reviewButtonState } from "./earn-review-rules";
 import { usePreparedOperation } from "./use-earn-prepared-operation";
 
 /**
- * What a deposit and a withdrawal section share: where the section stands, the operation it
- * prepares in place and keeps current, and its action row. Once SDP accepts the work the section
- * closes and a toast reports it (`use-earn-submission-handoff.ts`). The sections draw their own
- * fields, terms and outcome copy (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`).
+ * What the deposit, withdraw and cancel sections share: where the section stands, the operation
+ * it prepares in place and keeps current, and its action row. Once SDP accepts the work the
+ * section closes and a toast reports it (`use-earn-submission-handoff.ts`). The sections draw
+ * their own fields and terms (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`,
+ * `earn-cancel-section.tsx`).
  */
 
 /**
@@ -55,18 +56,15 @@ export interface EarnSectionOutcome {
  *
  * @param onUpdated - Takes each operation prepared or observed, for the shared feed and the
  *   holdings a settlement changes.
- * @param initial - An operation already prepared that the section adopts, such as a route choice
- *   Needs action names.
  * @param onPendingChange - Told while a request is in flight, so the page holds the controls that
  *   open or close sections too.
  * @returns The preparation, the review that acts on it and the step they put the section on.
  */
 export function useEarnSectionOperation(
   onUpdated: ((operation: Operation) => void) | undefined,
-  initial?: Operation,
   onPendingChange?: (pending: boolean) => void
 ) {
-  const preparation = usePreparedOperation(onUpdated, initial);
+  const preparation = usePreparedOperation(onUpdated);
   const review = useEarnOperationReview(preparation.prepared, {
     onUpdated: preparation.update,
     foreground: true,
@@ -134,29 +132,47 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
  * @param props.reviewBlocked - Holds Review while the fields cannot be prepared.
+ * @param props.onRetry - Prepares again after a failure. Given by a section with nothing to fill
+ *   in, which is no form and prepares as it opens (`useAutoPrepare`): its submission shows at
+ *   once, held until the terms are in.
+ * @param props.closeLabel - What closing the section says, where Cancel would read as its action.
  * @param props.onClose - Closes the section.
  */
 export function EarnSectionActions({
   section,
   submitLabel,
   reviewBlocked = false,
+  onRetry,
+  closeLabel,
   onClose,
 }: {
   section: EarnSectionOperation;
   submitLabel: string;
   reviewBlocked?: boolean;
+  onRetry?: () => void;
+  closeLabel?: string;
   onClose: () => void;
 }) {
   const t = useTranslations();
   const { busy, operation, pending, review, step } = section;
   if (step === "details" || operation === undefined) {
+    const opening = onRetry !== undefined && section.failure === undefined;
+    const prepareLabel = onRetry
+      ? "DashboardMarkets.strategyRecord.retry"
+      : "DashboardEarn.core.review";
     return (
       <>
         {/* Review submits the form, so Enter in a field prepares; nothing it does moves money. */}
-        <Button disabled={reviewBlocked} loading={busy} size="sm" type="submit">
-          {t("DashboardEarn.core.review")}
+        <Button
+          disabled={reviewBlocked}
+          loading={busy || opening}
+          onClick={onRetry}
+          size="sm"
+          type="submit"
+        >
+          {opening ? submitLabel : t(prepareLabel)}
         </Button>
-        <EarnSectionCancel disabled={pending} onClose={onClose} />
+        <EarnSectionCancel disabled={pending} label={closeLabel} onClose={onClose} />
       </>
     );
   }
@@ -196,16 +212,24 @@ export function EarnSectionActions({
           {t("DashboardEarn.core.refreshTerms")}
         </Button>
       ) : null}
-      <EarnSectionCancel disabled={pending} onClose={onClose} />
+      <EarnSectionCancel disabled={pending} label={closeLabel} onClose={onClose} />
     </>
   );
 }
 
-function EarnSectionCancel({ disabled, onClose }: { disabled: boolean; onClose: () => void }) {
+function EarnSectionCancel({
+  disabled,
+  label,
+  onClose,
+}: {
+  disabled: boolean;
+  label: string | undefined;
+  onClose: () => void;
+}) {
   const t = useTranslations();
   return (
     <Button disabled={disabled} onClick={onClose} size="sm" type="button" variant="ghost">
-      {t("DashboardEarn.core.cancel")}
+      {label ?? t("DashboardEarn.core.cancel")}
     </Button>
   );
 }

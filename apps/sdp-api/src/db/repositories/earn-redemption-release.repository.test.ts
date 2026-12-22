@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
+import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
+import type { CurrentRedemptionReleaseInput } from "@/db/repositories/earn-redemption-release.repository";
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -34,8 +36,13 @@ const foreign: OperationScope = {
 const position = (s: OperationScope) => `position_${s.organizationId}`;
 const queues = () => createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
 const operations = () => createOperationsRepository(getDb(env));
+/** Record finality, saying which redemption history proved the release closed. */
+const finalize = (
+  input: CurrentRedemptionReleaseInput,
+  closedCreationSignature: string | null = null
+) => queues().recordCurrentRedemptionReleaseFinalized({ ...input, closedCreationSignature });
 
-async function prepare(id: string, s = scope) {
+async function prepare(id: string, s = scope, releaseCreationSignature?: string) {
   await queues().createWalletTransaction({
     ...s,
     id,
@@ -52,6 +59,8 @@ async function prepare(id: string, s = scope) {
     shareDecimals: 6,
     assetDecimals: 6,
     intermediateMint: INTERMEDIATE,
+    releaseCreationSignature,
+    releaseAmount: releaseCreationSignature ? "10" : undefined,
     unsignedTransaction: "AQ==",
     lastValidBlockHeight: "1000",
   });
@@ -229,6 +238,49 @@ async function fail(prepared: Awaited<ReturnType<typeof prepare>>) {
   });
 }
 
+/** A request's creation operation, stored superseded as an earlier revision wrote it. */
+async function supersededOperation(requestId: string) {
+  const { record } = await operations().createOrReplay({
+    ...scope,
+    source: { ownerAddress: OWNER },
+    intent: { kind: "earn.withdraw", positionId: position(scope), amount: { kind: "all" } },
+    principal: { kind: "member", userId: USER },
+    requestKey: `creation_${requestId}`,
+    fingerprint: `creation_${requestId}`,
+    prepared: {
+      nextAction: {
+        type: "sign_transaction",
+        transaction: "AQ==",
+        lastValidBlockHeight: "900",
+        expiresAt: null,
+      },
+      buildRef: { kind: "earn.queued_transaction", id: `creation_${requestId}` },
+      terms: {
+        expiresAt: null,
+        estimate: null,
+        minimum: null,
+        fees: null,
+        options: [
+          {
+            id: "operator_redemption",
+            mechanism: "operator_redemption",
+            label: "Request redemption",
+            settlement: "delayed",
+            estimatedSeconds: null,
+          },
+        ],
+      },
+    },
+  });
+  const claim = await operations().claimAction(scope, record.operation.id, record.operation);
+  return operations().transition(scope, claim, {
+    status: "failed",
+    nextAction: null,
+    resourceRef: { kind: "earn.withdrawal_request", id: requestId },
+    error: { code: "REDEMPTION_SUPERSEDED", message: "Tracking ended without proof of a payout" },
+  });
+}
+
 describe("current redemption release storage", () => {
   async function acceptedAsyncRelease() {
     await pendingRequest();
@@ -293,7 +345,7 @@ describe("current redemption release storage", () => {
       ).rejects.toThrow("Async custody execution still requires observation");
     }
     expect(await lease()).toMatchObject({ lease_token: "release_1", occupied: true });
-    await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+    await finalize(p.input);
     await expect(
       operations().transition(scope, p.claim, {
         status: "completed",
@@ -349,9 +401,9 @@ describe("current redemption release storage", () => {
         signature: "another_signature",
       })
     ).rejects.toThrow("accepted signed attempt");
-    await expect(
-      queues().recordCurrentRedemptionReleaseFinalized({ ...p.input, projectId: foreign.projectId })
-    ).rejects.toThrow("not found");
+    await expect(finalize({ ...p.input, projectId: foreign.projectId })).rejects.toThrow(
+      "not found"
+    );
   });
 
   it("serializes concurrent releases across tenants and rolls back the losing acceptance", async () => {
@@ -404,7 +456,7 @@ describe("current redemption release storage", () => {
       await pendingRequest();
       const first = await prepare("release_1");
       await operations().requestExecution(scope, first.claim, first.signed);
-      await queues().recordCurrentRedemptionReleaseFinalized(first.input);
+      await finalize(first.input);
       await operations().transition(scope, first.claim, {
         status: "queued",
         nextAction: null,
@@ -427,11 +479,12 @@ describe("current redemption release storage", () => {
 
       expect(await lease()).toMatchObject({ lease_token: "release_2", occupied: false });
       await expect(
-        queues().findCurrentRedemptionRequest({
+        queues().findOpenRedemptionRequest({
           ...scope,
           positionId: position(scope),
           ownerAddress: OWNER,
           custodyWalletId: null,
+          creationSignature: "request_signature_historical_A",
         })
       ).resolves.toBeNull();
       await expect(
@@ -485,7 +538,7 @@ describe("current redemption release storage", () => {
       resourceRef: null,
       error: {
         code: "TRANSACTION_EXPIRED",
-        message: "The current redemption release expired before it landed",
+        message: "The cancellation expired before it landed",
       },
     });
     expect(
@@ -513,9 +566,7 @@ describe("current redemption release storage", () => {
       )
     ).rejects.toThrow("accepted operation attempt");
     await operations().requestExecution(scope, p.claim);
-    await expect(queues().recordCurrentRedemptionReleaseFinalized(p.input)).rejects.toThrow(
-      "accepted signed attempt"
-    );
+    await expect(finalize(p.input)).rejects.toThrow("accepted signed attempt");
     await fail(p);
     expect(await lease()).toMatchObject({ lease_token: "historical_A", occupied: true });
   });
@@ -547,6 +598,9 @@ describe("current redemption release storage", () => {
     const p = await prepare("release_1");
     await operations().requestExecution(scope, p.claim, p.signed);
     await expect(queues().findSupersedingRedemptionRelease(requestScope)).resolves.toBeNull();
+    await expect(queues().getById(requestScope)).resolves.toMatchObject({
+      cancel_requested_at: null,
+    });
     await expect(
       queues().claimUnsettledActions({ environment: "sandbox", limit: 10 })
     ).resolves.toHaveLength(1);
@@ -556,7 +610,7 @@ describe("current redemption release storage", () => {
     expect((await queues().list({ ...scope, settled: false, limit: 10 })).rows).toHaveLength(1);
 
     const [, staleObservation] = await Promise.all([
-      queues().recordCurrentRedemptionReleaseFinalized(p.input),
+      finalize(p.input, "signature_of_a_later_redemption"),
       queues().advanceRequest({
         ...requestScope,
         toStatus: "fulfilled",
@@ -566,8 +620,11 @@ describe("current redemption release storage", () => {
     ]);
     expect(staleObservation).toBeNull();
     await expect(queues().findSupersedingRedemptionRelease(requestScope)).resolves.toEqual({
-      id: "release_1",
+      acceptedAt: expect.any(String),
       finalizedAt: expect.any(String),
+      // History shows the release closed a later redemption, so this request is only covered.
+      cancelsRequest: false,
+      signature: p.signed.signature,
     });
     for (const changed of [
       { organizationId: foreign.organizationId },
@@ -599,6 +656,321 @@ describe("current redemption release storage", () => {
     });
   });
 
+  it("says when a request's own cancellation was accepted, until it fails or lands", async () => {
+    await pendingRequest();
+    const request = { ...scope, withdrawalRequestId: "historical_A" };
+    const requestedAt = async () => (await queues().getById(request))?.cancel_requested_at;
+    const cancel = (id: string) => prepare(id, scope, "request_signature_historical_A");
+
+    const first = await cancel("release_1");
+    // A preparation nobody submitted requests nothing.
+    await expect(requestedAt()).resolves.toBeNull();
+    await operations().requestExecution(scope, first.claim, first.signed);
+    await expect(requestedAt()).resolves.toEqual(expect.any(String));
+    await fail(first);
+    await expect(requestedAt()).resolves.toBeNull();
+
+    const second = await cancel("release_2");
+    await operations().requestExecution(scope, second.claim, second.signed);
+    const acceptedAt = await requestedAt();
+    expect(acceptedAt).toEqual(expect.any(String));
+    await expect(queues().findSupersedingRedemptionRelease(request)).resolves.toBeNull();
+    await finalize(second.input, "request_signature_historical_A");
+    await expect(queues().findSupersedingRedemptionRelease(request)).resolves.toEqual({
+      acceptedAt,
+      finalizedAt: expect.any(String),
+      cancelsRequest: true,
+      signature: second.signed.signature,
+    });
+  });
+
+  describe("and the position's ledger", () => {
+    const ledger = () => createPostgresEarnMovementsRepository(getDb(env));
+    async function totals(changedSince = "2000-01-01T00:00:00.000Z") {
+      const read = await ledger().aggregatePositionLedgers({
+        organizationId: scope.organizationId,
+        environment: scope.environment,
+        positionIds: [position(scope)],
+        changedSince,
+      });
+      return read.get(position(scope));
+    }
+    async function release(creationSignature: string) {
+      const p = await prepare("release_1", scope, creationSignature);
+      await operations().requestExecution(scope, p.claim, p.signed);
+      return { ...p, land: () => finalize(p.input, creationSignature) };
+    }
+
+    it("settles a released redemption: its intermediate is back and its shares stay burned", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      // Accepted is not final: the provider could still pay it.
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 1,
+        events: [],
+      });
+
+      await p.land();
+
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 0,
+        events: [
+          {
+            kind: "cancelled",
+            id: "historical_A",
+            shares: "10",
+            intermediateMint: INTERMEDIATE,
+            intermediateAmount: "10",
+            closedAt: expect.any(String),
+            amount: null,
+          },
+        ],
+        finalizedWithdrawals: "0",
+        unvaluedWithdrawalCount: 0,
+        unsettledMovementCount: 0,
+      });
+    });
+
+    it("counts the release as a recent change, since a balance read before it lacks the return", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      await p.land();
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = 'historical_A'"
+      );
+      const since = (offsetMs: number) => totals(new Date(Date.now() + offsetMs).toISOString());
+      expect((await since(-60_000))?.recentChangeCount).toBe(1);
+      expect((await since(60_000))?.recentChangeCount).toBe(0);
+    });
+
+    it.each([
+      // As text, the offset-free form sorts before any `T` form of the same day.
+      ["2026-12-01 12:00:00", 1],
+      ["2026-12-01T12:00:00Z", 1],
+      ["2026-12-01T13:30:00+02:00", 0],
+      ["not a time", 0],
+    ])("compares a release at %s as an instant", async (finalizedAt, recentChangeCount) => {
+      await pendingRequest();
+      await release("request_signature_historical_A");
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET updated_at = '2026-01-01 00:00:00' WHERE id = 'historical_A'"
+      );
+      // Finality is written once, so the legacy form is written in its place.
+      await getDb(env).execute(
+        `UPDATE earn_wallet_withdrawal_request_transactions
+         SET release_finalized_at = ?
+         WHERE id = 'release_1'`,
+        [finalizedAt]
+      );
+      await queues().recordRedemptionReleaseClosedCreation({
+        organizationId: scope.organizationId,
+        environment: scope.environment,
+        transactionId: "release_1",
+        closedCreationSignature: "request_signature_historical_A",
+      });
+      await expect(totals("2026-12-01T11:59:00.000Z")).resolves.toMatchObject({
+        recentChangeCount,
+        // An unreadable time proves no return, so the redemption still counts as open.
+        openWithdrawalRequestCount: finalizedAt === "not a time" ? 1 : 0,
+      });
+    });
+
+    it("keeps the address fenced without counting a return if the request time is unreadable", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      await p.land();
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET created_at = 'not a time' WHERE id = 'historical_A'"
+      );
+      await expect(
+        queues().isRequestFencedByCurrentRedemptionRelease({
+          ...scope,
+          withdrawalRequestId: "historical_A",
+        })
+      ).resolves.toBe(true);
+      await expect(totals()).resolves.toMatchObject({ openWithdrawalRequestCount: 1 });
+    });
+
+    it("keeps withholding a redemption the release only covers, since its payout was never seen", async () => {
+      await pendingRequest();
+      // The owner redeemed again outside SDP; that later redemption is the one released.
+      const p = await release("signature_of_a_later_redemption");
+      await p.land();
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 1,
+        events: [],
+      });
+    });
+
+    it("counts only the redemption history proves the release closed, not the reviewed one", async () => {
+      await pendingRequest();
+      const p = await release("request_signature_historical_A");
+      await finalize(p.input, "signature_of_a_replacement");
+      await expect(totals()).resolves.toMatchObject({
+        openWithdrawalRequestCount: 1,
+        events: [],
+      });
+      await expect(
+        queues().findSupersedingRedemptionRelease({
+          ...scope,
+          withdrawalRequestId: "historical_A",
+        })
+      ).resolves.toMatchObject({ cancelsRequest: false });
+    });
+
+    it("lets a released holding close once it empties, never from a balance read before the release", async () => {
+      await pendingRequest();
+      const updatedAt = async () => {
+        const row = await getDb(env).queryOne<{ updated_at: string }>(
+          "SELECT updated_at FROM earn_positions WHERE id = ?",
+          [position(scope)]
+        );
+        if (row === null) throw new Error("Missing release position");
+        return row.updated_at;
+      };
+      const close = (observedUpdatedAt: string) =>
+        ledger().closeVaultPositionIfEmpty({
+          positionId: position(scope),
+          organizationId: scope.organizationId,
+          observedUpdatedAt,
+          oldestSlot: 100,
+          zero: {
+            readStartedAt: "2026-12-01T10:00:00.000Z",
+            observedAt: "2026-12-01T10:00:01.000Z",
+            newestSlot: 100,
+            intermediateMint: INTERMEDIATE,
+          },
+        });
+      const pending = await updatedAt();
+      await expect(close(pending)).resolves.toBe(false);
+
+      const p = await release("request_signature_historical_A");
+      await p.land();
+
+      await expect(close(pending)).resolves.toBe(false);
+      await expect(close(await updatedAt())).resolves.toBe(true);
+    });
+  });
+
+  it("records which redemption the release closed once", async () => {
+    const p = await prepare("release_1", scope, "reviewed_creation");
+    await operations().requestExecution(scope, p.claim, p.signed);
+    await finalize(p.input, "closed_creation");
+    await finalize(p.input, "another_creation");
+    await expect(
+      getDb(env).queryOne(
+        "SELECT creation_signature FROM earn_redemption_release_proofs WHERE transaction_id = 'release_1'"
+      )
+    ).resolves.toEqual({ creation_signature: "closed_creation" });
+    await expect(
+      getDb(env).execute(
+        "UPDATE earn_redemption_release_proofs SET creation_signature = 'another_creation' WHERE transaction_id = 'release_1'"
+      )
+    ).rejects.toThrow("release proof is immutable");
+  });
+
+  describe("and the repair of releases that never said what they closed", () => {
+    const window = {
+      environment: "sandbox" as const,
+    };
+    const claimUnproven = (retryBefore = new Date(Date.now() + 60_000).toISOString()) =>
+      queues().claimUnprovenRedemptionReleases({ ...window, retryBefore, limit: 10 });
+    const prove = (closedCreationSignature: string) =>
+      queues().recordRedemptionReleaseClosedCreation({
+        organizationId: scope.organizationId,
+        environment: scope.environment,
+        transactionId: "release_1",
+        closedCreationSignature,
+      });
+    const stored = (id: string) =>
+      getDb(env).queryOne<{ status: string; error: { code: string } | null }>(
+        "SELECT status, error FROM operations WHERE id = ?",
+        [id]
+      );
+    /** A release finalized without a proof, as an earlier revision or an operator records it. */
+    async function unprovenRelease() {
+      await pendingRequest();
+      const p = await prepare("release_1", scope, "request_signature_historical_A");
+      await operations().requestExecution(scope, p.claim, p.signed);
+      await finalize(p.input);
+      return p;
+    }
+
+    it("claims it once per retry window with what a proof needs", async () => {
+      const p = await unprovenRelease();
+      await expect(claimUnproven()).resolves.toEqual([
+        expect.objectContaining({
+          id: "release_1",
+          request_address: PDA,
+          owner_address: OWNER,
+          release_amount: "10",
+          release_creation_signature: "request_signature_historical_A",
+          share_decimals: 6,
+          signature: p.signed.signature,
+        }),
+      ]);
+      await expect(claimUnproven("2000-01-01T00:00:00.000Z")).resolves.toEqual([]);
+      await prove("request_signature_historical_A");
+      await expect(claimUnproven()).resolves.toEqual([]);
+    });
+
+    it("allows archival without changing, reusing or restoring the proof", async () => {
+      await unprovenRelease();
+      await prove("request_signature_historical_A");
+      const db = getDb(env);
+      await expect(
+        db.execute(
+          `UPDATE earn_redemption_release_proofs
+           SET status = 'archived', creation_signature = 'replacement'
+           WHERE transaction_id = 'release_1'`
+        )
+      ).rejects.toThrow("release proof is immutable");
+      await db.execute(
+        "UPDATE earn_redemption_release_proofs SET status = 'archived' WHERE transaction_id = 'release_1'"
+      );
+      await expect(claimUnproven()).resolves.toEqual([]);
+      await expect(
+        queues().findSupersedingRedemptionRelease({ ...scope, withdrawalRequestId: "historical_A" })
+      ).resolves.toMatchObject({ cancelsRequest: null });
+      await expect(
+        db.execute(
+          "UPDATE earn_redemption_release_proofs SET status = 'active' WHERE transaction_id = 'release_1'"
+        )
+      ).rejects.toThrow("release proof is immutable");
+    });
+
+    it("projects an earlier worker's release as unproven until history answers", async () => {
+      await unprovenRelease();
+      await expect(
+        queues().findSupersedingRedemptionRelease({
+          ...scope,
+          withdrawalRequestId: "historical_A",
+        })
+      ).resolves.toMatchObject({ cancelsRequest: null });
+    });
+
+    it.each([
+      ["request_signature_historical_A", 1, "cancelled", null],
+      ["signature_of_a_later_redemption", 0, "failed", expect.anything()],
+    ])("repairs the stored operation once %s is proven", async (closed, changed, status, error) => {
+      await unprovenRelease();
+      const operation = await supersededOperation("historical_A");
+      await expect(queues().cancelProvenSupersededOperations(window)).resolves.toBe(0);
+      await prove(closed);
+      await expect(queues().cancelProvenSupersededOperations(window)).resolves.toBe(changed);
+      await expect(stored(operation.id)).resolves.toEqual({ status, error });
+    });
+
+    it("corrects an older worker that stores superseded after the proof", async () => {
+      await unprovenRelease();
+      await prove("request_signature_historical_A");
+      await expect(queues().cancelProvenSupersededOperations(window)).resolves.toBe(0);
+      const operation = await supersededOperation("historical_A");
+      await expect(queues().cancelProvenSupersededOperations(window)).resolves.toBe(1);
+      await expect(stored(operation.id)).resolves.toEqual({ status: "cancelled", error: null });
+    });
+  });
+
   it("preserves an already terminal historical request despite a later release", async () => {
     await pendingRequest();
     await queues().advanceRequest({
@@ -609,7 +981,7 @@ describe("current redemption release storage", () => {
     });
     const p = await prepare("release_1");
     await operations().requestExecution(scope, p.claim, p.signed);
-    await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+    await finalize(p.input);
     await expect(
       queues().findSupersedingRedemptionRelease({ ...scope, withdrawalRequestId: "historical_A" })
     ).resolves.toBeNull();
@@ -692,7 +1064,7 @@ describe("current redemption release storage", () => {
           queues().createSignedRequest({ ...old, recoverFinalizedWalletBuild })
         ).rejects.toThrow("predates a current redemption release");
       }
-      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+      await finalize(p.input);
       await operations().transition(scope, p.claim, {
         status: "queued",
         nextAction: null,
@@ -771,7 +1143,7 @@ describe("current redemption release storage", () => {
     await begun;
     try {
       await operations().requestExecution(scope, p.claim, p.signed);
-      await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+      await finalize(p.input);
       await operations().transition(scope, p.claim, {
         status: "queued",
         nextAction: null,
@@ -808,8 +1180,8 @@ describe("current redemption release storage", () => {
     await pendingRequest();
     const p = await prepare("release_1");
     await operations().requestExecution(scope, p.claim, p.signed);
-    const recorded = await queues().recordCurrentRedemptionReleaseFinalized(p.input);
-    await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+    const recorded = await finalize(p.input);
+    await finalize(p.input);
     await operations().transition(scope, p.claim, {
       status: "queued",
       nextAction: null,

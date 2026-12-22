@@ -151,6 +151,16 @@ function confirmedShortfall(error: unknown, mint: string) {
 }
 
 /**
+ * The one answer when a withdrawal can't be taken back right now: it was paid or closed, its
+ * window hasn't passed, another cancellation has it, or its provider refused (in `message`).
+ */
+export function withdrawalNotCancellable(
+  message = "This withdrawal can't be cancelled now. SDP keeps tracking its outcome."
+): AppError {
+  return conflict(message, { reason: "operation_not_cancellable" });
+}
+
+/**
  * Convert the provider-neutral vault error vocabulary into the public API
  * contract. Provider refusals are caller-fixable 400s. An unreadable vault
  * (RPC outages and rate limits included) or an unusable swap answer is an
@@ -167,10 +177,9 @@ export function rethrowVaultProviderFailure(error: unknown, directDepositMint?: 
     throw badRequest(failure.message, { reason: providerRefusalReason(failure.code) });
   }
   if (failure?.answer === "stale") {
-    // The PDA was present when the caller selected it but may close before the
-    // cancellation build. Treat that race as stale state, not an API outage or
-    // an internal failure; the caller should refresh request history.
-    throw conflict(failure.message);
+    // The provider paid or closed the request before SDP recorded it, so the
+    // outcome is on its way: neither an outage nor the caller's mistake.
+    throw withdrawalNotCancellable();
   }
   if (isVaultProviderUnavailable(error)) {
     const causes = new Set<Error>();

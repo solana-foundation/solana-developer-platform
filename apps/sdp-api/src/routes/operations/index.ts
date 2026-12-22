@@ -1,5 +1,7 @@
 import { MOVEMENTS } from "@sdp/types/movements";
 import {
+  type CancelOperation,
+  cancelOperationSchema,
   compareEarnHistory,
   type OperationOption,
   preparedWithdrawalOption,
@@ -24,8 +26,9 @@ import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
 import { idempotent, markIdempotencyCommitted } from "@/middleware/idempotency";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
+import { replayFromRecord } from "@/middleware/movement-steps";
 import { projectContextMiddleware } from "@/middleware/project-context";
-import { requireAction } from "@/middleware/require-action";
+import { assertCallerMayPerform, requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams, validateQuery } from "@/middleware/validate";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import {
@@ -33,7 +36,9 @@ import {
   authorizeEarnDeposit,
   authorizeStoredEarnWithdrawal,
   earnOperationActor,
+  findEarnCancelReplay,
   prepareEarnStrategyAction,
+  prepareEarnWithdrawalCancel,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
 import { EARN_QUOTAS } from "@/routes/earn/quotas";
@@ -45,6 +50,7 @@ import {
   projectEarnOperations,
   submitEarnOperation,
 } from "@/services/earn/strategy-operations.service";
+import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   assertReviewedOperationAction,
   createOperationsService,
@@ -54,7 +60,6 @@ import { approvalDeadlines } from "./approval-deadlines";
 import { operationReplayBody, operationSuccess } from "./response";
 import {
   dashboardOperationsListQuerySchema,
-  emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
   operationsListQuerySchema as querySchema,
 } from "./schemas";
@@ -66,19 +71,13 @@ interface AuthorizedOperation {
 
 /**
  * The route a refresh prepares: the advertised option the caller picked, else the route the
- * operation already holds. Picking is refused while nothing is advertised to pick from.
+ * operation already holds.
  */
 function refreshedWithdrawalRoute(
   record: OperationRecord,
   optionId: string | undefined
 ): OperationOption | undefined {
-  const { intent, nextAction, terms } = record.operation;
-  if (nextAction?.type === "select_option" && optionId === undefined)
-    throw invalidField(
-      "optionId",
-      "invalid_value",
-      "Choose one of the advertised withdrawal options"
-    );
+  const { intent, terms } = record.operation;
   if (optionId === undefined)
     return intent.kind === "earn.withdraw"
       ? (preparedWithdrawalOption(record.operation) ?? undefined)
@@ -147,6 +146,29 @@ async function authorizeRefresh(
     default:
       return assertNever(intent);
   }
+}
+
+/**
+ * Taking a withdrawal back from its provider moves the wallet's assets, so it needs what the
+ * withdrawal itself needed. How far one got can change after a cancel is answered, so this waits
+ * for the handler: in `authorize` it would refuse that answer's replay.
+ */
+async function cancelHeldWithdrawal(
+  c: AppContext,
+  record: OperationRecord,
+  requestId: string,
+  fees: CancelOperation
+): Promise<Response> {
+  assertCallerMayPerform(c, "earn.execute");
+  const { canCancel, result } = await projectEarnOperation(c.env, record.scope, record.operation);
+  if (!canCancel || result === null) throw withdrawalNotCancellable();
+  const withdrawal = await authorizeStoredEarnWithdrawal(c, {
+    kind: "earn.withdraw",
+    positionId: result.positionId,
+    amount: { kind: "all" },
+    ...fees,
+  });
+  return prepareEarnWithdrawalCancel(c, withdrawal, requestId);
 }
 
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */
@@ -346,7 +368,12 @@ operations.post(
     if (MOVEMENTS[record.operation.kind].kind === "start") {
       await enforceMeteredQuota(c, EARN_QUOTAS.deposit);
     }
-    const prepared = await prepareEarnStrategyAction(c, preparation, route);
+    const prepared = await prepareEarnStrategyAction(
+      c,
+      preparation,
+      record.operation.buildRef,
+      route
+    );
     const evidence = proposalAttempt
       ? { kind: "resolved_attempt" as const, resourceRef: reference }
       : { kind: "never_dispatched" as const };
@@ -367,16 +394,22 @@ operations.post(
   readOrCancelContext,
   requireAction("earn.manage"),
   validateParams(paramsSchema, invalidFields),
-  validateBody(emptyBody, invalidFields),
+  validateBody(cancelOperationSchema, invalidFields),
   authorize((c) => authorizeOperation(c, true)),
   idempotent({
     key: "required",
     serverErrors: "rerun",
     committedServerErrors: "store",
     replayBody: operationReplayBody,
+    recovery: "record",
   }),
+  // Only a cancellation the provider needs has a row of its own. Stopping SDP is safe to repeat.
+  replayFromRecord<AuthorizedOperation>((c, _, recordKey) => findEarnCancelReplay(c, recordKey)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
+    const { resourceRef } = record.operation;
+    if (resourceRef?.kind === "earn.withdrawal_request")
+      return cancelHeldWithdrawal(c, record, resourceRef.id, c.req.valid("json"));
     const service = createOperationsService(c.env);
     const operation = await service.cancelPreparation(record.scope, record.operation.id);
     markIdempotencyCommitted(c);
