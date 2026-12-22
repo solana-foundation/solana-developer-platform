@@ -117,6 +117,7 @@ exports[`route actions > pins each route's action 1`] = `
   "organizations.manage PATCH /v1/organizations/:orgId",
   "organizations.manage POST /v1/organizations/:orgId/mainnet-access",
   "organizations.manage POST /v1/organizations/:orgId/mainnet-access/notify",
+  "organizations.manage POST /v1/organizations/:orgId/terms-acceptance",
   "organizations.read GET /v1/organizations/:orgId",
   "organizations.read GET /v1/organizations/:orgId/mainnet-access",
   "organizations.read GET /v1/organizations/:orgId/provider-availability",

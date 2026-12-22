@@ -194,6 +194,12 @@ export interface OrganizationSettings {
    */
   earnApiJurisdictionExempt?: true;
   /**
+   * Set from Clerk org `private_metadata.sdp.testAutomationOrg` by the Clerk webhook sync:
+   * SDP's own automation signs in to this organization, so nothing in it waits for a person.
+   * See `organizationEntitlementsSchema`.
+   */
+  testAutomationOrg?: true;
+  /**
    * Set from Clerk org `private_metadata.sdp.previewModules` by the Clerk webhook
    * sync: the `beta` modules a `stable` deployment serves this organization as a
    * private preview. The organization reads it in its own settings; no request writes it.

@@ -8,13 +8,18 @@ import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
-import { FilterMenu, FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
+import {
+  FilterMenu,
+  FilterMenuOptions,
+  FilterMenuSearchOptions,
+  type FilterMenuSection,
+} from "@sdp/ui/filter-menu";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { ListToolbar } from "@sdp/ui/list-toolbar";
-import { SearchInput } from "@sdp/ui/search-input";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import { isAddress } from "@solana/kit";
 import Link from "next/link";
 import { useEffect, useMemo, useRef } from "react";
 import { z } from "zod";
@@ -36,29 +41,32 @@ import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
-import {
-  EARN_MOVEMENT_PARAM,
-  type EarnTabId,
-  earnStrategyHref,
-  earnTabHref,
-} from "@/lib/earn-routes";
+import { type EarnTabId, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
-import { useUrlSearchInput } from "@/lib/use-url-search-input";
+import {
+  type EarnActivityOwners,
+  earnActivityWallet,
+  earnActivityWalletOptions,
+  earnActivityWalletValue,
+  pastedActivityWallet,
+} from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
+import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
 import {
   activityPageParam,
   EARN_MOVEMENTS_PAGE_SIZE,
+  type EarnActivityUrl,
   type EarnMovementQuery,
   earnActivityParams,
   earnMovementReads,
   isEarnMovementQueryActive,
   matchesEarnMovementQuery,
+  readEarnActivityParams,
 } from "./earn-movement-list";
 import {
   deliveredAmount,
@@ -67,28 +75,23 @@ import {
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
-  formatMovementTickerAmount,
   isEarnMovement,
   movementSettlement,
   movementTokenAmount,
   returnedShares,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
-import { cancellationUnderWay } from "./earn-pending-exit";
+import { earnInFlightReasonKey } from "./earn-pending-exit";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnCancelledNote } from "./earn-withdrawal-route-copy";
-import {
-  HOLDINGS_MOVEMENT_COLUMNS,
-  HOLDINGS_MOVEMENTS_BODY,
-  HOLDINGS_MOVEMENTS_SEARCH,
-  HOLDINGS_MOVEMENTS_TOOLBAR,
-} from "./holdings/holdings-layout";
+import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
   type EarnActivityLink,
   isLinkedMovement,
 } from "./use-earn-activity-link";
+import { useEarnActivityOwners } from "./use-earn-activity-owners";
 import { useEarnActiveMovementIds, useEarnMovementHistory } from "./use-earn-movement-reads";
 
 /** Direction, as the Filter offers it and the Movement column names it. */
@@ -97,22 +100,23 @@ const DIRECTION_LABELS = {
   "earn.withdraw": "DashboardEarn.activity.withdrawal",
 } as const satisfies Record<Operation["kind"], MessageKey>;
 
-/** One Activity row, worked out once per read: what it shows and what search reads in it. */
+/** One Activity row, worked out once per read. */
 interface EarnActivityRow {
-  operation: EarnMovement;
+  /** `activityWallet` names a customer's wallet, with its external ID once it has one. */
+  operation: EarnMovement & { activityWallet?: ActivityWallet };
   asset: EarnStrategyAsset | undefined;
   direction: string;
   /** What it moved money in (`earnMovementHolding`), undefined when no read has it. */
   name: string | undefined;
   /** The strategy whose record the row opens once it has ended, when a shelf lists it. */
   record: { id: string; name: string } | undefined;
-  amount: string;
+  amount: EarnMovementAmount;
   status: { label: string; tone: StatusTone };
   reason: string | undefined;
   wallet: string;
+  /** The wallet's page or its customer, where a read names either. */
   walletTarget?: IdentityTarget;
   address?: string;
-  searchText: string;
 }
 
 /**
@@ -126,9 +130,8 @@ function movementReason(
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
-    if (earnMovementStatus(operation).word === "withdrawalExpired") return undefined;
-    const { status } = cancellationUnderWay(operation, operations) ?? operation;
-    return t(`DashboardEarn.core.status.${status}` as const);
+    const reason = earnInFlightReasonKey(operation, operations);
+    return reason && t(reason);
   }
   if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
   const settlement = movementSettlement(operation);
@@ -147,7 +150,7 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 }
 
 function earnActivityRow<Strategy extends EarnStrategy>(
-  operation: EarnMovement & { activityWallet?: ActivityWallet },
+  operation: EarnActivityRow["operation"],
   { operations, strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
@@ -157,8 +160,8 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     label: t(`DashboardEarn.movementStatus.${word.word}` as const),
     tone: word.tone,
   };
-  const amount = formatMovementTickerAmount(operation, locale, t);
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
+  const asset = mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint);
   const direction = t(DIRECTION_LABELS[operation.kind]);
   const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
   const source = movementSource(operation, holding.position);
@@ -172,38 +175,34 @@ function earnActivityRow<Strategy extends EarnStrategy>(
   else if (custody) walletTarget = { kind: "wallet", id: custody.id };
   return {
     operation,
-    asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
+    asset,
     direction,
     name: holding.name,
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
-    amount,
+    amount: earnMovementAmount(operation, { markMint: asset?.mint, locale, t }),
     status,
     reason: movementReason(operation, operations, t),
     wallet,
     walletTarget,
     address,
-    searchText: [
-      direction,
-      status.label,
-      holding.name,
-      strategy?.name,
-      wallet,
-      address,
-      operation.id,
-    ].join(" "),
   };
 }
 
-/** Filter (Direction, Status, Strategy) and the search. */
+/** Filter (Direction, Status, Strategy, Wallet). */
 function EarnActivityToolbar({
   onQueryChange,
+  owners,
   query,
   strategyOptions,
+  wallets,
+  walletsFailed,
 }: {
-  onQueryChange: (change: Partial<EarnMovementQuery>) => void;
+  onQueryChange: (change: EarnMovementQuery) => void;
+  /** The customer wallets rows have named. */
+  owners: EarnActivityOwners;
   query: EarnMovementQuery;
   strategyOptions: readonly { value: string; label: string }[];
-}) {
+} & Pick<EarnMovementsProps, "wallets" | "walletsFailed">) {
   const t = useTranslations();
   const locale = useLocale();
   const scope = useActivityScope();
@@ -216,6 +215,20 @@ function EarnActivityToolbar({
       label: t(`DashboardEarn.movementStatus.${value}` as const),
     })).sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, t]);
+  const wallet = query.wallet && earnActivityWalletValue(query.wallet);
+  const walletOptions = useMemo(
+    () => earnActivityWalletOptions({ scope, wallets, owners, picked: wallet, locale }),
+    [locale, owners, scope, wallet, wallets]
+  );
+  // A failed read leaves no custody wallet to wait for.
+  const custodyWallets = wallets ?? (walletsFailed ? [] : undefined);
+  const noWalletLabel = (text: string) => {
+    if (scope !== "customers" && !custodyWallets) return t("Shared.SharedComponents.loading");
+    // Organization lists its own wallets, so an address that is none of them may be a customer's.
+    return scope === "organization" && walletOptions.length > 0 && isAddress(text)
+      ? t("DashboardEarn.activity.walletNotOrganization")
+      : undefined;
+  };
   const sections: FilterMenuSection[] = [
     {
       id: "direction",
@@ -260,10 +273,27 @@ function EarnActivityToolbar({
         />
       ),
     },
+    {
+      id: "wallet",
+      label: t("DashboardEarn.activity.wallet"),
+      value: walletOptions.find(({ value }) => value === wallet)?.label,
+      content: (
+        <FilterMenuSearchOptions
+          anyLabel={anyLabel}
+          emptyLabel={noWalletLabel}
+          onChange={(value) =>
+            onQueryChange({ wallet: value === undefined ? undefined : earnActivityWallet(value) })
+          }
+          options={walletOptions}
+          queryOption={(text) => pastedActivityWallet(text, scope, custodyWallets)}
+          searchPlaceholder={t("DashboardEarn.activity.walletSearch")}
+          value={wallet}
+        />
+      ),
+    },
   ];
   return (
     <ListToolbar
-      className={HOLDINGS_MOVEMENTS_TOOLBAR}
       filters={
         <FilterMenu
           label={t("Shared.SharedComponents.filter")}
@@ -272,20 +302,7 @@ function EarnActivityToolbar({
         />
       }
     >
-      <SearchInput
-        aria-label={t("DashboardEarn.activity.searchLabel")}
-        className={HOLDINGS_MOVEMENTS_SEARCH}
-        clear={{
-          label: t("DashboardEarn.activity.clearSearch"),
-          onClear: () => onQueryChange({ search: "" }),
-        }}
-        // Flush before navigation can unmount the field during the debounce.
-        onBlur={() => replaceDashboardSearchParams({ activitySearch: query.search })}
-        onChange={(event) => onQueryChange({ search: event.target.value })}
-        placeholder={t("DashboardEarn.activity.search")}
-        value={query.search}
-      />
-      <Button asChild variant="outline" size="sm" className="shrink-0">
+      <Button asChild variant="outline" size="sm" className="ml-auto shrink-0">
         <Link href={href(scopedHref(ACTIVITY_HREF, scope))}>
           {t("Shared.dashboardShell.viewAllActivity")}
         </Link>
@@ -389,10 +406,30 @@ function EarnActivityRowOpener({
 }
 
 /**
+ * What a row moved, its note beneath. A number stays whole: one wider than a narrow column runs
+ * into the gap on its left. A figure with no space in it, as dollars are, never wraps, or its sign
+ * would sit alone.
+ */
+function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
+  return (
+    <>
+      <span className={cn("flex justify-end", amount.figure.includes(" ") && "whitespace-normal")}>
+        {amount.figure}
+      </span>
+      {amount.note ? (
+        <span className="flex justify-end whitespace-pre-line text-tertiary">{amount.note}</span>
+      ) : null}
+      {amount.spokenNote ? <span className="sr-only">{amount.spokenNote}</span> : null}
+    </>
+  );
+}
+
+/**
  * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
- * it started. A row still moving opens its review, where it is acted on; one that has ended opens
- * its transaction's page, as every activity list does, or its strategy's record before SDP has
- * recorded the movement, and stays a plain row when it has neither.
+ * it started, in UTC as its header says. A row still moving opens its review, where it is acted
+ * on; one that has ended opens its transaction's page, as every activity list does, or its
+ * strategy's record before SDP has recorded the movement, and stays a plain row when it has
+ * neither.
  */
 function EarnActivityRowView({
   linked,
@@ -405,7 +442,6 @@ function EarnActivityRowView({
   row: EarnActivityRow;
 }) {
   const locale = useLocale();
-  const timeZone = useTimeZone();
   const anchorRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!linked) return;
@@ -413,7 +449,7 @@ function EarnActivityRowView({
   }, [linked]);
   const { operation } = row;
   const target = earnRowTarget(row, useActivityScope());
-  const time = formatDateTime(locale, timeZone, operation.createdAt);
+  const time = formatDateTime(locale, "UTC", operation.createdAt);
   const wallet = row.walletTarget ? (
     <DashboardIdentity target={row.walletTarget} copyAddress={row.address}>
       {row.wallet}
@@ -467,7 +503,7 @@ function EarnActivityRowView({
           "text-primary tabular-nums"
         )}
       >
-        <span className="block whitespace-normal wrap-anywhere">{row.amount}</span>
+        <EarnActivityAmount amount={row.amount} />
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">
@@ -567,7 +603,7 @@ function EarnActivityTable({
               {t("DashboardEarn.activity.wallet")}
             </TableHead>
             <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_MOVEMENT_COLUMNS.created)}>
-              {t("DashboardEarn.activity.created")}
+              {t("DashboardEarn.activity.createdUtc")}
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -604,9 +640,8 @@ function LoadOlder({ older }: { older: EarnActivityOlder }) {
 }
 
 /**
- * Where Load more reads from: a filter's own history, or the feed's for no filter or search alone
- * (which covers the rows the feed has read). An in-flight word reads the feed's active set, which
- * is whole, so it has nothing older.
+ * Where Load more reads from: a filter's own history, or the feed's for no filter. An in-flight
+ * word reads the feed's active set, which is whole, so it has nothing older.
  */
 function earnActivityOlder(
   reads: ReturnType<typeof earnMovementReads>,
@@ -703,7 +738,7 @@ function EarnActivityEmpty({
             {t("DashboardEarn.activity.clearAll")}
           </Button>
         }
-        description={t("DashboardEarn.activity.noMatchDescription")}
+        description={t("DashboardEarn.activity.noMatchDropFilter")}
         message={t("DashboardEarn.activity.noMatchTitle")}
       />
     );
@@ -799,7 +834,7 @@ function EarnActivityBody({
 export interface EarnMovementsProps {
   /**
    * The movement a "View in Earn" link opened Activity on (`useEarnActivityLink`): the list
-   * clears its Filter and search, turns to the row's page and marks it.
+   * clears its Filter, turns to the row's page and marks it.
    */
   link: EarnActivityLink;
   /** Opens a movement still under way in the review dialog. */
@@ -810,8 +845,10 @@ export interface EarnMovementsProps {
   shelfFailed?: boolean;
   /** Every strategy the workspace read, to name a row and open its record. */
   strategies?: readonly EarnStrategy[];
-  /** The custody wallets, to name a row's wallet. */
+  /** The custody wallets, to name a row's wallet and offer it in the Filter. */
   wallets?: readonly EarnFundingWallet[];
+  /** Their read failed, so the Filter waits for none it has not read. */
+  walletsFailed?: boolean;
 }
 
 /** A scoped read determines membership. All may refresh its custody rows
@@ -870,12 +907,10 @@ function useEarnActivityRows(
   const reads = earnMovementReads(query, scope);
   const history = useEarnMovementHistory(reads.history);
   const active = useEarnActiveMovementIds(reads.active, feed.activeIds);
-  const historyStrategyId = reads.history?.strategyId;
-  const strategyIds = useMemo(() => {
-    const ids = new Set(active.ids);
-    if (historyStrategyId !== undefined) for (const { id } of history.operations ?? []) ids.add(id);
-    return ids;
-  }, [active.ids, history.operations, historyStrategyId]);
+  const listedIds = useMemo(
+    () => new Set([...(active.ids ?? []), ...(history.operations ?? []).map(({ id }) => id)]),
+    [active.ids, history.operations]
+  );
   const walletById = useMemo(
     () => new Map(wallets?.map((wallet) => [wallet.id, wallet] as const)),
     [wallets]
@@ -909,18 +944,15 @@ function useEarnActivityRows(
     t,
     walletById,
   ]);
+  const owners = useEarnActivityOwners(described);
   const listed = reads.never
     ? []
-    : described.filter((row) =>
-        matchesEarnMovementQuery(row.operation, query, {
-          strategyIds,
-          searchText: () => row.searchText,
-        })
-      );
+    : described.filter(({ operation }) => matchesEarnMovementQuery(operation, query, listedIds));
   return {
     reads,
     history,
     listed,
+    owners,
     filterFailed: history.error !== undefined || active.error !== undefined,
     filterLoading:
       history.isLoading ||
@@ -931,41 +963,11 @@ function useEarnActivityRows(
   };
 }
 
-function useActivityQuery(shelf: EarnMovementsProps["shelf"]) {
-  const { searchParams } = useDashboardUrlState();
-  const landing = searchParams.has(EARN_MOVEMENT_PARAM);
-  const search = useUrlSearchInput("activitySearch", 250, (raw) => (landing ? "" : raw));
-  const strategy = searchParams.get("activityStrategy");
-  const strategyId = shelf?.find(({ id }) => id === strategy)?.id;
-  const invalidStrategy = strategy !== null && shelf !== undefined && !strategyId;
-  const query: EarnMovementQuery = landing
-    ? { search: "" }
-    : {
-        kind: OPERATION_KINDS.find((kind) => kind === searchParams.get("activityKind")),
-        word: EARN_MOVEMENT_WORDS.find((word) => word === searchParams.get("activityStatus")),
-        strategyId,
-        search: search.value,
-      };
-  const requested = Number(searchParams.get("activityPage"));
-  const initialPage =
-    !landing && !invalidStrategy && Number.isSafeInteger(requested) && requested > 1
-      ? requested
-      : 1;
-  return {
-    query,
-    search,
-    initialPage,
-    landing,
-    invalidStrategy,
-    waitingForShelf: Boolean(strategy) && shelf === undefined && !landing,
-  };
-}
-
 /**
  * Earn's Activity: every movement, newest first, 25 a page, narrowed by Filter (Direction, Status,
- * Strategy) and search. The shared feed holds all active work and the newest history, and polls
- * it; a filter reads its history from the API a page at a time and the strategy's active ids
- * once per change in the feed, never on a timer, so the list stays one batched poll. A row's
+ * Strategy, Wallet). The shared feed holds all active work and the newest history, and polls it;
+ * a filter reads its history from the API a page at a time and a strategy's or wallet's active
+ * ids once per change in the feed, never on a timer, so the list stays one batched poll. A row's
  * word comes from the feed's projection, never from the stored status a read matched.
  *
  * A "View in Earn" link clears the filter, turns to its row's page, marks it and scrolls it into
@@ -980,7 +982,7 @@ export function EarnMovements(props: EarnMovementsProps) {
         value={scope}
         onChange={(next) =>
           replaceDashboardSearchParams({
-            ...earnActivityParams({ search: "" }),
+            ...earnActivityParams({}),
             scope: next === "organization" ? null : next,
           })
         }
@@ -989,22 +991,49 @@ export function EarnMovements(props: EarnMovementsProps) {
     </div>
   );
 }
-function ScopedMovements({
+
+/**
+ * One scope's movements under the Filter and page its URL holds. A strategy or wallet named there
+ * is checked against what the Filter offers first: until its list is read nothing is listed, so no
+ * movement shows unfiltered, and nothing is asked of the API for a filter it may have to drop.
+ */
+function ScopedMovements(props: EarnMovementsProps) {
+  const t = useTranslations();
+  const scope = useActivityScope();
+  const { searchParams } = useDashboardUrlState();
+  const { shelf, shelfFailed, wallets, walletsFailed } = props;
+  const url = useMemo(
+    () => readEarnActivityParams(searchParams, { scope, shelf, wallets }),
+    [scope, searchParams, shelf, wallets]
+  );
+  if (url.waitingFor === null) return <EarnMovementList {...props} url={url} />;
+  const failed = url.waitingFor === "shelf" ? shelfFailed : walletsFailed;
+  return failed ? (
+    <Callout variant="warning">{t("DashboardEarn.activity.readFailed")}</Callout>
+  ) : (
+    <EarnMovementsSkeleton />
+  );
+}
+
+/** The movements the URL's Filter lists, a page at a time, with the controls that change it. */
+function EarnMovementList({
   link,
   onReview,
   positions,
   shelf,
-  shelfFailed,
   strategies,
+  url: { query, page: initialPage, landing, retired },
   wallets,
-}: EarnMovementsProps) {
+  walletsFailed,
+}: EarnMovementsProps & { url: EarnActivityUrl }) {
   const t = useTranslations();
   const locale = useLocale();
-  const treasury = useActivityScope() === "organization";
+  const scope = useActivityScope();
+  const treasury = scope === "organization";
   const feed = useEarnOperations();
-  const { query, search, initialPage, landing, invalidStrategy, waitingForShelf } =
-    useActivityQuery(shelf);
-  const { reads, history, listed, filterFailed, filterLoading } = useEarnActivityRows(
+  // Organization lists the feed; Customers and All list a read of their own.
+  const feedRead = !treasury || feed.operations !== undefined;
+  const { reads, history, listed, owners, filterFailed, filterLoading } = useEarnActivityRows(
     feed,
     query,
     link.operation,
@@ -1018,11 +1047,7 @@ function ScopedMovements({
       )
       .map(({ operation }) => operation.id)
   );
-  const ready =
-    !filterLoading &&
-    !filterFailed &&
-    !waitingForShelf &&
-    (!treasury || feed.operations !== undefined);
+  const ready = feedRead && !filterLoading && !filterFailed;
   const { page, pageCount, visible, setPage, reset } = usePagedList(
     listed,
     EARN_MOVEMENTS_PAGE_SIZE,
@@ -1042,16 +1067,10 @@ function ScopedMovements({
   const landed = landing && visible.some(({ operation }) => linkedIds.has(operation.id));
   useEffect(() => {
     if (!ready || (landing && !landed)) return;
-    if (landed) {
-      replaceDashboardSearchParams(earnActivityParams({ search: "" }, page));
-      return;
-    }
-    const updates: Parameters<typeof replaceDashboardSearchParams>[0] = {
-      activityPage: activityPageParam(page),
-    };
-    if (invalidStrategy) updates.activityStrategy = null;
-    replaceDashboardSearchParams(updates);
-  }, [ready, landing, landed, invalidStrategy, page]);
+    replaceDashboardSearchParams(
+      landed ? earnActivityParams({}, page) : { ...retired, activityPage: activityPageParam(page) }
+    );
+  }, [ready, landing, landed, retired, page]);
 
   const strategyOptions = useMemo(() => {
     const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
@@ -1059,29 +1078,11 @@ function ScopedMovements({
     return [...byId.values()].sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, shelf]);
 
-  // Don't present unfiltered rows while a restored strategy is being checked.
-  if (waitingForShelf && shelfFailed) {
-    return <Callout variant="warning">{t("DashboardEarn.activity.readFailed")}</Callout>;
-  }
-  if (waitingForShelf || (treasury && feed.operations === undefined && !feed.error)) {
-    return <EarnMovementsSkeleton />;
-  }
+  if (!feedRead && !feed.error) return <EarnMovementsSkeleton />;
 
-  const changeQuery = (change: Partial<EarnMovementQuery>) => {
+  const changeQuery = (next: EarnMovementQuery) => {
     reset();
-    if (change.search !== undefined) {
-      // A missing movement keeps its link for a retry until the reader takes over.
-      if (landing) replaceDashboardSearchParams(earnActivityParams({ search: "" }));
-      if (change.search === "") search.clear();
-      else search.update(change.search);
-      return;
-    }
-    replaceDashboardSearchParams(earnActivityParams({ ...query, ...change }));
-  };
-  const clearQuery = () => {
-    search.update("");
-    reset();
-    replaceDashboardSearchParams(earnActivityParams({ search: "" }));
+    replaceDashboardSearchParams(earnActivityParams(next));
   };
   const changePage = (next: number) => {
     setPage(next);
@@ -1094,24 +1095,27 @@ function ScopedMovements({
 
   return (
     <div className={HOLDINGS_MOVEMENTS_BODY} data-earn-activity>
-      {(!treasury || feed.operations !== undefined) && !nothingYet ? (
+      {feedRead && !nothingYet ? (
         <EarnActivityToolbar
-          onQueryChange={changeQuery}
+          onQueryChange={(change) => changeQuery({ ...query, ...change })}
+          owners={owners}
           query={query}
           strategyOptions={strategyOptions}
+          wallets={wallets}
+          walletsFailed={walletsFailed}
         />
       ) : null}
-      {treasury && feed.error && feed.operations !== undefined ? (
+      {treasury && feedRead && feed.error ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
       ) : null}
       <EarnActivityBody
-        failed={treasury && feed.operations === undefined}
+        failed={!feedRead}
         filterFailed={filterFailed}
         filterLoading={filterLoading}
         linkedIds={linkedIds}
         nothingYet={nothingYet}
         older={older}
-        onClear={clearQuery}
+        onClear={() => changeQuery({})}
         onReview={onReview}
         paging={{ page, pageCount, setPage: changePage }}
         queryActive={queryActive}

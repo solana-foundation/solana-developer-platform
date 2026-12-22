@@ -725,6 +725,26 @@ describe("network fees", () => {
     expect(await fees()).toMatchObject([{ lamports: 5_001 }]);
   });
 
+  it("dates the fee when the amount repair reads the receipt again", async () => {
+    const movement = await seedSubmittedDeposit("veda");
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    // An incomplete first read: no block time and no token balances.
+    getTransaction.mockResolvedValue({
+      ...receipt(movement),
+      blockTime: null,
+      tokenBalancesKnown: false,
+    });
+    await sweep("sandbox");
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized", shares_out: null });
+    expect(await fees()).toMatchObject([{ lamports: 5_001, landed_at: null }]);
+
+    getTransaction.mockResolvedValue(receipt(movement));
+    await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }));
+    expect(await fees()).toMatchObject([
+      { lamports: 5_001, landed_at: new Date(1_700_000_000_000) },
+    ]);
+  });
+
   it("settles and logs when the fee cannot be written", async () => {
     const movement = await seedSubmittedDeposit();
     getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);

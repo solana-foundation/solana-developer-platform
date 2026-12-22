@@ -46,6 +46,7 @@ export const {
   homepageOpenSignup,
   sandboxOnBeta,
   betaLabel,
+  termsAcceptanceGate,
   rampProviderMoonpay,
   rampProviderStripe,
 } = flags;

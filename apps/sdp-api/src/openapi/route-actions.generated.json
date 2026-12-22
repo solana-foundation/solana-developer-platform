@@ -161,6 +161,7 @@
   "POST /v1/organizations/:_/feedback": "feedback.execute",
   "POST /v1/organizations/:_/mainnet-access": "organizations.manage",
   "POST /v1/organizations/:_/mainnet-access/notify": "organizations.manage",
+  "POST /v1/organizations/:_/terms-acceptance": "organizations.manage",
   "POST /v1/payments/ramps/offramp/estimate": "offramp.read",
   "POST /v1/payments/ramps/offramp/start": "offramp.execute",
   "POST /v1/payments/ramps/onramp/estimate": "onramp.read",

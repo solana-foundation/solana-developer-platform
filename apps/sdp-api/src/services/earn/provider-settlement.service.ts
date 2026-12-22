@@ -21,6 +21,7 @@ import {
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
+import { recordNetworkFee } from "./network-fees";
 import { earnRuntime } from "./runtime";
 import { createVaultDeadline } from "./vault-deadline";
 
@@ -233,6 +234,11 @@ async function reconcileProviderOrder(
   const source = await getTransaction(rpc, signature(movement.signature), "finalized");
   if (source === null || !source.executionResultKnown)
     return void pendingDelivery(movement, "source_status_missing");
+  await recordNetworkFee(
+    env,
+    { id: movement.request_id, organizationId: movement.organization_id },
+    source
+  );
   if (source.err !== null)
     throw new ProviderSettlementMismatchError(
       "identity_mismatch",

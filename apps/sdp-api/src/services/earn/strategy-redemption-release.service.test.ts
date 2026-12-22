@@ -255,6 +255,7 @@ describe("current Hastra redemption release", () => {
       release_amount: "50",
       intermediate_mint: deployment.wYldsMint,
       release_creation_signature: "reviewed",
+      attempt_id: "attempt",
       signature: "cancellation",
     };
     vi.spyOn(repository, "claimUnprovenRedemptionReleases").mockResolvedValue([

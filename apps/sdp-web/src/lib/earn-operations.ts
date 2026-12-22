@@ -166,11 +166,11 @@ export function observeInEarnFeed(
 }
 
 /**
- * Walk only active work, all of it or one strategy's; terminal history is one explicit page at a
- * time.
+ * Walk only active work, all of it or one strategy's or wallet's; terminal history is one explicit
+ * page at a time.
  */
 export async function walkActiveOperations(
-  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId"> = {}
+  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId" | "walletId" | "ownerAddress"> = {}
 ): Promise<Operation[]> {
   const operations: Operation[] = [];
   const seen = new Set<string>();

@@ -17,6 +17,7 @@ export type UiMessageKey =
   | "Shared.SharedComponents.nextPage"
   | "Shared.SharedComponents.noOptionsAvailable"
   | "Shared.SharedComponents.noSearchMatches"
+  | "Shared.SharedComponents.onlySearchMatch"
   | "Shared.SharedComponents.openCalendarFor"
   | "Shared.SharedComponents.pageOf"
   | "Shared.SharedComponents.previousPage"

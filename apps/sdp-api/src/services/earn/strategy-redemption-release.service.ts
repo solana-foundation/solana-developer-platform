@@ -480,6 +480,12 @@ export async function repairRedemptionReleaseOutcomes(
         transaction.error !== null
       )
         continue;
+      const { fee, accountKeys, blockTime } = transaction;
+      await recordNetworkFee(
+        env,
+        { id: release.attempt_id, organizationId: release.organization_id },
+        { fee, accountKeys, blockTime }
+      );
       const closedCreationSignature = await proveReleasedRedemption(
         env,
         release,

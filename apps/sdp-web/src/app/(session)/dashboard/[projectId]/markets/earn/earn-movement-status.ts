@@ -3,7 +3,6 @@ import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
-  isSettlementOperationStatus,
   isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
@@ -149,6 +148,71 @@ export function isCancellingExit(operation: EarnMovementProgress): boolean {
     operation.cancelRequestedAt !== null &&
     !operation.canCancel
   );
+}
+
+/** Where a withdrawal its provider holds stands, as the record, Activity and Strategies say. */
+export type ProviderRequestState =
+  /** Its payment window ended unpaid (`expired_cancelable`), so it is there to cancel. */
+  | "ready"
+  /** Its provider holds it and has not paid (`isPendingExit`). */
+  | "waiting"
+  /**
+   * It ended, and SDP has yet to settle how (`closed_or_unknown`, or any end the withdrawal itself
+   * has not reached): paid or returned, so nothing promises either.
+   */
+  | "checking"
+  /** It is being cancelled (`isCancellingExit`). */
+  | "returning";
+
+/**
+ * Where a withdrawal its provider holds stands: the request's own last recorded status, as the API
+ * projects it (`result.withdrawalRequest`), never a deadline compared with a clock.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The state, or undefined for one no provider holds.
+ */
+export function providerRequestState(
+  operation: EarnMovementProgress & Pick<Operation, "result">
+): ProviderRequestState | undefined {
+  if (!isPendingExit(operation)) return undefined;
+  if (isCancellingExit(operation)) return "returning";
+  const status = operation.result?.withdrawalRequest?.status;
+  switch (status) {
+    case undefined:
+    case "creating":
+    case "pending":
+    case "fulfillable":
+      return "waiting";
+    case "expired_cancelable":
+      return "ready";
+    case "cancelling":
+      return "returning";
+    case "closed_or_unknown":
+    case "fulfilled":
+    case "cancelled":
+    case "failed":
+      // Only a terminal operation establishes how its request ended.
+      return "checking";
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled withdrawal request status: ${String(exhaustive)}`);
+    }
+  }
+}
+
+/**
+ * Where a pending withdrawal stands once it no longer waits to be paid. What its route quoted no
+ * longer stands then, so Activity says what was requested.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The state, or undefined while the quote stands: the withdrawal still waits to be paid,
+ *   or no provider holds it.
+ */
+export function requestPastWaiting(
+  operation: Parameters<typeof providerRequestState>[0]
+): Exclude<ProviderRequestState, "waiting"> | undefined {
+  const state = providerRequestState(operation);
+  return state === "waiting" ? undefined : state;
 }
 
 /**
@@ -467,15 +531,18 @@ export function depositInputAmount(operation: Pick<Operation, "intent" | "terms"
 }
 
 /**
- * An open request names its input. After settlement use only the proven token amount.
- * Returned shares are never a withdrawal payout.
+ * The token amount a movement names, and so the token its row's mark draws: what a completed one
+ * is proven to have moved, else what it asked to move, a cancelled one's included. Shares,
+ * everything and an unproven delivery name none, and neither does a cancelled withdrawal that
+ * gave back shares SDP can prove, which are never a payout.
  */
 export function movementTokenAmount(
-  operation: Pick<Operation, "intent" | "status" | "result" | "terms">
+  operation: Pick<Operation, "intent" | "nextAction" | "status" | "result" | "terms">
 ): { mint: string; value: string } | undefined {
   const { intent, status } = operation;
-  if (isSettlementOperationStatus(status)) return deliveredAmount(operation);
+  if (status === "completed") return deliveredAmount(operation);
   if (intent.kind === "earn.deposit") return depositInputAmount(operation);
+  if (returnedShares(operation) !== undefined) return undefined;
   return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
     ? intent.amount
     : undefined;
@@ -490,8 +557,10 @@ export function movementAmountSign(
 }
 
 /**
- * The same amount in Activity, Recent activity, Needs action and the strategy record.
- * Only completed deliveries carry a sign. A missing result never falls back to the ask.
+ * A movement's amount in its own units, the same in Recent activity, Needs action and the
+ * strategy record. Activity leads with dollars and states this where it has none
+ * (`earnMovementAmount`). Only completed deliveries carry a sign. A missing result never falls
+ * back to the ask.
  */
 export function formatMovementTickerAmount(
   operation: Operation,
