@@ -356,7 +356,9 @@ validations, the facts fill and the asset listing come first by necessity.
 request (`readOwnerHoldings`) reads a chunk of owners' Token-2022 associated
 share accounts and allowed-user records together with their vaults' quote
 accounts (vault, asset data, both mints), so a holding's shares and its value
-come from one answer. The SDK's own `getUserPosition` and `previewWithdraw`
+come from one answer. Each request runs in its own read scope
+(`withOwnVedaOperationReads`), so a chunk's SDK calls are never answered from
+another chunk's later slot. The SDK's own `getUserPosition` and `previewWithdraw`
 then run per owner, answered from that held answer, so a snapshot carries
 exactly the fields and conversion of `readVaultPositions`. It counts only the
 associated share account; it never lists an owner's token accounts. Each
