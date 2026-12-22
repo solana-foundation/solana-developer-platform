@@ -243,69 +243,26 @@ export interface PlumeOwnerHolding {
   vault: PlumeVaultDeployment;
 }
 
-async function readPlumeVaultProofs(
-  rpc: SolanaRpc,
-  vaults: readonly PlumeVaultDeployment[],
-  usdc: string
-): Promise<ReadonlyMap<string, PromiseSettledResult<PlumeVaultDeployment>>> {
-  const mintCache = verifiedMintsFor(rpc);
-  const plans = vaults.map((vault) => ({
-    vault,
-    needsMints: (mintCache.get(vault.shareMint) ?? 0) <= Date.now(),
-  }));
-  const keys = new Set(
-    plans.flatMap(({ vault, needsMints }) => vaultProofKeys(vault, needsMints, usdc))
-  );
-  let accounts: ReadonlyMap<string, PlumeAccount | null>;
-  try {
-    accounts = await readPlumeAccounts(rpc, [...keys]);
-  } catch (reason) {
-    return new Map(
-      vaults.map((vault): [string, PromiseSettledResult<PlumeVaultDeployment>] => [
-        vault.shareMint,
-        { status: "rejected", reason },
-      ])
-    );
-  }
-  const expiresAtMs = Date.now() + 300_000;
-  return new Map(
-    plans.map(({ vault, needsMints }): [string, PromiseSettledResult<PlumeVaultDeployment>] => {
-      try {
-        verifyVaultAccounts(accounts, vault, needsMints, usdc);
-        if (needsMints) mintCache.set(vault.shareMint, expiresAtMs);
-        return [vault.shareMint, { status: "fulfilled", value: vault }];
-      } catch (reason) {
-        return [vault.shareMint, { status: "rejected", reason }];
-      }
-    })
-  );
-}
-
-export async function readPlumeVaultsForOwners(
+export function readPlumeVaultsForOwners(
   rpc: SolanaRpc,
   holdings: readonly PlumeOwnerHolding[],
   usdc: string
 ): Promise<Array<PromiseSettledResult<PlumeVaultRead>>> {
-  const vaults = new Map(holdings.map(({ vault }) => [vault.shareMint, vault]));
-  const proofs = readPlumeVaultProofs(rpc, [...vaults.values()], usdc);
-  const [results] = await Promise.all([
-    readOwnerHoldings({
-      holdings,
-      assertActive: assertPlumeOperationActive,
-      derive: async ({ owner, vault }) => {
-        const shareAta = await deriveAssociatedTokenAddress(owner, vault.shareMint, TOKEN);
-        return { owner, vault, shareAta, accounts: [shareAta] };
-      },
-      fetch: (accounts) => readPlumeAccounts(rpc, accounts),
-      read: async ({ owner, vault, shareAta }, accounts) => {
-        const proof = (await proofs).get(vault.shareMint);
-        if (proof === undefined)
-          throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
-        if (proof.status === "rejected") throw proof.reason;
-        return decodeShareHolding(accounts.get(shareAta), vault, owner, shareAta);
-      },
-    }),
-    proofs,
-  ]);
-  return results;
+  const mintCache = verifiedMintsFor(rpc);
+  return readOwnerHoldings({
+    holdings,
+    assertActive: assertPlumeOperationActive,
+    derive: async ({ owner, vault }) => {
+      const shareAta = await deriveAssociatedTokenAddress(owner, vault.shareMint, TOKEN);
+      const needsMints = (mintCache.get(vault.shareMint) ?? 0) <= Date.now();
+      const accounts = [shareAta, ...vaultProofKeys(vault, needsMints, usdc)];
+      return { owner, vault, shareAta, needsMints, accounts };
+    },
+    fetch: (accounts) => readPlumeAccounts(rpc, accounts),
+    read: ({ owner, vault, shareAta, needsMints }, accounts) => {
+      const read = decodeVaultRead(accounts, { vault, shareAta, needsMints }, owner, usdc);
+      if (needsMints) mintCache.set(vault.shareMint, Date.now() + 300_000);
+      return read;
+    },
+  });
 }
