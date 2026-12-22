@@ -11,6 +11,7 @@ import {
   movementSettlement,
   movementTokenAmount,
 } from "./earn-movement-status";
+import { providerRequestState } from "./earn-withdrawal-recovery";
 import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
 /** A movement's amount as Activity states it (`earnMovementAmount`). */
@@ -71,11 +72,32 @@ function pendingPayoutAmount(
 }
 
 /**
+ * What a withdrawal asked for, once its provider request stops waiting to be paid: its shares are
+ * coming back or SDP is checking how it closed, so what its route quoted no longer stands.
+ */
+function requestedWithdrawalAmount(
+  operation: EarnMovement,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): EarnMovementAmount {
+  const requested = t("DashboardEarn.activity.requestedAmount");
+  const amount = statedTokenAmount(operation);
+  if (amount && isWellKnownUsdStableMint(amount.mint)) {
+    return { figure: formatUsd(amount.value, locale), note: requested };
+  }
+  return {
+    figure: formatMovementTickerAmount(operation, locale, t),
+    note: amount ? `${requested}\n${t("DashboardEarn.activity.noUsdPrice")}` : requested,
+  };
+}
+
+/**
  * A movement's amount as Activity states it: in dollars where SDP can stand behind them. A USD
  * stablecoin counts at face value, by its mint, as every Earn total counts it. Any other token
  * keeps its own units: SDP records no price from the time of a movement, and today's would restate
  * what was paid. A withdrawal under way shows what its route quoted as an estimate, or that the
- * amount is set when paid where the provider quotes none. Only a proven debit or credit is signed.
+ * amount is set when paid where the provider quotes none, and only what was requested once its
+ * provider request stops waiting to be paid. Only a proven debit or credit is signed.
  *
  * @param operation - The movement (`isEarnMovement`).
  * @param locale - The viewer's locale.
@@ -87,7 +109,11 @@ export function earnMovementAmount(
   locale: string,
   t: (key: MessageKey, values?: TranslationValues) => string
 ): EarnMovementAmount {
-  if (isPayoutPending(operation)) return pendingPayoutAmount(operation, locale, t);
+  if (isPayoutPending(operation)) {
+    return (providerRequestState(operation) ?? "waiting") === "waiting"
+      ? pendingPayoutAmount(operation, locale, t)
+      : requestedWithdrawalAmount(operation, locale, t);
+  }
   const ticker = formatMovementTickerAmount(operation, locale, t);
   const amount = statedTokenAmount(operation);
   if (!amount) return { figure: ticker };

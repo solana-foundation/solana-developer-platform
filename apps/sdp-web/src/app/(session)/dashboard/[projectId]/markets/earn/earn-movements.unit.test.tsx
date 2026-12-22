@@ -455,6 +455,34 @@ describe("Activity rows", () => {
     expect(cell("settled")?.textContent).toContain("99.50 USDC");
   });
 
+  it.each([
+    ["fulfillable", "Estimate", "Waiting for provider settlement"],
+    ["expired_cancelable", "Requested", "Shares ready"],
+    ["cancelling", "Requested", "Returning shares"],
+    ["closed_or_unknown", "Requested", "Checking the outcome"],
+  ] as const)(
+    "says where a %s request stands, and estimates only a payout",
+    (status, note, why) => {
+      feed.operations = [
+        withdrawal("on-request", "settling", {
+          resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+          terms: { ...deposit("terms", "queued").terms, estimate: { mint: USDC, value: "25.8" } },
+          result: settled(null, null, {
+            withdrawalRequest: { status, paymentCanStartAt: at(1), sharesRecoverableAfter: at(2) },
+          }),
+        }),
+      ];
+      renderActivity();
+
+      const [, amount, state] = within(row("on-request")).getAllByRole("cell");
+      // The Amount cell carries the phone's copy of the state, so nothing in it may disagree.
+      expect(amount?.textContent).toBe(
+        `${note === "Estimate" ? "$25.80" : "All holdings"}${note}Withdrawing${why}`
+      );
+      expect(state?.textContent).toBe(`Withdrawing${why}`);
+    }
+  );
+
   it("never displays the requested shares as a completed recovery without evidence", () => {
     const recovery = withdrawal("recovery", "completed");
     recovery.terms.inputAmount = { mint: SHARES, value: "9.999065" };
@@ -954,6 +982,40 @@ describe("Activity filter", () => {
     await user.keyboard("{Escape}");
     await pasteWallet(user, treasuryWallet.publicKey);
     await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toEqual({
+      kind: undefined,
+      scope: "all",
+      status: "movement",
+      strategyId: undefined,
+      walletId: "cwlt_treasury",
+      word: undefined,
+    });
+  });
+
+  it("keeps a customer picked from the list, even at a custody wallet's address", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [
+      depositFrom({ ownerAddress: treasuryWallet.publicKey }, "customers", 2),
+      deposit("treasurys", "completed", { createdAt: at(1) }),
+    ];
+    renderActivity();
+    const user = userEvent.setup();
+
+    // The address finds both, and each one asks for its own movements.
+    await pasteWallet(user, treasuryWallet.publicKey);
+    expect(walletChoices().listed).toEqual(["Treasury Treasu…111111", "Treasu…111111"]);
+    await user.click(screen.getByRole("menuitemradio", { name: "Treasu…111111" }));
+    expect(reads.historyFilters.at(-1)).toEqual({
+      kind: undefined,
+      ownerAddress: treasuryWallet.publicKey,
+      scope: "all",
+      status: "movement",
+      strategyId: undefined,
+      word: undefined,
+    });
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices().picked).toEqual(["Treasu…111111"]);
+    await user.click(screen.getByRole("menuitemradio", { name: "Treasury Treasu…111111" }));
     expect(reads.historyFilters.at(-1)).toEqual({
       kind: undefined,
       scope: "all",

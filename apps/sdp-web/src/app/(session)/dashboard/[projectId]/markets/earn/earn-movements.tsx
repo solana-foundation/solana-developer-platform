@@ -49,8 +49,9 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   type EarnActivityOwners,
-  earnActivityWallet,
+  type EarnActivityWalletPick,
   earnActivityWalletOptions,
+  earnActivityWalletPick,
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
@@ -80,6 +81,7 @@ import {
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
+import { PROVIDER_REQUEST_WORDS, providerRequestState } from "./earn-withdrawal-recovery";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -118,7 +120,10 @@ function movementReason(
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
-    return t(`DashboardEarn.core.status.${operation.status}` as const);
+    const request = providerRequestState(operation) ?? "waiting";
+    return request === "waiting"
+      ? t(`DashboardEarn.core.status.${operation.status}` as const)
+      : t(PROVIDER_REQUEST_WORDS[request]);
   }
   if (operation.status !== "completed") return undefined;
   const settlement = movementSettlement(operation);
@@ -173,15 +178,22 @@ function earnActivityRow<Strategy extends EarnStrategy>(
   };
 }
 
+/** What the Filter holds: the query, but for a pasted address no wallet has claimed yet. */
+interface EarnActivityPicks extends Omit<EarnMovementQuery, "wallet"> {
+  wallet?: EarnActivityWalletPick;
+}
+
 /** Filter (Direction, Status, Strategy, Wallet). */
 function EarnActivityToolbar({
   onQueryChange,
+  owners,
   query,
   strategyOptions,
   walletOptions,
   wallets,
 }: {
-  onQueryChange: (change: Partial<EarnMovementQuery>) => void;
+  onQueryChange: (change: EarnActivityPicks) => void;
+  owners: EarnActivityOwners;
   query: EarnMovementQuery;
   strategyOptions: readonly { value: string; label: string }[];
   walletOptions: readonly FilterMenuSearchOption[];
@@ -259,7 +271,8 @@ function EarnActivityToolbar({
           emptyLabel={foreignAddress}
           onChange={(value) =>
             onQueryChange({
-              wallet: value === undefined ? undefined : earnActivityWallet(value, wallets),
+              wallet:
+                value === undefined ? undefined : earnActivityWalletPick(value, wallets, owners),
             })
           }
           options={walletOptions}
@@ -930,7 +943,7 @@ function ScopedMovements({
   const scope = useActivityScope();
   const treasury = scope === "organization";
   const feed = useEarnOperations();
-  const [picks, setPicks] = useState<EarnMovementQuery>({});
+  const [picks, setPicks] = useState<EarnActivityPicks>({});
   const query = { ...picks, wallet: resolveActivityWallet(picks.wallet, scope, wallets) };
   // A newer link lands on an unfiltered list.
   const [queriedFor, setQueriedFor] = useState(link.movementId);
@@ -982,7 +995,7 @@ function ScopedMovements({
 
   if (treasury && feed.operations === undefined && !feed.error) return <EarnMovementsSkeleton />;
 
-  const changeQuery = (change: Partial<EarnMovementQuery>) => {
+  const changeQuery = (change: EarnActivityPicks) => {
     setPicks((current) => ({ ...current, ...change }));
     reset();
   };
@@ -1000,6 +1013,7 @@ function ScopedMovements({
       {(!treasury || feed.operations !== undefined) && !nothingYet ? (
         <EarnActivityToolbar
           onQueryChange={changeQuery}
+          owners={owners}
           query={query}
           strategyOptions={strategyOptions}
           walletOptions={walletOptions}

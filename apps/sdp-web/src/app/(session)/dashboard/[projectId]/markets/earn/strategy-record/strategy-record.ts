@@ -20,8 +20,9 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
-  awaitsProviderRequest,
   earnWithdrawalPositionIds,
+  type ProviderRequestState,
+  providerRequestState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import {
   type HoldingsAllocationPosition,
@@ -263,17 +264,7 @@ export function strategyRecordWithdrawals(
 
 /** Where a provider withdrawal request stands, as the record's Withdrawal requests block says. */
 export type StrategyRecordRequestState =
-  /** Its payment window ended unpaid (`expired_cancelable`): its shares can come back. */
-  | "ready"
-  /** Its shares are set aside and the provider has not paid (`awaitsProviderRequest`). */
-  | "waiting"
-  /**
-   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned,
-   * so the record promises neither.
-   */
-  | "checking"
-  /** Its shares are on their way back (`cancelling`). */
-  | "returning"
+  | ProviderRequestState
   /** The request was cancelled and its shares came back, with no payout (Shares returned). */
   | "returned";
 
@@ -301,23 +292,10 @@ export interface StrategyRecordRequest {
   readonly positionId: string | undefined;
 }
 
-/**
- * A request's state: the request's own last recorded status while its withdrawal settles, as
- * the API projects it (`result.withdrawalRequest`), never a deadline compared with a clock.
- */
-function providerRequestState(operation: Operation): StrategyRecordRequestState | undefined {
-  if (awaitsProviderRequest(operation)) {
-    switch (operation.result?.withdrawalRequest?.status) {
-      case "expired_cancelable":
-        return "ready";
-      case "cancelling":
-        return "returning";
-      case "closed_or_unknown":
-        return "checking";
-      default:
-        return "waiting";
-    }
-  }
+/** A request's state while its withdrawal settles (`providerRequestState`), then its return. */
+function recordRequestState(operation: Operation): StrategyRecordRequestState | undefined {
+  const open = providerRequestState(operation);
+  if (open !== undefined) return open;
   return isEarnMovement(operation) && earnMovementStatus(operation).word === "sharesReturned"
     ? "returned"
     : undefined;
@@ -372,7 +350,7 @@ export function strategyRecordRequests(
   const requests: StrategyRecordRequest[] = [];
   for (const operation of operations ?? []) {
     if (!isStrategyCustodyWithdrawal(operation, strategy, positionIds)) continue;
-    const state = providerRequestState(operation);
+    const state = recordRequestState(operation);
     if (state === undefined) continue;
     const named = earnWithdrawalPositionIds(operation);
     const source = operation.result?.source;

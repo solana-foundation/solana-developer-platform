@@ -1,3 +1,4 @@
+import { EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
 import {
   isTerminalOperationStatus,
   MOVEMENT_OPERATION_STATUSES,
@@ -20,6 +21,17 @@ const SHARES = "Share1111111111111111111111111111111111111";
 const IN_FLIGHT = MOVEMENT_OPERATION_STATUSES.filter(
   (status) => !isTerminalOperationStatus(status)
 );
+
+type OpenRequestStatus = (typeof EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)[number];
+/** Whether each open provider request can still be paid, and so keeps what its route quoted. */
+const STILL_PAYABLE = {
+  creating: true,
+  pending: true,
+  fulfillable: true,
+  expired_cancelable: false,
+  cancelling: false,
+  closed_or_unknown: false,
+} as const satisfies Record<OpenRequestStatus, boolean>;
 
 type Result = NonNullable<Operation["result"]>;
 type Ask = Extract<Operation["intent"], { kind: "earn.withdraw" }>["amount"];
@@ -157,6 +169,51 @@ describe("earnMovementAmount", () => {
       expect(
         amountOf(withdrawal({ status, terms, result: settled({ mint: USDC, value: "5" }) }))
       ).toEqual({ figure: "$99.87", note: "Estimate" });
+    }
+  );
+
+  it.each(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
+    "estimates a payout on a %s request only while it can still be paid",
+    (request) => {
+      const waiting = (ask: Ask) =>
+        amountOf(
+          withdrawal(
+            {
+              status: "settling",
+              resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
+              terms: { ...noTerms, estimate: { mint: USDC, value: "25.8" } },
+              result: settled(null, {
+                settlementOutcome: null,
+                withdrawalRequest: {
+                  status: request,
+                  paymentCanStartAt: null,
+                  sharesRecoverableAfter: null,
+                },
+              }),
+            },
+            ask
+          )
+        );
+      const asked: [Ask, ReturnType<typeof amountOf>][] = [
+        [{ kind: "all" }, { figure: "All holdings", note: "Requested" }],
+        [
+          { kind: "shares", value: "12.5" },
+          { figure: "12.50 shares", note: "Requested" },
+        ],
+        [
+          { kind: "token", mint: USDC, value: "26" },
+          { figure: "$26.00", note: "Requested" },
+        ],
+        [
+          { kind: "token", mint: USDY, value: "1.5" },
+          { figure: "1.50 USDY", note: "Requested\nNo USD price" },
+        ],
+      ];
+      for (const [ask, requested] of asked) {
+        expect(waiting(ask)).toEqual(
+          STILL_PAYABLE[request] ? { figure: "$25.80", note: "Estimate" } : requested
+        );
+      }
     }
   );
 

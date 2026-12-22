@@ -1424,6 +1424,7 @@
       "estimate": "Estimate",
       "setWhenPaid": "Set when paid",
       "requested": "{amount} requested",
+      "requestedAmount": "Requested",
       "noUsdPrice": "No USD price",
       "wallet": "Wallet",
       "walletSearch": "Name or address",

@@ -38,32 +38,49 @@ export function earnActivityWalletValue(wallet: OperationSource): string {
   return "walletId" in wallet ? wallet.walletId : wallet.ownerAddress;
 }
 
-/** The wallet a Filter value names: one of these custody wallets, else a customer's address. */
-export function earnActivityWallet(
+/**
+ * The wallet Activity's Filter holds: one its list names, or an address pasted that no row has
+ * named, which may yet prove to be a custody wallet's (`resolveActivityWallet`).
+ */
+export type EarnActivityWalletPick = OperationSource | { address: string };
+
+/**
+ * The wallet a Filter value names. One address can be a custody wallet's and a customer's at once,
+ * so a customer the list names is kept apart from an address only pasted.
+ *
+ * @param value - A custody wallet's SDP id, or an address (`earnActivityWalletValue`).
+ * @param wallets - The custody wallets read so far.
+ * @param owners - The customer wallets rows have named.
+ * @returns The pick.
+ */
+export function earnActivityWalletPick(
   value: string,
-  wallets: readonly EarnFundingWallet[] | undefined
-): OperationSource {
-  return wallets?.some(({ id }) => id === value) ? { walletId: value } : { ownerAddress: value };
+  wallets: readonly EarnFundingWallet[] | undefined,
+  owners: EarnActivityOwners
+): EarnActivityWalletPick {
+  if (wallets?.some(({ id }) => id === value)) return { walletId: value };
+  return owners.has(value) ? { ownerAddress: value } : { address: value };
 }
 
 /**
- * The wallet to ask the API for, given the one picked. In All, an address pasted before the custody
- * wallets are read passes for a customer's, which would list none of its movements, so it becomes
- * the custody wallet it belongs to once they are.
+ * The wallet to ask the API for, given the one picked. A pasted address is a customer's unless, in
+ * All, a custody wallet has it. That holds for one pasted before those wallets are read, which
+ * would otherwise list none of its movements. A wallet picked from the list stays as picked.
  *
- * @param picked - The wallet the Filter holds, if any.
+ * @param pick - The wallet the Filter holds, if any.
  * @param scope - Only All lists both kinds of wallet.
  * @param wallets - The custody wallets read so far.
  * @returns The wallet to filter by.
  */
 export function resolveActivityWallet(
-  picked: OperationSource | undefined,
+  pick: EarnActivityWalletPick | undefined,
   scope: ActivityScope,
   wallets: readonly EarnFundingWallet[] | undefined
 ): OperationSource | undefined {
-  if (scope !== "all" || picked === undefined || !("ownerAddress" in picked)) return picked;
-  const custody = wallets?.find(({ publicKey }) => publicKey === picked.ownerAddress);
-  return custody === undefined ? picked : { walletId: custody.id };
+  if (pick === undefined || !("address" in pick)) return pick;
+  const custody =
+    scope === "all" ? wallets?.find(({ publicKey }) => publicKey === pick.address) : undefined;
+  return custody === undefined ? { ownerAddress: pick.address } : { walletId: custody.id };
 }
 
 /**

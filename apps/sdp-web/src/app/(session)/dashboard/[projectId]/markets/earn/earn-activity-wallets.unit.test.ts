@@ -3,8 +3,8 @@ import type { ActivityScope } from "@sdp/types/unified-transactions";
 import { describe, expect, it } from "vitest";
 import {
   type EarnActivityOwners,
-  earnActivityWallet,
   earnActivityWalletOptions,
+  earnActivityWalletPick,
   earnActivityWalletValue,
   pastedActivityWallet,
   rememberActivityOwners,
@@ -96,30 +96,45 @@ describe("pastedActivityWallet", () => {
   });
 });
 
-describe("a wallet's value in the Filter", () => {
-  it("goes back to the wallet the API is asked for", () => {
+describe("earnActivityWalletPick", () => {
+  it("goes back from a listed value to the wallet it names", () => {
     for (const wallet of [{ walletId: "cwlt_treasury" }, { ownerAddress: ACME }]) {
-      expect(earnActivityWallet(earnActivityWalletValue(wallet), wallets)).toEqual(wallet);
+      expect(earnActivityWalletPick(earnActivityWalletValue(wallet), wallets, owners)).toEqual(
+        wallet
+      );
     }
+  });
+
+  it("keeps an address no row has named apart, until one does", () => {
+    const pasted = { address: TREASURY };
+    expect(earnActivityWalletPick(TREASURY, undefined, owners)).toEqual(pasted);
+    // The pick stays listed, and choosing it again there names no customer.
+    expect(values("all", { ownerAddress: TREASURY })).toContain(TREASURY);
+    expect(earnActivityWalletPick(TREASURY, wallets, owners)).toEqual(pasted);
+    expect(earnActivityWalletPick(TREASURY, wallets, new Map([[TREASURY, "acme"]]))).toEqual({
+      ownerAddress: TREASURY,
+    });
   });
 });
 
 describe("resolveActivityWallet", () => {
-  it("turns a custody address picked before the wallets were read into its wallet", () => {
-    const early = { ownerAddress: TREASURY };
-    expect(resolveActivityWallet(early, "all", undefined)).toBe(early);
-    expect(resolveActivityWallet(early, "all", [])).toBe(early);
-    expect(resolveActivityWallet(early, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
+  it("turns a pasted custody address into its wallet, once the wallets are read", () => {
+    const pasted = { address: TREASURY };
+    const customer = { ownerAddress: TREASURY };
+    expect(resolveActivityWallet(pasted, "all", undefined)).toEqual(customer);
+    expect(resolveActivityWallet(pasted, "all", [])).toEqual(customer);
+    expect(resolveActivityWallet(pasted, "all", wallets)).toEqual({ walletId: "cwlt_treasury" });
+    // Customers takes no custody wallet, so there the address is only ever a customer's.
+    expect(resolveActivityWallet(pasted, "customers", wallets)).toEqual(customer);
+    expect(resolveActivityWallet({ address: ACME }, "all", wallets)).toEqual({
+      ownerAddress: ACME,
+    });
   });
 
-  it("leaves any other pick alone, and Customers' too, where the API takes no custody wallet", () => {
-    const customer = { ownerAddress: ACME };
-    const custody = { walletId: "cwlt_ops" };
-    const inCustomers = { ownerAddress: TREASURY };
-    expect(resolveActivityWallet(customer, "all", wallets)).toBe(customer);
-    expect(resolveActivityWallet(custody, "all", wallets)).toBe(custody);
-    expect(resolveActivityWallet(inCustomers, "customers", wallets)).toBe(inCustomers);
-    expect(resolveActivityWallet(undefined, "all", wallets)).toBeUndefined();
+  it("leaves a wallet picked from the list alone, a customer at a custody address included", () => {
+    for (const pick of [{ ownerAddress: TREASURY }, { walletId: "cwlt_ops" }, undefined]) {
+      expect(resolveActivityWallet(pick, "all", wallets)).toBe(pick);
+    }
   });
 });
 

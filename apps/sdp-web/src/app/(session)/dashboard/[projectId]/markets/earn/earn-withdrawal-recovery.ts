@@ -1,5 +1,6 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation, OperationWithdrawalRequest } from "@sdp/types/operations";
+import type { MessageKey } from "@/i18n/messages";
 
 /**
  * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
@@ -23,6 +24,49 @@ export function awaitsProviderRequest(operation: Operation): boolean {
     operation.status === "settling" &&
     operation.resourceRef?.kind === "earn.withdrawal_request"
   );
+}
+
+/** Where an open provider request stands, as the strategy record and Activity say. */
+export type ProviderRequestState =
+  /** Its payment window ended unpaid (`expired_cancelable`): its shares can come back. */
+  | "ready"
+  /** Its shares are set aside and the provider has not paid (`awaitsProviderRequest`). */
+  | "waiting"
+  /**
+   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned, so
+   * nothing promises either.
+   */
+  | "checking"
+  /** Its shares are on their way back (`cancelling`). */
+  | "returning";
+
+/** Each state in words, the same wherever a request is listed. */
+export const PROVIDER_REQUEST_WORDS = {
+  ready: "DashboardMarkets.strategyRecord.requestReady",
+  waiting: "DashboardMarkets.strategyRecord.requestWaiting",
+  checking: "DashboardMarkets.strategyRecord.requestChecking",
+  returning: "DashboardMarkets.strategyRecord.requestReturning",
+} as const satisfies Record<ProviderRequestState, MessageKey>;
+
+/**
+ * Where the provider request a withdrawal waits on stands: the request's own last recorded status,
+ * as the API projects it (`result.withdrawalRequest`), never a deadline compared with a clock.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The state, or undefined for an operation that waits on no request.
+ */
+export function providerRequestState(operation: Operation): ProviderRequestState | undefined {
+  if (!awaitsProviderRequest(operation)) return undefined;
+  switch (operation.result?.withdrawalRequest?.status) {
+    case "expired_cancelable":
+      return "ready";
+    case "cancelling":
+      return "returning";
+    case "closed_or_unknown":
+      return "checking";
+    default:
+      return "waiting";
+  }
 }
 
 /** A provider request whose payment window ended unpaid, dated by the end of that window. */

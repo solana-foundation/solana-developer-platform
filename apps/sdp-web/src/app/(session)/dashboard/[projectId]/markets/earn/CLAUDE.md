@@ -86,7 +86,11 @@ Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
 face value, by its mint, with its token amount beneath, except USDC, whose line
 only a screen reader gets. A withdrawal under way shows its route's quote marked
 Estimate, or Set when paid over what was requested where the provider quotes
-none. A token with no USD price keeps its own units and says so: SDP records no
+none. Once its provider request can no longer be paid, or SDP is still checking
+how it closed (`providerRequestState`), it never shows that quote: Amount states
+what was requested, marked Requested, and the row's reason is the record's word
+for the request (Shares ready, Returning shares, Checking the outcome). A token
+with no USD price keeps its own units and says so: SDP records no
 price from the time of a movement, so never value one at today's. Recent
 activity, Needs action and the strategy record keep token amounts
 (`formatMovementTickerAmount`).
@@ -128,10 +132,12 @@ Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope
 that lists no such wallet, so a scope change drops the Filter. It offers the
 custody wallets and, in Customers and All, the customers rows have named so far:
-no read lists every customer, so any other is found by pasting its address. A
-custody wallet's pasted address picks that wallet, never an owner, even one
-pasted before the wallets are read (`resolveActivityWallet`), and in Organization
-any other address says to switch to All.
+no read lists every customer, so any other is found by pasting its address. One
+address can be a custody wallet's and a customer's at once: a customer picked by
+its entry stays that customer (`earnActivityWalletPick`), and only an address no
+row has named goes to the custody wallet it belongs to, even one pasted before
+the wallets are read (`resolveActivityWallet`). In Organization any other address
+says to switch to All.
 
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
@@ -207,7 +213,8 @@ previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
-(`result.withdrawalRequest.status`, never a deadline against the clock): Shares
+(`providerRequestState`, which Activity reads too: `result.withdrawalRequest.status`,
+never a deadline against the clock): Shares
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
 (from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
 promises neither payment nor return), Returning shares (`cancelling`), then

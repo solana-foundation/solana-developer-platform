@@ -54,6 +54,7 @@ import {
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { useEarnSubmissionsMoving } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import { PROVIDER_REQUEST_WORDS } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
   HOLDINGS_AVAILABILITY_LABELS,
@@ -1531,10 +1532,7 @@ const REQUEST_STATE_TONES = {
 } as const satisfies Record<StrategyRecordRequestState, StatusTone>;
 
 const REQUEST_STATE_WORDS = {
-  ready: "DashboardMarkets.strategyRecord.requestReady",
-  waiting: "DashboardMarkets.strategyRecord.requestWaiting",
-  checking: "DashboardMarkets.strategyRecord.requestChecking",
-  returning: "DashboardMarkets.strategyRecord.requestReturning",
+  ...PROVIDER_REQUEST_WORDS,
   returned: "DashboardMarkets.strategyRecord.requestReturned",
 } as const satisfies Record<StrategyRecordRequestState, MessageKey>;
 
