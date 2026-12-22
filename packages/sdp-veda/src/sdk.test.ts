@@ -82,7 +82,9 @@ vi.mock("@vedatech/svm-sdk", async (importOriginal) => ({
   },
 }));
 vi.mock("./mint", () => ({ readMintDecimals: mocks.readMintDecimals }));
-vi.mock("./accounts", () => ({
+// Partial: `initializedAccounts` stays real and reads through `fetch` below.
+vi.mock("./accounts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./accounts")>()),
   accountExists: mocks.accountExists,
   minimumBalanceForRentExemption: mocks.minimumBalanceForRentExemption,
 }));
@@ -223,6 +225,17 @@ interface AssetDataFixture {
 /** The fronted asset's own account, or null while the chain holds none. */
 let assetData: AssetDataFixture | null = null;
 
+/** Token accounts the chain already holds. */
+let tokenAccounts: ReadonlySet<string> = new Set();
+
+const RPC_TOKEN_ACCOUNT = {
+  data: ["", "base64"],
+  executable: false,
+  lamports: 2_039_280,
+  owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  space: 0,
+};
+
 function frontedAssetData(fields: Partial<AssetDataFixture>): AssetDataFixture {
   return {
     assetMint: USDC_DEVNET,
@@ -253,7 +266,7 @@ function rpcAssetData(fixture: AssetDataFixture) {
 
 /**
  * Answer each batched read at a slot past every scope's floor: every account
- * absent but the fronted asset's own, which is `assetData`.
+ * absent but the fronted asset's own, which is `assetData`, and `tokenAccounts`.
  */
 function answerAccountReads() {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
@@ -264,9 +277,10 @@ function answerAccountReads() {
       VAULT,
       address(USDC_DEVNET)
     );
-    const value = sent.params[0].map((key) =>
-      key === assetDataAddress && assetData !== null ? rpcAssetData(assetData) : null
-    );
+    const value = sent.params[0].map((key) => {
+      if (tokenAccounts.has(key)) return RPC_TOKEN_ACCOUNT;
+      return key === assetDataAddress && assetData !== null ? rpcAssetData(assetData) : null;
+    });
     const result = { context: { slot: 150 }, value };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: sent.id, result }), {
       headers: { "content-type": "application/json" },
@@ -281,6 +295,7 @@ beforeEach(() => {
   resetVedaReadCaches();
   heldReads = [];
   assetData = null;
+  tokenAccounts = new Set();
   answerAccountReads();
 });
 
@@ -832,7 +847,7 @@ describe("rent attribution and share-account truth", () => {
    * re-funded, or a zero-SOL custody wallet fails its first deposit with the
    * fee sponsored and the rent not — the smoky failure of 2026-09-02.
    */
-  it("charges the sponsor for every ATA create, preserving order and count", async () => {
+  it("charges the sponsor for every missing ATA, preserving order", async () => {
     primeDepositWithCreates();
     mocks.accountExists.mockResolvedValue(false);
 
@@ -850,13 +865,26 @@ describe("rent attribution and share-account truth", () => {
     expect(mocks.accountExists).toHaveBeenCalledWith(expect.anything(), "confirmed", SHARE_ATA);
   });
 
-  it("reports createsShareAccount false when the share account already exists", async () => {
+  // Kora charges the sponsor full rent for each create it funds, even a no-op,
+  // which put every sponsored deposit over mainnet's per-transaction cap.
+  it("creates only the missing accounts when a sponsor pays, and still reports the share account", async () => {
     primeDepositWithCreates();
     mocks.accountExists.mockResolvedValue(true);
+    tokenAccounts = new Set([SHARE_ATA, VAULT_ATA]);
 
-    const plan = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
+    const repeat = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
 
-    expect(plan.createsShareAccount).toBe(false);
+    expect(repeat.instructions).toEqual([depositInstruction]);
+    expect(repeat.createsShareAccount).toBe(false);
+
+    mocks.accountExists.mockResolvedValue(false);
+    tokenAccounts = new Set([VAULT_ATA]);
+
+    const first = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
+
+    expect(first.instructions).toHaveLength(2);
+    expect(first.instructions[0]?.accounts?.[1]).toEqual({ address: SHARE_ATA, role: 1 });
+    expect(first.createsShareAccount).toBe(true);
   });
 
   it("leaves the owner as the funding payer when no rentPayer is supplied", async () => {
@@ -869,6 +897,8 @@ describe("rent attribution and share-account truth", () => {
     expect(plan.instructions[1]?.accounts?.[0]).toEqual({ address: OWNER, role: 3 });
     // Truth about rent is reported either way — the funder differs, not the fact.
     expect(plan.createsShareAccount).toBe(true);
+    // A wallet-paid create of an existing account is free, so nobody asks.
+    expect(heldReads.flatMap((read) => read.addresses)).not.toContain(VAULT_ATA);
   });
 
   it("omits createsShareAccount when the plan creates no share account", async () => {
