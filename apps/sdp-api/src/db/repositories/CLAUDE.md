@@ -72,7 +72,7 @@ builds on the same watch. Only a verified finalized receipt consumes a build.
 Pin a matching signature before reading its receipt so retries survive missing
 history pages. A finalized receipt that contradicts its build ends the scan as
 `held`, never claimed again; it stays pinned, and
-`PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
+`pendingOwnerTransactionPositionsSql` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
 A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
 searched. Use the signature saved with that slot (0342) as the next pass's

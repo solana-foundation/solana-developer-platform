@@ -69,7 +69,7 @@ export interface EarnPositionHolding {
   updatedAt: string;
 }
 
-function toWalletPositionWire(
+export function toWalletPositionWire(
   holding: EarnPositionHolding,
   hydrated: HydratedVaultPositionValue | undefined
 ): EarnCoreSummaryPosition {

@@ -27,10 +27,11 @@ export async function customerHistory(
   scope: OperationScope,
   current: readonly EarnPositionRow[],
   page: HydratedEarnPage,
-  liveReadStartedAt: number
+  liveReadStartedAt: number,
+  owners?: readonly string[]
 ) {
   const { live } = page;
-  const rows = await listCustomerHistory(db, scope);
+  const rows = await listCustomerHistory(db, scope, owners);
   const ledgerRead = await readSettledPrincipals(
     repo,
     scope,

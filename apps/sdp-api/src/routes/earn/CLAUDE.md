@@ -33,6 +33,9 @@ two dashboard-only customer routes and six WisdomTree onboarding operations:
   invalid date still returns 403.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
+- `GET /customers`: dashboard sessions only (an API key gets 403), internal
+  document only. Pages the Customers tab's wallets in SQL; see "Positions and
+  provider reads".
 
 Shared `/v1/operations` supplies list, detail, submit, refresh and cancellation.
 There are no other Earn catalogue, preview, build, submit, movement or program
@@ -504,6 +507,19 @@ next full pass. Waiting makes no receipt RPC and logs `wait_seconds` on
 `sdp_api_earn_owner_withdrawal_waiting`. After two hours, the operations
 queue reports the wait to the existing Earn processing delay alert.
 A catalogue mismatch leaves only the original instrument unavailable.
+
+`GET /customers` decides each wallet's status in one statement
+(`listEarnCustomerPage`): `active` while it has an open holding (a position
+`listWalletPositions` returns with `customerDepositRoutesOnly`, or an active
+watch no such position claims) or a pending ledger on a tracked history
+position (`pendingLedgerPositionsSql`, the facts `aggregatePositionLedgers`
+sums); `closed` while it is only in `listCustomerHistory`. Reuse the exported
+SQL fragments; never copy a predicate. Wallets sort by their newest holding,
+then address, and `total` counts the same filtered set. Only the page's open
+holdings are read live, through `hydrateEarnPositionRows` as the summary reads
+them; membership never depends on that read. A holding the read proves empty
+is left out, one it could not read stays without values, and a closed page or
+a wallet with no open holding makes no RPC call.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

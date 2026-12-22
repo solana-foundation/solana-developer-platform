@@ -37,7 +37,7 @@ import {
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { conflict, internalError } from "@/lib/errors";
-import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
+import { CUSTOMER_DEPOSIT_ROUTE_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
   EARN_OPEN_PROVIDER_ORDER_SQL,
@@ -46,7 +46,7 @@ import {
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
-import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
+import { pendingOwnerTransactionPositionsSql } from "./earn-owner-transaction-scans";
 import {
   CURRENT_REDEMPTION_RELEASED_AT_SQL,
   FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL,
@@ -334,6 +334,7 @@ export interface EarnMovementsRepository {
     projectId: string;
     environment: SdpEnvironment;
     ownerAddress?: string;
+    ownerAddresses?: readonly string[];
     limit: number;
     before: EarnMovementCursor | null;
   }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
@@ -1181,7 +1182,7 @@ async function getFulfilledQueueMovement(
  * imported holding (unknown cost basis, claimed from a verified live balance)
  * needs no movement: its balance, not SDP history, made it a holding.
  */
-const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
+export const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
                AND activated_at IS NOT NULL
                AND (
                  closed_at IS NULL
@@ -1299,6 +1300,151 @@ export const SETTLED_MOVEMENT_SQL = `CASE WHEN direction = 'deposit' AND status 
     CASE WHEN direction = 'withdrawal' AND status = 'finalized'
                AND token_amount_settled IS NULL
          THEN 1 ELSE 0 END AS unvalued_withdrawal_count`;
+
+function positionLedgerFactsSql(holdings: string, changedSince: string) {
+  return `
+             SELECT position_id,
+                    ${SETTLED_MOVEMENT_SQL},
+                    CASE WHEN status IN ('requested', 'submitted', 'confirmed')
+                         THEN 1 ELSE 0 END AS unsettled_movement_count,
+                    0 AS open_withdrawal_request_count,
+                    CASE WHEN sdp_try_parse_timestamp(updated_at) >= ${changedSince}::timestamptz THEN 1 ELSE 0 END AS recent_change_count,
+                    CASE WHEN status = 'finalized' AND amount_settled::numeric IS DISTINCT FROM 0
+                         THEN jsonb_build_object(
+                           'kind', direction, 'at', sdp_format_timestamp(sdp_try_parse_timestamp(created_at)),
+                           'id', id, 'before', provider_data ->> 'sharesBefore', 'slot', provider_data ->> 'receiptSlot',
+                           'shares', CASE WHEN direction = 'deposit' THEN shares_out ELSE amount_settled END,
+                           'amount', CASE WHEN direction = 'deposit' THEN amount_settled ELSE token_amount_settled END
+                         ) END AS event
+               FROM earn_movements
+              WHERE organization_id = ?
+                AND environment = ?
+                AND position_id IN (${holdings})
+                -- A request owns its units, timing and payout. Count it once,
+                -- including when the fulfillment writer has materialized it.
+                AND withdrawal_request_id IS NULL
+              UNION ALL
+              -- Its own counter, not an unsettled movement: an open request can
+              -- stay open for days, and the reason it drives says so.
+              SELECT request.position_id,
+                     0::numeric,
+                     0,
+                     CASE WHEN request.status = 'fulfilled'
+                          THEN COALESCE(persisted.token_amount_settled, request.assets_paid, '0')::numeric
+                          ELSE 0::numeric END,
+                     CASE WHEN request.status = 'fulfilled' THEN 1 ELSE 0 END,
+                     CASE WHEN request.status = 'fulfilled' AND (CASE WHEN persisted.id IS NULL THEN request.assets_paid ELSE persisted.token_amount_settled END) IS NULL
+                          THEN 1 ELSE 0 END,
+                     0,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                               AND released.finalized_at IS NULL THEN 1 ELSE 0 END,
+                     CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
+                                        released.finalized_at,
+                                        sdp_try_parse_timestamp(persisted.updated_at)) >= ${changedSince}::timestamptz THEN 1 ELSE 0 END,
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                               OR released.finalized_at IS NOT NULL THEN jsonb_build_object(
+                       'kind', CASE WHEN released.finalized_at IS NOT NULL THEN 'cancelled' ELSE request.status END,
+                       'id', request.id, 'closingSlot', inventory.closing_slot::text,
+                       'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
+                       'closedAt', sdp_format_timestamp(COALESCE(released.finalized_at,
+                         sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at)))),
+                       'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot::text,
+                       'amount', COALESCE(persisted.token_amount_settled, request.assets_paid),
+                       'intermediateMint', request.intermediate_mint,
+                       'intermediateAmount', request.intermediate_amount
+                     ) END
+                FROM earn_vault_withdrawal_requests request
+                LEFT JOIN earn_request_balances inventory ON inventory.request_id = request.id
+                  AND inventory.organization_id = request.organization_id
+                  AND inventory.environment = request.environment AND inventory.status = 'active'
+                LEFT JOIN earn_movements persisted ON persisted.withdrawal_request_id = request.id
+                  AND persisted.position_id = request.position_id
+                  AND persisted.organization_id = request.organization_id
+                  AND persisted.environment = request.environment
+               -- A released redemption keeps the status it last had. This is
+               -- what tells it apart from one the provider still has to pay.
+               CROSS JOIN LATERAL (
+                 SELECT CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                             THEN ${CURRENT_REDEMPTION_RELEASED_AT_SQL} END AS finalized_at
+               ) released
+               WHERE request.organization_id = ?
+                 AND request.environment = ?
+                 AND request.position_id IN (${holdings})
+               UNION ALL
+               SELECT position_id, 0::numeric, 0, 0::numeric, 0, 0, 0, 0, 0,
+                      jsonb_build_object('kind', 'balance', 'id', position_id,
+                        'at', sdp_format_timestamp(observed_at), 'newestSlot', newest_slot, 'shares', shares,
+                        'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
+                 FROM earn_position_observations
+                WHERE status = 'active' AND organization_id = ? AND environment = ?
+                  AND position_id IN (${holdings})
+               UNION ALL
+               -- An execution the custody provider owns is a movement in
+               -- flight: while it is open the provider may still settle it,
+               -- and a completed one whose ledger row is not yet recorded
+               -- already raises the live position value. Either way the
+               -- ledger withholds it, so an in-flight deposit never counts
+               -- as yield. Failed and cancelled executions settle nothing.
+               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
+                      0::numeric,
+                      0,
+                      0::numeric,
+                      0,
+                      0,
+                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
+                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
+                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
+                                              THEN queued.release_finalized_at IS NULL
+                                              WHEN queued.id IS NOT NULL
+                                              THEN queued.consumed_action_id IS NULL
+                                              ELSE direct.movement_id IS NULL END))
+                           THEN 1 ELSE 0 END,
+                      0,
+                      CASE WHEN execution.updated_at >= ${changedSince} THEN 1 ELSE 0 END,
+                      NULL
+                 FROM custody_async_transactions execution
+                 JOIN operation_attempts attempt
+                       ON attempt.id = execution.external_id
+                      AND attempt.organization_id = execution.organization_id
+                      AND attempt.project_id = execution.project_id
+                      AND attempt.environment = execution.environment
+                 LEFT JOIN earn_wallet_transactions direct
+                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
+                      AND attempt.build_ref ->> 'id' = direct.id
+                      AND direct.organization_id = attempt.organization_id
+                      AND direct.project_id = attempt.project_id
+                      AND direct.environment = attempt.environment
+                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
+                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = queued.id
+                      AND queued.organization_id = attempt.organization_id
+                      AND queued.project_id = attempt.project_id
+                      AND queued.environment = attempt.environment
+                 LEFT JOIN earn_positions pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
+                      AND pending_position.kind = 'vault_direct'
+                      AND pending_position.organization_id = execution.organization_id
+                      -- The position key is wallet-scoped, including historical rows with no project.
+                      AND pending_position.environment = execution.environment
+                      AND pending_position.provider = direct.provider
+                      AND pending_position.vault_address = direct.vault_address
+                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
+                WHERE execution.organization_id = ?
+                  AND execution.environment = ?
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) IN (${holdings})
+               UNION ALL
+               -- A matching receipt always withholds. Before the scan finds it,
+               -- a prepared build only blocks inference of a balance change.
+               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, pending.matched::int, 0, 0,
+                      jsonb_build_object('kind', 'prepared')
+                 FROM (${pendingOwnerTransactionPositionsSql(holdings)}) pending`;
+}
+
+export function pendingLedgerPositionsSql(holdings: string) {
+  return `SELECT position_id FROM (${positionLedgerFactsSql(holdings, "NULL")}) facts
+    GROUP BY position_id
+    HAVING SUM(unsettled_movement_count) > 0 OR SUM(open_withdrawal_request_count) > 0`;
+}
 
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
@@ -1433,17 +1579,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
 
     async listWalletPositions(params) {
       const beforeClause = params.before ? "AND (created_at, id) < (?, ?)" : "";
-      // A watch survives handoff as evidence of a preparation. Deposits in
-      // the ledger also qualify holdings opened before watches existed.
       const customerClause = params.customerDepositRoutesOnly
-        ? `AND (EXISTS (SELECT 1 FROM earn_movements m
-                         WHERE m.position_id = earn_positions.id AND m.direction = 'deposit')
-                OR EXISTS (SELECT 1 FROM earn_customer_routes r
-                            WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}))`
+        ? `AND ${CUSTOMER_DEPOSIT_ROUTE_POSITION_SQL}`
         : "";
       const ownerClause = params.ownerAddress ? "AND owner_address = ?" : "";
+      const ownersClause = params.ownerAddresses ? "AND owner_address = ANY(?::text[])" : "";
       const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
+      const ownersValues = params.ownerAddresses ? [params.ownerAddresses] : [];
       const result = await db
         .prepare(
           `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
@@ -1454,6 +1597,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                AND ${VISIBLE_VAULT_POSITION_SQL}
                ${customerClause}
                ${ownerClause}
+               ${ownersClause}
                ${beforeClause}
              ORDER BY created_at DESC, id DESC
              LIMIT ?`
@@ -1463,6 +1607,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.projectId,
           params.environment,
           ...ownerValues,
+          ...ownersValues,
           ...beforeValues,
           params.limit + 1
         )
@@ -1783,141 +1928,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            ), holdings AS (
              SELECT id FROM requested UNION SELECT sibling_id FROM siblings
            ), facts AS (
-             SELECT position_id,
-                    ${SETTLED_MOVEMENT_SQL},
-                    CASE WHEN status IN ('requested', 'submitted', 'confirmed')
-                         THEN 1 ELSE 0 END AS unsettled_movement_count,
-                    0 AS open_withdrawal_request_count,
-                    CASE WHEN sdp_try_parse_timestamp(updated_at) >= ?::timestamptz THEN 1 ELSE 0 END AS recent_change_count,
-                    CASE WHEN status = 'finalized' AND amount_settled::numeric IS DISTINCT FROM 0
-                         THEN jsonb_build_object(
-                           'kind', direction, 'at', sdp_format_timestamp(sdp_try_parse_timestamp(created_at)),
-                           'id', id, 'before', provider_data ->> 'sharesBefore', 'slot', provider_data ->> 'receiptSlot',
-                           'shares', CASE WHEN direction = 'deposit' THEN shares_out ELSE amount_settled END,
-                           'amount', CASE WHEN direction = 'deposit' THEN amount_settled ELSE token_amount_settled END
-                         ) END AS event
-               FROM earn_movements
-              WHERE organization_id = ?
-                AND environment = ?
-                AND position_id IN (SELECT id FROM holdings)
-                -- A request owns its units, timing and payout. Count it once,
-                -- including when the fulfillment writer has materialized it.
-                AND withdrawal_request_id IS NULL
-              UNION ALL
-              -- Its own counter, not an unsettled movement: an open request can
-              -- stay open for days, and the reason it drives says so.
-              SELECT request.position_id,
-                     0::numeric,
-                     0,
-                     CASE WHEN request.status = 'fulfilled'
-                          THEN COALESCE(persisted.token_amount_settled, request.assets_paid, '0')::numeric
-                          ELSE 0::numeric END,
-                     CASE WHEN request.status = 'fulfilled' THEN 1 ELSE 0 END,
-                     CASE WHEN request.status = 'fulfilled' AND (CASE WHEN persisted.id IS NULL THEN request.assets_paid ELSE persisted.token_amount_settled END) IS NULL
-                          THEN 1 ELSE 0 END,
-                     0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                               AND released.finalized_at IS NULL THEN 1 ELSE 0 END,
-                     CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
-                                        released.finalized_at,
-                                        sdp_try_parse_timestamp(persisted.updated_at)) >= ?::timestamptz THEN 1 ELSE 0 END,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                               OR released.finalized_at IS NOT NULL THEN jsonb_build_object(
-                       'kind', CASE WHEN released.finalized_at IS NOT NULL THEN 'cancelled' ELSE request.status END,
-                       'id', request.id, 'closingSlot', inventory.closing_slot::text,
-                       'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
-                       'closedAt', sdp_format_timestamp(COALESCE(released.finalized_at,
-                         sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at)))),
-                       'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot::text,
-                       'amount', COALESCE(persisted.token_amount_settled, request.assets_paid),
-                       'intermediateMint', request.intermediate_mint,
-                       'intermediateAmount', request.intermediate_amount
-                     ) END
-                FROM earn_vault_withdrawal_requests request
-                LEFT JOIN earn_request_balances inventory ON inventory.request_id = request.id
-                  AND inventory.organization_id = request.organization_id
-                  AND inventory.environment = request.environment AND inventory.status = 'active'
-                LEFT JOIN earn_movements persisted ON persisted.withdrawal_request_id = request.id
-                  AND persisted.position_id = request.position_id
-                  AND persisted.organization_id = request.organization_id
-                  AND persisted.environment = request.environment
-               -- A released redemption keeps the status it last had. This is
-               -- what tells it apart from one the provider still has to pay.
-               CROSS JOIN LATERAL (
-                 SELECT CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                             THEN ${CURRENT_REDEMPTION_RELEASED_AT_SQL} END AS finalized_at
-               ) released
-               WHERE request.organization_id = ?
-                 AND request.environment = ?
-                 AND request.position_id IN (SELECT id FROM holdings)
-               UNION ALL
-               SELECT position_id, 0::numeric, 0, 0::numeric, 0, 0, 0, 0, 0,
-                      jsonb_build_object('kind', 'balance', 'id', position_id,
-                        'at', sdp_format_timestamp(observed_at), 'newestSlot', newest_slot, 'shares', shares,
-                        'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
-                 FROM earn_position_observations
-                WHERE status = 'active' AND organization_id = ? AND environment = ?
-                  AND position_id IN (SELECT id FROM holdings)
-               UNION ALL
-               -- An execution the custody provider owns is a movement in
-               -- flight: while it is open the provider may still settle it,
-               -- and a completed one whose ledger row is not yet recorded
-               -- already raises the live position value. Either way the
-               -- ledger withholds it, so an in-flight deposit never counts
-               -- as yield. Failed and cancelled executions settle nothing.
-               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
-                      0::numeric,
-                      0,
-                      0::numeric,
-                      0,
-                      0,
-                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
-                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
-                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
-                                              THEN queued.release_finalized_at IS NULL
-                                              WHEN queued.id IS NOT NULL
-                                              THEN queued.consumed_action_id IS NULL
-                                              ELSE direct.movement_id IS NULL END))
-                           THEN 1 ELSE 0 END,
-                      0,
-                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END,
-                      NULL
-                 FROM custody_async_transactions execution
-                 JOIN operation_attempts attempt
-                       ON attempt.id = execution.external_id
-                      AND attempt.organization_id = execution.organization_id
-                      AND attempt.project_id = execution.project_id
-                      AND attempt.environment = execution.environment
-                 LEFT JOIN earn_wallet_transactions direct
-                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
-                      AND attempt.build_ref ->> 'id' = direct.id
-                      AND direct.organization_id = attempt.organization_id
-                      AND direct.project_id = attempt.project_id
-                      AND direct.environment = attempt.environment
-                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
-                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
-                      AND attempt.build_ref ->> 'id' = queued.id
-                      AND queued.organization_id = attempt.organization_id
-                      AND queued.project_id = attempt.project_id
-                      AND queued.environment = attempt.environment
-                 LEFT JOIN earn_positions pending_position
-                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
-                      AND pending_position.kind = 'vault_direct'
-                      AND pending_position.organization_id = execution.organization_id
-                      -- The position key is wallet-scoped, including historical rows with no project.
-                      AND pending_position.environment = execution.environment
-                      AND pending_position.provider = direct.provider
-                      AND pending_position.vault_address = direct.vault_address
-                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
-                WHERE execution.organization_id = ?
-                  AND execution.environment = ?
-                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) IN (SELECT id FROM holdings)
-               UNION ALL
-               -- A matching receipt always withholds. Before the scan finds it,
-               -- a prepared build only blocks inference of a balance change.
-               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, pending.matched::int, 0, 0,
-                      jsonb_build_object('kind', 'prepared')
-                 FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
+           ${positionLedgerFactsSql("SELECT id FROM holdings", "?")}
            ), ledgers AS (
            SELECT position_id,
                   jsonb_agg(event) FILTER (WHERE event ->> 'kind' <> 'prepared') AS events,
