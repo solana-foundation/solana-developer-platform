@@ -16,6 +16,7 @@ const EARN_ROUTE_ACTIONS = {
   "GET /positions": "earn.read",
   "GET /positions/:positionId": "earn.read",
   "PUT /customer-reference": "earn.manage",
+  "GET /customer-totals": "earn.read",
   "POST /deposit": "earn.execute",
   "POST /withdraw": "earn.execute",
   "GET /onboarding/wisdomtree/forms/:entityType": "earn.read",
@@ -25,6 +26,15 @@ const EARN_ROUTE_ACTIONS = {
   "POST /onboarding/wisdomtree/:counterpartyId/documents": "earn.execute",
   "POST /onboarding/wisdomtree/:counterpartyId/wallets": "earn.execute",
 } as const satisfies Record<string, Action>;
+
+/** Routes that refuse every API key, each with a body its validation accepts. */
+const DASHBOARD_ROUTE_BODIES: ReadonlyMap<string, object> = new Map([
+  [
+    "PUT /customer-reference",
+    { ownerAddress: "11111111111111111111111111111111", reference: "customer_1" },
+  ],
+  ["GET /customer-totals", {}],
+]);
 
 const EARN_ACTIONS = actionsInModule("earn");
 
@@ -57,7 +67,12 @@ function requestPath(route: string): {
   };
 }
 
-function requestAsKey(route: string, rawKey: string, extraHeaders: Record<string, string>) {
+function requestAsKey(
+  route: string,
+  rawKey: string,
+  extraHeaders: Record<string, string>,
+  body = {}
+) {
   const { method, path } = requestPath(route);
   return app.request(
     path,
@@ -69,7 +84,7 @@ function requestAsKey(route: string, rawKey: string, extraHeaders: Record<string
         ...(method === "GET" ? {} : { "Content-Type": "application/json" }),
         ...extraHeaders,
       },
-      ...(method === "GET" ? {} : { body: "{}" }),
+      ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
     },
     env
   );
@@ -192,9 +207,7 @@ describe("action conformance: each route needs exactly its declared action", () 
       expect(body.error.message).toBe(`Missing action: ${action}`);
     }
   );
-  it.each(
-    ROUTES.filter((route) => route !== "PUT /customer-reference").map((route) => ({ route }))
-  )(
+  it.each(ROUTES.filter((route) => !DASHBOARD_ROUTE_BODIES.has(route)).map((route) => ({ route })))(
     "$route accepts its declared action alone (the table is exact, not merely sufficient)",
     async ({ route }) => {
       const raw = rawKeyBySet.get(grantSetId([actionFor(route)]));
@@ -203,23 +216,18 @@ describe("action conformance: each route needs exactly its declared action", () 
       expect(res.status, `${route} still refused with its declared action`).not.toBe(403);
     }
   );
-  it("refuses API keys on dashboard customer reference edits even with earn.manage", async () => {
-    const raw = rawKeyBySet.get(grantSetId(["earn.manage"]));
-    assert(raw);
-    const res = await app.request(
-      "/v1/earn/customer-reference",
-      {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${raw}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ownerAddress: "11111111111111111111111111111111",
-          reference: "customer_1",
-        }),
-      },
-      env
-    );
-    expect(res.status).toBe(403);
-  });
+  it.each([...DASHBOARD_ROUTE_BODIES])(
+    "%s refuses an API key that holds its action",
+    async (route, body) => {
+      const raw = rawKeyBySet.get(grantSetId([actionFor(route)]));
+      assert(raw);
+      const res = await requestAsKey(route, raw, {}, body);
+      expect(res.status).toBe(403);
+      expect(errorBodySchema.parse(await res.json()).error.message).toBe(
+        "Dashboard session required"
+      );
+    }
+  );
   it("an earn.read-only key cannot reach any money route", async () => {
     const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
     assert(raw, "Expected seeded API key");

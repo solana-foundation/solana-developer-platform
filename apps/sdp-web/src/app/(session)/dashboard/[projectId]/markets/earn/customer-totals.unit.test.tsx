@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+
+import type { CustomerTotals, EarnCorePositionSummary } from "@sdp/types/earn-core";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { EnglishI18n } from "@/test/i18n";
+import { stubMatchMedia } from "@/test/media-queries";
+import { stubResizeObserver } from "@/test/resize-observer";
+import { FreshSWRCache } from "@/test/swr";
+import * as earnData from "./earn-data";
+import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
+  useDashboardWorkspace: () => ({
+    sdpEnvironment: "sandbox",
+    dashboardAccess: { role: "member" },
+  }),
+}));
+
+const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+const SOL = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
+const CUSTOMER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const NONE = { actual: "0", quoted: "0" };
+
+function summary(tokenMints: readonly string[] = [USDC]): EarnCorePositionSummary {
+  return {
+    costBasisCoverage: "complete",
+    unknownCostBasisPositionCount: 0,
+    walletCount: 1,
+    positionCount: tokenMints.length,
+    unavailablePositionCount: 0,
+    totalsByStrategy: tokenMints.map((tokenMint, index) => ({
+      provider: "kamino",
+      providerReference: `vault-${index}`,
+      label: `Vault ${index}`,
+      walletCount: 1,
+      positionCount: 1,
+      ownerAddresses: [CUSTOMER],
+      totalsByToken: [],
+      positions: [
+        {
+          id: `position-${index}`,
+          ownerAddress: CUSTOMER,
+          provider: "kamino",
+          providerReference: `vault-${index}`,
+          label: `Vault ${index}`,
+          tokenMint,
+          shareMint: "share-mint",
+          createdAt: null,
+          closedAt: null,
+          tokenValue: "40",
+        },
+      ],
+    })),
+    totalsByToken: tokenMints.map((tokenMint) => ({
+      tokenMint,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      tokenValue: "40",
+      costBasis: "40",
+      earned: "0",
+    })),
+    customerHistory: {
+      references: {},
+      positions: tokenMints.map((tokenMint, index) => ({
+        id: `position-${index}`,
+        provider: "kamino",
+        providerReference: `vault-${index}`,
+        ownerAddress: CUSTOMER,
+        tokenMint,
+        label: `Vault ${index}`,
+        deposits: "100",
+        withdrawals: "60",
+        earned: "0",
+        pending: false,
+        firstActivity: "2026-09-02T10:00:00.000Z",
+        lastActivity: "2026-12-20T10:00:00.000Z",
+      })),
+    },
+  };
+}
+
+function totals(overrides: Partial<CustomerTotals> = {}): CustomerTotals {
+  return {
+    totalsByToken: [{ tokenMint: USDC, deposits: "1250.5", withdrawals: "0.000001" }],
+    networkFees: { wallet: NONE, partner: NONE, sponsored: NONE },
+    coverage: {
+      unknownAmountCount: 0,
+      quotedFeeCount: 0,
+      unknownFeeCount: 0,
+      undatedFeeCount: 0,
+    },
+    ...overrides,
+  };
+}
+
+const read = vi.spyOn(earnDashboardClient, "customerTotals");
+const positions = vi.spyOn(earnDashboardClient, "positions");
+let tabRow: HTMLDivElement;
+
+beforeEach(() => {
+  // Only the clock: the reads and `waitFor` keep real timers.
+  vi.useFakeTimers({ now: new Date("2026-12-22T12:00:00.000Z"), toFake: ["Date"] });
+  window.history.replaceState(null, "", "/");
+  stubMatchMedia();
+  stubResizeObserver();
+  tabRow = document.createElement("div");
+  document.body.append(tabRow);
+  vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
+    strategies: [],
+    isLoading: false,
+    error: undefined,
+    refresh: async () => {},
+  });
+  positions.mockResolvedValue({ positions: [], nextCursor: null, summary: summary() } as never);
+  read.mockResolvedValue(totals());
+});
+
+afterEach(() => {
+  cleanup();
+  tabRow.remove();
+  read.mockReset();
+  positions.mockReset();
+  vi.useRealTimers();
+});
+
+function renderTab(search = "") {
+  window.history.replaceState(null, "", `/${search}`);
+  render(
+    <FreshSWRCache>
+      <EnglishI18n>
+        <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+          <EmbeddedYieldDashboard integrationHref="/dashboard/markets/earn?tab=integration" />
+        </DashboardHeaderTabsTrailingContext.Provider>
+      </EnglishI18n>
+    </FreshSWRCache>
+  );
+}
+
+async function renderCustomers(search = "") {
+  renderTab(search);
+  await screen.findByRole("heading", { name: /Deposits, withdrawals and fees/ });
+}
+
+function row(label: string): string | null | undefined {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+}
+
+function field(name: "From" | "To") {
+  return screen.getByRole<HTMLInputElement>("textbox", { name });
+}
+
+function typeDay(name: "From" | "To", day: string) {
+  fireEvent.change(field(name), { target: { value: day } });
+  fireEvent.keyDown(field(name), { key: "Enter" });
+}
+
+function pick(preset: string) {
+  fireEvent.click(screen.getByRole("radio", { name: preset }));
+}
+
+function note() {
+  return screen.getByText(/Activity outside SDP isn’t included\./).textContent;
+}
+
+describe("Customers period totals", () => {
+  it("opens on the last 30 UTC days and states each payer's fees", async () => {
+    read.mockResolvedValue(
+      totals({
+        networkFees: {
+          wallet: { actual: "0.000125", quoted: "0.00001" },
+          partner: { actual: "0", quoted: "0.000005" },
+          sponsored: NONE,
+        },
+      })
+    );
+    await renderCustomers();
+
+    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    expect(read).toHaveBeenCalledExactlyOnceWith({ from: "2026-11-23", to: undefined });
+    expect(screen.getByRole("radio", { name: "Last 30 days" })).toHaveProperty("checked", true);
+    expect(field("From").value).toBe("Nov 23, 2026");
+    expect(field("To").value).toBe("Dec 22, 2026");
+    expect(row("Withdrawals")).toBe("0.000001 USDC");
+    expect(row("Paid by customers")).toBe("0.000125 SOL + 0.00001 SOL quoted");
+    // A payer with only quotes shows no actual amount, not a zero one.
+    expect(row("Paid by your fee payer")).toBe("0.000005 SOL quoted");
+    expect(row("Paid by SDP")).toBe("0 SOL");
+  });
+
+  it("keeps the picked period in the URL and leaves the positions alone", async () => {
+    await renderCustomers("?tab=embedded-yield");
+    pick("Last 90 days");
+    expect(window.location.search).toBe("?tab=embedded-yield&from=90d");
+    await waitFor(() =>
+      expect(read).toHaveBeenLastCalledWith({ from: "2026-09-24", to: undefined })
+    );
+    pick("All time");
+    expect(window.location.search).toBe("?tab=embedded-yield&from=all");
+    expect([field("From").value, field("To").value]).toEqual(["", ""]);
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith({ from: undefined, to: undefined }));
+    pick("Last 30 days");
+    expect(window.location.search).toBe("?tab=embedded-yield");
+    expect(positions).toHaveBeenCalledOnce();
+  });
+
+  it("takes the days the viewer types and never sends a backwards range", async () => {
+    await renderCustomers();
+    typeDay("From", "2026-12-01");
+    expect(window.location.search).toBe("?from=2026-12-01&to=2026-12-22");
+    for (const preset of screen.getAllByRole("radio", { name: /days|All time/ })) {
+      expect(preset).toHaveProperty("checked", false);
+    }
+    typeDay("To", "2026-11-15");
+    expect(window.location.search).toBe("?from=2026-11-15&to=2026-11-15");
+    await waitFor(() =>
+      expect(read).toHaveBeenLastCalledWith({ from: "2026-11-15", to: "2026-11-15" })
+    );
+    typeDay("From", "");
+    expect(window.location.search).toBe("?to=2026-11-15");
+    typeDay("To", "");
+    expect(window.location.search).toBe("?from=all");
+    expect(screen.getByRole("radio", { name: "All time" })).toHaveProperty("checked", true);
+  });
+
+  it("opens on the days a link names", async () => {
+    await renderCustomers("?from=2026-10-01&to=2026-10-31");
+    expect(field("From").value).toBe("Oct 1, 2026");
+    expect(field("To").value).toBe("Oct 31, 2026");
+    await waitFor(() =>
+      expect(read).toHaveBeenCalledExactlyOnceWith({ from: "2026-10-01", to: "2026-10-31" })
+    );
+  });
+
+  it("shows no figure of the last period while the next one loads", async () => {
+    await renderCustomers();
+    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    const label = screen.getByText("Deposits", { selector: "dt" });
+    const next = Promise.withResolvers<CustomerTotals>();
+    read.mockReturnValue(next.promise);
+    pick("All time");
+    expect(row("Deposits")).toBe("");
+    expect(row("Paid by SDP")).toBe("");
+    // The holdings above keep their figures.
+    expect(screen.getByText("$40.00")).toBeTruthy();
+    next.resolve(
+      totals({ totalsByToken: [{ tokenMint: USDC, deposits: "9000", withdrawals: "0" }] })
+    );
+    await waitFor(() => expect(row("Deposits")).toBe("9,000.00 USDC"));
+    // A replaced row is not a layout shift. A figure of another width sliding along it would be.
+    expect(label.isConnected).toBe(false);
+  });
+
+  it("keeps each deposit token on its own line, before and after the read", async () => {
+    positions.mockResolvedValue({
+      positions: [],
+      nextCursor: null,
+      summary: summary([USDC, SOL]),
+    } as never);
+    const first = Promise.withResolvers<CustomerTotals>();
+    read.mockReturnValue(first.promise);
+    await renderCustomers();
+    const lines = () =>
+      Array.from(
+        screen.getByText("Deposits", { selector: "dt" }).nextElementSibling?.firstElementChild
+          ?.children ?? [],
+        (line) => line.textContent
+      );
+    expect(lines()).toEqual(["", ""]);
+    first.resolve(
+      totals({
+        totalsByToken: [
+          { tokenMint: SOL, deposits: "2", withdrawals: "0" },
+          { tokenMint: USDC, deposits: "5", withdrawals: "0" },
+        ],
+      })
+    );
+    await waitFor(() => expect(lines()).toEqual(["2.00 SOL", "5.00 USDC"]));
+  });
+
+  it("fails inside the block and reads again on request", async () => {
+    read.mockRejectedValue(new Error("unavailable"));
+    await renderCustomers();
+    expect(await screen.findByText("Couldn’t load these totals.")).toBeTruthy();
+    expect(row("Deposits")).toBe("—");
+    expect(row("Paid by customers")).toBe("—");
+    expect(screen.getByText("$40.00")).toBeTruthy();
+    read.mockResolvedValue(totals());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    expect(screen.queryByText("Couldn’t load these totals.")).toBeNull();
+  });
+
+  it("re-reads the period from the tab's refresh and says when that failed", async () => {
+    await renderCustomers();
+    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    read.mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
+    expect(
+      await screen.findByText(/Couldn’t refresh these totals\. They may be out of date\./)
+    ).toBeTruthy();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(row("Deposits")).toBe("1,250.50 USDC");
+  });
+
+  it("says when nothing settled and keeps the rows", async () => {
+    read.mockResolvedValue(
+      totals({ totalsByToken: [{ tokenMint: USDC, deposits: "0.000000", withdrawals: "0" }] })
+    );
+    await renderCustomers();
+    await waitFor(() =>
+      expect(note()).toBe("Nothing settled in this period. Activity outside SDP isn’t included.")
+    );
+    expect(row("Deposits")).toBe("0.00 USDC");
+  });
+
+  it.each([
+    [
+      { quotedFeeCount: 1, unknownFeeCount: 1, undatedFeeCount: 1, unknownAmountCount: 1 },
+      "1 transaction has only a quoted fee. 1 network fee is unknown and left out. 1 fee has no date yet, so it counts only in All time. 1 settled amount is unknown and left out. Activity outside SDP isn’t included.",
+    ],
+    [
+      { quotedFeeCount: 1200, unknownFeeCount: 3, undatedFeeCount: 2, unknownAmountCount: 4 },
+      "1,200 transactions have only a quoted fee. 3 network fees are unknown and left out. 2 fees have no date yet, so they count only in All time. 4 settled amounts are unknown and left out. Activity outside SDP isn’t included.",
+    ],
+  ])("counts what the totals leave out: %o", async (coverage, sentence) => {
+    read.mockResolvedValue(
+      totals({ coverage, totalsByToken: [{ tokenMint: USDC, deposits: "0", withdrawals: "0" }] })
+    );
+    await renderCustomers();
+    await waitFor(() => expect(note()).toBe(sentence));
+  });
+
+  it("counts every customer wallet whatever the wallet filter shows", async () => {
+    await renderCustomers();
+    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    pick("Closed");
+    expect(screen.getByText("No wallets in this view")).toBeTruthy();
+    expect(row("Deposits")).toBe("1,250.50 USDC");
+    for (const [query] of read.mock.calls) {
+      expect(query).toEqual({ from: "2026-11-23", to: undefined });
+    }
+  });
+
+  it.each([
+    ["", "No customer positions in Sandbox"],
+    ["?customers=closed", "No wallets in this view"],
+  ])("stays off the page until the project has a customer (%s)", async (search, message) => {
+    positions.mockResolvedValue({
+      positions: [],
+      nextCursor: null,
+      summary: { ...summary([]), walletCount: 0 },
+    } as never);
+    renderTab(search);
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText("Deposits, withdrawals and fees")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+});

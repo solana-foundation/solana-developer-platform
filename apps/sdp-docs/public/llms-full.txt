@@ -2738,6 +2738,17 @@ rates by open position value. A closed wallet has no current APY. The dollar
 figures count supported USD stablecoins at face value. Other assets keep
 their token units on the detail page. Each operation retains its token amount.
 
+The **Deposits, withdrawals and fees** block covers all your customer
+wallets together, whichever view you select. Pick a preset, or set **From**
+and **To**. Both days are included, in UTC. The dates don't change the
+figures above the block or the wallets below it.
+
+Network fees are in SOL, with a row for what your customers, your fee payer
+and SDP each paid. If SDP has no record of a fee, the row shows the amount
+quoted before signing, labeled as quoted. A note under the totals says how
+many fees are only quoted and how many fees or amounts are unknown. Activity
+outside SDP isn't included.
+
 Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.
 A balance can include funds deposited outside SDP. Estimated earnings

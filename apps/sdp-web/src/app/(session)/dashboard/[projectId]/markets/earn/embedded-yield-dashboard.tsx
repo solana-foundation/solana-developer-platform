@@ -19,6 +19,7 @@ import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/das
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import { CustomerDetail } from "./customer-detail";
 import { customerFigures, useCustomerStats } from "./customer-summary";
+import { CustomerTotalsBlock } from "./customer-totals";
 import { type CustomerDollarTotal, customerPortfolio } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
 import { CustomersByWallet, useCustomerWalletList } from "./earn-customers-wallets";
@@ -208,14 +209,18 @@ function CustomersPortfolio({
       }}
     />
   );
+  const history = summary.customerHistory?.positions ?? [];
   if (!portfolio.walletCount && !portfolio.hasIncompleteWallets)
     return (
       <>
         {picker}
-        {view === "active" && !summary.customerHistory?.positions.length ? (
+        {view === "active" && !history.length ? (
           <CustomersEmpty integrationHref={integrationHref} />
         ) : (
-          <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
+          <>
+            <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
+            <CustomerTotalsBlock positions={history} />
+          </>
         )}
       </>
     );
@@ -227,6 +232,7 @@ function CustomersPortfolio({
       {portfolio.hasIncompleteWallets ? (
         <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
       ) : null}
+      <CustomerTotalsBlock positions={history} />
       <CustomersByStrategy
         definitions={strategies}
         detailsLoading={detailsLoading}
@@ -272,6 +278,7 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
         onRefresh={async () => {
           await Promise.all([
             refresh(),
+            mutate((key) => earnQueryKeys.isCustomerTotals(key, project)),
             address && mutate((key) => earnQueryKeys.isCustomerOperations(key, project, address)),
           ]);
         }}

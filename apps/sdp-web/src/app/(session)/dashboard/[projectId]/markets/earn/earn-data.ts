@@ -18,6 +18,7 @@ import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
+import { useProjectId } from "@/lib/use-dashboard-project";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
@@ -820,5 +821,24 @@ export function useEarnWalletPositionSummary({
     refresh: async () => {
       if (!isValidating) await mutate();
     },
+  };
+}
+
+/** Customer totals for one period: one database read, which leaves the positions alone. */
+export function useEarnCustomerTotals({ from, to }: { from?: string; to?: string }) {
+  const project = useProjectId();
+  const { data, error, isLoading, mutate } = useSWR(
+    earnQueryKeys.customerTotals(project, from, to),
+    () => earnDashboardClient.customerTotals({ from, to }),
+    {
+      // Another period's figures never stand in for this one's.
+      keepPreviousData: false,
+      refreshInterval: earnWalletSummaryRefreshInterval(false),
+    }
+  );
+  return {
+    totals: data,
+    failed: Boolean(error) && !isLoading,
+    refresh: () => void mutate(),
   };
 }

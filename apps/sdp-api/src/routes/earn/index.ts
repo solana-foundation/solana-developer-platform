@@ -34,6 +34,7 @@ import {
 } from "./core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
 import { customerReferenceRoutes } from "./customer-reference";
+import { customerTotalsRoutes } from "./customer-totals";
 import { isEarnExitOrRead } from "./exits";
 
 export const earnRoutes = new Hono<{ Bindings: Env }>();
@@ -89,6 +90,7 @@ earn.get(
   getEarnPosition
 );
 earn.route("/customer-reference", customerReferenceRoutes);
+earn.route("/customer-totals", customerTotalsRoutes);
 earn.post(
   "/deposit",
   requireAction("earn.execute"),
