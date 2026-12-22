@@ -35,19 +35,21 @@ business again. Unknown create outcomes require operator reconciliation; do
 not create a second application. This backend workflow does not enable
 WisdomTree surfacing or production deposits.
 
-Deposit preparation and the check before first broadcast require the wallet to
-hold WisdomTree's on-chain credential. They need no customer link and no
-Connect approval. If the wallet already has an account for the selected fund,
-a freeze on that account blocks a new deposit. A first purchase can create a
-missing fund token account. Withdrawals and settlement skip this deposit check.
+SDP checks that the fund is active and the wallet holds WisdomTree's
+on-chain credential at preparation and again before the first broadcast.
+These checks need no customer link or Connect approval. A frozen fund account
+blocks new deposits. A first purchase can create a missing fund account.
+Withdrawals and settlement skip this deposit check.
 
 `GET /v1/earn/deposit-eligibility` requires `earn.read` and a binding to the
-custody wallet. A refusal returns `200` with `eligible: false`. Only an
+custody wallet. If WisdomTree pauses the fund, the check and preparation
+return `400` with `details.reason` set to `provider_refused`. For an ineligible
+wallet, the check returns `200` with `eligible: false`. Only an
 authorized dashboard session can also receive `restriction: "fund_frozen"`
 for a confirmed freeze on the selected fund for that wallet. API key
 responses omit `restriction`.
 
 Preparation and refresh return `409 CONFLICT` with `details.reason` set to
-`deposit_ineligible` for any issuer refusal. Recheck after eligibility changes.
+`deposit_ineligible` for an ineligible wallet. Recheck after eligibility changes.
 If SDP can't verify eligibility, the read, preparation or refresh returns
 `503`.

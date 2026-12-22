@@ -1,3 +1,9 @@
+import { type SolanaCluster, SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
+import {
+  WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS,
+  type WisdomTreeFund,
+} from "@sdp/types/wisdomtree-programs";
+import type { WisdomTreeChainAccount } from "./chain";
 import { SdpWisdomTreeError } from "./errors";
 
 /**
@@ -127,4 +133,54 @@ export function parseFundMint(data: Uint8Array): ParsedFundMint {
     ...(paused === undefined ? {} : { paused }),
     ...(transferHookProgram === undefined ? {} : { transferHookProgram }),
   };
+}
+
+export type WisdomTreeBuildDirection = "deposit" | "redemption";
+
+/**
+ * Validate the same mint at build and before broadcast. A USDC payment
+ * can succeed while the issuer has paused delivery of fund shares.
+ */
+export function verifyFundMintAccount(
+  account: WisdomTreeChainAccount | null,
+  cluster: SolanaCluster,
+  fund: WisdomTreeFund,
+  direction: WisdomTreeBuildDirection
+): void {
+  if (account === null) {
+    throw new SdpWisdomTreeError(
+      "MINT_MISMATCH",
+      `Fund mint ${fund.mint} does not exist on ${cluster}.`
+    );
+  }
+  if (account.owner !== SPL_TOKEN_PROGRAMS["token-2022"]) {
+    throw new SdpWisdomTreeError(
+      "MINT_MISMATCH",
+      `Fund mint ${fund.mint} is owned by ${account.owner}, not the Token-2022 program.`
+    );
+  }
+  const parsed = parseFundMint(account.data);
+  if (!parsed.initialized) {
+    throw new SdpWisdomTreeError("MINT_MISMATCH", `Fund mint ${fund.mint} is not initialized.`);
+  }
+  if (parsed.paused === true) {
+    throw new SdpWisdomTreeError(
+      direction === "deposit" ? "DEPOSIT_REFUSED" : "WITHDRAW_REFUSED",
+      `Fund mint ${fund.mint} is paused; refusing to move money while settlement is disabled.`
+    );
+  }
+  if (parsed.decimals !== fund.decimals) {
+    throw new SdpWisdomTreeError(
+      "MINT_MISMATCH",
+      `Fund mint ${fund.mint} carries ${parsed.decimals} decimals; the registry states ${fund.decimals}.`
+    );
+  }
+  const expectedHook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS[cluster];
+  if (parsed.transferHookProgram !== expectedHook) {
+    throw new SdpWisdomTreeError(
+      "MINT_MISMATCH",
+      `Fund mint ${fund.mint} names transfer hook ${parsed.transferHookProgram ?? "none"}; ` +
+        `the registry states ${expectedHook ?? "none"} for ${cluster}.`
+    );
+  }
 }

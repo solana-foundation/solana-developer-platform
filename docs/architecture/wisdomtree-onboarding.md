@@ -9,8 +9,8 @@ for catalogue and offering changes.
 
 ### Purchase eligibility
 
-One check decides a deposit: the wallet must hold WisdomTree's soulbound token
-(SBT) on Solana. WisdomTree mints it only after the wallet's owner
+The fund must be active and the wallet must hold WisdomTree's soulbound
+token (SBT) on Solana. WisdomTree mints it only after the wallet's owner
 [passes KYC][audit]. If the wallet already has a WTGXX account, that account
 must also be [unfrozen][freeze].
 
@@ -282,8 +282,9 @@ Custody and owner-signed deposits run the same
 [check](../../packages/sdp-wisdomtree/src/deposit-eligibility.ts): two
 sequential Solana RPC requests, with no Connect call and no database read. It
 validates the issuer-owned `ComplianceConfigPDA` and its fund identity, then
-batches the credential mint and the wallet's associated token accounts (ATAs)
-for the credential and WTGXX. Each existing ATA must belong to Token-2022,
+reads both mints and the wallet's associated token accounts (ATAs) in one
+batch. A pause on the WTGXX mint blocks payment even if the wallet has
+never held shares. Each existing ATA must belong to Token-2022,
 match the expected owner and mint, and be initialized and unfrozen. The
 credential ATA must exist and hold exactly one token.
 [Published audit, L-14](https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/#page=30)
@@ -293,7 +294,7 @@ live account list derives its credential accounts from the same config bytes,
 which a [test](../../packages/sdp-wisdomtree/src/deposit-eligibility.test.ts)
 pins with the mainnet account.
 
-Only deposit preparation defers the WTGXX ATA check to the
+Only deposit preparation defers the WTGXX mint and ATA checks to the
 [builder](../../packages/sdp-wisdomtree/src/plan.ts). Its existing batch
 reads the WTGXX mint for a pause, the sender's WTGXX ATA for eligibility
 and rent, and the on-receipt USDC ATA. Each account is read once. The freeze
@@ -304,15 +305,16 @@ lookup and, when no login is cached, one OAuth grant.
 `GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal
 `earn.read` route. It resolves the wallet inside the caller's project and
 wallet bindings, sends `Cache-Control: no-store` and meters reads at 30 per
-actor and 120 per organization per minute. A negative verdict returns 200 with
+actor and 120 per organization per minute. A fund pause returns 400 with
+`details.reason` set to `provider_refused`. An ineligible wallet gets 200 with
 `eligible: false`. Only a signed-in dashboard user with access to that custody
 wallet sees `restriction: "fund_frozen"` when its WTGXX account is frozen on
 Solana. The dashboard disables **Review** and offers **Check again** without
 prompting the user to repeat onboarding. API keys get a generic verdict.
 
 Deposit preparation and refresh return `409 CONFLICT` with
-`details.reason: "deposit_ineligible"` for a known refusal. A caller can supply
-an arbitrary owner address, so the response never identifies a freeze.
+`details.reason` set to `deposit_ineligible` for an ineligible wallet. A caller
+can supply any owner address, so the response never identifies a freeze.
 An unavailable eligibility check returns 503. The operation worker checks
 again before initial broadcast, including after delayed custody approval. A
 known refusal stops the deposit with `DEPOSIT_REFUSED`. If the signature status

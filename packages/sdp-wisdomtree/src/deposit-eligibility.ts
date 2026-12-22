@@ -19,6 +19,7 @@ import {
 } from "@solana-program/token-2022";
 import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
 import { SdpWisdomTreeError } from "./errors";
+import { verifyFundMintAccount } from "./mint";
 
 // The measured issuer-owned Anchor config is 138 bytes, including its trailing policy fields.
 const COMPLIANCE_CONFIG_MIN_SIZE = 138;
@@ -108,18 +109,23 @@ export async function readWisdomTreeOnChainEligibility(
     mint: credentialMint,
     tokenProgram,
   });
-  // Preparation reads the destination once in the builder's rent check.
-  // All other verdicts, including after signing, must read it here.
+  // Only preparation can reuse the builder's mint and destination checks.
+  // After signing, the issuer may have paused the fund or frozen the wallet.
+  const checkFund = phase !== "before_build";
   const accounts = [credentialMint, credentialAddress];
-  if (phase !== "before_build") {
+  if (checkFund) {
     const [destination] = await findAssociatedTokenPda({
       owner: wallet,
       mint: fundMint,
       tokenProgram,
     });
-    accounts.push(destination);
+    accounts.push(destination, fundMint);
   }
-  const [mint, credential, destination] = await reader.getAccounts(accounts);
+  const [mint, credential, destination, fundMintAccount] = await reader.getAccounts(accounts);
+  if (checkFund) {
+    if (fundMintAccount === undefined) throw eligibilityUnavailable();
+    verifyFundMintAccount(fundMintAccount, fund.cluster, fund, "deposit");
+  }
   if (mint === null || mint === undefined || mint.owner !== tokenProgram) {
     throw eligibilityUnavailable();
   }
@@ -134,7 +140,5 @@ export async function readWisdomTreeOnChainEligibility(
   if (sbt?.state !== AccountState.Initialized || sbt.amount !== 1n) {
     return wisdomTreeDepositIneligible();
   }
-  return phase === "before_build"
-    ? { eligible: true }
-    : fundTokenEligibility(destination, fundMint, owner);
+  return checkFund ? fundTokenEligibility(destination, fundMint, owner) : { eligible: true };
 }
