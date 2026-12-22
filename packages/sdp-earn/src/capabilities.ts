@@ -59,11 +59,10 @@ export function supportsVaultDirect(client: EarnVaultProvider): client is EarnVa
 export function supportsVaultOwnerBatchRead(
   client: EarnVaultProvider
 ): client is EarnVaultOwnerBatchProvider {
-  if (!supportsVaultDirect(client)) return false;
-  // SAFETY: the capability is narrowed only after testing its method's presence.
   return (
-    typeof (client as Partial<EarnVaultOwnerBatchProvider>).readVaultPositionsForOwners ===
-    "function"
+    supportsVaultDirect(client) &&
+    "readVaultPositionsForOwners" in client &&
+    typeof client.readVaultPositionsForOwners === "function"
   );
 }
 

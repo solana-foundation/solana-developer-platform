@@ -62,7 +62,13 @@ export async function readOwnerHoldings<
   const derivations = await Promise.all(
     steps.holdings.map(async (holding, index): Promise<Array<DerivedHolding<Derived>>> => {
       try {
-        return [{ index, derived: await steps.derive(holding) }];
+        const derived = await steps.derive(holding);
+        if (derived.accounts.length > OWNER_READ_ACCOUNTS_PER_REQUEST) {
+          throw new RangeError(
+            `A holding needs ${derived.accounts.length} accounts; one request reads at most ${OWNER_READ_ACCOUNTS_PER_REQUEST}.`
+          );
+        }
+        return [{ index, derived }];
       } catch (reason) {
         settled[index] = { status: "rejected", reason };
         return [];
@@ -72,13 +78,11 @@ export async function readOwnerHoldings<
   steps.assertActive();
 
   const chunks = accountChunks(derivations.flat());
-  let nextChunk = 0;
+  const queue = chunks.values();
   await Promise.all(
     Array.from({ length: Math.min(OWNER_READ_CONCURRENCY, chunks.length) }, async () => {
-      while (nextChunk < chunks.length) {
+      for (const chunk of queue) {
         steps.assertActive();
-        const chunk = chunks[nextChunk] ?? [];
-        nextChunk += 1;
         const batch = await steps
           .fetch([...new Set(chunk.flatMap((holding) => holding.derived.accounts))])
           .then(
@@ -114,11 +118,11 @@ export function toOwnerPositionsRead<Position>(
   const read: EarnVaultOwnerPositionsRead = { snapshots: [], failures: [] };
   holdings.forEach(({ owner, providerReference }, index) => {
     const result = results[index];
-    if (result?.status === "fulfilled") {
+    if (result.status === "fulfilled") {
       read.snapshots.push(toSnapshot(result.value));
       return;
     }
-    read.failures.push({ owner, providerReference, cause: result?.reason });
+    read.failures.push({ owner, providerReference, cause: result.reason });
   });
   if (holdings.length > 0 && read.snapshots.length === 0) {
     throw unreadable(read.failures[0]?.cause);

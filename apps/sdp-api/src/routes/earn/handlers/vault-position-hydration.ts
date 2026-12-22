@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { supportsVaultOwnerBatchRead } from "@sdp/earn/capabilities";
 import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
-import type { EarnVaultOwnerPositionsRead, EarnVaultPositionSnapshot } from "@sdp/earn/types";
+import type {
+  EarnVaultDirectProvider,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsRead,
+  EarnVaultPositionSnapshot,
+} from "@sdp/earn/types";
 import { addDecimalAmounts } from "@sdp/payments/decimal";
 import {
   captureRpcReadSlots,
@@ -259,12 +264,12 @@ function providerHydrationJobs(
     } else byOwner.set(key, { owner: position.ownerAddress, minimumSlot, positions: [position] });
   }
 
+  const client = resolveVaultDirectClient(hydration.env, provider, hydration.deadline);
   const ownerJobs = (batches: readonly OwnerPositions[]) =>
-    batches.map((batch) => ownerHydrationJob(hydration, provider, batch));
-  const client = options.discoverAll
-    ? null
-    : resolveVaultDirectClient(hydration.env, provider, hydration.deadline);
-  if (!client || !supportsVaultOwnerBatchRead(client)) return ownerJobs([...byOwner.values()]);
+    batches.map((batch) => ownerHydrationJob(hydration, provider, client, batch));
+  if (options.discoverAll || !client || !supportsVaultOwnerBatchRead(client)) {
+    return ownerJobs([...byOwner.values()]);
+  }
 
   const byMinimumSlot = new Map<number | undefined, OwnerPositions[]>();
   for (const batch of byOwner.values()) {
@@ -274,7 +279,7 @@ function providerHydrationJobs(
   }
   return [...byMinimumSlot].flatMap(([minimumSlot, batches]) =>
     batches.length > 1
-      ? [ownersHydrationJob(hydration, provider, minimumSlot, batches)]
+      ? [ownersHydrationJob(hydration, provider, client, minimumSlot, batches)]
       : ownerJobs(batches)
   );
 }
@@ -282,6 +287,7 @@ function providerHydrationJobs(
 function ownerHydrationJob(
   hydration: VaultPositionHydration,
   provider: string,
+  client: EarnVaultDirectProvider | null,
   { owner, minimumSlot, positions: ownerPositions }: OwnerPositions
 ): VaultPositionHydrationJob {
   const { options, environment, cluster, deadline, live } = hydration;
@@ -291,7 +297,6 @@ function ownerHydrationJob(
     owners: [owner],
     positionCount: ownerPositions.length,
     hydrate: async () => {
-      const client = resolveVaultDirectClient(hydration.env, provider, deadline);
       if (!client) return;
       const runtime = earnRuntime(hydration.env);
       const providerReferences = options.discoverAll ? [] : [...trustedByReference.keys()];
@@ -348,6 +353,7 @@ function ownerHydrationJob(
 function ownersHydrationJob(
   hydration: VaultPositionHydration,
   provider: string,
+  client: EarnVaultOwnerBatchProvider,
   minimumSlot: number | undefined,
   batches: readonly OwnerPositions[]
 ): VaultPositionHydrationJob {
@@ -363,8 +369,6 @@ function ownersHydrationJob(
     owners: [...trustedByOwner.keys()],
     positionCount: batches.reduce((count, batch) => count + batch.positions.length, 0),
     hydrate: async () => {
-      const client = resolveVaultDirectClient(hydration.env, provider, deadline);
-      if (!client || !supportsVaultOwnerBatchRead(client)) return;
       const runtime = earnRuntime(hydration.env);
       const read = () => client.readVaultPositionsForOwners(runtime, { holdings });
       const {
