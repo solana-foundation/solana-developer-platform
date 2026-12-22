@@ -37,7 +37,7 @@ describe("supportsVaultQueuedWithdraw", () => {
     assert.equal(supportsVaultQueuedWithdraw(withoutDecoder), false);
 
     const complete = Object.assign(withoutDecoder, {
-      decodeQueuedWithdrawalLifecycleEvents: async () => [],
+      decodeQueuedWithdrawalLifecycleEvents: async () => ({ events: [], conclusive: true }),
     });
     assert.equal(supportsVaultQueuedWithdraw(complete), true);
   });

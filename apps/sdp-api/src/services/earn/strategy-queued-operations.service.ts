@@ -40,6 +40,7 @@ import {
 } from "./strategy-withdrawal-recovery.service";
 import { createVaultDeadline } from "./vault-deadline";
 import {
+  type AsyncWithdrawalQuoteScale,
   type AsyncWithdrawalTermsInput,
   buildCurrentRedemptionRelease,
   buildWalletQueuedWithdrawalRecovery,
@@ -65,7 +66,7 @@ export interface PreparedStrategyWithdrawalChoice {
   option: OperationOption;
   providerFee?: string;
   minimumRemainingShares?: string;
-  terms?: AsyncWithdrawalTermsInput;
+  queued?: { terms: AsyncWithdrawalTermsInput; scale: AsyncWithdrawalQuoteScale };
   recovery?: EarnVaultWithdrawalRequestRow;
   /** Reuse only the live proof from this call's choice planning. Never store it. */
   recoveryProof?: EarnVaultQueuedWithdrawalRequestLookup;
@@ -432,7 +433,10 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "queued",
-        terms,
+        queued: {
+          terms,
+          scale: { shareDecimals: quote.shareDecimals, assetDecimals: quote.assetDecimals },
+        },
         minimumRemainingShares: queueAsset.minimumShares,
         option: {
           ...routeOption(route, route.id, {
@@ -458,7 +462,7 @@ export async function planStrategyWithdrawal(
         return closed("Redemption at par pays another token");
       const redemption = parRedemptionTerms(input, par);
       if ("reason" in redemption) return closed(redemption.reason);
-      const { terms } = redemption;
+      const { terms, ...remaining } = redemption;
       const quote = await parClient.quoteParRedemption(
         runtime,
         terms.intermediateAmount === undefined
@@ -471,7 +475,11 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "queued",
-        ...redemption,
+        queued: {
+          terms,
+          scale: { shareDecimals: quote.shareDecimals, assetDecimals: quote.assetDecimals },
+        },
+        ...remaining,
         option: routeOption(route, route.id, {
           estimatedSeconds: null,
           amount: { mint: quote.assetMint, value: quote.assets },
@@ -642,9 +650,8 @@ function requirePreparationSource(input: QueuedStrategyPreparation): void {
   if (input.custodyWalletId !== undefined && input.feePayer !== undefined) {
     throw conflict("A custody withdrawal uses its configured fee payer");
   }
-  if (input.custodyWalletId === undefined && input.fee?.kind === "sponsored") {
-    throw conflict("An owner has no SDP custody sponsorship");
-  }
+  if (input.fee !== undefined && input.feePayer !== undefined)
+    throw conflict("A withdrawal cannot override its resolved fee payer");
 }
 
 function prepared(
@@ -666,7 +673,10 @@ function prepared(
 /** Build and reserve an unsigned queue request; never sign or broadcast it. */
 export async function prepareQueuedStrategyWithdrawal(
   env: Env,
-  input: QueuedStrategyPreparation & { terms: AsyncWithdrawalTermsInput }
+  input: QueuedStrategyPreparation & {
+    terms: AsyncWithdrawalTermsInput;
+    scale: AsyncWithdrawalQuoteScale;
+  }
 ): Promise<PreparedQueuedStrategyTransaction> {
   requirePreparationSource(input);
   return prepared(await buildWalletQueuedWithdrawalRequest(env, input));

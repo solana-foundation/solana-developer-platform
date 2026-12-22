@@ -209,7 +209,11 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       "Asks the provider to sign a test memo, verifies the signature and simulates the transaction. Nothing is broadcast and no sponsorship is spent. Approve within 75 seconds by default, up to 90 seconds.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyAcceptedHeaders,
+      headers: declaredIdempotencyHeaders({
+        key: "accepted",
+        serverErrors: "store",
+        storesSigningRefusal: true,
+      }),
       body: {
         required: true,
         content: jsonContent(signerCheckRequestSchema),

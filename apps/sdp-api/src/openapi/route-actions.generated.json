@@ -189,5 +189,6 @@
   "POST /v1/places/autocomplete": "counterparties.manage",
   "POST /v1/projects/:_/api-keys": "api_keys.manage",
   "POST /v1/wallets": "wallets.manage",
-  "POST /v1/wallets/signer-check": "wallets.execute"
+  "POST /v1/wallets/signer-check": "wallets.execute",
+  "PUT /v1/earn/customer-reference": "earn.manage"
 }

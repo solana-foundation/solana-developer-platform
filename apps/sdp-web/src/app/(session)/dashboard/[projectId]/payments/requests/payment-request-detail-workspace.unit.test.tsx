@@ -334,41 +334,37 @@ describe("PaymentRequestDetailWorkspace canceled by", () => {
   it("names the member who canceled it, with when", () => {
     renderDetail("tok_1", byMember, { kind: "member", id: "usr_1", name: "Ada Lovelace" });
 
-    expect(
-      screen.getByText(/^Ada Lovelace canceled it on .+2026.*, before anyone paid\./)
-    ).toBeTruthy();
+    expect(screen.getByText(/^Ada Lovelace canceled this request on .+2026.*\./)).toBeTruthy();
   });
 
   it("names the API key that canceled it", () => {
     renderDetail("tok_1", byKey, { kind: "api_key", id: "key_1", name: "Checkout bot" });
 
     expect(
-      screen.getByText(/^The API key “Checkout bot” canceled it on .+, before anyone paid\./)
+      screen.getByText(/^The API key “Checkout bot” canceled this request on .+\./)
     ).toBeTruthy();
   });
 
   it("says a member or an API key when the name could not be read", () => {
     renderDetail("tok_1", byMember, { kind: "member", id: "usr_1", name: null });
-    expect(screen.getByText(/^A member canceled it on /)).toBeTruthy();
+    expect(screen.getByText(/^A member canceled this request on /)).toBeTruthy();
     cleanup();
 
     renderDetail("tok_1", byKey, null);
-    expect(screen.getByText(/^An API key canceled it on /)).toBeTruthy();
+    expect(screen.getByText(/^An API key canceled this request on /)).toBeTruthy();
   });
 
   it("never names a canceler read for someone else", () => {
     renderDetail("tok_1", byMember, { kind: "member", id: "usr_2", name: "Grace Hopper" });
 
     expect(screen.queryByText(/Grace Hopper/)).toBeNull();
-    expect(screen.getByText(/^A member canceled it on /)).toBeTruthy();
+    expect(screen.getByText(/^A member canceled this request on /)).toBeTruthy();
   });
 
   it("keeps the plain words for a cancel that names nobody", () => {
     renderDetail("tok_1", { ...paymentRequest, status: "canceled" }, null);
 
-    expect(
-      screen.getByText("Canceled before anyone paid it. The link is dead and cannot be reopened.")
-    ).toBeTruthy();
+    expect(screen.getByText("This payment link can’t be reactivated.")).toBeTruthy();
   });
 });
 

@@ -584,15 +584,17 @@ function SchedulePlan({
         {nextRunLabel(recurringPayment, locale, timeZone, t)}
       </RecordLine>
       {lapsed ? null : (
-        <RecordLine label={t("DashboardPayments.recurring.ends")}>
-          {t("DashboardPayments.recurring.noEndDate")}
-        </RecordLine>
+        <>
+          <RecordLine label={t("DashboardPayments.recurring.ends")}>
+            {t("DashboardPayments.recurring.noEndDate")}
+          </RecordLine>
+          <RecordLine label={t("DashboardPayments.recurring.ifRunFails")}>
+            {t("DashboardPayments.recurring.pausesAfterFailures", {
+              count: RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause,
+            })}
+          </RecordLine>
+        </>
       )}
-      <RecordLine label={t("DashboardPayments.recurring.ifRunFails")}>
-        {t("DashboardPayments.recurring.pausesAfterFailures", {
-          count: RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause,
-        })}
-      </RecordLine>
     </dl>
   );
 }
@@ -721,7 +723,7 @@ function CancelConfirm({
 
 /**
  * The footer under a rule, as the design closes the page: the actions the status allows, Cancel
- * pushed to the far end and asking first, and a note where nothing can be done.
+ * pushed to the far end and asking first.
  */
 function ScheduleFooter({
   actions,
@@ -740,38 +742,34 @@ function ScheduleFooter({
 }) {
   const t = useTranslations();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const foot = status === "expired" ? t("DashboardPayments.recurring.expiredFoot") : null;
-  if (actions.length === 0 && foot === null) return null;
+  if (actions.length === 0) return null;
   const canCancel = actions.some((entry) => entry.action === "cancel");
   return (
     <div className="flex flex-col gap-4 border-t border-border-default pt-4">
-      {actions.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-3">
-          {actions.map((entry, index) => {
-            const isCancel = entry.action === "cancel";
-            const busy = !isCancel && pendingAction === entry.action;
-            return (
-              <Fragment key={entry.action}>
-                {isCancel && index > 0 ? <span className="flex-1" /> : null}
-                <Button
-                  type="button"
-                  variant={entry.primary ? "default" : "outline"}
-                  size="sm"
-                  disabled={isCancel ? cancelDisabled : signingActionsDisabled}
-                  loading={busy}
-                  aria-expanded={isCancel ? confirmingCancel : undefined}
-                  onClick={() =>
-                    isCancel ? setConfirmingCancel((open) => !open) : void onAction(entry.action)
-                  }
-                >
-                  {entry.label}
-                </Button>
-              </Fragment>
-            );
-          })}
-        </div>
-      ) : null}
-      {foot ? <p className="text-meta text-secondary">{foot}</p> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        {actions.map((entry, index) => {
+          const isCancel = entry.action === "cancel";
+          const busy = !isCancel && pendingAction === entry.action;
+          return (
+            <Fragment key={entry.action}>
+              {isCancel && index > 0 ? <span className="flex-1" /> : null}
+              <Button
+                type="button"
+                variant={entry.primary ? "default" : "outline"}
+                size="sm"
+                disabled={isCancel ? cancelDisabled : signingActionsDisabled}
+                loading={busy}
+                aria-expanded={isCancel ? confirmingCancel : undefined}
+                onClick={() =>
+                  isCancel ? setConfirmingCancel((open) => !open) : void onAction(entry.action)
+                }
+              >
+                {entry.label}
+              </Button>
+            </Fragment>
+          );
+        })}
+      </div>
       {confirmingCancel && canCancel ? (
         <CancelConfirm
           body={
@@ -936,7 +934,7 @@ export function RecurringPaymentDetailWorkspace({
 
         <RecordStack>
           <RecordBlock
-            title={t("DashboardPayments.recurring.whatThisWillDo")}
+            title={t("DashboardPayments.recurring.scheduleTerms")}
             aside={
               canEdit ? (
                 <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
@@ -987,7 +985,6 @@ export function RecurringPaymentDetailWorkspace({
               attempts={collectionAttempts}
               error={collectionAttemptsError}
               tokenLabelForMint={tokenLabelForMint}
-              pendingActivation={status === "pending_activation"}
             />
           </RecordBlock>
 

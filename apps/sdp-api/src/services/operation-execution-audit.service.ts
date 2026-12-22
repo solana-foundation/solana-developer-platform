@@ -1,9 +1,9 @@
 import { type DatabaseClient, getDb } from "@/db/client";
 import {
   createOperationsRepository,
+  type OperationAuthorization,
   type OperationClaim,
   type OperationScope,
-  type OperationSignedAttempt,
 } from "@/db/repositories/operations.repository";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import type { AppContext } from "@/routes/earn/context";
@@ -86,7 +86,7 @@ export async function acceptOperationExecution(
   c: AppContext,
   scope: OperationScope,
   claim: OperationClaim,
-  signed?: OperationSignedAttempt
+  signed?: OperationAuthorization
 ): Promise<void> {
   const repository = createOperationsRepository(getDb(c.env));
   const exit = claim.operation.kind === "earn.withdraw";

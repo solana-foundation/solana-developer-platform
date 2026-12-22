@@ -1877,7 +1877,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists Earn strategies, their rates and whether they accept deposits. Check `fundable` and `capabilities.deposit` before [choosing a strategy](https://platform.solana.com/docs/earn/strategies)."
+            "description": "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda."
           }
         },
         {
@@ -1915,7 +1915,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/deposit",
-            "description": "Prepares a deposit. Review [shares and fees](https://platform.solana.com/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
+            "description": "Veda skips the [mainnet TVL floor](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size). Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"source\": {\n    \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n  },\n  \"amount\": {\n    \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n    \"value\": \"100\"\n  }\n}",
@@ -2020,7 +2020,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/refresh",
-            "description": "Updates the terms or selects a withdrawal route before submission. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
+            "description": "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actionId\": \"opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2\",\n  \"version\": 1,\n  \"optionId\": \"solver_queue\"\n}",

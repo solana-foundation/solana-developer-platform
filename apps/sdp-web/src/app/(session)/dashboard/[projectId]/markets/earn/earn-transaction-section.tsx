@@ -133,20 +133,17 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
  *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
- * @param props.submitBlocked - Holds the submission while something it rests on still reads.
  * @param props.reviewBlocked - Holds Review while the fields cannot be prepared.
  * @param props.onClose - Closes the section.
  */
 export function EarnSectionActions({
   section,
   submitLabel,
-  submitBlocked = false,
   reviewBlocked = false,
   onClose,
 }: {
   section: EarnSectionOperation;
   submitLabel: string;
-  submitBlocked?: boolean;
   reviewBlocked?: boolean;
   onClose: () => void;
 }) {
@@ -179,7 +176,7 @@ export function EarnSectionActions({
       {submits ? (
         // Money moves only on this press: a button of its own, never the form's Enter.
         <Button
-          disabled={buttons.submitDisabled || submitBlocked}
+          disabled={buttons.submitDisabled}
           loading={buttons.submitLoading}
           onClick={() => void review.act("submit")}
           size="sm"

@@ -67,6 +67,8 @@ export function fundTokenEligibility(
  * Live money-in proof. Never cache a wallet verdict or use a fund-token balance as approval.
  * Layout verified against WTGXX's mainnet config on 2026-12-08: Anchor discriminator,
  * fund mint, then primary_sbt_mint. Config is issuer-owned at ["compliance_config", mint].
+ * On 2026-12-21 the hook's own account list derived the sender's and the receiver's credential
+ * accounts from those same config bytes (40..72), so this reads the mint the hook enforces.
  * WisdomTree's published Solana audit L-14 treats a frozen SBT account as ineligible:
  * https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/
  */

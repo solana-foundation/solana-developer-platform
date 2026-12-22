@@ -11,6 +11,7 @@ import {
   encodeKeysetCursor,
   encodeTimestampKeysetCursor,
 } from "@/lib/keyset-cursor";
+import { customerHistory } from "@/routes/earn/core/customer-history";
 import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
@@ -18,6 +19,8 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import { listLegacyCustomerMovements } from "./earn-customer-routes.repository";
+import { createPostgresEarnMovementsRepository } from "./earn-movements.repository";
 import type { SummarizeUnifiedTransactionsInput } from "./unified-transactions.repository";
 import { createPostgresUnifiedTransactionsRepository } from "./unified-transactions.repository.postgres";
 
@@ -105,6 +108,210 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         publicKey,
       });
     }
+  });
+
+  it("separates two treasury transfers and four embedded movements through exit", async () => {
+    const db = getDb(env);
+    const usdc = wellKnownMint("USDC", "devnet");
+    const owner = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    for (const [id, amount, direction] of [
+      ["fund", "5", "outbound"],
+      ["return", "4.999998", "inbound"],
+    ]) {
+      await db.execute(
+        `INSERT INTO payment_transfers
+        (id,organization_id,project_id,wallet_id,custody_wallet_id,source_address,destination_address,token,amount,type,direction,status,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,'transfer',?,'finalized',?,?)`,
+        [
+          id,
+          TEST_ORG.id,
+          PROJECT,
+          WALLET,
+          CUSTODY_WALLET,
+          direction === "inbound" ? owner : "UnifiedWallet111",
+          direction === "inbound" ? "UnifiedWallet111" : owner,
+          usdc,
+          amount,
+          direction,
+          CREATED_AT,
+          CREATED_AT,
+        ]
+      );
+    }
+    for (const [provider, label, amount, payout] of [
+      ["kamino", "Steakhouse", "3", "3"],
+      ["veda", "Veda", "2", "1.999998"],
+    ]) {
+      await db.execute(
+        `INSERT INTO earn_positions
+        (id,organization_id,project_id,environment,provider,kind,owner_address,vault_address,share_mint,token_mint,label,activated_at,closed_at)
+        VALUES (?,?,?,'sandbox',?,'vault_direct',?,?,?,?,?,?,?)`,
+        [
+          provider,
+          TEST_ORG.id,
+          PROJECT,
+          provider,
+          owner,
+          provider,
+          `shares-${provider}`,
+          usdc,
+          label,
+          CREATED_AT,
+          CREATED_AT,
+        ]
+      );
+      for (const direction of ["deposit", "withdrawal"]) {
+        const id = `${provider}-${direction}`;
+        const deposit = direction === "deposit";
+        await db.execute(
+          `INSERT INTO earn_movements
+          (id,organization_id,project_id,environment,provider,execution_model,direction,position_id,status,confirmed_at,settled_at,denomination,
+           amount_requested,amount_settled,token_amount_settled,shares_out,owner_address,vault_address,signature,signed_transaction,last_valid_block_height,
+           request_id,idempotency_fingerprint,created_at,updated_at,deposit_receipt_observed_at)
+          VALUES (?,?,?,'sandbox',?,'vault_direct',?,?,'finalized',?,?,?,?,?,?,?,?,?,?,'AQ==','100',?,?,?,?,?)`,
+          [
+            id,
+            TEST_ORG.id,
+            PROJECT,
+            provider,
+            direction,
+            provider,
+            CREATED_AT,
+            CREATED_AT,
+            deposit ? usdc : `shares-${provider}`,
+            amount,
+            amount,
+            deposit ? amount : payout,
+            deposit ? amount : null,
+            owner,
+            provider,
+            `sig-${id}`,
+            id,
+            id,
+            CREATED_AT,
+            CREATED_AT,
+            deposit && provider === "kamino" ? CREATED_AT : null,
+          ]
+        );
+      }
+    }
+    const tenant = {
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT,
+      environment: "sandbox",
+    } as const;
+    const repo = createPostgresUnifiedTransactionsRepository(db);
+    const base: SummarizeUnifiedTransactionsInput = {
+      ...tenant,
+      modules: ["payments", "earn"],
+      paymentKinds: PAYMENT_TRANSACTION_KINDS,
+      excludedRampProviders: [],
+      createdAtFrom: CREATED_AT,
+    };
+    for (const [scope, count] of [
+      ["organization", 2],
+      ["customers", 4],
+      ["all", 6],
+      [undefined, 6],
+    ] as const) {
+      const input = { ...base, scope, limit: 1 };
+      const ids = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await repo.list({ ...input, cursor });
+        expect(page.rows).toHaveLength(1);
+        ids.add(page.rows[0].id);
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      expect(ids.size).toBe(count);
+      const summary = await inSandboxScope(() => repo.summarize(input));
+      expect(summary.transactionCount).toBe(count);
+      expect(summary.totals[0].amount).toBe(count === 6 ? "19.999996" : "9.999998");
+    }
+    expect(
+      (await repo.list({ ...base, scope: "organization", limit: 10, search: "veda" })).rows
+    ).toEqual([]);
+    expect(
+      (await repo.list({ ...base, scope: "customers", modules: ["payments"], limit: 10 })).rows
+    ).toEqual([]);
+    const read = (projectId: string) =>
+      customerHistory(
+        db,
+        createPostgresEarnMovementsRepository(db),
+        { ...tenant, projectId },
+        [],
+        new Map(),
+        Date.parse("2026-09-16T00:00:00Z")
+      );
+    await db.execute("UPDATE earn_movements SET created_at = ? WHERE id = ?", [
+      "2026-09-15 10:00:00",
+      "veda-deposit",
+    ]);
+    const first = await listLegacyCustomerMovements(db, tenant, owner, 2, null);
+    expect(first[1].createdAt).toBe(CREATED_AT);
+    const second = await listLegacyCustomerMovements(db, tenant, owner, 2, first[1]);
+    expect([...first, ...second].map((row) => row.settled)).toEqual(["1.999998", "2", "3", "3"]);
+    expect(
+      await listLegacyCustomerMovements(db, { ...tenant, projectId: "other" }, owner, 2, null)
+    ).toEqual([]);
+    const { history } = await read(PROJECT);
+    expect(history.positions).toMatchObject([
+      { deposits: "3", withdrawals: "3", earned: "0" },
+      { deposits: "2", withdrawals: "1.999998", earned: "-0.000002" },
+    ]);
+    expect((await read("other")).history.positions).toEqual([]);
+    expect(history.references).toEqual({});
+    const dashboard = { ...base, includeWalletIdentity: true, limit: 10 };
+    const addressRows = await repo.list({ ...dashboard, scope: "customers" });
+    expect(addressRows.rows.map((row) => row.activityWallet)).toEqual(
+      Array(4).fill({ address: owner })
+    );
+    const treasury = await repo.list({ ...dashboard, scope: "organization" });
+    expect(treasury.rows.map((row) => row.activityWallet)).toEqual(
+      Array(2).fill({ address: "UnifiedWallet111" })
+    );
+    await db.execute(
+      "INSERT INTO earn_customer_references (organization_id, project_id, environment, owner_address, external_id) VALUES (?, ?, 'sandbox', ?, 'customer_12345')",
+      [TEST_ORG.id, PROJECT, owner]
+    );
+    const combined = await repo.list({ ...dashboard, scope: "all" });
+    for (const row of combined.rows) {
+      expect(row.activityWallet).toEqual(
+        row.module === "earn"
+          ? { address: owner, externalId: "customer_12345" }
+          : { address: "UnifiedWallet111" }
+      );
+    }
+    expect(
+      (await repo.list({ ...base, scope: "all", limit: 10 })).rows.every(
+        (row) => !row.activityWallet
+      )
+    ).toBe(true);
+    expect((await read(PROJECT)).history.references).toEqual({ [owner]: "customer_12345" });
+    expect((await read("other")).history.references).toEqual({});
+    // A later settlement is measurable even when the original acquisition
+    // is unknown. Count the position once across multiple deposits.
+    await db.execute("UPDATE earn_positions SET cost_basis_known = false WHERE id = 'veda'");
+    await db.execute(
+      `INSERT INTO earn_movements
+       SELECT (jsonb_populate_record(NULL::earn_movements, to_jsonb(m) || jsonb_build_object(
+         'id','veda-next','request_id','veda-next','signature','sig-veda-next',
+         'created_at','2026-09-15 11:00:00'))).*
+       FROM earn_movements m WHERE id = 'veda-deposit'`
+    );
+    expect((await read(PROJECT)).history.positions).toMatchObject([
+      { id: "kamino", firstActivity: CREATED_AT, lastActivity: "2026-09-15T11:00:00.000Z" },
+      {
+        id: "veda",
+        deposits: "4",
+        withdrawals: "1.999998",
+        earned: null,
+        firstActivity: CREATED_AT,
+        lastActivity: "2026-09-15T11:00:00.000Z",
+      },
+    ]);
+    await db.execute("DELETE FROM earn_movements WHERE id='kamino-deposit'");
+    expect((await read(PROJECT)).history.positions.map((p) => p.id)).toEqual(["veda"]);
   });
 
   describe("movements signed outside SDP", () => {

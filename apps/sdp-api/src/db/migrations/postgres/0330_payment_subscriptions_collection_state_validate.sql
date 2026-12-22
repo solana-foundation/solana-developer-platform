@@ -1,4 +1,4 @@
--- Validates 0320's and 0321's constraints in a later migration, so the scans run without the
+-- Validates 0326's and 0327's constraints in a later migration, so the scans run without the
 -- lock that adding them would hold.
 ALTER TABLE payment_subscription_plans
     VALIDATE CONSTRAINT payment_subscription_plans_destination_one_check;

@@ -23,7 +23,7 @@ on:
         options: [prod, stage]
         required: true
       action:
-        description: "status lists every policy; kill disables the global policy now; resume re-enables it (approval + expected_version); set upserts one policy (approval + expected_version)"
+        description: "status lists every policy and the open reservation count; kill disables the global policy now; resume re-enables it (approval + expected_version); set upserts one policy (approval + expected_version)"
         type: choice
         options: [status, kill, resume, set]
         required: true

@@ -29,6 +29,7 @@ import {
   type SponsorshipReservationStatus,
   sponsorshipNetworkForCluster,
 } from "@/db/repositories/sponsorship-budget.repository";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import { SponsorshipBudgetRedis } from "@/runtime/sponsorship-budget-redis";
 import {
@@ -38,6 +39,7 @@ import {
   SponsorResponseUnusableError,
 } from "@/services/sponsorship-integrity";
 import type { Env } from "@/types/env";
+import { assertSponsorLamportTransfers } from "./sponsor-lamport-transfers";
 import type {
   OwnedSignedSubmission,
   OwnedSubmissionLifecycle,
@@ -106,7 +108,7 @@ type AdmissionContext = {
   decoded: Transaction;
   amount: number;
   transactionDigest: string;
-  feePayer: string;
+  feePayer: Address;
   providerConfigFingerprint: string;
   recentBlockhash: string;
   lastValidBlockHeight: bigint;
@@ -187,6 +189,28 @@ export function sponsorshipProviderConfigFingerprint(
       })
     )
     .digest("hex");
+}
+
+// A deliberate denial before signing is definitive. A policy read failure or
+// ambiguous provider response must retain the original attempt for recovery.
+export class SponsorshipDisabledError extends FeePaymentError {
+  constructor() {
+    super("Sponsorship is disabled for this scope", "PROVIDER_NOT_AVAILABLE");
+  }
+}
+
+/** Quote-time check only. Signing still admits against the current policy after durable replay. */
+export async function isSponsorshipBudgetEnabled(
+  env: Env,
+  scope: Pick<SponsorshipMovementScope, "organizationId" | "projectId">
+): Promise<boolean> {
+  if (getDeploymentMode(env) === "local") return true;
+  const policies = await new SponsorshipBudgetRepository(getDb(env)).resolvePolicies({
+    network: sponsorshipNetworkForCluster(currentClusterScope().cluster),
+    organizationId: scope.organizationId,
+    projectId: scope.projectId,
+  });
+  return policies.every((policy) => policy.enabled);
 }
 
 export class BudgetedFeePayment implements SponsorshipFeePayment {
@@ -476,6 +500,14 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
     const durableReplay = this.resolveDurableReplay(context, durableReservation);
     if (durableReplay) return durableReplay;
     assertSponsorshipAdmitted(this.scope, admissionFacts);
+    if (this.network === "mainnet") {
+      assertSponsorLamportTransfers({
+        transaction: context.decoded,
+        sponsor: context.feePayer,
+        movement: this.scope.movement,
+        prefund: this.scope.prefund,
+      });
+    }
     const attempt =
       durableReservation?.status === "released"
         ? durableReservation.attempt + 1
@@ -554,7 +586,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: durableReplay,
         cancel: null,
         settlement: null,
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       };
     }
@@ -602,7 +634,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         "sponsorship disabled during admission"
       );
     }
-    throw new FeePaymentError("Sponsorship is disabled for this scope", "PROVIDER_NOT_AVAILABLE");
+    throw new SponsorshipDisabledError();
   }
 
   private async admitAgainstCurrentPolicy(
@@ -731,7 +763,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
         replay: null,
         cancel,
         settlement: this.settlementInput(context, attempt),
-        feePayer: context.feePayer as Address,
+        feePayer: context.feePayer,
         requested: context.decoded,
       },
     });
@@ -758,7 +790,7 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
             replay: existing,
             cancel: null,
             settlement: null,
-            feePayer: context.feePayer as Address,
+            feePayer: context.feePayer,
             requested: context.decoded,
           },
         };

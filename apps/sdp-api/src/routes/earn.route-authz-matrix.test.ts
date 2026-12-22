@@ -15,6 +15,7 @@ const EARN_ROUTE_ACTIONS = {
   "GET /deposit-eligibility": "earn.read",
   "GET /positions": "earn.read",
   "GET /positions/:positionId": "earn.read",
+  "PUT /customer-reference": "earn.manage",
   "POST /deposit": "earn.execute",
   "POST /withdraw": "earn.execute",
   "GET /onboarding/wisdomtree/forms/:entityType": "earn.read",
@@ -191,7 +192,9 @@ describe("action conformance: each route needs exactly its declared action", () 
       expect(body.error.message).toBe(`Missing action: ${action}`);
     }
   );
-  it.each(ROUTES.map((route) => ({ route })))(
+  it.each(
+    ROUTES.filter((route) => route !== "PUT /customer-reference").map((route) => ({ route }))
+  )(
     "$route accepts its declared action alone (the table is exact, not merely sufficient)",
     async ({ route }) => {
       const raw = rawKeyBySet.get(grantSetId([actionFor(route)]));
@@ -200,6 +203,23 @@ describe("action conformance: each route needs exactly its declared action", () 
       expect(res.status, `${route} still refused with its declared action`).not.toBe(403);
     }
   );
+  it("refuses API keys on dashboard customer reference edits even with earn.manage", async () => {
+    const raw = rawKeyBySet.get(grantSetId(["earn.manage"]));
+    assert(raw);
+    const res = await app.request(
+      "/v1/earn/customer-reference",
+      {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${raw}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ownerAddress: "11111111111111111111111111111111",
+          reference: "customer_1",
+        }),
+      },
+      env
+    );
+    expect(res.status).toBe(403);
+  });
   it("an earn.read-only key cannot reach any money route", async () => {
     const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
     assert(raw, "Expected seeded API key");

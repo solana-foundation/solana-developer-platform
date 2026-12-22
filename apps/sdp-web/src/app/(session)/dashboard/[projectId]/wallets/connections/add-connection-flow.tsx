@@ -5,7 +5,7 @@ import { Button } from "@sdp/ui/button";
 import { PlugIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
-import { useSelectedProjectName } from "@/app/(session)/dashboard/[projectId]/wallets/connections/use-selected-project-name";
+import { useEnvironmentLabel } from "@/app/(session)/dashboard/[projectId]/wallets/connections/use-environment-label";
 import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { ByokCredentialForm } from "@/app/(session)/dashboard/[projectId]/wallets/setup/privy-credential-form";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
@@ -29,7 +29,7 @@ export function AddConnectionFlow({ provider }: { provider: ByokCustodyProvider 
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
-  const projectName = useSelectedProjectName();
+  const projectName = useEnvironmentLabel();
   const formId = useId();
   const [ready, setReady] = useState(provider !== "fireblocks");
   const [submitting, setSubmitting] = useState(false);

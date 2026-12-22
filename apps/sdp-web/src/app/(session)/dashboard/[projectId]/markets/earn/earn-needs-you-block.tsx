@@ -19,6 +19,7 @@ import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-rout
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
+import { earnActivityParams } from "./earn-movement-list";
 import {
   earnMovementHolding,
   earnMovementKindKey,
@@ -123,7 +124,7 @@ function itemHref(
 ): string {
   return strategy && reason !== "choose_route"
     ? earnStrategyHref(strategy.id)
-    : earnMovementHref((routeChoice ?? operation).id);
+    : earnMovementHref((routeChoice ?? operation).id, "organization");
 }
 
 /**
@@ -222,7 +223,8 @@ export function EarnNeedsYouBlock({
       more={{
         // Activity has no Needs action filter, so the link names where it goes, not a count.
         label: t("DashboardEarn.needsYou.showAll"),
-        href: href(earnTabHref("movements")),
+        href: href(earnTabHref("movements", { scope: "organization" })),
+        clears: Object.keys(earnActivityParams({ search: "" })),
       }}
       rows={rows}
     />

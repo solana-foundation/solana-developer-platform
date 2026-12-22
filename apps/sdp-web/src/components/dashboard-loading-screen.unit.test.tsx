@@ -23,10 +23,10 @@ const FLAGS: DashboardFlags = {
   sandboxOnBeta: false,
 };
 
-function renderLoadingScreen(pathname: string): string {
+function renderLoadingScreen(pathname: string, flags = FLAGS): string {
   return renderToStaticMarkup(
     <EnglishI18n>
-      <DashboardLoadingScreen pathname={pathname} flags={FLAGS} />
+      <DashboardLoadingScreen pathname={pathname} flags={flags} />
     </EnglishI18n>
   );
 }
@@ -59,6 +59,14 @@ describe("DashboardLoadingScreen", () => {
     expect(transactions).not.toContain('data-loading-layout="home"');
     expect(policies).not.toContain('data-loading-layout="activity"');
     expect(transactions).not.toBe(policies);
+  });
+
+  it("reserves the Activity scope picker only when Earn is enabled", () => {
+    const enabled = { ...FLAGS, markets: true, earn: true };
+    expect(renderLoadingScreen("/dashboard/activity", enabled)).toContain(
+      "data-loading-activity-scope"
+    );
+    expect(renderLoadingScreen("/dashboard/activity")).not.toContain("data-loading-activity-scope");
   });
 
   it("paints Settings with its own skeleton, not Home's", () => {
