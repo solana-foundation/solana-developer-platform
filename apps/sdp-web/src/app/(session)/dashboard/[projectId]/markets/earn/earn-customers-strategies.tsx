@@ -74,6 +74,7 @@ type WalletPreviewRead =
 
 function walletPreviewRead(
   row: CustomerStrategyRow,
+  view: EarnCustomerView,
   { customers, error }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "error">
 ): WalletPreviewRead {
   if (customers === undefined) {
@@ -82,7 +83,7 @@ function walletPreviewRead(
   return {
     status: "read",
     wallets: customers.customers.map((customer) => ({
-      ...customerWalletRow(customer),
+      ...customerWalletRow(customer, view),
       holding: positionsHolding(
         customer.positions.filter(
           (position) =>
@@ -200,7 +201,7 @@ function StrategyWalletPreview({
     },
     { refreshInterval: undefined }
   );
-  const read = walletPreviewRead(row, customers);
+  const read = walletPreviewRead(row, view, customers);
   const visible = read.status === "read" ? read.wallets.length : 0;
   const hasMore = row.walletCount > visible;
   const unexplained =
