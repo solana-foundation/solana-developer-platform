@@ -551,17 +551,16 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     ),
 ]);
 
-/** Older API revisions and stored responses can still ask the caller to choose a route. */
-export const readableOperationNextActionSchema = z.preprocess((value) => {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    value.type === "select_option"
-  )
-    return { ...value, type: "refresh" };
-  return value;
-}, operationNextActionSchema);
+/** Validate retired route choices on reads without allowing new operations to emit them. */
+export const readableOperationNextActionSchema = z
+  .discriminatedUnion("type", [
+    ...operationNextActionSchema.options,
+    z.strictObject({ type: z.literal("select_option") }),
+  ])
+  .transform(
+    (action): OperationNextAction =>
+      action.type === "select_option" ? { type: "refresh" } : action
+  );
 
 /** Recorded progress for a queued withdrawal or an unresolved redemption. */
 const operationWithdrawalRequestSchema = z.strictObject({
