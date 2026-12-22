@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  supportsVaultOwnerBatchRead,
   supportsVaultParRedemption,
   supportsVaultProviderOrderWithdraw,
   supportsVaultQueuedWithdraw,
@@ -96,5 +97,24 @@ describe("supportsVaultProviderOrderWithdraw", () => {
       vaultWithdrawalSettlement: "provider_order" as const,
     });
     assert.equal(supportsVaultProviderOrderWithdraw(declarationOnly), false);
+  });
+});
+
+describe("supportsVaultOwnerBatchRead", () => {
+  const directMethods = {
+    buildVaultDeposit: async () => ({}),
+    readVaultPositions: async () => [],
+    sponsoredPrograms: () => [],
+  };
+  const batchRead = {
+    readVaultPositionsForOwners: async () => ({ snapshots: [], failures: [] }),
+  };
+
+  it("requires a vault-direct client that also reads several owners at once", () => {
+    const client = (...methods: Record<string, unknown>[]) =>
+      Object.assign(Object.create(null), ...methods);
+    assert.equal(supportsVaultOwnerBatchRead(client(directMethods, batchRead)), true);
+    assert.equal(supportsVaultOwnerBatchRead(client(directMethods)), false);
+    assert.equal(supportsVaultOwnerBatchRead(client(batchRead)), false);
   });
 });
