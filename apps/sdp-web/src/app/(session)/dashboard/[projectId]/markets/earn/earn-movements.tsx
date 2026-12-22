@@ -31,18 +31,19 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DashboardIdentity, type IdentityTarget } from "@/components/dashboard-identity";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
+import { replaceDashboardSearchParams, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
 import { ACTIVITY_HREF, transactionHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
-import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
+import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
 import {
   EARN_MOVEMENTS_PAGE_SIZE,
   type EarnMovementQuery,
@@ -98,7 +99,8 @@ interface EarnActivityRow {
   status: { label: string; tone: StatusTone };
   reason: string | undefined;
   wallet: string;
-  owner?: string;
+  walletTarget?: IdentityTarget;
+  address?: string;
   searchText: string;
 }
 
@@ -146,11 +148,17 @@ function earnActivityRow<Strategy extends EarnStrategy>(
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
   const direction = t(DIRECTION_LABELS[operation.kind]);
   const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
-  const source =
-    operation.intent.kind === "earn.deposit" ? operation.intent.source : operation.result?.source;
+  const source = movementSource(operation, holding.position);
   const owner =
     operation.activityWallet?.address ??
     (source && "ownerAddress" in source ? source.ownerAddress : undefined);
+  const custody = source && "walletId" in source ? walletById.get(source.walletId) : undefined;
+  const address = owner ?? custody?.publicKey;
+  const walletTarget: IdentityTarget | undefined = owner
+    ? { kind: "customer", address: owner }
+    : custody
+      ? { kind: "wallet", id: custody.id }
+      : undefined;
   return {
     operation,
     asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
@@ -161,14 +169,15 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     status,
     reason: movementReason(operation, t),
     wallet,
-    owner,
+    walletTarget,
+    address,
     searchText: [
       direction,
       status.label,
       holding.name,
       strategy?.name,
       wallet,
-      owner,
+      address,
       operation.id,
     ].join(" "),
   };
@@ -319,17 +328,7 @@ function EarnActivityRowOpener({
   const scope = useActivityScope();
   const href = useProjectHref();
   const { operation } = row;
-  const identity = (
-    <EarnRowIdentity
-      asset={row.asset}
-      detail={
-        <span className="@3xl:hidden" title={row.name}>
-          {row.name ?? "—"}
-        </span>
-      }
-      name={row.direction}
-    />
-  );
+  const identity = <EarnRowIdentity asset={row.asset} detail={null} name={row.direction} />;
   const movement = [row.direction, row.name].filter(Boolean).join(", ");
   const className = cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left");
   if (target === null) return identity;
@@ -399,11 +398,28 @@ function EarnActivityRowView({
     if (!linked) return;
     anchorRef.current?.scrollIntoView({ block: "center" });
     // Shown: the link is spent, so switching back to Activity later does not mark the row again.
-    replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
+    replaceDashboardSearchParams({
+      ...activityParams({ search: "" }),
+      [EARN_MOVEMENT_PARAM]: null,
+    });
   }, [linked]);
   const { operation } = row;
   const target = earnRowTarget(row, useActivityScope());
   const time = formatDateTime(locale, timeZone, operation.createdAt);
+  const wallet = row.walletTarget ? (
+    <DashboardIdentity target={row.walletTarget} copyAddress={row.address}>
+      {row.wallet}
+    </DashboardIdentity>
+  ) : (
+    row.wallet
+  );
+  const strategy = row.record ? (
+    <DashboardIdentity target={{ kind: "strategy", id: row.record.id }}>
+      {row.name ?? row.record.name}
+    </DashboardIdentity>
+  ) : (
+    (row.name ?? "—")
+  );
   return (
     <TableRow
       aria-current={linked ? "true" : undefined}
@@ -417,15 +433,21 @@ function EarnActivityRowView({
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.movement)}>
         <span className="block min-w-0" ref={anchorRef}>
           <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
-          {row.owner && (
+          <span
+            className={cn("block truncate text-tertiary @3xl:hidden", row.asset && "pl-9")}
+            title={row.name}
+          >
+            {strategy}
+          </span>
+          {row.walletTarget && (
             <span
               className={cn(
                 "block wrap-anywhere text-meta text-secondary @2xl:hidden",
                 row.asset && "pl-9"
               )}
-              title={row.owner}
+              title={row.address}
             >
-              {row.wallet}
+              {wallet}
             </span>
           )}
         </span>
@@ -469,7 +491,7 @@ function EarnActivityRowView({
         )}
         title={row.name}
       >
-        {row.name ?? "—"}
+        {strategy}
       </TableCell>
       <TableCell
         className={cn(
@@ -477,9 +499,9 @@ function EarnActivityRowView({
           HOLDINGS_MOVEMENT_COLUMNS.wallet,
           "truncate text-secondary"
         )}
-        title={row.owner ?? row.wallet}
+        title={row.address ?? row.wallet}
       >
-        {row.wallet}
+        {wallet}
       </TableCell>
       <TableCell
         className={cn(
@@ -859,6 +881,25 @@ function useEarnActivityRows(
   };
 }
 
+function activityParams(query: EarnMovementQuery) {
+  return {
+    activityKind: query.kind ?? null,
+    activityStatus: query.word ?? null,
+    activityStrategy: query.strategyId ?? null,
+    activitySearch: query.search || null,
+    activityPage: null,
+  };
+}
+
+function activityQuery(params: URLSearchParams): EarnMovementQuery {
+  return {
+    kind: OPERATION_KINDS.find((kind) => kind === params.get("activityKind")),
+    word: EARN_MOVEMENT_WORDS.find((word) => word === params.get("activityStatus")),
+    strategyId: params.get("activityStrategy") || undefined,
+    search: params.get("activitySearch") ?? "",
+  };
+}
+
 /**
  * Earn's Activity: every movement, newest first, 25 a page, narrowed by Filter (Direction, Status,
  * Strategy) and search. The shared feed holds all active work and the newest history, and polls
@@ -878,6 +919,7 @@ export function EarnMovements(props: EarnMovementsProps) {
         value={scope}
         onChange={(next) =>
           replaceDashboardSearchParams({
+            ...activityParams({ search: "" }),
             scope: next === "organization" ? null : next,
             transaction: null,
           })
@@ -899,7 +941,18 @@ function ScopedMovements({
   const locale = useLocale();
   const treasury = useActivityScope() === "organization";
   const feed = useEarnOperations();
-  const [query, setQuery] = useState<EarnMovementQuery>({ search: "" });
+  const { searchParams } = useDashboardUrlState();
+  const initialPage = Number(searchParams.get("activityPage"));
+  const [query, setQuery] = useState<EarnMovementQuery>(() =>
+    link.movementId ? { search: "" } : activityQuery(searchParams)
+  );
+  const refreshes = useRef(feed.refreshes);
+  useEffect(() => {
+    if (refreshes.current !== feed.refreshes) {
+      refreshes.current = feed.refreshes;
+      replaceDashboardSearchParams({ activityPage: null });
+    }
+  }, [feed.refreshes]);
   // A newer link lands on an unfiltered list.
   const [queriedFor, setQueriedFor] = useState(link.movementId);
   if (link.movementId !== queriedFor) {
@@ -927,6 +980,8 @@ function ScopedMovements({
     listed,
     EARN_MOVEMENTS_PAGE_SIZE,
     {
+      initialPage:
+        !link.movementId && Number.isSafeInteger(initialPage) && initialPage > 1 ? initialPage : 1,
       restart: feed.refreshes,
       landing: {
         key: link.movementId,
@@ -946,13 +1001,16 @@ function ScopedMovements({
 
   if (treasury && feed.operations === undefined && !feed.error) return <EarnMovementsSkeleton />;
 
-  const changeQuery = (change: Partial<EarnMovementQuery>) => {
-    setQuery((current) => ({ ...current, ...change }));
+  const applyQuery = (next: EarnMovementQuery) => {
+    setQuery(next);
     reset();
+    replaceDashboardSearchParams(activityParams(next));
   };
-  const clearQuery = () => {
-    setQuery({ search: "" });
-    reset();
+  const changeQuery = (change: Partial<EarnMovementQuery>) => applyQuery({ ...query, ...change });
+  const clearQuery = () => applyQuery({ search: "" });
+  const changePage = (next: number) => {
+    setPage(next);
+    replaceDashboardSearchParams({ activityPage: next > 1 ? String(next) : null });
   };
   const older = earnActivityOlder(reads, query, history, feed);
   const queryActive = isEarnMovementQueryActive(query);
@@ -979,7 +1037,7 @@ function ScopedMovements({
         older={older}
         onClear={clearQuery}
         onReview={onReview}
-        paging={{ page, pageCount, setPage }}
+        paging={{ page, pageCount, setPage: changePage }}
         queryActive={queryActive}
         rows={visible}
         total={listed.length}

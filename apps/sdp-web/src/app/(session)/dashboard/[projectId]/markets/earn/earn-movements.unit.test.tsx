@@ -637,6 +637,24 @@ describe("Activity states", () => {
     expect(feed.loadMore).toHaveBeenCalledOnce();
   });
 
+  it("restores the filtered Activity page after navigating to an entity and back", async () => {
+    feed.operations = Array.from({ length: 30 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    const view = renderActivity();
+    const user = userEvent.setup();
+    await choose(user, "Deposit");
+    await user.type(screen.getByRole("searchbox"), "deposit");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    const rows = rowIds();
+    expect(rows).toHaveLength(5);
+    view.unmount();
+    renderActivity();
+    expect(screen.getByDisplayValue("deposit")).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("activityKind")).toBe("earn.deposit");
+    expect(rowIds()).toEqual(rows);
+  });
+
   it("goes back to the newest rows when a refresh starts, filtered or not", async () => {
     feed.operations = Array.from({ length: 30 }, (_, index) =>
       deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })

@@ -737,7 +737,9 @@ it("shows Activity outcomes beside legacy movements and omits unsigned preparati
   });
   renderDashboard(closedSnapshot());
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  fireEvent.click(walletTable().getByRole("button", { name: SHARED_ADDRESS }));
+  fireEvent.click(
+    walletTable().getByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })
+  );
   expect(await screen.findByText("Recovered")).toBeDefined();
   expect(screen.getByText("Shares returned")).toBeDefined();
   expect(screen.getByText("Expired")).toBeDefined();
@@ -748,6 +750,48 @@ it("shows Activity outcomes beside legacy movements and omits unsigned preparati
     returned.id,
     expired.id,
   ]);
+});
+
+it("shows activity before a customer's first settlement without offering to bind an ID", async () => {
+  const operation = customerOperations()[3];
+  operation.status = "failed";
+  operation.result = null;
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [operation],
+    nextCursor: null,
+  });
+  window.history.replaceState(null, "", `/?tab=customers&customer=${SHARED_ADDRESS}&customers=all`);
+  renderDashboard(snapshot([]));
+  expect(await screen.findByRole("link", { name: "Deposit" })).toBeDefined();
+  expect(screen.getByText(SHARED_ADDRESS)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
+});
+
+it("opens the same closed customer by reference under a strategy and in By wallet", async () => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  summary.customerHistory.references[SHARED_ADDRESS] = "tide-wallet";
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+  const strategy = screen.getByRole("button", { name: /Steakhouse/ });
+  fireEvent.click(strategy);
+  const listItem = strategy.closest("li");
+  if (!listItem) throw new Error("missing strategy row");
+  const preview = within(listItem);
+  const name = `tide-wallet (${SHARED_ADDRESS})`;
+  expect(walletTable().getByRole("button", { name })).toBeDefined();
+  expect(
+    preview.getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` })
+  ).toBeDefined();
+  fireEvent.click(preview.getByRole("button", { name }));
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("customer")).toBe(SHARED_ADDRESS)
+  );
+  expect(screen.getByText(/tide-wallet/)).toBeDefined();
 });
 
 it("keeps a fully exited customer and pages its owner-specific operations", async () => {
@@ -762,7 +806,7 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000002\./ })).toBeDefined();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "CUSTOMER_12345" } });
   expect(walletTable().getByText("customer_12345")).toBeDefined();
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(reading("est. APY")).toBe("—");
   expect(screen.getByText("$4.999998")).toBeDefined();
   expect(reading("Est. earnings")).toBe("≈$0.00");
@@ -813,6 +857,11 @@ it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
   const reentered = { ...live, customerHistory: history.customerHistory };
   expect(customerPortfolio(reentered, "closed").walletCount).toBe(0);
   expect(customerPortfolio(reentered, "active").walletCount).toBe(1);
+  for (const view of ["active", "all"] as const) {
+    for (const row of customerPortfolio(reentered, view).strategies) {
+      expect(row.wallets[0].reference).toBe("customer_12345");
+    }
+  }
   expect(customerPortfolio(reentered, "all").wallets[0].strategies).toHaveLength(2);
   if (!history.customerHistory) throw new Error("missing history");
   history.customerHistory.positions[0].pending = true;
@@ -839,7 +888,7 @@ it("keeps settled flows for the same asset alongside a watch without a ledger", 
   });
   renderDashboard(summary);
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(screen.getByText("$5.00")).toBeDefined();
   expect(screen.getByText("$4.999998")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
@@ -871,7 +920,7 @@ it("keeps currencies separate and never assumes a missing payout or basis is zer
   });
   renderDashboard(summary);
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(screen.getByText("$3.00, 2.00 SOL")).toBeDefined();
   expect(screen.getByText("$3.00, — SOL")).toBeDefined();
   expect(screen.getByText("$0.00, — SOL")).toBeDefined();
@@ -903,7 +952,7 @@ it("withholds old earnings when another position re-enters the same strategy, an
     nextCursor: null,
   });
   renderDashboard(live);
-  fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(await screen.findByText("legacy-deposit")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
   expect(screen.queryByRole("button", { name: /−\$0\.000002/ })).toBeNull();
@@ -931,7 +980,11 @@ it.each(["viewer", "admin"] as const)(
     });
     renderDashboard(summary);
     fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-    fireEvent.click(screen.getAllByRole("button", { name: SHARED_ADDRESS })[0]);
+    fireEvent.click(
+      screen.getAllByRole("button", {
+        name: role === "admin" ? `customer_12345 (${SHARED_ADDRESS})` : SHARED_ADDRESS,
+      })[0]
+    );
     if (role === "admin") expect(screen.getByText(/customer_12345/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
   }

@@ -176,12 +176,14 @@ function WalletIdentifier({
   return (
     <div className="min-w-0">
       <dt className="text-meta text-tertiary">{label}</dt>
-      <dd className="relative z-10 flex min-w-0 items-center gap-1.5">
+      <dd className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 truncate text-body text-primary">
           <span aria-hidden="true">{displayValue}</span>
           <span className="sr-only">{value}</span>
         </span>
-        <WalletMetadataCopyButton value={value} label={copyLabel} tooltip={value} />
+        <span className="relative z-10">
+          <WalletMetadataCopyButton value={value} label={copyLabel} tooltip={value} />
+        </span>
       </dd>
     </div>
   );
@@ -303,10 +305,14 @@ function WalletsList({
             </TableCell>
             <TableCell className="pl-6">
               <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-primary">
+                <Link
+                  href={item.href}
+                  prefetch={false}
+                  className="truncate text-primary hover:underline focus-visible:underline"
+                >
                   <span aria-hidden="true">{formatWalletMeta(item.wallet.publicKey, 4, 4)}</span>
                   <span className="sr-only">{item.wallet.publicKey}</span>
-                </span>
+                </Link>
                 <WalletMetadataCopyButton
                   value={item.wallet.publicKey}
                   label={t("DashboardCustody.walletAddress")}

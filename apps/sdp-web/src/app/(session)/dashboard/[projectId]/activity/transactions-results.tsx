@@ -7,8 +7,7 @@ import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { useRouter } from "next/navigation";
-import type { KeyboardEvent } from "react";
+import Link from "next/link";
 import {
   resolveTokenByMint,
   shortenAddress,
@@ -18,6 +17,8 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DashboardIdentity } from "@/components/dashboard-identity";
+import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -28,7 +29,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { scopedHref } from "./activity-scope";
 import { useTransactionFilters } from "./transaction-filters-context";
 import { kindLabel, useTransactionStatus } from "./transaction-status";
-import { walletLabelOf } from "./transaction-wallet";
+import { transactionWalletTarget, walletLabelOf } from "./transaction-wallet";
 import type { TransactionsPageResult } from "./transactions-page.data";
 import { useCursorPagination } from "./use-cursor-pagination";
 
@@ -93,6 +94,15 @@ function activityLabels(
   counterpartyNames: ReadonlyMap<string, string>,
   wallet: string | null
 ) {
+  const walletTarget = transactionWalletTarget(transaction);
+  const walletLink =
+    wallet && walletTarget ? (
+      <DashboardIdentity target={walletTarget} copyAddress={transaction.activityWallet?.address}>
+        {wallet}
+      </DashboardIdentity>
+    ) : (
+      wallet
+    );
   if (showModule) {
     const movement =
       transaction.module === "earn"
@@ -102,10 +112,13 @@ function activityLabels(
               : "DashboardEarn.activity.withdrawal"
           )
         : kindLabel(t, transaction);
+    const detail = t(`DashboardPayments.transactions.modules.${transaction.module}`);
     return {
       movement,
-      detail: t(`DashboardPayments.transactions.modules.${transaction.module}`),
-      mobileParty: wallet,
+      detail,
+      walletLink,
+      detailLink: detail,
+      mobileParty: walletLink,
     };
   }
   const { counterpartyId } = transaction;
@@ -113,10 +126,20 @@ function activityLabels(
     counterpartyId === null
       ? null
       : (counterpartyNames.get(counterpartyId) ?? shortenAddress(counterpartyId));
+  const detailLink =
+    counterpartyId && contact ? (
+      <DashboardIdentity target={{ kind: "contact", id: counterpartyId }}>
+        {contact}
+      </DashboardIdentity>
+    ) : (
+      contact
+    );
   return {
+    walletLink,
+    detailLink,
     movement: kindLabel(t, transaction),
     detail: contact,
-    mobileParty: contact ?? (transaction.module === "earn" ? wallet : null),
+    mobileParty: detailLink ?? walletLink,
   };
 }
 
@@ -146,18 +169,15 @@ export function TransactionsTable({
   const t = useTranslations();
   const href = useProjectHref();
   const statusOf = useTransactionStatus();
-  const router = useRouter();
-  const open = (transaction: UnifiedTransaction) =>
-    router.push(href(scopedHref(transactionHref(transaction.id), scope ?? "organization")));
   return (
-    <div className="overflow-x-auto -mx-3">
-      <Table className="rounded-none border-0 md:min-w-[47.5rem]">
+    <div className="overflow-x-auto -ml-3 md:-mx-3">
+      <Table className="rounded-none border-0 max-md:[&_table]:table-fixed max-md:[&_td]:px-1.5 max-md:[&_th]:px-1.5 md:min-w-[47.5rem]">
         <TableHeader>
           <TableRow>
-            <TableHead className={PAYMENTS_TABLE_HEAD}>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, "max-md:w-[25%]")}>
               {t("DashboardPayments.transactions.status")}
             </TableHead>
-            <TableHead className={PAYMENTS_TABLE_HEAD}>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, "max-md:w-[47%]")}>
               {showModule
                 ? t("DashboardEarn.activity.movement")
                 : t("DashboardPayments.transactions.type")}
@@ -187,7 +207,7 @@ export function TransactionsTable({
                 : resolveTokenByMint(transaction.token, issuedTokensByMint);
             const token = resolved?.tokenName ?? null;
             const wallet = walletLabelOf(transaction);
-            const { movement, detail, mobileParty } = activityLabels(
+            const { movement, detail, mobileParty, detailLink, walletLink } = activityLabels(
               t,
               transaction,
               showModule,
@@ -197,16 +217,7 @@ export function TransactionsTable({
             return (
               <TableRow
                 key={`${transaction.module}:${transaction.id}`}
-                role="link"
-                tabIndex={0}
-                onClick={() => open(transaction)}
-                onKeyDown={(event: KeyboardEvent) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    open(transaction);
-                  }
-                }}
-                className="cursor-pointer"
+                className={DASHBOARD_TABLE_ROW_LINK.row}
               >
                 <TableCell className={PAYMENTS_TABLE_CELL}>
                   <StatusText tone={status.tone} className="text-meta leading-5">
@@ -219,7 +230,15 @@ export function TransactionsTable({
                     "whitespace-normal text-secondary md:whitespace-nowrap"
                   )}
                 >
-                  {movement}
+                  <Link
+                    className={DASHBOARD_TABLE_ROW_LINK.link}
+                    prefetch={false}
+                    href={href(
+                      scopedHref(transactionHref(transaction.id), scope ?? "organization")
+                    )}
+                  >
+                    {movement}
+                  </Link>
                   {/* Keep both module and wallet visible when their columns collapse. */}
                   {showModule && detail ? (
                     <span className="block wrap-anywhere text-meta text-secondary md:hidden">
@@ -241,12 +260,23 @@ export function TransactionsTable({
                   {transaction.amount === null ? (
                     <span className="text-tertiary">—</span>
                   ) : (
-                    <span className="inline-flex items-center justify-end gap-1.5">
+                    <span className="inline-flex max-w-full items-center justify-end gap-1.5 max-md:wrap-anywhere max-md:whitespace-normal">
                       <span>
                         <span className="font-medium text-primary">
                           {formatListTokenAmount(transaction.amount, locale)}
                         </span>
-                        {token === null ? null : <span className="text-secondary"> {token}</span>}
+                        {token === null ? null : (
+                          <span className="text-secondary max-md:block">
+                            {" "}
+                            {resolved?.tokenId ? (
+                              <DashboardIdentity target={{ kind: "token", id: resolved.tokenId }}>
+                                {token}
+                              </DashboardIdentity>
+                            ) : (
+                              token
+                            )}
+                          </span>
+                        )}
                       </span>
                       {/* Two mints can share a symbol: mark the one that isn't well known. */}
                       <UnknownMintBadge
@@ -266,7 +296,7 @@ export function TransactionsTable({
                   )}
                   title={detail ?? undefined}
                 >
-                  {detail ?? <span className="text-tertiary">—</span>}
+                  {detailLink ?? <span className="text-tertiary">—</span>}
                 </TableCell>
                 <TableCell
                   className={cn(
@@ -275,7 +305,7 @@ export function TransactionsTable({
                   )}
                   title={transaction.activityWallet?.address ?? wallet ?? undefined}
                 >
-                  {wallet ?? <span className="text-tertiary">—</span>}
+                  {walletLink ?? <span className="text-tertiary">—</span>}
                 </TableCell>
                 <TableCell
                   className={cn(

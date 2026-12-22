@@ -87,9 +87,11 @@ function copyFeedback(status: CopyStatus): { Icon: LucideIcon; label?: MessageKe
  */
 export function CustomerWalletAddress({
   address,
+  reference,
   className,
 }: {
   address: string;
+  reference?: string;
   className?: string;
 }) {
   const t = useTranslations();
@@ -106,11 +108,18 @@ export function CustomerWalletAddress({
       <button
         type="button"
         onClick={() => pushSearchParams({ customer: address })}
-        className="min-w-[10ch] truncate tabular-nums underline decoration-border-strong underline-offset-4 hover:decoration-current"
-        title={address}
-        aria-label={address}
+        className="min-w-0 text-left tabular-nums decoration-border-strong hover:decoration-current"
+        title={reference ? `${reference} (${address})` : address}
+        aria-label={reference ? `${reference} (${address})` : address}
       >
-        {truncateMiddle(address, 4, 4)}
+        <span className="block truncate underline decoration-border-strong underline-offset-4 hover:decoration-current">
+          {reference || truncateMiddle(address, 4, 4)}
+        </span>
+        {reference && (
+          <span className="block truncate text-meta text-secondary">
+            {truncateMiddle(address, 4, 4)}
+          </span>
+        )}
       </button>
       <Button
         aria-label={t("DashboardMarkets.customers.copyAddress", { address })}
@@ -273,13 +282,16 @@ function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
       {rows.map((row) => (
         <li className={CUSTOMER_WALLET_ROW} key={row.address}>
           <span className="flex items-center justify-between gap-3 text-body text-primary">
-            <CustomerWalletAddress address={row.address} className="shrink-0 font-medium" />
+            <CustomerWalletAddress
+              address={row.address}
+              reference={row.reference}
+              className="font-medium"
+            />
             <CustomerHoldingValue className="min-w-0 text-right" holding={row.holding} />
           </span>
           <span className="text-xs text-secondary tabular-nums">
             <RecordFacts
               facts={[
-                row.reference,
                 strategyNames(row),
                 row.positionCount === undefined ? undefined : positions(row.positionCount),
               ]}
@@ -317,12 +329,7 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
           {rows.map((row) => (
             <TableRow key={row.address}>
               <TableCell className={cn(WALLET_CELL, "font-medium")}>
-                <CustomerWalletAddress address={row.address} />
-                {row.reference && (
-                  <span className="block truncate text-meta text-secondary" title={row.reference}>
-                    {row.reference}
-                  </span>
-                )}
+                <CustomerWalletAddress address={row.address} reference={row.reference} />
               </TableCell>
               <TableCell className={cn(WALLET_CELL, "truncate")} title={strategyNames(row)}>
                 {strategyNames(row)}

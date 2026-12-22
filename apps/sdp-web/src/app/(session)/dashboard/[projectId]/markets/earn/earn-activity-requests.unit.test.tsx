@@ -21,6 +21,11 @@ import type { EarnActivityLink } from "./use-earn-activity-link";
 // Activity over its real feed, filtered reads and review dialog: only the transport is fake, so
 // every request the tab makes is counted here.
 let transport: MockInstance<typeof dashboardFetchModule.dashboardRequest>;
+const flags = vi.hoisted(() => ({ earn: false, markets: true, custody: true }));
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
+  useOptionalDashboardWorkspace: () => ({ flags }),
+}));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 stubResizeObserver();
@@ -333,6 +338,8 @@ beforeEach(() => {
   // Testing Library settles each event on a zero-delay timer, so time also runs on its own; a
   // test's few real milliseconds stay far inside the poll and dedupe windows counted here.
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  // Keep the receipt-token discovery read out of the feed request counts.
+  flags.earn = false;
   counted.seen = 0;
   server.operations = [
     deposit("depositing", "submitted", 6),
@@ -367,6 +374,7 @@ afterEach(() => {
 
 describe("Activity requests", () => {
   it("isolates customer and all history from the treasury feed", async () => {
+    flags.earn = true;
     server.operations.push(
       deposit("external", "submitted", 7, {
         resourceRef: { kind: "earn.movement", id: "external_move" },
@@ -380,6 +388,12 @@ describe("Activity requests", () => {
     );
     await renderActivity();
     expect(rowIds()).not.toContain("external");
+    expect(
+      document.querySelector('tr[data-earn-movement-id="landed"] a[href$="/wallets/cwlt_treasury"]')
+    ).not.toBeNull();
+    expect(
+      document.querySelector('tr[data-earn-movement-id="landed"] a[href$="/earn/treasury"]')
+    ).not.toBeNull();
     for (const [name, count] of [
       ["Customers", 1],
       ["All", 6],
@@ -389,7 +403,18 @@ describe("Activity requests", () => {
       await advance(0);
       expect(rowIds()).toHaveLength(count);
       expect(rowIds().includes("external")).toBe(name !== "Organization");
-      if (name !== "Organization") expect(rowText("external")).toContain("customer_12345");
+      if (name !== "Organization") {
+        expect(rowText("external")).toContain("customer_12345");
+        const customer = document.querySelector(
+          'tr[data-earn-movement-id="external"] a[href*="tab=customers"]'
+        );
+        expect(customer?.getAttribute("href")).toContain(
+          "customer=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+        );
+        expect(
+          document.querySelector('tr[data-earn-movement-id="external"] a[href*="/wallets/"]')
+        ).toBeNull();
+      }
       if (name !== "Organization")
         expect(document.querySelector('[data-earn-activity-row="external"]')?.tagName).toBe("A");
       expect(new URLSearchParams(window.location.search).get("scope")).toBe(

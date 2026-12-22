@@ -38,8 +38,7 @@ const REFRESHED: OperationsPage = {
 let read: MockInstance<typeof earnDashboardClient.operations>;
 
 /** The filtered history under the dashboard's SWR config, with the read stamp's refresh. */
-function renderHistory(filter: EarnMovementHistoryFilter = FILTER) {
-  const cache = new Map();
+function renderHistory(filter: EarnMovementHistoryFilter = FILTER, cache = new Map()) {
   return renderHook(
     ({ filter }: { filter: EarnMovementHistoryFilter }) => {
       const { mutate } = useSWRConfig();
@@ -293,6 +292,24 @@ describe("useEarnMovementHistory paging", () => {
     await act(() => result.current.history.loadMore());
     expect(read).toHaveBeenCalledTimes(3);
     expect(result.current.history.operations).toHaveLength(31);
+  });
+
+  it("restores older customer pages only within the same dashboard cache", async () => {
+    read.mockResolvedValueOnce(NEWEST).mockResolvedValueOnce(OLDER).mockResolvedValue(REFRESHED);
+    const cache = new Map();
+    const filter = { ...FILTER, scope: "customers" } as const;
+    const first = renderHistory(filter, cache);
+    await waitFor(() => expect(first.result.current.history.operations).toHaveLength(30));
+    await act(() => first.result.current.history.loadMore());
+    first.unmount();
+    const back = renderHistory(filter, cache);
+    expect(back.result.current.history.operations?.at(-1)?.id).toBe("deposit-older");
+    expect(read).toHaveBeenCalledTimes(2);
+    const elsewhere = renderHistory(filter);
+    await waitFor(() =>
+      expect(elsewhere.result.current.history.operations?.[0].id).toBe("deposit-new")
+    );
+    expect(elsewhere.result.current.history.operations?.at(-1)?.id).not.toBe("deposit-older");
   });
 
   it("keeps paging a filter it returns to after paging another", async () => {
