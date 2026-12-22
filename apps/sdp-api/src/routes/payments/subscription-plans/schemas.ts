@@ -1,4 +1,7 @@
-import { PAYMENT_SUBSCRIPTION_PLAN_STATUSES } from "@sdp/types/payments";
+import {
+  PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+  paymentSubscriptionPlanDestinationRequestSchema,
+} from "@sdp/types/payments";
 import { z } from "zod";
 import { paymentAmountSchema, paymentTokenSchema } from "@/routes/payments/schemas";
 
@@ -13,16 +16,7 @@ export const paymentSubscriptionPlanStatusSchema = z.enum(PAYMENT_SUBSCRIPTION_P
  * counterparty's Solana account or one of the organization's wallets. SDP derives the address and
  * pulls only into it.
  */
-export const subscriptionPlanDestinationSchema = z.discriminatedUnion("type", [
-  z
-    .object({
-      type: z.literal("counterparty_account"),
-      counterpartyId: z.string().min(1),
-      counterpartyAccountId: z.string().min(1),
-    })
-    .strict(),
-  z.object({ type: z.literal("wallet"), walletId: z.string().min(1) }).strict(),
-]);
+export const subscriptionPlanDestinationSchema = paymentSubscriptionPlanDestinationRequestSchema;
 
 export type SubscriptionPlanDestinationInput = z.infer<typeof subscriptionPlanDestinationSchema>;
 

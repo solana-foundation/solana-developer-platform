@@ -1887,50 +1887,49 @@ export interface ListPaymentRequestsResponse {
   pageSize: number;
 }
 
+/**
+ * Where a direct plan pays (PRO-2493): an entry in the project's address book, either an active
+ * counterparty's Solana account or one of the organization's wallets. SDP derives the address.
+ */
+export const paymentSubscriptionPlanDestinationRequestSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("counterparty_account"),
+      counterpartyId: z.string().min(1),
+      counterpartyAccountId: z.string().min(1),
+    })
+    .strict(),
+  z.object({ type: z.literal("wallet"), walletId: z.string().min(1) }).strict(),
+]);
+
+export type PaymentSubscriptionPlanDestinationRequest = z.infer<
+  typeof paymentSubscriptionPlanDestinationRequestSchema
+>;
+
+/** `POST /v1/payments/subscription-plans`: a plan is always created as a `draft`. */
 export interface CreatePaymentSubscriptionPlanRequest {
   ownerWalletId: string;
   token: string;
   amount: string;
   periodHours: number;
-  programPlanId?: string;
-  planPda?: string;
-  destinationAddress?: string;
+  destination?: PaymentSubscriptionPlanDestinationRequest;
   pullerWalletId?: string;
   metadataUri?: string;
-  status?: PaymentSubscriptionPlanStatus;
 }
 
+/** `PATCH /v1/payments/subscription-plans/:planId`: change a draft, or archive a plan. */
 export interface UpdatePaymentSubscriptionPlanRequest {
-  planPda?: string | null;
-  destinationAddress?: string | null;
+  destination?: PaymentSubscriptionPlanDestinationRequest | null;
   pullerWalletId?: string | null;
   metadataUri?: string | null;
-  status?: PaymentSubscriptionPlanStatus;
+  status?: "archived";
 }
 
+/** `POST /v1/payments/subscriptions`: SDP derives every account from the plan and subscriber. */
 export interface CreatePaymentSubscriptionRequest {
   planId: string;
   counterpartyId: string;
   subscriberAddress: string;
-  subscriberTokenAccount?: string;
-  subscriptionPda?: string;
-  subscriptionAuthorityAddress?: string;
-  authorizationSignature?: string;
-  status?: PaymentSubscriptionStatus;
-  currentPeriodStartAt?: string;
-  nextCollectionDueAt?: string;
-}
-
-export interface UpdatePaymentSubscriptionRequest {
-  subscriberTokenAccount?: string | null;
-  subscriptionPda?: string | null;
-  subscriptionAuthorityAddress?: string | null;
-  authorizationSignature?: string | null;
-  status?: PaymentSubscriptionStatus;
-  currentPeriodStartAt?: string | null;
-  nextCollectionDueAt?: string | null;
-  cancelAt?: string | null;
-  canceledAt?: string | null;
 }
 
 export interface CreatePaymentSubscriptionCollectionAttemptRequest {
