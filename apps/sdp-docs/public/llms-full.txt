@@ -733,8 +733,8 @@ checks your key. For an empty body, HTML or JSON without the API error
 fields, handle the HTTP status directly. Avoid displaying HTML as an API
 error message.
 
-- **`403` or `404`** can mean a filter rejected the path or an identifier.
-  Check the URL and ID format before retrying. A non-JSON `403` alone
+- **`403` or `404`** can mean a filter rejected the path, an identifier or a
+  value in the body. Check all three before retrying. A non-JSON `403` alone
   doesn't tell you whether the key has permission. Keep its grants unchanged.
 - **`429`** can affect all keys and endpoints sharing one public IP,
   even after a previous API `Retry-After` has passed. Follow
@@ -880,8 +880,13 @@ return HTML without an API request ID, quota headers or `Retry-After`.
 
 1. **With `Retry-After`**, wait at least that many seconds. A later `429`
    can come from another limit. Read each response separately.
-2. **Without a usable `Retry-After`**, pause requests to this API across
-   workers sharing the IP. If present, use `X-SDP-Edge-Backoff-Seconds` as a
+2. **Without a usable `Retry-After`**, check the body. JSON with an
+   `error.code` is an API error. Pause requests that share the affected
+   limit. For example, an exhausted fee sponsorship budget can affect all
+   sponsored operations in a project or organization.
+
+   Without an API error code, pause requests to this API across workers
+   sharing the IP. If present, use `X-SDP-Edge-Backoff-Seconds` as a
    conservative wait. It covers a full edge window plus the block. This
    header can appear on any response and gives no exact reset time. If
    neither header gives a wait, start with several minutes.
