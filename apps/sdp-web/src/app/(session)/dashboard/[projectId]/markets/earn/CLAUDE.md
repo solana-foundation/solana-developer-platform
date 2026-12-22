@@ -41,7 +41,8 @@ read is a share of a short total: every strategy states its amount. Strategy
 rows sort largest first, unread last: by the dollar part, then by what they
 hold in other currencies. By wallet sends its view, strategy filter, search
 (after 300 ms) and page to the API, and any change but the page starts again
-at page 1. Unread positions still count, and a total that includes one reads
+at page 1, as does undoing one. A page past the last, after a poll shrinks the
+total, returns to the last page. Unread positions still count, and a total that includes one reads
 Could not read, never a short sum. An open strategy reads its first five
 wallets: Show all filters By wallet to it, and Open the strategy links to its
 record. A customer's page reads that one wallet (`ownerAddress`, view `all`).
