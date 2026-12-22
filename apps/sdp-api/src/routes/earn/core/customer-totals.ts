@@ -1,14 +1,12 @@
 import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
-import type {
-  CustomerLedger,
-  EarnCustomerAmount,
-  EarnCustomerView,
-  EarnCustomerViewTotals,
-} from "@sdp/types/earn-core";
 import {
-  customerViewStatuses,
-  type EarnCustomerMembership,
-} from "@/db/repositories/earn-customer-page.repository";
+  type CustomerLedger,
+  EARN_CUSTOMER_VIEW_STATUSES,
+  type EarnCustomerAmount,
+  type EarnCustomerView,
+  type EarnCustomerViewTotals,
+} from "@sdp/types/earn-core";
+import type { EarnCustomerMembership } from "@/db/repositories/earn-customer-page.repository";
 import { internalError } from "@/lib/errors";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import { compareWireStrings, type EarnPositionHolding } from "@/routes/earn/position-summary";
@@ -38,7 +36,7 @@ function viewTotals(
   values: ReadonlyMap<string, HydratedVaultPositionValue>,
   membership: EarnCustomerMembership
 ): EarnCustomerViewTotals {
-  const statuses = customerViewStatuses(view);
+  const statuses = EARN_CUSTOMER_VIEW_STATUSES[view];
   const members = new Set(
     membership.wallets
       .filter((wallet) => statuses.includes(wallet.status))

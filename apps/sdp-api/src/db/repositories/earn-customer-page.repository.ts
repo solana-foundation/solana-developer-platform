@@ -1,5 +1,6 @@
 import {
   EARN_CUSTOMER_STATUSES,
+  EARN_CUSTOMER_VIEW_STATUSES,
   EARN_CUSTOMER_VIEWS,
   type EarnCustomerStatus,
   type EarnCustomerStrategyCount,
@@ -47,23 +48,8 @@ const earnCustomerMembershipRowSchema = z.object({
   ),
 });
 
-export function customerViewStatuses(view: EarnCustomerView): readonly EarnCustomerStatus[] {
-  switch (view) {
-    case "active":
-      return ["active"];
-    case "closed":
-      return ["closed"];
-    case "all":
-      return EARN_CUSTOMER_STATUSES;
-    default: {
-      const exhaustive: never = view;
-      throw internalError(`Unhandled Earn customer view: ${String(exhaustive)}`);
-    }
-  }
-}
-
 function customerViewSql(view: EarnCustomerView) {
-  return `customers.status IN (${sqlLiteralList(customerViewStatuses(view))})`;
+  return `customers.status IN (${sqlLiteralList(EARN_CUSTOMER_VIEW_STATUSES[view])})`;
 }
 
 function strategyRecordsSql(view: EarnCustomerView) {

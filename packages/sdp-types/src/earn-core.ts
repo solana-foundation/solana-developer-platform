@@ -169,6 +169,16 @@ export const EARN_CUSTOMER_VIEWS = ["active", "closed", "all"] as const;
 export type EarnCustomerView = (typeof EARN_CUSTOMER_VIEWS)[number];
 export const EARN_CUSTOMER_STATUSES = ["active", "closed"] as const;
 export type EarnCustomerStatus = (typeof EARN_CUSTOMER_STATUSES)[number];
+export const EARN_CUSTOMER_VIEW_STATUSES: Record<EarnCustomerView, readonly EarnCustomerStatus[]> =
+  {
+    active: ["active"],
+    closed: ["closed"],
+    all: EARN_CUSTOMER_STATUSES,
+  };
+export const EARN_CUSTOMER_STATUS_HOLDS_POSITIONS = {
+  active: true,
+  closed: false,
+} as const satisfies Record<EarnCustomerStatus, boolean>;
 
 export const earnCustomerAmountSchema = z.object({
   tokenMint: z.string(),
