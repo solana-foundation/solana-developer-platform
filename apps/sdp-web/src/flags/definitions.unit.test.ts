@@ -6,7 +6,11 @@ import {
 } from "@sdp/types/release-channels";
 import type { Adapter } from "flags";
 import { describe, expect, it } from "vitest";
-import { type DashboardFlagEntities, defineDashboardFlags } from "./definitions";
+import {
+  type DashboardFlagEntities,
+  defineDashboardFlags,
+  sessionFlagEntities,
+} from "./definitions";
 
 type DashboardFlags = ReturnType<typeof defineDashboardFlags>;
 
@@ -17,6 +21,7 @@ const FLAG_CAPS = {
   homepageOpenSignup: "uncapped",
   sandboxOnBeta: "uncapped",
   betaLabel: "uncapped",
+  termsAcceptanceGate: "uncapped",
   rampProviderMoonpay: { rampProvider: "moonpay" },
   rampProviderStripe: { rampProvider: "stripe" },
 } as const satisfies Record<keyof DashboardFlags, FlagCap>;
@@ -89,7 +94,12 @@ describe("defineDashboardFlags", () => {
   it("keeps uncapped flags on Vercel's decision on stable", async () => {
     const values = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY));
     const delegated = Object.keys(FLAG_CAPS).filter((name) => !EXCLUDED_FROM_STABLE.includes(name));
-    expect(delegated.sort()).toEqual(["betaLabel", "homepageOpenSignup", "sandboxOnBeta"]);
+    expect(delegated.sort()).toEqual([
+      "betaLabel",
+      "homepageOpenSignup",
+      "sandboxOnBeta",
+      "termsAcceptanceGate",
+    ]);
     for (const name of delegated) {
       expect(values[name], name).toBe(true);
     }
@@ -105,5 +115,28 @@ describe("defineDashboardFlags", () => {
     for (const provider of RAMP_PROVIDERS) {
       expect(values[RAMP_PROVIDER_FLAG_NAMES[provider]], provider).toBe(provider === "moonpay");
     }
+  });
+});
+
+describe("sessionFlagEntities", () => {
+  const organizationId = "org_canary";
+
+  it("resolves the user and the organization", () => {
+    expect(sessionFlagEntities({ email: "ada@example.com", organizationId })).toEqual({
+      user: { email: "ada@example.com" },
+      organization: { id: organizationId },
+    });
+  });
+
+  it("resolves the organization for a token without an email, so its rules still match", () => {
+    expect(sessionFlagEntities({ email: null, organizationId })).toEqual({
+      organization: { id: organizationId },
+    });
+  });
+
+  it("resolves only the user outside an organization", () => {
+    expect(sessionFlagEntities({ email: "ada@example.com", organizationId: null })).toEqual({
+      user: { email: "ada@example.com" },
+    });
   });
 });

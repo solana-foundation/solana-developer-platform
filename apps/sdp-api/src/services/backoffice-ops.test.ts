@@ -8,6 +8,12 @@ describe("parseBackofficeCommand", () => {
     expect(parseBackofficeCommand(["payment-request-expiry", operation])).toEqual({ operation });
   });
 
+  it.each(["check", "send"])("parses the terms notice %s command", (operation) => {
+    expect(parseBackofficeCommand(["terms-notice", operation])).toEqual({
+      operation: `terms-${operation}`,
+    });
+  });
+
   it("parses status, reset and set-country for mainnet access", () => {
     expect(
       parseBackofficeCommand(["mainnet-access", "status", "--organization-id", "org_1"])
@@ -44,6 +50,8 @@ describe("parseBackofficeCommand", () => {
     ["an unknown expiry action", ["payment-request-expiry", "retype"]],
     ["a mainnet action under the expiry tool", ["payment-request-expiry", "status"]],
     ["an expiry action under the mainnet tool", ["mainnet-access", "backfill"]],
+    ["an unknown terms notice action", ["terms-notice", "resend"]],
+    ["a stray terms notice argument", ["terms-notice", "send", "--force"]],
     ["a stray expiry argument", ["payment-request-expiry", "check", "extra"]],
     [
       "an unknown provider",

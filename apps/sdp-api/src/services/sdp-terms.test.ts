@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 const TERMS_TEXT_BY_VERSION = {
   "2026-10-placeholder": "8451f2301632842f33337452d6be2c6041e492c48c031b8b831b227f1e005574",
   "2026-11-03": "f35a5d370dc6b4466844a0b237d8f91ccec0cd86c1f7988330bffa559588c17a",
+  "2026-12-22": "72e69443d1ce5a32d0f7ce185c9f083464d23bd3cc3e885f554356e3d24a6075",
 } as const satisfies Record<string, string>;
 
 function textHash(): string {

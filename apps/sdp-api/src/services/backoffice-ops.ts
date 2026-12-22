@@ -10,6 +10,8 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { getDb } from "@/db/client";
+import { adminAlertEmailsEnabled } from "@/services/admin-alerts/deliver";
+import { runTermsNotice, termsNoticeOutcomeSchema } from "@/services/admin-alerts/enqueue";
 import {
   changeEarnStrategyPause,
   earnPauseCommandSchema,
@@ -29,6 +31,7 @@ import type { Env } from "@/types/env";
 const USAGE = [
   "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]",
   "       backoffice-ops payment-request-expiry <check|backfill>",
+  "       backoffice-ops terms-notice <check|send>",
   "       backoffice-ops earn-strategy <pause|resume> --environment <env> --scope <id> [flags]",
 ].join("\n");
 
@@ -49,6 +52,10 @@ const commandSchema = z
     z.strictObject({
       tool: z.literal("payment-request-expiry"),
       operation: paymentRequestExpiryOutcomeSchema.shape.operation,
+    }),
+    z.strictObject({
+      tool: z.literal("terms-notice"),
+      operation: termsNoticeOutcomeSchema.shape.operation,
     }),
   ])
   .transform(({ tool: _tool, ...command }) => command);
@@ -86,6 +93,10 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
   if (argv[0] === "payment-request-expiry") {
     if (argv.length !== 2) throw new Error(USAGE);
     return parseCommand({ tool: argv[0], operation: argv[1] });
+  }
+  if (argv[0] === "terms-notice") {
+    if (argv.length !== 2) throw new Error(USAGE);
+    return parseCommand({ tool: argv[0], operation: `terms-${argv[1]}` });
   }
   const { positionals, values } = parseArgs({
     args: [...argv],
@@ -132,6 +143,7 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
   paymentRequestExpiryOutcomeSchema,
+  termsNoticeOutcomeSchema,
   earnPauseOutcomeSchema,
 ]);
 
@@ -145,6 +157,12 @@ export async function runBackofficeCommand(
 ): Promise<BackofficeOutcome> {
   if ("scope" in command) {
     return backofficeOutcomeSchema.parse(await changeEarnStrategyPause(env, command));
+  }
+  if (command.operation === "terms-check" || command.operation === "terms-send") {
+    if (command.operation === "terms-send" && !adminAlertEmailsEnabled(env)) {
+      throw new Error("This deployment sends no email, so it has no one to notify");
+    }
+    return backofficeOutcomeSchema.parse(await runTermsNotice(env, command.operation));
   }
   if (!("organizationId" in command)) {
     return backofficeOutcomeSchema.parse(

@@ -77,7 +77,27 @@ function TermsText({ text }: { text: string }) {
         {run.text}
       </strong>
     ) : (
-      run.text
+      // biome-ignore lint/suspicious/noArrayIndexKey: runs of one fixed string never reorder.
+      <LinkedText key={index} text={run.text} />
+    )
+  );
+}
+
+/** Plain terms text with its web addresses, such as the Privacy Policy's, as links. */
+function LinkedText({ text }: { text: string }) {
+  return text.split(/(https:\/\/[^\s)]*[^\s).,;])/).map((part, index) =>
+    index % 2 === 1 ? (
+      <a
+        key={part}
+        href={part}
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary underline underline-offset-2"
+      >
+        {part}
+      </a>
+    ) : (
+      part
     )
   );
 }

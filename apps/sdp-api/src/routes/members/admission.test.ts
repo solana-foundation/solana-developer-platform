@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { SDP_TERMS } from "@sdp/types/mainnet-access";
 import {
   INVITATION_EXPIRED_REASON,
   MEMBER_STATUSES,
@@ -285,6 +286,7 @@ describe("sign-in admission", () => {
         userId: INVITEE.userId,
         organizationId: ORGANIZATION.id,
         role: "admin",
+        terms: { version: SDP_TERMS.version, acceptanceRequired: true },
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
@@ -416,6 +418,7 @@ describe("sign-in admission", () => {
         userId: INVITEE.userId,
         organizationId: ORGANIZATION.id,
         role: "admin",
+        terms: { version: SDP_TERMS.version, acceptanceRequired: true },
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });

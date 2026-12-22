@@ -22,11 +22,17 @@
 import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { SDP_TERMS } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_ROLES, type OrganizationRole } from "@sdp/types/roles";
 import { normalizeStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { buildInClause, parsePostgresJson } from "@/db/postgres-utils";
+import {
+  parseOrganizationEntitlements,
+  productionProjectsAllowed,
+  sandboxProjectsAllowed,
+} from "@/lib/production-entitlement";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import {
@@ -809,4 +815,96 @@ export async function enqueueMoneyAlerts(
     await moveCursor(tx, "money", closedUntil);
     return { alerts };
   });
+}
+
+const termsNoticeOrganizationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  settings: z.string().nullable(),
+});
+
+/**
+ * The active organizations the dashboard asks to accept the current terms. On a mainnet-only
+ * deployment one still waiting for mainnet is left out: it accepts them with its request.
+ */
+async function organizationsOwingTerms(env: Env, db: DatabaseExecutor) {
+  const rows = await db.queryMany<Record<string, unknown>>(
+    `SELECT o.id, o.name, o.settings
+       FROM organizations o
+      WHERE o.status = 'active'
+        AND NOT EXISTS (
+          SELECT 1 FROM organization_terms_acceptances a
+           WHERE a.organization_id = o.id AND a.terms_version = ?
+        )
+      ORDER BY o.id`,
+    [SDP_TERMS.version]
+  );
+  return rows
+    .map((row) => termsNoticeOrganizationSchema.parse(row))
+    .filter(
+      ({ settings }) =>
+        sandboxProjectsAllowed(env) ||
+        parseOrganizationEntitlements(settings, productionProjectsAllowed(env))
+          .enableProductionProject === true
+    );
+}
+
+/** Aggregate counts, safe for the back-office job's public log. */
+export const termsNoticeOutcomeSchema = z.strictObject({
+  operation: z.enum(["terms-check", "terms-send"]),
+  termsVersion: z.string(),
+  /** Organizations that have not accepted the current version and have an admin to email. */
+  organizations: z.number().int().nonnegative(),
+  admins: z.number().int().nonnegative(),
+  /** Organizations this run wrote an email for; one already emailed about this version is not. */
+  queued: z.number().int().nonnegative(),
+});
+
+/**
+ * Emails every admin of the organizations that have yet to accept the current Terms of Use, once
+ * per organization and version, so running it again reaches only organizations it has not. An
+ * operator starts it (`backoffice-ops`); the Worker then delivers like any admin alert.
+ * `terms-check` counts who would be emailed and writes nothing.
+ */
+export async function runTermsNotice(
+  env: Env,
+  operation: z.infer<typeof termsNoticeOutcomeSchema>["operation"]
+): Promise<z.infer<typeof termsNoticeOutcomeSchema>> {
+  const db = getDb(env);
+  const outcome = {
+    operation,
+    termsVersion: SDP_TERMS.version,
+    organizations: 0,
+    admins: 0,
+    queued: 0,
+  };
+  for (const organization of await organizationsOwingTerms(env, db)) {
+    const recipients = adminsFor("terms_updated", await organizationAdmins(db, organization.id));
+    if (recipients.length === 0) continue;
+    outcome.organizations += 1;
+    outcome.admins += recipients.length;
+    if (operation === "terms-check") continue;
+    const inserted = await db.transaction((tx) =>
+      insertAlert(
+        tx,
+        {
+          organizationId: organization.id,
+          projectId: null,
+          kind: "terms_updated",
+          sourceKey: `terms:${organization.id}:${SDP_TERMS.version}`,
+          details: {
+            organizationName: organization.name,
+            project: null,
+            actor: null,
+            subject: null,
+            termsVersion: SDP_TERMS.version,
+          },
+          occurredAt: new Date().toISOString(),
+        },
+        recipients
+      )
+    );
+    if (inserted) outcome.queued += 1;
+  }
+  return outcome;
 }

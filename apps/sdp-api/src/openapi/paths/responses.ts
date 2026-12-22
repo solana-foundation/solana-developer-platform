@@ -77,6 +77,7 @@ import {
   mainnetAccessSchema,
   memberRoleSchema,
   organizationSchema,
+  organizationTermsSchema,
   sendFeedbackResultSchema,
 } from "@/openapi/schemas/organizations";
 import {
@@ -120,6 +121,7 @@ export const createOrganizationResponse = successResponseSchema(createOrganizati
 
 export const listMembersResponse = successResponseSchema(listMembersResponseSchema);
 export const inviteMemberResponse = successResponseSchema(inviteMemberResponseSchema);
+export const organizationTermsResponse = successResponseSchema(organizationTermsSchema);
 export const memberRoleResponse = successResponseSchema(memberRoleSchema);
 export const alertEmailPreferencesResponse = successResponseSchema(alertEmailPreferencesSchema);
 export const memberApiKeysResponse = successResponseSchema(memberApiKeysResponseSchema);
