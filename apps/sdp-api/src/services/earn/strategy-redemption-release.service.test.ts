@@ -249,6 +249,7 @@ describe("current Hastra redemption release", () => {
       share_decimals: 6,
       asset_decimals: 6,
       release_amount: "50",
+      intermediate_mint: deployment.wYldsMint,
       release_creation_signature: "reviewed",
       signature: "cancellation",
     };
@@ -266,8 +267,24 @@ describe("current Hastra redemption release", () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce("replacement");
     await expect(
-      scoped(() => repairRedemptionReleaseOutcomes(env, scope.environment))
+      scoped(() =>
+        repairRedemptionReleaseOutcomes(env, scope.environment, Date.now(), async (signature) => ({
+          ...receiptWithLogs(cancelledLogs(75_000_000n)),
+          signature,
+        }))
+      )
     ).rejects.toThrow("Redemption release checks failed: 1");
+    expect(history.releasedRedemptionCreation).toHaveBeenLastCalledWith(
+      env,
+      expect.anything(),
+      expect.objectContaining({ request_address: release.request_address }),
+      {
+        signature: release.signature,
+        owner: release.owner_address,
+        amount: "75",
+        reviewedCreation: null,
+      }
+    );
     expect(record).toHaveBeenCalledExactlyOnceWith({
       organizationId: scope.organizationId,
       environment: scope.environment,

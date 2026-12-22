@@ -201,6 +201,7 @@ export function testEarnOperationsFeed(
   return {
     operations: [],
     activeIds: [],
+    activeError: undefined,
     ended: [],
     error: undefined,
     isLoading: false,

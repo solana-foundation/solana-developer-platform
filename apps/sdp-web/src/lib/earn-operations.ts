@@ -333,10 +333,14 @@ export function useEarnOperations() {
       ended: recordEnded(previous?.ended ?? [], previous?.operations ?? [], observed),
     };
   }
-  const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
-    refreshInterval: OPERATIONS_POLL_MS,
-    revalidateOnFocus: true,
-  });
+  const { data, error, isLoading, mutate } = useSWR<EarnOperationsFeed, Error>(
+    key,
+    () => readFeed(),
+    {
+      refreshInterval: OPERATIONS_POLL_MS,
+      revalidateOnFocus: true,
+    }
+  );
   async function loadMore(): Promise<void> {
     const cursor = currentFeed()?.nextCursor;
     const { generation, stage } = currentPaging();
@@ -383,6 +387,8 @@ export function useEarnOperations() {
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
+    /** A failed refresh can leave stale operations in SWR. Older pages are independent. */
+    activeError: error,
     /** What the feed watched end, kept after it lets those rows go (`EarnOperationsFeed`). */
     ended: data?.ended,
     error:

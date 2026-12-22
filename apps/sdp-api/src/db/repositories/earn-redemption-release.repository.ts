@@ -221,6 +221,7 @@ export interface UnprovenRedemptionRelease
   share_decimals: number;
   asset_decimals: number;
   release_amount: string;
+  intermediate_mint: string;
   release_creation_signature: string;
   /** The accepted release's own transaction signature. */
   signature: string;
@@ -438,7 +439,8 @@ export function createCurrentRedemptionReleaseRepository(
         cancels_request: boolean | null;
         signature: string | null;
       }>(
-        `SELECT release.consumed_at AS accepted_at, release.release_finalized_at AS finalized_at,
+        `SELECT COALESCE(attempt.execution_requested_at, release.consumed_at) AS accepted_at,
+           release.release_finalized_at AS finalized_at,
            proof.creation_signature = request.creation_signature AS cancels_request,
            attempt.signature
          FROM earn_vault_withdrawal_requests request
@@ -537,6 +539,7 @@ export function createCurrentRedemptionReleaseRepository(
              AND NOT EXISTS (SELECT 1 FROM earn_redemption_release_proofs proof
                WHERE proof.transaction_id = release.id AND proof.organization_id = release.organization_id)
              AND release_creation_signature IS NOT NULL AND release_amount IS NOT NULL
+             AND intermediate_mint IS NOT NULL
              AND share_decimals IS NOT NULL AND asset_decimals IS NOT NULL
              AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz
            ORDER BY sdp_try_parse_timestamp(updated_at), id
@@ -551,7 +554,7 @@ export function createCurrentRedemptionReleaseRepository(
          )
          SELECT claimed.id, claimed.organization_id, claimed.environment, claimed.provider,
            claimed.vault_address, claimed.request_address, claimed.owner_address,
-           claimed.share_decimals, claimed.asset_decimals, claimed.release_amount,
+           claimed.share_decimals, claimed.asset_decimals, claimed.release_amount, claimed.intermediate_mint,
            claimed.release_creation_signature, attempt.signature
          FROM claimed
          JOIN operation_attempts attempt ON attempt.id = claimed.consumed_attempt_id

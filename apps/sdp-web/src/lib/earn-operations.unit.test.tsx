@@ -491,6 +491,7 @@ it("clears a failed page's warning on a refresh from another reader of the feed"
 
   await act(() => result.current.list.loadMore());
   expect(result.current.list.error).toBeDefined();
+  expect(result.current.list.activeError).toBeUndefined();
   expect(result.current.list.isLoadingMore).toBe(false);
 
   await act(() => result.current.stamp.refresh());

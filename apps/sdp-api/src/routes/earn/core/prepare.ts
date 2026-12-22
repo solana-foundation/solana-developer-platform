@@ -20,11 +20,14 @@ import {
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementOf } from "@sdp/types/movements";
 import {
+  OPERATION_FEATURES,
+  OPERATION_FEATURES_HEADER,
   OPERATION_NETWORK_FEE_KIND,
   type OperationIntent,
   type OperationOption,
   type OperationReference,
   type OperationTerms,
+  operationFeatures,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
@@ -1048,6 +1051,17 @@ export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
 export async function prepareEarnWithdrawal(c: AppContext): Promise<Response> {
   const resolved = getAuthorized<AuthorizedEarnWithdrawal>(c);
   const claim = requireIdempotencyClaim(c);
+  // Older dashboard tabs also sent an unnamed full withdrawal for “Get shares
+  // back”. Only a tab with a separate Cancel action can disambiguate that intent.
+  if (
+    resolved.actor.auth.authType === "clerk" &&
+    resolved.intent.amount.kind === "all" &&
+    resolved.intent.route === undefined &&
+    !operationFeatures(c.req.header(OPERATION_FEATURES_HEADER)).includes(
+      OPERATION_FEATURES.withdrawalCancellation
+    )
+  )
+    throw conflict("Reload the dashboard before withdrawing or cancelling a withdrawal.");
   return recordPreparedOperation(c, resolved, claim, await prepareWithdrawalAction(c, resolved));
 }
 

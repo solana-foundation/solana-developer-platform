@@ -1933,7 +1933,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/submit",
-            "description": "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](https://platform.solana.com/docs/earn/integration-details#async-custody-execution).",
+            "description": "Send `signedTransaction` even if the owner already broadcast the queued withdrawal cancellation. For custody wallets, omit it and follow the [approval instructions](https://platform.solana.com/docs/earn/integration-details#async-custody-execution).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actionId\": \"opa_example\",\n  \"version\": 1,\n  \"signedTransaction\": \"AQ==\"\n}",

@@ -6,6 +6,7 @@ import {
   type OperationFeature,
   type OperationResponse,
   operationFeatures,
+  readableOperationNextActionSchema,
   splitOperationQuote,
   withAdvertisedKeys,
 } from "@sdp/types/operations";
@@ -78,6 +79,7 @@ export function operationSuccess(
  * passes through untouched, so a body stored by an older or newer revision still replays.
  */
 const storedOperationSchema = z.looseObject({
+  nextAction: z.unknown().optional(),
   intent: z.looseObject({}),
   terms: z.looseObject({}),
   result: z.looseObject({}).nullable(),
@@ -99,7 +101,15 @@ const storedOperationsPageSchema = z.looseObject({
  */
 export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string): string {
   const features = advertised(c);
-  if (getAuth(c).authType !== "clerk" || readsEveryField(features)) return body;
+  const filter = getAuth(c).authType === "clerk" && !readsEveryField(features);
+  // A pre-upgrade success can outlive the route-choice action. Keep other
+  // stored bodies byte-for-byte when no dashboard projection is required.
+  if (!filter && !body.includes("select_option")) return body;
+  function project(operation: z.infer<typeof storedOperationSchema>) {
+    const action = readableOperationNextActionSchema.safeParse(operation.nextAction);
+    const current = action.success ? { ...operation, nextAction: action.data } : operation;
+    return filter ? withAdvertisedKeys(current, features) : current;
+  }
   let json: unknown;
   try {
     json = JSON.parse(body);
@@ -111,7 +121,7 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
     const { data } = answer.data;
     return JSON.stringify({
       ...answer.data,
-      data: { ...data, operation: withAdvertisedKeys(data.operation, features) },
+      data: { ...data, operation: project(data.operation) },
     });
   }
   const page = storedOperationsPageSchema.safeParse(json);
@@ -121,7 +131,7 @@ export function operationReplayBody(c: Context<{ Bindings: Env }>, body: string)
       ...page.data,
       data: {
         ...data,
-        operations: data.operations.map((operation) => withAdvertisedKeys(operation, features)),
+        operations: data.operations.map(project),
       },
     });
   }

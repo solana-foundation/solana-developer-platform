@@ -128,7 +128,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     }
     const descriptions = {
       submit:
-        "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](/docs/earn/integration-details#async-custody-execution).",
+        "Send `signedTransaction` even if the owner already broadcast the queued withdrawal cancellation. For custody wallets, omit it and follow the [approval instructions](/docs/earn/integration-details#async-custody-execution).",
       refresh:
         "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:

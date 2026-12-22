@@ -1379,7 +1379,12 @@ export function createOperationsRepository(db: DatabaseClient) {
          WHERE id = ? AND ${scopeSql}`,
         [auditIntentId, attempt.id, ...scopeValues(scope)]
       );
-      await acceptQueuedWithdrawalWithin(tx, scope, attempt);
+      await acceptQueuedWithdrawalWithin(
+        tx,
+        scope,
+        attempt,
+        signed?.stage === "fully_signed" ? signed.signature : null
+      );
       await wakeRecovery(tx, scope, claim.operation.id);
       return true;
     },
@@ -1406,7 +1411,12 @@ export function createOperationsRepository(db: DatabaseClient) {
            WHERE id = ? AND ${scopeSql} RETURNING ${ATTEMPT_COLUMNS}`,
           [attempt.id, ...scopeValues(scope)]
         );
-        await acceptQueuedWithdrawalWithin(tx, scope, attempt);
+        await acceptQueuedWithdrawalWithin(
+          tx,
+          scope,
+          attempt,
+          signed?.stage === "fully_signed" ? signed.signature : null
+        );
         await wakeRecovery(tx, scope, claim.operation.id);
         return parseAttempt(updated);
       });

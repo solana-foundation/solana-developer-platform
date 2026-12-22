@@ -268,6 +268,76 @@ export async function projectCurrentRedemptionRelease(
   };
 }
 
+/** Match the exact return against its creation. Only a finalized operator
+ * recovery may have returned a different amount from the reviewed one. */
+async function proveReleasedRedemption(
+  env: Env,
+  build: Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "environment"
+    | "provider"
+    | "release_amount"
+    | "release_creation_signature"
+    | "vault_address"
+    | "request_address"
+    | "owner_address"
+    | "share_decimals"
+    | "asset_decimals"
+    | "intermediate_mint"
+  >,
+  transaction: FinalizedReleaseTransaction,
+  mode: "settlement" | "repair"
+): Promise<string | null> {
+  if (
+    transaction.signature === null ||
+    transaction.logs === null ||
+    transaction.logs.includes("Log truncated") ||
+    transaction.blockTime === null ||
+    build.share_decimals === null ||
+    build.asset_decimals === null ||
+    build.intermediate_mint === null
+  )
+    return null;
+  const client = resolveVaultParRedemptionClient(env, build.provider, createVaultDeadline());
+  if (client === null) throw notImplemented(build.provider, "par redemptions");
+  const events = await client.decodeParRedemptionLifecycleEvents(earnRuntime(env), {
+    providerReference: build.vault_address,
+    requestAddress: build.request_address,
+    logs: transaction.logs,
+    blockTime: transaction.blockTime,
+    shareDecimals: build.share_decimals,
+    assetDecimals: build.asset_decimals,
+  });
+  const [cancellation, ...others] = events.filter(
+    (event) =>
+      event.kind === "redemptionCancelled" &&
+      event.requestAddress === build.request_address &&
+      event.owner === build.owner_address &&
+      event.intermediateMint === build.intermediate_mint
+  );
+  if (!cancellation || others.length > 0) return null;
+  const amount = cancellation.intermediateAmount;
+  const changed = build.release_amount != null && build.release_amount !== amount;
+  if (changed && mode === "settlement") return null;
+  return releasedRedemptionCreation(
+    env,
+    client,
+    {
+      environment: build.environment,
+      vault_address: build.vault_address,
+      request_address: build.request_address,
+      share_decimals: build.share_decimals,
+      asset_decimals: build.asset_decimals,
+    },
+    {
+      signature: transaction.signature,
+      owner: build.owner_address,
+      amount,
+      reviewedCreation: changed ? null : (build.release_creation_signature ?? null),
+    }
+  );
+}
+
 /** Observe only this signed cancellation, never a historical request cycle. */
 export async function advanceCurrentRedemptionRelease(
   env: Env,
@@ -357,50 +427,11 @@ export async function advanceCurrentRedemptionRelease(
   // A finalized error proves no instruction effects survived. The terminal
   // operation transition releases the PDA fence in the same DB transaction.
   if (transaction.error !== null) return update("failed");
-  if (
-    transaction.logs === null ||
-    transaction.blockTime === null ||
-    build.share_decimals === null ||
-    build.asset_decimals === null ||
-    build.intermediate_mint === null
-  )
-    return update("settling");
-  const client = resolveVaultParRedemptionClient(env, build.provider, createVaultDeadline());
-  if (client === null) throw notImplemented(build.provider, "par redemptions");
-  const events = await client.decodeParRedemptionLifecycleEvents(earnRuntime(env), {
-    providerReference: build.vault_address,
-    requestAddress: build.request_address,
-    logs: transaction.logs,
-    blockTime: transaction.blockTime,
-    shareDecimals: build.share_decimals,
-    assetDecimals: build.asset_decimals,
-  });
-  const [cancellation, ...others] = events.filter(
-    (event) =>
-      event.kind === "redemptionCancelled" &&
-      event.requestAddress === build.request_address &&
-      event.owner === build.owner_address &&
-      event.intermediateMint === build.intermediate_mint &&
-      (build.release_amount == null || event.intermediateAmount === build.release_amount)
-  );
-  if (cancellation === undefined || others.length > 0) return update("settling");
-  // The request address is reused, so only its history says which redemption this closed.
-  const closedCreationSignature = await releasedRedemptionCreation(
+  const closedCreationSignature = await proveReleasedRedemption(
     env,
-    client,
-    {
-      environment: build.environment,
-      vault_address: build.vault_address,
-      request_address: build.request_address,
-      share_decimals: build.share_decimals,
-      asset_decimals: build.asset_decimals,
-    },
-    {
-      signature: claim.attempt.signature,
-      owner: build.owner_address,
-      amount: cancellation.intermediateAmount,
-      reviewedCreation: build.release_creation_signature ?? null,
-    }
+    build,
+    transaction,
+    "settlement"
   );
   // Unproven stays settling; the operator recovery runbook is the way out.
   if (closedCreationSignature === null) return update("settling");
@@ -417,7 +448,8 @@ export async function advanceCurrentRedemptionRelease(
 export async function repairRedemptionReleaseOutcomes(
   env: Env,
   environment: SdpEnvironment,
-  now = Date.now()
+  now = Date.now(),
+  readTransaction: FinalizedTransactionReader = releaseChainReads().readTransaction
 ): Promise<void> {
   const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
   const releases = await repository.claimUnprovenRedemptionReleases({
@@ -428,15 +460,20 @@ export async function repairRedemptionReleaseOutcomes(
   let failures = 0;
   for (const release of releases) {
     try {
-      const client = resolveVaultParRedemptionClient(env, release.provider, createVaultDeadline());
-      if (client === null) throw notImplemented(release.provider, "par redemptions");
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- reconciliation pacing is intentional.
-      const closedCreationSignature = await releasedRedemptionCreation(env, client, release, {
-        signature: release.signature,
-        owner: release.owner_address,
-        amount: release.release_amount,
-        reviewedCreation: release.release_creation_signature,
-      });
+      const transaction = await readTransaction(release.signature);
+      if (
+        !transaction ||
+        transaction.signature !== release.signature ||
+        !transaction.executionResultKnown ||
+        transaction.error !== null
+      )
+        continue;
+      const closedCreationSignature = await proveReleasedRedemption(
+        env,
+        release,
+        transaction,
+        "repair"
+      );
       if (closedCreationSignature !== null)
         await repository.recordRedemptionReleaseClosedCreation({
           organizationId: release.organization_id,

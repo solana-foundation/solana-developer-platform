@@ -179,14 +179,13 @@ function useStrategiesMovedSinceRead(
  *
  * A holding in a strategy the shelf no longer lists stays out of every figure
  * (`offShelfPositionIds`). Earnings use the API's custody summary. A failed read withholds its
- * affected figures, a feed that never answered included: money waiting on a provider would go
+ * affected figures, including a stale active feed: money waiting on a provider would go
  * missing from them unsaid. The shared feed refreshes holdings when work settles.
  */
 export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
-  const { operations, error: operationsError, retry: retryOperations } = useEarnOperations();
-  const feedError = operations === undefined ? operationsError : undefined;
+  const { operations, activeError: feedError, retry: retryOperations } = useEarnOperations();
   const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations, feedError);
   const {
     lastCertifiedPositionSummary,

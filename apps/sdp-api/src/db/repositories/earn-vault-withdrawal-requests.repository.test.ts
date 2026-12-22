@@ -1951,6 +1951,20 @@ describe("Earn queued withdrawal repository", () => {
       // Their signer refused both, so the withdrawal can be cancelled again.
       await db.execute("UPDATE operations SET status = 'failed' WHERE project_id = ?", [PROJECT]);
       await expect(requestedAt()).resolves.toBeNull();
+
+      // An async approval holds the build even between scheduled checks.
+      await prepare("exact_escrow_recovery");
+      await submit("exact_escrow_recovery", submittedAt);
+      await db.transaction((tx) =>
+        reserveAsyncEscrowRecovery(tx, input, input.walletTransactionId)
+      );
+      await db.execute(
+        "UPDATE operations SET status = 'awaiting_signature', next_check_at = NULL WHERE id = ?",
+        ["exact_escrow_recovery"]
+      );
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+      await repository.createSignedCancel({ ...input, recoverFinalizedWalletBuild: false });
+      await expect(requestedAt()).resolves.toBe(submittedAt);
     });
 
     it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {

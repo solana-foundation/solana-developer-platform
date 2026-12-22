@@ -29,7 +29,7 @@ export function holdingsRefreshRetryDelay(failures: number): number {
  *
  * @param activities - The movements whose balances a refresh must verify.
  * @param operations - The shared feed, which says what each position has pending.
- * @param feedError - Why the feed has never answered. Without it a position's pending withdrawal
+ * @param feedError - Why the active feed is unavailable. A position's pending withdrawal
  *   is unknown, so its balance would read whole: the positions read counts as failed.
  */
 export function useHoldingsBalances(
@@ -38,7 +38,7 @@ export function useHoldingsBalances(
   feedError?: Error
 ) {
   const funding = useEarnFundingWallets();
-  const vaults = useEarnVaultPositions(operations);
+  const vaults = useEarnVaultPositions(operations, Boolean(feedError));
   // Only once there are positions to doubt: until then the page is still loading them.
   const positionsError = vaults.error ?? (vaults.positions ? feedError : undefined);
   const [submissions, setSubmissions] = useState<readonly SubmissionTarget[]>([]);

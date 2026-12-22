@@ -2759,8 +2759,12 @@ it.
    or `sponsorFees` or `feePayer` as you would for a withdrawal.
 2. SDP answers `202` with a new operation. Review its `terms`, then sign and
    submit it like any other.
-3. Keep polling the withdrawal until it reads `cancelled`. The new operation
-   completes with `settlementOutcome: "recovered"`.
+3. `cancelRequestedAt` records when SDP accepted the cancellation. Keep polling
+   the withdrawal until it reads `cancelled`. The new operation completes with
+   `settlementOutcome: "recovered"`.
+
+If the wallet already sent a signed `solver_queue` cancellation, submit the
+same signed transaction to SDP. SDP can match it to the finalized cancellation.
 
 If two reviews try to cancel the same withdrawal, only one can proceed. On
 `409`, check the original withdrawal before trying again.
@@ -42582,13 +42586,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Submit an operation
 Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
-> Submits the operation you reviewed.
+> Send signedTransaction even if the owner already broadcast the queued withdrawal cancellation.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/submit`
 
-Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](/docs/earn/integration-details#async-custody-execution).
+For custody wallets, omit it and follow the [approval instructions](/docs/earn/integration-details#async-custody-execution).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

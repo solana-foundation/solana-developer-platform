@@ -2320,6 +2320,18 @@ describe("EarnHoldingsWorkspace", () => {
     expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
   });
 
+  it("withholds totals when active operations go stale after a successful read", async () => {
+    renderWorkspace();
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+    vi.mocked(earnDashboardClient.operations).mockRejectedValueOnce(new Error("Feed unavailable"));
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("—"));
+    expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+  });
+
   it("withholds every total while the feed has never answered, until a refresh reads it", async () => {
     const user = userEvent.setup();
     const { answer } = failingFeed([liveExit()]);

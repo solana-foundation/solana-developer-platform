@@ -353,8 +353,12 @@ it.
    or `sponsorFees` or `feePayer` as you would for a withdrawal.
 2. SDP answers `202` with a new operation. Review its `terms`, then sign and
    submit it like any other.
-3. Keep polling the withdrawal until it reads `cancelled`. The new operation
-   completes with `settlementOutcome: "recovered"`.
+3. `cancelRequestedAt` records when SDP accepted the cancellation. Keep polling
+   the withdrawal until it reads `cancelled`. The new operation completes with
+   `settlementOutcome: "recovered"`.
+
+If the wallet already sent a signed `solver_queue` cancellation, submit the
+same signed transaction to SDP. SDP can match it to the finalized cancellation.
 
 If two reviews try to cancel the same withdrawal, only one can proceed. On
 `409`, check the original withdrawal before trying again.

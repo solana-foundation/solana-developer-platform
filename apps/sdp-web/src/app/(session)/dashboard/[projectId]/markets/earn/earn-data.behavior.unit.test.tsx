@@ -151,6 +151,78 @@ describe("shared vault position reads", () => {
     }
   );
 
+  it.each([
+    ["Veda", testUnpaidWithdrawal(), { ...empty, tokenValue: "100", shares: "95" }],
+    [
+      "Hastra",
+      testPendingWithdrawal(),
+      {
+        ...empty,
+        parIntermediate: {
+          mint: "wylds",
+          amount: "100",
+          withdrawableAmount: "100",
+          tokenValue: "100",
+        },
+      },
+    ],
+  ] as const)(
+    "discards a %s wallet read that overlaps cancellation",
+    async (_, withdrawal, returned) => {
+      const { requests } = stubPositionReads();
+      const { result, rerender } = renderHook((feed) => useEarnVaultPositions(feed), {
+        wrapper,
+        initialProps: [withdrawal],
+      });
+      const value = () => earnVaultHoldingValue(result.current.positions?.[0] ?? {});
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await act(async () => requests[0]?.answer(200, [empty]));
+      expect(value()).toBe("100");
+      const refresh = result.current.refresh();
+      rerender(testWithdrawalBeingCancelled(withdrawal, { status: "settling" }));
+      await act(async () => {
+        requests[1]?.answer(200, [returned]);
+        await refresh;
+      });
+      expect(value()).toBe("100");
+      await waitFor(() => expect(requests).toHaveLength(3));
+      await act(async () => requests[2]?.answer(200, [returned]));
+      expect(value()).toBe("100");
+      expect(result.current.positions?.[0]?.shares).toBe("0");
+      rerender([]);
+      await act(async () => {
+        const updated = result.current.refresh();
+        requests[3]?.answer(200, [returned]);
+        await updated;
+      });
+      expect(value()).toBe("100");
+    }
+  );
+
+  it("keeps a failed feed refresh from establishing a doubled baseline", async () => {
+    const { requests } = stubPositionReads();
+    const withdrawal = testUnpaidWithdrawal();
+    const feed = [withdrawal];
+    const { result, rerender } = renderHook(
+      (unavailable) => useEarnVaultPositions(feed, unavailable),
+      { wrapper, initialProps: false }
+    );
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () => requests[0]?.answer(200, [empty]));
+    rerender(true);
+    await act(async () => {
+      const updated = result.current.refresh();
+      requests[1]?.answer(200, [{ ...empty, tokenValue: "100", shares: "95" }]);
+      await updated;
+    });
+    expect(earnVaultHoldingValue(result.current.positions?.[0] ?? {})).toBe("100");
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+    rerender(false);
+    await waitFor(() => expect(requests).toHaveLength(3));
+    await act(async () => requests[2]?.answer(200, [empty]));
+    expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  });
+
   it.each(["wallet", "feed"])(
     "rereads an overlapping withdrawal when the %s answers first",
     async (first) => {

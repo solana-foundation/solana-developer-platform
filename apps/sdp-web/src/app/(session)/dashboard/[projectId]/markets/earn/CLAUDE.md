@@ -145,7 +145,9 @@ checks a provider:
   after a wallet read began, withhold its total and read again. Without a trusted
   earlier read, withhold the total during cancellation so returned funds cannot
   count twice. If the feed fails, `useHoldingsBalances` withholds totals and
-  keeps exits open. `retryFailedReads` reads the feed again.
+  keeps exits open. Discard balances that overlap a change to pending or
+  returning funds. Refresh with the latest active operations. A failed page
+  of older history never invalidates the current balance.
 - **One withdrawal is one row.** The operation that cancels it is never a
   movement of its own (`isEarnMovement`): the withdrawal reads Withdrawal
   pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set
@@ -546,7 +548,9 @@ returning them again. List and detail reads request `custody-deadline` in
 `sdp-operation-features`, and every operation request asks for `payout-terms` and
 `payout-movement` (a queued withdrawal's `result.movementId`, which Activity opens).
 Reads also request `request-amount` to value a queued withdrawal at the amount
-observed on the request, falling back to the quote until then.
+observed on the request, falling back to the quote until then. Writes advertise
+`withdrawal-cancellation`. Older tabs must reload before an unnamed full
+withdrawal because they sent that same request to get shares back.
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through

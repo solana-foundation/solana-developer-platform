@@ -627,7 +627,9 @@ authenticated operator and a second reviewer for the exact request. The
 command alerts on-call before writing and verifies the finalized receipt.
 Both identities, evidence, completion and cooldown commit together under a
 fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
-The normal worker verifies provider events automatically.
+The normal worker verifies provider events automatically. After manual recovery,
+match the amount in the finalized cancellation receipt to the creation it
+closed. If it differs from the quote, always read that creation's receipt.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

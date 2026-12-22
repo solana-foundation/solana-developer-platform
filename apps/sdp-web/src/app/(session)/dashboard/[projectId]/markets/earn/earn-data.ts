@@ -12,7 +12,7 @@ import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { Operation } from "@sdp/types/operations";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -333,6 +333,8 @@ export interface EarnVaultPositionsRead {
   landedAt: number;
   /** Fixed per snapshot so a late feed response cannot restart a pending poll. */
   lastSettledAtMs?: number;
+  /** A wallet read overlapped an operation change or an active feed failure. */
+  needsFeedRefresh?: boolean;
   afterMovementIds?: readonly string[];
   minimumSlot?: number;
   minimumSlotsByPositionId?: ReadonlyMap<string, number>;
@@ -636,6 +638,27 @@ function mergedSummary(
   };
 }
 
+/** A slow response must preserve newer updates, including positions already closed. */
+function retainNewerPositions(
+  positions: Map<string, EarnCustodyPosition>,
+  shown: ReadonlyMap<string, EarnCustodyPosition>,
+  closed: ReadonlySet<string>,
+  superseded: (id: string) => boolean
+): boolean {
+  let retained = false;
+  for (const [id, position] of shown) {
+    if (!superseded(id)) continue;
+    positions.set(id, position);
+    retained = true;
+  }
+  for (const id of closed) {
+    if (!superseded(id)) continue;
+    positions.delete(id);
+    retained = true;
+  }
+  return retained;
+}
+
 /**
  * Live position values refresh while the surface is mounted, idling while none exists
  * (`earnVaultPositionsRefreshInterval`); `reads` keeps the recent history, newest last. The poll
@@ -646,8 +669,12 @@ function mergedSummary(
  * @param operations - The shared feed, for what each position has pending with its provider. A
  *   read that shows a withdrawal the feed has yet to report keeps that position's last copy.
  */
-export function useEarnVaultPositions(operations?: readonly Operation[]) {
+export function useEarnVaultPositions(operations?: readonly Operation[], feedUnavailable = false) {
   const exits = useMemo(() => earnExitsUnderWay(operations), [operations]);
+  const feed = useRef({ key: exits?.key, unavailable: feedUnavailable });
+  useLayoutEffect(() => {
+    feed.current = { key: exits?.key, unavailable: feedUnavailable };
+  }, [exits?.key, feedUnavailable]);
   const afterMovementIds = useRef<readonly string[]>([]);
   const movementPositionIds = useRef<ReadonlyMap<string, string> | undefined>(undefined);
   const inFlight = useRef(new Map<string, Promise<EarnVaultPositionsRead>>());
@@ -669,30 +696,29 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
       const shown = new Map(
         latest.current?.positions.map((position) => [position.id, position] as const)
       );
-      const positions = targeted
-        ? new Map(shown)
-        : new Map(incoming.positions.map((position) => [position.id, position]));
-      // A partial or superseded read cannot certify the portfolio's aggregate.
-      let withheld = targeted;
-      for (const position of shown.values()) {
-        if (superseded(position.id)) {
-          positions.set(position.id, position);
-          withheld = true;
-        }
-      }
-      for (const id of closed.current) {
-        if (superseded(id)) {
-          positions.delete(id);
-          withheld = true;
-        }
-      }
+      // Never promote a wallet read under a stale feed to the next baseline.
+      // A withdrawal may already be back in the wallet as the read lands.
+      const stale =
+        feedUnavailable ||
+        feed.current.unavailable ||
+        (readExits !== undefined && readExits.key !== feed.current.key);
+      const positions =
+        targeted || stale
+          ? new Map(shown)
+          : new Map(incoming.positions.map((position) => [position.id, position]));
+      let withheld =
+        retainNewerPositions(positions, shown, closed.current, superseded) || targeted || stale;
       const minimumSlot = retainedMinimumSlot(incoming, observedSlots.current);
       const baseline = targeted ? undefined : shown;
       for (const read of incoming.positions) {
+        if (superseded(read.id)) continue;
         const held = baseline?.get(read.id);
+        if (stale) {
+          positions.set(read.id, held ?? { ...read, pendingExit: {} });
+          continue;
+        }
         const position = withPendingExit(read, readExits, held);
         const previousSlot = observedSlots.current.get(position.id);
-        if (superseded(position.id)) continue;
         // A targeted read proves a movement but cannot vouch for a separate return.
         if (held && isReadAheadOfFeed(position, held, readExits)) {
           positions.set(position.id, held);
@@ -711,7 +737,12 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
         if (slot !== undefined)
           observedSlots.current.set(position.id, Math.max(previousSlot ?? 0, slot));
       }
-      const snapshot = { ...incoming, minimumSlot, positions: [...positions.values()] };
+      const snapshot = {
+        ...incoming,
+        minimumSlot,
+        positions: [...positions.values()],
+        needsFeedRefresh: stale,
+      };
       const merged = {
         ...snapshot,
         ...mergedSummary(snapshot, latest.current, withheld, readExits),
@@ -719,7 +750,7 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
       latest.current = merged;
       return merged;
     },
-    []
+    [feedUnavailable]
   );
   const retainProofs = useCallback((incoming: EarnVaultPositionsRead) => {
     for (const [positionId, movementId] of incoming.minimumSlotMovementIdsByPositionId ?? []) {
@@ -776,7 +807,10 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
     });
     return overlap ? { ...data, positions, summary: undefined } : undefined;
   }, [data, firstExits]);
-  const needsRefresh = overlappingRead !== undefined && exits !== undefined;
+  const needsRefresh =
+    !feedUnavailable &&
+    exits !== undefined &&
+    (overlappingRead !== undefined || data?.needsFeedRefresh === true);
   useEffect(() => {
     if (needsRefresh) void mutate();
   }, [needsRefresh, mutate]);

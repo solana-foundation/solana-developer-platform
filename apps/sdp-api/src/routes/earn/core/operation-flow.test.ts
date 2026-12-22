@@ -4031,6 +4031,105 @@ describe("Earn core operation HTTP flow", () => {
       }
     );
 
+    it.each([true, false])(
+      "recovers only an owner cancellation with the finalized signature (match %s)",
+      async (matches) => {
+        const { operationId, requestId } = await seedHeldWithdrawal("solver_queue", {
+          custody: false,
+        });
+        const reviewed = await readOperation(await cancel(operationId, "cancel-outside-sdp"));
+        const signature = getSignatureFromTransaction(
+          getTransactionDecoder().decode(Buffer.from(signed, "base64"))
+        );
+        await getDb(env).execute(
+          "UPDATE earn_vault_withdrawal_requests SET status = 'cancelled', closing_signature = ?, cancelled_at = sdp_iso_now() WHERE id = ?",
+          [matches ? signature : "different-close", requestId]
+        );
+        const response = await request(
+          `operations/${reviewed.id}/submit`,
+          "POST",
+          action(reviewed),
+          "submit-finalized"
+        );
+        expect(response.status, await response.clone().text()).toBe(matches ? 202 : 409);
+        if (matches) {
+          await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+            runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+              reconcileOperations(env)
+            )
+          );
+          expect(await readHeld(reviewed.id)).toMatchObject({ status: "completed" });
+        } else {
+          expect(await response.json()).toMatchObject({
+            error: { details: { reason: "operation_not_cancellable" } },
+          });
+          expect(await readHeld(reviewed.id)).toMatchObject({ status: "prepared" });
+        }
+        expect(mocks.sign).not.toHaveBeenCalled();
+        expect(mocks.broadcast).not.toHaveBeenCalled();
+      }
+    );
+
+    it("requires old tabs to reload before an unnamed full withdrawal", async () => {
+      const { positionId } = await seedHeldWithdrawal("solver_queue");
+      mocks.readPositions.mockResolvedValue([
+        {
+          owner,
+          providerReference: VAULT,
+          tokenMint: TOKEN,
+          shareMint: SHARE,
+          cluster: "devnet",
+          shares: "5",
+          withdrawableShares: "5",
+          tokenValue: "5",
+        },
+      ]);
+      const prepare = (features: string) =>
+        app.request(
+          "/v1/earn/withdraw",
+          {
+            method: "POST",
+            headers: {
+              ...clerkHeaders(tenant.token, tenant.project.id),
+              "Content-Type": "application/json",
+              "Idempotency-Key": `tab-${features}`,
+              "sdp-operation-features": features,
+            },
+            body: JSON.stringify({ positionId, amount: { kind: "all" } }),
+          },
+          requestEnv
+        );
+      const old = await prepare("payout-terms");
+      expect(old.status, await old.clone().text()).toBe(409);
+      expect(await old.json()).toMatchObject({
+        error: { message: expect.stringContaining("Reload") },
+      });
+      expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+      expect(mocks.readPositions).not.toHaveBeenCalled();
+      const current = await prepare("withdrawal-cancellation");
+      expect(current.status, await current.clone().text()).toBe(202);
+      expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+    });
+
+    it("maps a stored route choice to a readable action on an API key retry", async () => {
+      const { positionId } = await seedHeldWithdrawal("solver_queue");
+      await getDb(env).execute(
+        `UPDATE idempotency_keys SET response_body = jsonb_set(response_body::jsonb,
+           '{data,operation,nextAction}', '{"type":"select_option"}'::jsonb)::text
+         WHERE idempotency_key = 'held-withdrawal'`
+      );
+      const replay = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" }, route: "solver_queue" },
+        "held-withdrawal"
+      );
+      expect(replay.status, await replay.clone().text()).toBe(202);
+      expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+      expect((await readOperation(replay)).nextAction).toEqual({ type: "refresh" });
+      expect(mocks.queuedBuild).toHaveBeenCalledOnce();
+    });
+
     it("accepts just one of two open solver cancellations before signing", async () => {
       const { operationId } = await seedHeldWithdrawal("solver_queue");
       mocks.transactionHandle.mockResolvedValue({ kind: "signer" });
@@ -4056,6 +4155,8 @@ describe("Earn core operation HTTP flow", () => {
       });
       const accepted = responses[0]?.status === 202 ? first : second;
       expect((await submit(accepted)).status).toBe(202);
+      const acceptedAt = (await readHeld(operationId)).cancelRequestedAt;
+      expect(acceptedAt).toEqual(expect.any(String));
       expect(await readHeld(operationId)).toMatchObject({ canCancel: false });
       const attempts = await getDb(env).queryMany(
         "SELECT operation_id FROM operation_attempts WHERE operation_id IN (?, ?) AND execution_requested_at IS NOT NULL",
@@ -4070,6 +4171,7 @@ describe("Earn core operation HTTP flow", () => {
       );
       expect(signTransactions).toHaveBeenCalledOnce();
       expect(mocks.broadcast).toHaveBeenCalledOnce();
+      expect((await readHeld(operationId)).cancelRequestedAt).toBe(acceptedAt);
     });
 
     it("dismisses a retired recovery choice without accepting a transaction", async () => {

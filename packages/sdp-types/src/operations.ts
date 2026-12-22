@@ -11,16 +11,17 @@ import { parseStoredTimestamp } from "./timestamps";
 import { activityWalletSchema } from "./unified-transactions";
 import { SOLANA_CLUSTERS } from "./well-known-tokens";
 
-/** A tab advertises the optional response fields its operation reader accepts. */
+/** A tab advertises the operation fields and actions it supports. */
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
   payoutTerms: "payout-terms",
   payoutMovement: "payout-movement",
   requestAmount: "request-amount",
+  withdrawalCancellation: "withdrawal-cancellation",
 } as const satisfies Record<string, Lowercase<string>>;
 
-/** An optional response field family a tab can advertise it reads. */
+/** A capability the dashboard can advertise. */
 export type OperationFeature = (typeof OPERATION_FEATURES)[keyof typeof OPERATION_FEATURES];
 
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */

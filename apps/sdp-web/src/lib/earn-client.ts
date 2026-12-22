@@ -51,6 +51,7 @@ const OPERATION_WRITE_HEADERS = {
   [OPERATION_FEATURES_HEADER]: [
     OPERATION_FEATURES.payoutTerms,
     OPERATION_FEATURES.payoutMovement,
+    OPERATION_FEATURES.withdrawalCancellation,
   ].join(", "),
 };
 

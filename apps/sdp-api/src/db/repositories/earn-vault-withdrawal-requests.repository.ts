@@ -79,27 +79,11 @@ const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
   ) AS payout_movement_id`;
 
 /**
- * Each by a unique index: the live cancel action, the build a custody approval is holding, or the
- * release that holds a redemption's reused address until it lands or definitely fails. A queue
- * cancellation has none of those until the worker signs it, so the first one submitted is read from
- * the operations in flight, a partial index, and only while the request could be cancelled.
+ * Prefer the accepting attempt throughout signing and settlement. Historical
+ * actions, custody holds and releases may predate the operation record.
  */
 function cancelRequestedAtSql(excludeAttempt = false) {
   return `COALESCE(
-    (SELECT action.created_at FROM earn_vault_withdrawal_request_actions action
-      WHERE action.withdrawal_request_id = earn_vault_withdrawal_requests.id
-        AND action.organization_id = earn_vault_withdrawal_requests.organization_id
-        AND action.action = 'cancel' AND action.status <> 'failed'),
-    (SELECT build.created_at FROM earn_wallet_withdrawal_request_transactions build
-      WHERE build.id = earn_vault_withdrawal_requests.async_cancel_build_id
-        AND build.organization_id = earn_vault_withdrawal_requests.organization_id),
-    (SELECT release.consumed_at FROM earn_vault_withdrawal_request_pda_leases lease
-      JOIN earn_wallet_withdrawal_request_transactions release ON release.id = lease.lease_token
-      WHERE lease.environment = earn_vault_withdrawal_requests.environment
-        AND lease.request_address = earn_vault_withdrawal_requests.request_address
-        AND lease.occupied
-        AND release.organization_id = earn_vault_withdrawal_requests.organization_id
-        AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature),
     (SELECT sdp_format_timestamp(MIN(sdp_parse_timestamp(attempt.execution_requested_at)))
       FROM operations operation
       JOIN operation_attempts attempt ON attempt.operation_id = operation.id
@@ -108,15 +92,43 @@ function cancelRequestedAtSql(excludeAttempt = false) {
       JOIN earn_wallet_withdrawal_request_transactions build
         ON build.id = operation.build_ref ->> 'id'
         AND build.organization_id = operation.organization_id
-      WHERE earn_vault_withdrawal_requests.status = '${EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue}'
+      WHERE earn_vault_withdrawal_requests.status IN ('${EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue}', 'cancelled')
+        AND operation.build_ref ->> 'kind' = 'earn.queued_transaction'
+        AND attempt.organization_id = operation.organization_id
+        AND attempt.project_id = operation.project_id
+        AND attempt.environment = operation.environment
         AND operation.organization_id = earn_vault_withdrawal_requests.organization_id
         AND operation.project_id = earn_vault_withdrawal_requests.project_id
         AND operation.environment = earn_vault_withdrawal_requests.environment
-        AND operation.next_check_at IS NOT NULL
+        AND (operation.next_check_at IS NOT NULL
+          OR build.id = earn_vault_withdrawal_requests.async_cancel_build_id)
         AND operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
         AND build.withdrawal_request_id = earn_vault_withdrawal_requests.id
         AND build.action = 'cancel'
-        ${excludeAttempt ? "AND attempt.id <> ?" : ""})
+        ${excludeAttempt ? "AND attempt.id <> ?" : ""}),
+    (SELECT COALESCE(sdp_format_timestamp(sdp_try_parse_timestamp(attempt.execution_requested_at)),
+                     action.created_at)
+      FROM earn_vault_withdrawal_request_actions action
+      LEFT JOIN operation_attempts attempt ON attempt.id = action.client_request_id
+        AND attempt.organization_id = action.organization_id
+        AND attempt.project_id = action.project_id AND attempt.environment = action.environment
+      WHERE action.withdrawal_request_id = earn_vault_withdrawal_requests.id
+        AND action.organization_id = earn_vault_withdrawal_requests.organization_id
+        AND action.action = 'cancel' AND action.status <> 'failed'),
+    (SELECT build.created_at FROM earn_wallet_withdrawal_request_transactions build
+      WHERE build.id = earn_vault_withdrawal_requests.async_cancel_build_id
+        AND build.organization_id = earn_vault_withdrawal_requests.organization_id),
+    (SELECT COALESCE(attempt.execution_requested_at, release.consumed_at)
+      FROM earn_vault_withdrawal_request_pda_leases lease
+      JOIN earn_wallet_withdrawal_request_transactions release ON release.id = lease.lease_token
+      LEFT JOIN operation_attempts attempt ON attempt.id = release.consumed_attempt_id
+        AND attempt.organization_id = release.organization_id
+        AND attempt.project_id = release.project_id AND attempt.environment = release.environment
+      WHERE lease.environment = earn_vault_withdrawal_requests.environment
+        AND lease.request_address = earn_vault_withdrawal_requests.request_address
+        AND lease.occupied
+        AND release.organization_id = earn_vault_withdrawal_requests.organization_id
+        AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature)
   ) AS cancel_requested_at`;
 }
 
@@ -124,7 +136,8 @@ function cancelRequestedAtSql(excludeAttempt = false) {
 export async function acceptQueuedWithdrawalWithin(
   tx: DatabaseExecutor,
   scope: { organizationId: string; projectId: string; environment: SdpEnvironment },
-  attempt: { id: string; buildRef: OperationReference | null; executionRequestedAt: string | null }
+  attempt: { id: string; buildRef: OperationReference | null; executionRequestedAt: string | null },
+  verifiedOwnerSignature: string | null
 ): Promise<void> {
   const build = await lockQueuedWithdrawalBuild(tx, scope, attempt);
   if (build?.action !== "cancel") return;
@@ -140,21 +153,30 @@ export async function acceptQueuedWithdrawalWithin(
   ];
   const where =
     "id = ? AND organization_id = ? AND project_id = ? AND environment = ? AND mechanism = 'solver_queue'";
-  const request = await tx.queryOne<{ status: EarnVaultWithdrawalRequestStatus }>(
-    `SELECT status FROM earn_vault_withdrawal_requests WHERE ${where} FOR UPDATE`,
+  const request = await tx.queryOne<
+    Pick<EarnVaultWithdrawalRequestRow, "status" | "closing_signature" | "custody_wallet_id">
+  >(
+    `SELECT status, closing_signature, custody_wallet_id FROM earn_vault_withdrawal_requests WHERE ${where} FOR UPDATE`,
     identity
   );
+  // An owner can broadcast the reviewed bytes before /submit. Only the exact
+  // verified signature that already closed this escrow may recover its record.
+  const recovered =
+    request?.status === "cancelled" &&
+    request.custody_wallet_id === null &&
+    build.custody_wallet_id === null &&
+    build.operation_only === true &&
+    verifiedOwnerSignature !== null &&
+    request.closing_signature === verifiedOwnerSignature;
+  if (!recovered && request?.status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue)
+    throw withdrawalNotCancellable();
   // Read after acquiring the lock so a concurrent acceptance is visible. Our
   // own execution timestamp is already set in this transaction.
   const current = await tx.queryOne<{ cancel_requested_at: string | null }>(
     `SELECT ${cancelRequestedAtSql(true)} FROM earn_vault_withdrawal_requests WHERE ${where}`,
     [attempt.id, ...identity]
   );
-  if (
-    request?.status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue ||
-    current?.cancel_requested_at !== null
-  )
-    throw withdrawalNotCancellable();
+  if (current?.cancel_requested_at !== null) throw withdrawalNotCancellable();
 }
 
 export interface EarnVaultWithdrawalRequestRow {
