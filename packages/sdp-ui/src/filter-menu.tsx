@@ -74,6 +74,8 @@ function handleMenuKey(event: KeyboardEvent<HTMLElement>) {
   const isUp = event.key === "ArrowUp";
   const from = event.target;
   if (!(isUp || event.key === "ArrowDown") || !(from instanceof HTMLElement)) return;
+  // Radix takes no arrow held with another key either. In a field, Shift selects text with it.
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
   const menu = from.closest('[role="menu"]');
   const stops = [...(menu?.querySelectorAll<HTMLElement>(`input, ${MENU_ITEM}`) ?? [])];
   const index = stops.indexOf(from);

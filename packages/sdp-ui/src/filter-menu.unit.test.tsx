@@ -346,6 +346,17 @@ describe("Filter section with its own search", () => {
     }
   });
 
+  it.each(["Shift", "Alt", "Control", "Meta"])(
+    "leaves an arrow held with %s to the field, which may select text with it",
+    async (held) => {
+      const { field, user } = await openWallets();
+      await user.keyboard(`res{${held}>}{ArrowDown}{/${held}}`);
+      expect(document.activeElement).toBe(field);
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: /Reserve/ }));
+    }
+  );
+
   // Safari ends the word before the Enter that accepts it, so there only the key's code says so.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves the keys an input method is using to it: %o",
