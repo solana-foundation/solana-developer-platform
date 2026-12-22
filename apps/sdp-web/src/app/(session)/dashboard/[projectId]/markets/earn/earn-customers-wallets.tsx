@@ -357,11 +357,9 @@ export function useCustomerWalletList(view: EarnCustomerView) {
   const [pageSize, setPageSize] = useState<number>(WALLET_PAGE_SIZES[0]);
   const typed = query.search.trim();
   const [settled, setSettled] = useState("");
+  if (typed === "" && settled !== "") setSettled("");
   useEffect(() => {
-    if (typed === "") {
-      setSettled("");
-      return;
-    }
+    if (typed === "") return;
     const timer = setTimeout(() => setSettled(typed), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [typed]);
@@ -383,6 +381,7 @@ export function useCustomerWalletList(view: EarnCustomerView) {
     showAll: (strategyId?: string) => {
       setQuery({ search: "", strategyId: strategyId ?? null });
       setPageSize(WALLET_PAGE_SIZES[0]);
+      setPaging((current) => ({ ...current, page: 1 }));
     },
   };
 }
@@ -394,15 +393,18 @@ type WalletListRead =
 
 function walletListRead(
   view: EarnCustomerView,
+  filtered: boolean,
   {
     customers,
     isCurrent,
+    isReading,
     error,
-  }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "isCurrent" | "error">
+  }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "isCurrent" | "isReading" | "error">
 ): WalletListRead {
   if (customers === undefined)
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
+  if (customers.customers.length === 0 && !filtered && isReading) return { status: "loading" };
   return {
     status: "read",
     rows: customers.customers.map((customer) => customerWalletRow(customer, view)),
@@ -416,7 +418,7 @@ export function useCustomerWalletRead(
   { refreshInterval, enabled }: { refreshInterval: number; enabled: boolean }
 ) {
   const strategy = strategies?.find((row) => row.id === list.query.strategyId);
-  return useEarnCustomers(
+  const customers = useEarnCustomers(
     enabled
       ? {
           view: list.view,
@@ -429,6 +431,12 @@ export function useCustomerWalletRead(
       : null,
     { refreshInterval }
   );
+  const total = customers.isCurrent ? customers.customers?.total : undefined;
+  if (total !== undefined) {
+    const lastPage = Math.max(Math.ceil(total / list.pageSize), 1);
+    if (list.page > lastPage) list.setPage(lastPage);
+  }
+  return customers;
 }
 
 export function CustomersByWallet({
@@ -443,20 +451,16 @@ export function CustomersByWallet({
   const t = useTranslations();
   const compact = useCompactViewport();
   const { view, query, pageSize, page, setPage, updateQuery, resize } = list;
+  const filtered = query.strategyId !== null || query.search.trim() !== "";
   const strategy = strategies.find((row) => row.id === query.strategyId);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
   );
-  const read = walletListRead(view, customers);
-  const held = useHeldHeight(strategy !== undefined || query.search.trim() !== "");
+  const read = walletListRead(view, filtered, customers);
+  const held = useHeldHeight(filtered);
   const total = read.status === "read" ? read.total : 0;
   const pageCount = Math.ceil(total / pageSize);
-  const lastPage = Math.max(pageCount, 1);
-  const pastLastPage = read.status === "read" && customers.isCurrent && page > lastPage;
-  useEffect(() => {
-    if (pastLastPage) setPage(lastPage);
-  }, [pastLastPage, lastPage, setPage]);
 
   return (
     <>
@@ -510,6 +514,7 @@ export function CustomersByWallet({
         style={held.style}
       >
         <WalletListBody
+          filtered={filtered}
           onClear={() => updateQuery({ search: "" })}
           onRetry={customers.retry}
           read={read}
@@ -524,10 +529,12 @@ export function CustomersByWallet({
 
 function WalletListBody({
   read,
+  filtered,
   onClear,
   onRetry,
 }: {
   read: WalletListRead;
+  filtered: boolean;
   onClear: () => void;
   onRetry: () => void;
 }) {
@@ -549,7 +556,7 @@ function WalletListBody({
           <WalletRows rows={read.rows} />
           <WalletTable rows={read.rows} />
         </>
-      ) : (
+      ) : filtered ? (
         <ListEmptyState
           action={
             <Button onClick={onClear} size="sm" type="button" variant="secondary">
@@ -559,6 +566,8 @@ function WalletListBody({
           description={t("DashboardMarkets.customers.noWalletMatchHint")}
           message={t("DashboardMarkets.customers.noWalletMatch")}
         />
+      ) : (
+        <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
       );
     default: {
       const exhaustive: never = read;

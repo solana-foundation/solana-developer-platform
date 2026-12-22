@@ -315,7 +315,7 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
         readAt={readAt}
       />
       <RecordStack>
-        {summary && error ? (
+        {summary && (error || (walletRead.customers && walletRead.error)) ? (
           <div role="status">
             <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
           </div>
