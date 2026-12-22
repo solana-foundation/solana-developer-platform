@@ -1,3 +1,4 @@
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
@@ -14,8 +15,8 @@ import { insertNetworkFee, type LandedNetworkFee } from "./earn-network-fees.rep
 const OWNER = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const PAYER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
-const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const SHARE = "So11111111111111111111111111111111111111112";
+const TOKEN = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+const SHARE = SOL_MINT;
 const ATTEMPT = "opat_network_fee";
 const LANDED = "2023-11-14T22:13:20.000Z";
 

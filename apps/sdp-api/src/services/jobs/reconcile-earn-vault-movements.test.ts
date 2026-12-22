@@ -6,6 +6,7 @@ import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash, SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -298,7 +299,7 @@ async function ledgerRow(movementId: string) {
 async function seedWalletMovement(
   environment: SdpEnvironment,
   amountRequested = "1",
-  provider = "kamino"
+  provider: EarnProviderId = "kamino"
 ) {
   const projectId = environment === "sandbox" ? PROJECT : `${PROJECT}_production`;
   const repository = createPostgresEarnMovementsRepository(getDb(env));
@@ -612,7 +613,7 @@ describe("network fees", () => {
   const rejected = { InstructionError: [0, "Custom"] };
 
   /** A wallet deposit submitted from an operation attempt, over the build it consumed. */
-  async function seedSubmittedDeposit(provider = "kamino") {
+  async function seedSubmittedDeposit(provider: EarnProviderId = "kamino") {
     const { movement } = await seedWalletMovement("sandbox", "1", provider);
     const build = await getDb(env).queryOne<{ id: string }>(
       "SELECT id FROM earn_wallet_transactions WHERE movement_id = ?",
@@ -628,7 +629,7 @@ describe("network fees", () => {
     return movement;
   }
 
-  const receipt = (movement: { signature: string | null }, err: unknown = null) => ({
+  const receipt = (movement: { signature: string | null }, err: typeof rejected | null = null) => ({
     ...landedPayout(movement, OWNER_ADDRESS, "0"),
     err,
     fee: 5_001n,
@@ -649,7 +650,7 @@ describe("network fees", () => {
       status: "confirmed",
     },
     { landing: "fails on chain", provider: "kamino", err: rejected, status: "failed" },
-  ])(
+  ] as const)(
     "records what a transaction paid when it $landing, from the one receipt settlement reads",
     async ({ provider, err, status }) => {
       const movement = await seedSubmittedDeposit(provider);

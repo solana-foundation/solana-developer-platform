@@ -22,7 +22,8 @@ CREATE TABLE operation_attempt_network_fees (
 
 -- Reports total a project over a period.
 CREATE INDEX operation_attempt_network_fees_project_landed
-    ON operation_attempt_network_fees (organization_id, project_id, environment, landed_at);
+    ON operation_attempt_network_fees (organization_id, project_id, environment, landed_at)
+    WHERE status = 'active';
 
 ALTER TABLE operation_attempt_network_fees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE operation_attempt_network_fees FORCE ROW LEVEL SECURITY;
