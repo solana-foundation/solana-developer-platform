@@ -1,4 +1,4 @@
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationSource } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import {
@@ -10,10 +10,10 @@ import {
 } from "./earn-movement-list";
 import { type EarnMovement, isEarnMovement } from "./earn-movement-status";
 
-const query = (changes: Partial<EarnMovementQuery> = {}): EarnMovementQuery => ({
-  search: "",
-  ...changes,
-});
+const query = (changes: EarnMovementQuery = {}): EarnMovementQuery => changes;
+
+const TREASURY = { walletId: "cwlt_treasury" };
+const CUSTOMER = { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" };
 
 /** An operation the list counts, narrowed by the same guard the list uses. */
 function movement(changes: Partial<Operation> = {}): EarnMovement {
@@ -33,13 +33,8 @@ const unrecordedExit = (changes: Partial<Operation> = {}) =>
   });
 
 describe("earnMovementReads", () => {
-  it("reads nothing beyond the feed without a filter, or for search alone", () => {
+  it("reads nothing beyond the feed without a filter", () => {
     expect(earnMovementReads(query())).toEqual({ history: null, active: null, never: false });
-    expect(earnMovementReads(query({ search: "treasury" }))).toEqual({
-      history: null,
-      active: null,
-      never: false,
-    });
   });
 
   it("answers an in-flight word from the feed's active set, which is whole", () => {
@@ -48,10 +43,15 @@ describe("earnMovementReads", () => {
       active: null,
       never: false,
     });
-    // A strategy still needs the API to say which active work is its own.
+    // A strategy or wallet still needs the API to say which active work is its own.
     expect(earnMovementReads(query({ word: "depositing", strategyId: "strategy" }))).toEqual({
       history: null,
       active: { kind: "earn.deposit", strategyId: "strategy" },
+      never: false,
+    });
+    expect(earnMovementReads(query({ word: "withdrawing", wallet: TREASURY }))).toEqual({
+      history: null,
+      active: { kind: "earn.withdraw", ...TREASURY },
       never: false,
     });
   });
@@ -87,6 +87,37 @@ describe("earnMovementReads", () => {
     });
   });
 
+  it("asks the API for a wallet's movements, active work included, beside any other filter", () => {
+    expect(earnMovementReads(query({ wallet: TREASURY }))).toEqual({
+      history: { ...TREASURY, status: "movement" },
+      active: TREASURY,
+      never: false,
+    });
+    expect(
+      earnMovementReads(query({ wallet: TREASURY, strategyId: "strategy", word: "deposited" }))
+    ).toEqual({
+      history: {
+        ...TREASURY,
+        kind: "earn.deposit",
+        strategyId: "strategy",
+        status: "completed",
+        word: "deposited",
+      },
+      active: { ...TREASURY, kind: "earn.deposit", strategyId: "strategy" },
+      never: false,
+    });
+  });
+
+  it("asks for a customer's wallet by its address, from the scope's own history alone", () => {
+    for (const scope of ["customers", "all"] as const) {
+      expect(earnMovementReads(query({ wallet: CUSTOMER }), scope)).toEqual({
+        history: { scope, ...CUSTOMER, status: "movement" },
+        active: null,
+        never: false,
+      });
+    }
+  });
+
   it("reads nothing for a direction its word contradicts", () => {
     expect(earnMovementReads(query({ kind: "earn.deposit", word: "withdrawn" }))).toEqual({
       history: null,
@@ -97,50 +128,84 @@ describe("earnMovementReads", () => {
 });
 
 describe("matchesEarnMovementQuery", () => {
-  const context = (ids: string[] = [], text = "") => ({
-    strategyIds: new Set(ids),
-    searchText: () => text,
-  });
+  const listed = (...ids: string[]): ReadonlySet<string> => new Set(ids);
 
   it("matches the word a row reads now, not the stored status a read matched", () => {
     const landed = movement({ status: "completed" });
-    expect(matchesEarnMovementQuery(landed, query({ word: "deposited" }), context())).toBe(true);
-    expect(matchesEarnMovementQuery(landed, query({ word: "depositing" }), context())).toBe(false);
+    expect(matchesEarnMovementQuery(landed, query({ word: "deposited" }), listed())).toBe(true);
+    // Whatever a read listed, the row's own word decides.
+    expect(matchesEarnMovementQuery(landed, query({ word: "depositing" }), listed(landed.id))).toBe(
+      false
+    );
     expect(matchesEarnMovementHistory(landed, { kind: "earn.withdraw" })).toBe(false);
   });
 
   it("places a row in a strategy by the strategy it names, else by the API's reads", () => {
     const deposit = movement();
     expect(
-      matchesEarnMovementQuery(deposit, query({ strategyId: "strategy-kamino" }), context())
+      matchesEarnMovementQuery(deposit, query({ strategyId: "strategy-kamino" }), listed())
     ).toBe(true);
-    expect(matchesEarnMovementQuery(deposit, query({ strategyId: "other" }), context())).toBe(
-      false
-    );
+    expect(matchesEarnMovementQuery(deposit, query({ strategyId: "other" }), listed())).toBe(false);
     const exit = unrecordedExit();
-    expect(matchesEarnMovementQuery(exit, query({ strategyId: "strategy" }), context())).toBe(
-      false
-    );
-    expect(
-      matchesEarnMovementQuery(exit, query({ strategyId: "strategy" }), context(["exit"]))
-    ).toBe(true);
-  });
-
-  it("searches what the row shows, ignoring case and surrounding space", () => {
-    const deposit = movement();
-    const shown = context([], "Deposit Deposited Treasury USDC Treasury wallet");
-    expect(matchesEarnMovementQuery(deposit, query({ search: "  treasury usdc " }), shown)).toBe(
+    expect(matchesEarnMovementQuery(exit, query({ strategyId: "strategy" }), listed())).toBe(false);
+    expect(matchesEarnMovementQuery(exit, query({ strategyId: "strategy" }), listed("exit"))).toBe(
       true
     );
-    expect(matchesEarnMovementQuery(deposit, query({ search: "reserve" }), shown)).toBe(false);
+  });
+
+  it("places a row in a wallet by the wallet it names, else by the API's reads", () => {
+    const from = (source: OperationSource) =>
+      movement({
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "strategy",
+          source,
+          amount: { mint: "mint", value: "1" },
+        },
+      });
+    const inTreasury = query({ wallet: TREASURY });
+    expect(matchesEarnMovementQuery(from(TREASURY), inTreasury, listed())).toBe(true);
+    expect(matchesEarnMovementQuery(from({ walletId: "cwlt_ops" }), inTreasury, listed())).toBe(
+      false
+    );
+    expect(matchesEarnMovementQuery(from(CUSTOMER), inTreasury, listed())).toBe(false);
+    expect(matchesEarnMovementQuery(from(CUSTOMER), query({ wallet: CUSTOMER }), listed())).toBe(
+      true
+    );
+    for (const other of [
+      TREASURY,
+      { ownerAddress: "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH" },
+    ]) {
+      expect(matchesEarnMovementQuery(from(other), query({ wallet: CUSTOMER }), listed())).toBe(
+        false
+      );
+    }
+    expect(matchesEarnMovementQuery(unrecordedExit(), inTreasury, listed())).toBe(false);
+    expect(matchesEarnMovementQuery(unrecordedExit(), inTreasury, listed("exit"))).toBe(true);
+  });
+
+  it("asks the API about a strategy a recorded withdrawal leaves unnamed, whatever its wallet", () => {
+    const recorded = unrecordedExit({
+      result: {
+        positionId: "position",
+        source: TREASURY,
+        signature: null,
+        settledAmount: null,
+        settlementOutcome: null,
+      },
+    });
+    const both = query({ wallet: TREASURY, strategyId: "strategy" });
+    expect(matchesEarnMovementQuery(recorded, query({ wallet: TREASURY }), listed())).toBe(true);
+    expect(matchesEarnMovementQuery(recorded, both, listed())).toBe(false);
+    expect(matchesEarnMovementQuery(recorded, both, listed("exit"))).toBe(true);
   });
 });
 
 describe("isEarnMovementQueryActive", () => {
-  it("counts any filter or a search with words in it", () => {
+  it("counts any filter", () => {
     expect(isEarnMovementQueryActive(query())).toBe(false);
-    expect(isEarnMovementQueryActive(query({ search: "   " }))).toBe(false);
-    expect(isEarnMovementQueryActive(query({ search: "a" }))).toBe(true);
+    expect(isEarnMovementQueryActive(query({ wallet: undefined }))).toBe(false);
+    expect(isEarnMovementQueryActive(query({ wallet: TREASURY }))).toBe(true);
     expect(isEarnMovementQueryActive(query({ kind: "earn.deposit" }))).toBe(true);
     expect(isEarnMovementQueryActive(query({ word: "expired" }))).toBe(true);
     expect(isEarnMovementQueryActive(query({ strategyId: "strategy" }))).toBe(true);

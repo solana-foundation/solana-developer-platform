@@ -80,29 +80,39 @@ say.
 
 Activity is `?tab=movements`: the slug, files and message keys keep `movements`,
 and a row is still a movement. `earn-movements.tsx` lists every movement newest
-first, 25 a page. It shows the movement, amount, status, wallet and timestamp.
+first, 25 a page. It shows the movement, amount, status, wallet and when it was
+created, in UTC as its header says, so everyone reads the same time off the list.
+Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
+face value, by its mint, with its token amount beneath, except USDC, whose line
+only a screen reader gets. A withdrawal under way shows its route's quote marked
+Estimate, or Set when paid over what was requested where the provider quotes
+none. A token with no USD price keeps its own units and says so: SDP records no
+price from the time of a movement, so never value one at today's. Recent
+activity, Needs action and the strategy record keep token amounts
+(`formatMovementTickerAmount`).
 Only verified deliveries carry a sign. A swap shows the amount deposited
-without implying a wallet debit in that token. An open request shows its
+without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
 On a phone only Movement and Amount show, so Amount carries the word and the
 whole reason.
 The word comes from `status` and `settlementOutcome` as SDP projects them
 (`earnMovementStatus`), never from which fields are present. A row still under
 way opens its review in `EarnOperationReviewModal`, the workspace's one dialog
-(`EarnHoldingsDialog`); an ended one links to its strategy's record when a
-shelf lists it, else stays plain. No row renders review UI.
+(`EarnHoldingsDialog`); an ended one opens its transaction's page
+(`earnRowTarget`), or its strategy's record where SDP recorded no movement and
+a shelf lists it, else stays plain. No row renders review UI.
 
-Filter (Direction is `kind`, Status the word, Strategy) and search narrow the
-one list (`earn-movement-list.ts`); search covers the rows loaded. The feed
-answers no filter and an in-flight word whole, since it holds every active
-operation. Any other filter reads its history from `GET /v1/operations`,
-narrowed on the server and a page at a time on Load more
-(`useEarnMovementHistory`). A strategy also walks its active ids
-(`useEarnActiveMovementIds`) once, then only when the feed names active work no
-walk has seen, so a completion reads nothing and its row stays listed. Neither
-read polls, so the list stays one batched poll, and the feed and these reads
-never write each other's caches: SWR drops a read in flight when its key is
-mutated. The feed keeps the last 100 operations it watched end (`ended`),
+Filter (Direction is `kind`, Status the word, Strategy, Wallet) narrows the one
+list (`earn-movement-list.ts`). Never add a search over the rows loaded: it
+misses every older movement. The feed answers no filter and an in-flight word
+whole, since it holds every active operation. Any other filter reads its history
+from `GET /v1/operations`, narrowed on the server and a page at a time on Load
+more (`useEarnMovementHistory`). In Organization, a strategy or wallet also walks
+its active ids (`useEarnActiveMovementIds`) once, then only when the feed names
+active work no walk has seen, so a completion reads nothing and its row stays
+listed. Neither read polls, so the list stays one batched poll, and the feed and
+these reads never write each other's caches: SWR drops a read in flight when its
+key is mutated. The feed keeps the last 100 operations it watched end (`ended`),
 which Activity lists, so a movement that ends past the feed's newest page keeps
 its row and final word under a filter. The read stamp re-reads the filtered
 reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
@@ -110,7 +120,18 @@ reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
 filter's pages beside its read, never in its cache, and they belong to the
 read they follow, so a refresh clears a failed page, drops one still loading,
 and holds Load more until the newest page is read.
-A row's word is the feed's projection, never the stored status a read matched.
+A row's word is the feed's projection, never the stored status a read matched. A
+withdrawal names no strategy or wallet until SDP records its movement, so a row
+the API listed under one belongs to it (`matchesEarnMovementQuery`).
+
+Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
+and a customer's address as `ownerAddress`. The API refuses either in a scope
+that lists no such wallet, so a scope change drops the Filter. It offers the
+custody wallets and, in Customers and All, the customers rows have named so far:
+no read lists every customer, so any other is found by pasting its address. A
+custody wallet's pasted address picks that wallet, never an owner, and in
+Organization any other address says to switch to All.
+
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
 makes: a change to any of them updates those counts.
@@ -391,9 +412,9 @@ refreshes what a settlement changed (`refreshSettledHoldings`), so the holdings
 workspace, whichever tab is open, and the Markets overview get it by calling it.
 A transaction's View in Earn (`earnMovementHref`) opens
 `?tab=movements&transaction=<earn movement id>`. The holdings workspace reads it
-(`useEarnActivityLink`) and hands it to the list, which clears its Filter and
-search, turns to the page of the row whose operation id or `earn.movement`
-reference matches (`usePagedList`'s landing), marks it and scrolls to it. The
+(`useEarnActivityLink`) and hands it to the list, which clears its Filter,
+turns to the page of the row whose operation id or `earn.movement` reference
+matches (`usePagedList`'s landing), marks it and scrolls to it. The
 workspace's dialog state opens the review of linked work still under way, once
 per link: a preparation, which Activity never lists (a route choice Needs action
 names), is reached only that way. When the

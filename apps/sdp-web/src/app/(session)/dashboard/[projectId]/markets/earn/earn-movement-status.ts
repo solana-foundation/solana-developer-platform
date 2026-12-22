@@ -427,8 +427,10 @@ export function movementAmountSign(
 }
 
 /**
- * The same amount in Activity, Recent activity, Needs action and the strategy record.
- * Only completed deliveries carry a sign. A missing result never falls back to the ask.
+ * A movement's amount in its own units, the same in Recent activity, Needs action and the
+ * strategy record. Activity leads with dollars and states this where it has none
+ * (`earnMovementAmount`). Only completed deliveries carry a sign. A missing result never falls
+ * back to the ask.
  */
 export function formatMovementTickerAmount(
   operation: Operation,

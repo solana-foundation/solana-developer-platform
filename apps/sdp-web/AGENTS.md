@@ -90,7 +90,10 @@ clock every `intervalMs` while mounted.
 A catalog value is a plain `{name}` template: `translate` renders no ICU, and
 `src/i18n/messages.unit.test.ts` rejects `plural` or `select` in any catalog. A
 count takes a singular key beside its plural one (`entriesOne` beside
-`entries`), picked with `count === 1`, in `messages/en` only.
+`entries`), picked with `count === 1`, in `messages/en` only. A string whose
+meaning changes takes a new key: the release job never retranslates an edited
+English value whose placeholders still match, so every other language would keep
+the old sentence.
 
 Dashboard pages live under `app/(session)/dashboard/[projectId]/`, and the Project comes from the URL alone:
 

@@ -29,8 +29,6 @@ import {
 import {
   HOLDINGS_MOVEMENT_COLUMNS,
   HOLDINGS_MOVEMENTS_BODY,
-  HOLDINGS_MOVEMENTS_SEARCH,
-  HOLDINGS_MOVEMENTS_TOOLBAR,
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
@@ -219,11 +217,8 @@ export function EarnStrategiesSkeleton() {
 export function EarnMovementsSkeleton() {
   return (
     <div aria-busy="true" className={HOLDINGS_MOVEMENTS_BODY} data-earn-loading="movements">
-      <ListToolbar
-        className={HOLDINGS_MOVEMENTS_TOOLBAR}
-        filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}
-      >
-        <SkeletonBlock className={cn("h-control-sm rounded-control", HOLDINGS_MOVEMENTS_SEARCH)} />
+      <ListToolbar filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}>
+        <SkeletonBlock className="ml-auto h-9 w-31 rounded-control" />
       </ListToolbar>
       <EarnTableSkeleton columns={HOLDINGS_MOVEMENT_COLUMNS} rows={4} />
     </div>

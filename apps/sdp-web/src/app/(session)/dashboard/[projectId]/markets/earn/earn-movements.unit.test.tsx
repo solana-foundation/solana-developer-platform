@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  type Operation,
+  type OperationSource,
+} from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import type { ActivityWallet } from "@sdp/types/unified-transactions";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,7 +53,7 @@ const reads: {
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const SHARES = "Share1111111111111111111111111111111111111";
-const OWNER = "Owner11111111111111111111111111111111111111";
+const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 /** Minutes past noon on one day, so rows sort by the minute they started. */
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 18, 12, minute)).toISOString();
@@ -152,6 +157,23 @@ function deposit(
   };
 }
 
+/** A completed deposit into the treasury strategy from one wallet. */
+function depositFrom(
+  source: OperationSource,
+  id: string,
+  minute: number
+): Operation & { activityWallet?: ActivityWallet } {
+  return deposit(id, "completed", {
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "treasury",
+      source,
+      amount: { mint: USDC, value: "1" },
+    },
+    createdAt: at(minute),
+  });
+}
+
 /** A withdrawal of everything from the treasury position, which SDP has not recorded yet. */
 function withdrawal(
   id: string,
@@ -226,6 +248,23 @@ async function choose(user: ReturnType<typeof userEvent.setup>, option: string) 
   await user.click(await screen.findByRole("menuitemradio", { name: option }));
 }
 
+/** Opens Filter and pastes text into its Wallet search. */
+async function pasteWallet(user: ReturnType<typeof userEvent.setup>, text: string) {
+  await user.click(screen.getByRole("button", { name: /^Filter/ }));
+  await user.click(await screen.findByRole("textbox", { name: "Name or address" }));
+  await user.paste(text);
+}
+
+/** What the open Filter's Wallet section lists, and which of it is picked. */
+function walletChoices(): { listed: (string | null)[]; picked: (string | null)[] } {
+  const [, , , section] = screen.getAllByRole("group");
+  const read = (choices: HTMLElement[]) => choices.map(({ textContent }) => textContent);
+  return {
+    listed: read(within(section).getAllByRole("menuitemradio")),
+    picked: read(within(section).queryAllByRole("menuitemradio", { checked: true })),
+  };
+}
+
 /** What the lookup behind a "View in Earn" link answers, and every movement it was asked for. */
 const linked: { operation: Operation | null | undefined; lookups: (string | null)[] } = {
   operation: undefined,
@@ -292,11 +331,12 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe("Activity rows", () => {
-  it("lists each movement: what moved, its signed amount, its word and why, its wallet, when", () => {
+  it("lists each movement: what moved, its signed dollars, its word and why, its wallet, when", () => {
     feed.operations = [
       deposit("landed", "completed", {
         result: settled("delivered", { mint: USDC, value: "99.5" }),
@@ -307,15 +347,15 @@ describe("Activity rows", () => {
     renderActivity();
 
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent?.trim())).toEqual(
-      ["Movement", "Amount", "Status", "Strategy", "Wallet", "Created"]
+      ["Movement", "Amount", "Status", "Strategy", "Wallet", "Created (UTC)"]
     );
     expect(rowIds()).toEqual(["landed", "leaving"]);
     // A deposit leaves the wallet, as delivered once SDP proved it, not as asked.
     const landed = row("landed").textContent;
     expect(landed).toContain("Deposit");
     expect(landed).toContain("Treasury USDC");
-    expect(landed).toContain("−99.50 USDC");
-    expect(landed).not.toContain("100 USDC");
+    expect(landed).toContain("−$99.50");
+    expect(landed).not.toContain("$100");
     expect(landed).toContain("Deposited");
     expect(landed).toContain("Treasury");
     // A withdrawal of everything reads as asked until it delivers, and says where it stands.
@@ -326,6 +366,14 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Withdrawing");
     expect(leaving).toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
+  });
+
+  it.each(["America/Los_Angeles", "Asia/Tokyo"])("gives a row's time in UTC in %s", (zone) => {
+    vi.stubEnv("TZ", zone);
+    feed.operations = [deposit("late", "completed", { createdAt: "2026-12-01T23:30:00.000Z" })];
+    renderActivity();
+
+    expect(row("late").querySelector("time")?.textContent).toMatch(/^Dec 1, 2026, 11:30\sPM$/);
   });
 
   it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
@@ -358,11 +406,48 @@ describe("Activity rows", () => {
     renderActivity();
     const amount = (id: string) =>
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
-    expect(amount("paid")).toBe("+6.99 USDC");
+    expect(amount("paid")).toBe("+$6.99");
     expect(amount("unknown")).toBe("—");
     expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
-    expect(amount("swap")).toBe("6.99 USDC");
+    expect(amount("swap")).toBe("$6.99");
     expect(amount("swap-missing")).toBe("—");
+  });
+
+  it("shows what each row is worth and how sure that is", () => {
+    const paid = (symbol: "USDG" | "USDY", value: string) => ({
+      result: settled("delivered", { mint: requiredWellKnownMint(symbol, "mainnet-beta"), value }),
+    });
+    feed.operations = [
+      deposit("settled", "completed", {
+        result: settled("delivered", { mint: USDC, value: "99.5" }),
+      }),
+      withdrawal("settled-usdg", "completed", paid("USDG", "105.5")),
+      deposit("pending", "submitted"),
+      withdrawal("estimated", "settling", {
+        terms: {
+          ...deposit("terms", "queued").terms,
+          estimate: { mint: USDC, value: "99.875" },
+        },
+      }),
+      withdrawal("unquoted", "settling"),
+      withdrawal("unpriced", "completed", paid("USDY", "1.5")),
+    ];
+    renderActivity();
+
+    const cell = (id: string) => within(row(id)).getAllByRole("cell")[1];
+    // The figure and its note as they read on every width; the phone's status block follows them.
+    const visible = (id: string) =>
+      [...(cell(id)?.children ?? [])]
+        .filter((line) => !/sr-only|@2xl:hidden/.test(line.className))
+        .map((line) => line.textContent);
+    expect(visible("settled")).toEqual(["−$99.50"]);
+    expect(visible("settled-usdg")).toEqual(["+$105.50", "105.50 USDG"]);
+    expect(visible("pending")).toEqual(["$100.00"]);
+    expect(visible("estimated")).toEqual(["$99.87", "Estimate"]);
+    expect(visible("unquoted")).toEqual(["Set when paid", "All holdings requested"]);
+    expect(visible("unpriced")).toEqual(["+1.50 USDY", "No USD price"]);
+    // USDC's mark is hidden from a screen reader, so its ticker is still there to read.
+    expect(cell("settled")?.textContent).toContain("99.50 USDC");
   });
 
   it("never displays the requested shares as a completed recovery without evidence", () => {
@@ -533,7 +618,7 @@ describe("Activity rows", () => {
     const wallet = (id: string) => row(id).querySelectorAll("td")[4]?.textContent;
     expect(wallet("labelled")).toBe("Treasury");
     expect(wallet("unlabelled")).toBe("OpsWa1…111111");
-    expect(wallet("owner")).toBe("Owner1…111111");
+    expect(wallet("owner")).toBe("9WzDXw…YtAWWM");
     expect(wallet("exit")).toBe("OpsWa1…111111");
     expect(row("exit").textContent).not.toContain("cwlt_");
   });
@@ -660,7 +745,7 @@ describe("Activity states", () => {
   });
 });
 
-describe("Activity filter and search", () => {
+describe("Activity filter", () => {
   it("narrows to one direction through a server read of that direction's history", async () => {
     feed.operations = [
       deposit("in", "completed", { createdAt: at(2) }),
@@ -756,37 +841,122 @@ describe("Activity filter and search", () => {
 
     reads.history.hasMore = false;
     view.rerender();
-    expect(screen.getByText("Drop a filter or change the search to widen the list.")).toBeDefined();
+    expect(screen.getByText("Drop a filter to widen the list.")).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(reads.historyFilters.at(-1)).toBeNull();
     expect(rowIds()).toEqual(["in"]);
   });
 
-  it("searches the rows loaded by movement, strategy or wallet, without a read", async () => {
+  it("lists a wallet's movements: deposits from it and withdrawals the API places there", async () => {
     feed.operations = [
-      deposit("treasury-in", "completed", { createdAt: at(2) }),
-      deposit("reserve-in", "completed", {
-        intent: {
-          kind: "earn.deposit",
-          strategyId: "reserve",
-          source: { walletId: "cwlt_ops" },
-          amount: { mint: USDC, value: "1" },
-        },
-        createdAt: at(1),
-      }),
+      deposit("from-treasury", "completed", { createdAt: at(5) }),
+      depositFrom({ walletId: "cwlt_ops" }, "from-ops", 4),
+      // Neither exit names its wallet yet; the API's reads place them.
+      withdrawal("active-exit", "settling", { createdAt: at(3) }),
+      withdrawal("unplaced-exit", "settling", { createdAt: at(2) }),
+    ];
+    feed.activeIds = ["active-exit", "unplaced-exit"];
+    reads.history.operations = [withdrawal("ended-exit", "failed", { createdAt: at(1) })];
+    reads.active.ids = new Set(["active-exit"]);
+    renderActivity();
+
+    await choose(userEvent.setup(), "Treasury Treasu…111111");
+    expect(reads.historyFilters.at(-1)).toEqual({
+      kind: undefined,
+      status: "movement",
+      strategyId: undefined,
+      walletId: "cwlt_treasury",
+      word: undefined,
+    });
+    expect(reads.activeFilters.at(-1)).toEqual({
+      kind: undefined,
+      strategyId: undefined,
+      walletId: "cwlt_treasury",
+    });
+    expect(rowIds()).toEqual(["from-treasury", "active-exit", "ended-exit"]);
+  });
+
+  it("finds an organization wallet by its address, and says any other may be a customer's", async () => {
+    feed.operations = [deposit("in", "completed")];
+    renderActivity();
+    const user = userEvent.setup();
+
+    await pasteWallet(user, OWNER);
+    expect(
+      screen.getByText("Not an organization wallet. Switch to All to search customer wallets.")
+    ).toBeDefined();
+    await user.clear(screen.getByRole("textbox", { name: "Name or address" }));
+    await user.paste(treasuryWallet.publicKey);
+    expect(walletChoices().listed).toEqual(["Treasury Treasu…111111"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ walletId: "cwlt_treasury" });
+    expect(reads.historyFilters.some((filter) => filter?.ownerAddress !== undefined)).toBe(false);
+  });
+
+  it("offers Customers the wallets its rows name, and any address pasted", async () => {
+    const quiet = "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH";
+    const pasted = "2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S";
+    window.history.replaceState(null, "", "/?tab=movements&scope=customers");
+    const named: Operation & { activityWallet?: ActivityWallet } = {
+      ...depositFrom({ ownerAddress: OWNER }, "named", 2),
+      activityWallet: { address: OWNER, externalId: "customer_12345" },
+    };
+    reads.history.operations = [named, depositFrom({ ownerAddress: quiet }, "unnamed", 1)];
+    const view = renderActivity();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    const everyone = ["Any", "customer_12345 9WzDXw…YtAWWM", "HN7cAB…e4YWrH"];
+    expect(walletChoices()).toEqual({ listed: everyone, picked: ["Any"] });
+    await user.click(screen.getByRole("menuitemradio", { name: "HN7cAB…e4YWrH" }));
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "customers", ownerAddress: quiet });
+
+    // The list now holds one wallet's rows, and Filter still offers every wallet seen.
+    reads.history.operations = [depositFrom({ ownerAddress: quiet }, "unnamed", 1)];
+    view.rerender();
+    expect(rowIds()).toEqual(["unnamed"]);
+    await pasteWallet(user, pasted);
+    expect(walletChoices().listed).toEqual(["2ojv9B…WGHG8S"]);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toMatchObject({ scope: "customers", ownerAddress: pasted });
+
+    // No row names the pasted wallet, so its pick is what keeps it listed.
+    reads.history.operations = [];
+    view.rerender();
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices()).toEqual({
+      listed: ["Any", "2ojv9B…WGHG8S", ...everyone.slice(1)],
+      picked: ["2ojv9B…WGHG8S"],
+    });
+  });
+
+  it("lists All's custody wallets first, and finds one by its address as itself", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    reads.history.operations = [
+      depositFrom({ ownerAddress: OWNER }, "customers", 2),
+      deposit("treasurys", "completed", { createdAt: at(1) }),
     ];
     renderActivity();
     const user = userEvent.setup();
-    const search = screen.getByRole("searchbox", { name: "Search movement, strategy or wallet" });
-    expect(search.getAttribute("placeholder")).toBe("Search activity");
 
-    await user.type(search, "reserve");
-    expect(rowIds()).toEqual(["reserve-in"]);
-    await user.clear(search);
-    await user.type(search, "treasury");
-    expect(rowIds()).toEqual(["treasury-in"]);
-    expect(reads.historyFilters.every((filter) => filter === null)).toBe(true);
-    expect(reads.activeFilters.every((filter) => filter === null)).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(walletChoices().listed).toEqual([
+      "Any",
+      "OpsWa1…111111",
+      "Treasury Treasu…111111",
+      "9WzDXw…YtAWWM",
+    ]);
+    await user.keyboard("{Escape}");
+    await pasteWallet(user, treasuryWallet.publicKey);
+    await user.keyboard("{Enter}");
+    expect(reads.historyFilters.at(-1)).toEqual({
+      kind: undefined,
+      scope: "all",
+      status: "movement",
+      strategyId: undefined,
+      walletId: "cwlt_treasury",
+      word: undefined,
+    });
   });
 
   it("holds the table's place while a filter reads, and says when it could not", async () => {
@@ -861,18 +1031,18 @@ describe("View in Earn links", () => {
     expect(window.location.search).toBe("?tab=movements");
   });
 
-  it("clears the Filter and search, and turns to the linked row's page", async () => {
+  it("clears the Filter, and turns to the linked row's page", async () => {
     feed.operations = Array.from({ length: 30 }, (_, index) =>
       deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
     );
     const view = renderActivity();
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("searchbox"), "nothing like this");
+    await choose(userEvent.setup(), "OpsWa1…111111");
     expect(rowIds()).toEqual([]);
+    expect(screen.getByRole("button", { name: /^Filter/ }).textContent).toBe("Filter1");
 
     window.history.replaceState(null, "", "/?tab=movements&transaction=deposit-27");
     view.rerender();
-    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+    expect(screen.getByRole("button", { name: /^Filter/ }).textContent).toBe("Filter");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
   });

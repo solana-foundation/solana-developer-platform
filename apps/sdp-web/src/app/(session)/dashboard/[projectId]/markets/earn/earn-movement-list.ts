@@ -1,4 +1,5 @@
-import type { Operation, OperationStatusFilter } from "@sdp/types/operations";
+import type { Operation, OperationSource, OperationStatusFilter } from "@sdp/types/operations";
+import type { ActivityScope } from "@sdp/types/unified-transactions";
 import {
   type EarnMovement,
   type EarnMovementWord,
@@ -8,23 +9,31 @@ import {
 /** Activity lists 25 movements a page. */
 export const EARN_MOVEMENTS_PAGE_SIZE = 25;
 
-/** The Activity tab's Filter (Direction, Status, Strategy) and search. */
+/** The Activity tab's Filter: Direction, Status, Strategy and Wallet. */
 export interface EarnMovementQuery {
   /** Direction: deposits or withdrawals. */
   kind?: Operation["kind"];
   /** Where a movement stands, as its word reads (`earnMovementStatus`). */
   word?: EarnMovementWord;
   strategyId?: string;
-  search: string;
+  /** A custody wallet by its SDP id, or a customer's by its address. */
+  wallet?: OperationSource;
+}
+
+/** A wallet as the operations list takes one: `EarnMovementQuery.wallet`, its keys optional. */
+interface EarnMovementWalletFilter {
+  walletId?: string;
+  ownerAddress?: string;
 }
 
 /**
  * Movement history the operations list narrows on the server: the stored status (`movement` for
- * every one), the direction and the strategy. `word` never reaches the API: several words share
- * one stored status, so the reader counts the rows it names to know when a page is full.
+ * every one), the direction, the strategy and the wallet. `word` never reaches the API: several
+ * words share one stored status, so the reader counts the rows it names to know when a page is
+ * full.
  */
-export interface EarnMovementHistoryFilter {
-  scope?: import("@sdp/types/unified-transactions").ActivityScope;
+export interface EarnMovementHistoryFilter extends EarnMovementWalletFilter {
+  scope?: ActivityScope;
   kind?: Operation["kind"];
   status: Extract<
     OperationStatusFilter,
@@ -34,10 +43,13 @@ export interface EarnMovementHistoryFilter {
   word?: EarnMovementWord;
 }
 
-/** The active work of one strategy, read for its ids: the feed holds every active row's status. */
-export interface EarnMovementActiveFilter {
+/**
+ * The active work of one strategy, one wallet or both, read for its ids: the feed holds every
+ * active row's status.
+ */
+export interface EarnMovementActiveFilter extends EarnMovementWalletFilter {
   kind?: Operation["kind"];
-  strategyId: string;
+  strategyId?: string;
 }
 
 /** What a word asks of the stored row: in flight (the feed's active set), or a final status. */
@@ -66,18 +78,18 @@ const WORD_READS = {
  * newest history:
  * - `history`, final rows narrowed on the server, a page at a time, for any filter but an
  *   in-flight word, which the feed's active set answers whole;
- * - `active`, the ids of a strategy's active work, since a withdrawal names its strategy only
- *   once SDP records a movement for it (the feed still says where each one stands).
+ * - `active`, the ids of a strategy's or wallet's active work, since a withdrawal names either
+ *   only once SDP records a movement for it (the feed still says where each one stands).
  *
  * A direction its word contradicts (Deposit and Withdrawn) can match nothing, so it reads nothing.
- * Search never reads: it covers the rows loaded.
  *
- * @param query - The Filter and search.
+ * @param query - The Filter.
+ * @param scope - Whose movements Activity lists.
  * @returns The reads, null where the feed answers alone; `never` when nothing can match.
  */
 export function earnMovementReads(
   query: EarnMovementQuery,
-  scope: import("@sdp/types/unified-transactions").ActivityScope = "organization"
+  scope: ActivityScope = "organization"
 ): {
   history: EarnMovementHistoryFilter | null;
   active: EarnMovementActiveFilter | null;
@@ -89,29 +101,31 @@ export function earnMovementReads(
     return { history: null, active: null, never: true };
   }
   const kind = query.kind ?? wordKind;
-  const { strategyId } = query;
+  const narrowing: EarnMovementActiveFilter = {
+    kind,
+    strategyId: query.strategyId,
+    ...query.wallet,
+  };
+  const history: EarnMovementHistoryFilter = {
+    ...narrowing,
+    status: word?.status ?? "movement",
+    word: query.word,
+  };
   // The live treasury feed must never seed a customer or combined page.
-  if (scope !== "organization")
-    return {
-      history: { scope, kind, status: word?.status ?? "movement", strategyId, word: query.word },
-      active: null,
-      never: false,
-    };
-  const active = strategyId === undefined ? null : { kind, strategyId };
+  if (scope !== "organization") {
+    return { history: { scope, ...history }, active: null, never: false };
+  }
+  const active = query.strategyId === undefined && query.wallet === undefined ? null : narrowing;
   if (word?.status === "active") return { history: null, active, never: false };
-  if (word === undefined && kind === undefined && strategyId === undefined) {
+  if (word === undefined && kind === undefined && active === null) {
     return { history: null, active: null, never: false };
   }
-  return {
-    history: { kind, status: word?.status ?? "movement", strategyId, word: query.word },
-    active,
-    never: false,
-  };
+  return { history, active, never: false };
 }
 
 /**
  * Whether a row's direction and word match a history read's: what the reader counts toward a
- * full page, the server having narrowed the strategy and stored status already.
+ * full page, the server having narrowed the strategy, wallet and stored status already.
  */
 export function matchesEarnMovementHistory(
   operation: EarnMovement,
@@ -124,13 +138,18 @@ export function matchesEarnMovementHistory(
 }
 
 /**
- * The strategy a row names itself, where it does: a deposit's, or the one SDP recorded for a
- * withdrawal. A withdrawal not yet recorded names none, so the list asks the API instead.
+ * The strategy and wallet a row names itself, where it does: a deposit's, or what SDP recorded for
+ * a withdrawal. One not yet recorded names neither, so the list asks the API instead.
  */
-function namedStrategyId(operation: Pick<Operation, "intent" | "result">): string | undefined {
-  return operation.intent.kind === "earn.deposit"
-    ? operation.intent.strategyId
-    : operation.result?.strategyId;
+function namedHolding(
+  operation: Pick<Operation, "intent" | "result">
+): { strategyId?: string; source: OperationSource } | null {
+  return operation.intent.kind === "earn.deposit" ? operation.intent : operation.result;
+}
+
+function isSameWallet(left: OperationSource, right: OperationSource): boolean {
+  if ("walletId" in left) return "walletId" in right && left.walletId === right.walletId;
+  return "ownerAddress" in right && left.ownerAddress === right.ownerAddress;
 }
 
 /**
@@ -139,26 +158,23 @@ function namedStrategyId(operation: Pick<Operation, "intent" | "result">): strin
  * observation moved on since a read leaves the list it no longer fits.
  *
  * @param operation - The movement.
- * @param query - The Filter and search.
- * @param context - `strategyIds` holds every row the API listed under the query's strategy;
- *   `searchText` is what search reads in a row.
+ * @param query - The Filter.
+ * @param listedIds - Every row the API listed under the query's strategy and wallet, whatever the
+ *   row names itself.
  * @returns Whether the row is listed.
  */
 export function matchesEarnMovementQuery(
   operation: EarnMovement,
   query: EarnMovementQuery,
-  context: { strategyIds: ReadonlySet<string>; searchText: (operation: EarnMovement) => string }
+  listedIds: ReadonlySet<string>
 ): boolean {
   if (!matchesEarnMovementHistory(operation, query)) return false;
-  if (
-    query.strategyId !== undefined &&
-    namedStrategyId(operation) !== query.strategyId &&
-    !context.strategyIds.has(operation.id)
-  ) {
-    return false;
-  }
-  const needle = query.search.trim().toLocaleLowerCase();
-  return needle === "" || context.searchText(operation).toLocaleLowerCase().includes(needle);
+  if (listedIds.has(operation.id)) return true;
+  const named = namedHolding(operation);
+  return (
+    (query.strategyId === undefined || named?.strategyId === query.strategyId) &&
+    (query.wallet === undefined || (named !== null && isSameWallet(named.source, query.wallet)))
+  );
 }
 
 /** Whether a query narrows the list at all. */
@@ -167,6 +183,6 @@ export function isEarnMovementQueryActive(query: EarnMovementQuery): boolean {
     query.kind !== undefined ||
     query.word !== undefined ||
     query.strategyId !== undefined ||
-    query.search.trim() !== ""
+    query.wallet !== undefined
   );
 }

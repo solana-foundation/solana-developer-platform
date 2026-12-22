@@ -1,0 +1,88 @@
+import type { MessageKey } from "@/i18n/messages";
+import type { TranslationValues } from "@/i18n/translate";
+import { formatReviewTokenQuantity, formatUsd, tokenSymbol } from "./earn-format";
+import {
+  depositInputAmount,
+  type EarnMovement,
+  formatMovementTickerAmount,
+  isEarnMovementInFlight,
+  movementAmountSign,
+  movementRecoveryRoute,
+  movementSettlement,
+  movementTokenAmount,
+} from "./earn-movement-status";
+import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
+
+/** A movement's amount as Activity states it (`earnMovementAmount`). */
+export interface EarnMovementAmount {
+  /** Dollars for a USD stablecoin, else the amount in its own units. */
+  figure: string;
+  /** The line under the figure: how sure it is, the token it is in, or why it has no dollars. */
+  note?: string;
+  /** The note only spells out USDC, which the row's token mark shows but never says aloud. */
+  noteHidden?: boolean;
+}
+
+/** A withdrawal still on its way out. A recovery pays nothing, so it never is one. */
+function isPayoutPending(operation: EarnMovement): boolean {
+  return (
+    operation.kind === "earn.withdraw" &&
+    isEarnMovementInFlight(operation) &&
+    movementRecoveryRoute(operation) === undefined
+  );
+}
+
+/**
+ * The token amount a row states: the proven delivery of a completed movement, else what it asked
+ * to move, a cancelled one's included. Shares, everything and an unproven delivery state none.
+ */
+function statedTokenAmount(operation: EarnMovement): { mint: string; value: string } | undefined {
+  const { intent, status } = operation;
+  if (status === "completed") return movementTokenAmount(operation);
+  if (intent.kind === "earn.deposit") return depositInputAmount(operation);
+  if (movementRecoveryRoute(operation) || movementSettlement(operation) === "returned") {
+    return undefined;
+  }
+  return "mint" in intent.amount ? intent.amount : undefined;
+}
+
+/**
+ * A movement's amount as Activity states it: in dollars where SDP can stand behind them. A USD
+ * stablecoin counts at face value, by its mint, as every Earn total counts it. Any other token
+ * keeps its own units: SDP records no price from the time of a movement, and today's would restate
+ * what was paid. A withdrawal under way shows what its route quoted as an estimate, or that the
+ * amount is set when paid where the provider quotes none. Only a proven debit or credit is signed.
+ *
+ * @param operation - The movement (`isEarnMovement`).
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The figure and the line under it.
+ */
+export function earnMovementAmount(
+  operation: EarnMovement,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): EarnMovementAmount {
+  const ticker = formatMovementTickerAmount(operation, locale, t);
+  const payoutPending = isPayoutPending(operation);
+  const amount = payoutPending
+    ? (operation.terms.payout?.quotedOutput ?? operation.terms.estimate)
+    : statedTokenAmount(operation);
+  if (!amount) {
+    if (!payoutPending) return { figure: ticker };
+    return {
+      figure: t("DashboardEarn.activity.setWhenPaid"),
+      note: t("DashboardEarn.activity.requested", { amount: ticker }),
+    };
+  }
+  if (!isWellKnownUsdStableMint(amount.mint)) {
+    return { figure: ticker, note: t("DashboardEarn.activity.noUsdPrice") };
+  }
+  const figure = `${movementAmountSign(operation)}${formatUsd(amount.value, locale)}`;
+  if (payoutPending) return { figure, note: t("DashboardEarn.activity.estimate") };
+  return {
+    figure,
+    note: formatReviewTokenQuantity(amount, locale),
+    noteHidden: tokenSymbol(amount.mint) === "USDC",
+  };
+}
