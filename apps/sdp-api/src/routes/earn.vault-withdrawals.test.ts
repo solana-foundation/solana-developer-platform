@@ -18,6 +18,7 @@ import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
+import { unsignedEarnTransaction } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -250,7 +251,7 @@ beforeEach(async () => {
       denomination: input.shareMint,
       amountRequested: input.shares,
       createsShareAccount: false,
-      unsignedTransaction: "AQ==",
+      unsignedTransaction: unsignedEarnTransaction(input.ownerAddress),
       lastValidBlockHeight: "100",
       createdBy: input.userId,
       initiatedByKeyId: input.apiKeyId,

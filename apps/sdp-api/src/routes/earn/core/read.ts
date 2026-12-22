@@ -27,15 +27,16 @@ import {
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound } from "@/lib/errors";
+import { internalError, notFound } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { success } from "@/lib/response";
+import type { ValidatedContext } from "@/middleware/validate";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
 import {
   earnJurisdictionRulesFor,
   SANCTIONED_JURISDICTIONS,
 } from "@/routes/earn/handlers/jurisdictions";
-import { parseQuery } from "@/routes/earn/handlers/shared";
 import {
   decodeVaultPositionCursor,
   encodeVaultPositionCursor,
@@ -87,10 +88,9 @@ import {
   readSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
-import {
+import type {
   earnDashboardDiscoveryQuerySchema,
   earnDashboardPositionsQuerySchema,
-  earnDiscoveryQuerySchema,
   earnPositionsQuerySchema,
 } from "./read-schemas";
 
@@ -211,10 +211,10 @@ export async function readEarnDiscovery(
  * GET /v1/earn/discovery. An API key reads its project's shelf only; a
  * dashboard session may also name a cluster, for the Strategies tab's mainnet preview.
  */
-export async function listEarnDiscovery(c: AppContext) {
-  const schema =
-    getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
-  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
+export async function listEarnDiscovery(
+  c: ValidatedContext<{ query: typeof earnDashboardDiscoveryQuerySchema }>
+) {
+  return success(c, await readEarnDiscovery(c, c.req.valid("query")));
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
@@ -333,7 +333,8 @@ export async function readEarnPositions(
         (id) => query.discover === true && parseDiscoveredEarnPositionLocator(id) !== null
       )
     : null;
-  if (query.before && !before) throw badRequest("Invalid Earn position pagination cursor");
+  if (query.before && !before)
+    throw invalidField("before", "invalid_value", "Invalid Earn position pagination cursor");
   const includeCustody = query.sourceType !== "address" && query.ownerAddress === undefined;
   const allWallets = includeCustody ? await listReadableEarnWallets(c, auth, projectId) : [];
   const wallets = query.walletId
@@ -616,8 +617,8 @@ async function loadEarnPositions(
 }
 
 /** GET /v1/earn/positions. */
-export async function listEarnPositions(c: AppContext) {
-  const schema =
-    getAuth(c).authType === "clerk" ? earnDashboardPositionsQuerySchema : earnPositionsQuerySchema;
-  return success(c, await readEarnPositions(c, parseQuery(c, schema)));
+export async function listEarnPositions(
+  c: ValidatedContext<{ query: typeof earnDashboardPositionsQuerySchema }>
+) {
+  return success(c, await readEarnPositions(c, c.req.valid("query")));
 }

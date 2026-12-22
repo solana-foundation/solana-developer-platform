@@ -19,6 +19,10 @@ import {
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
 import {
+  type EarnTransactionFailureCode,
+  earnTransactionFailureCodeSchema,
+} from "@sdp/types/operations";
+import {
   EARN_ATOMIC_DEPOSIT_PROVIDERS,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
 } from "@sdp/types/provider-access";
@@ -169,6 +173,7 @@ export interface EarnMovementRow {
   direction: EarnMovementDirection;
   position_id: string;
   status: EarnMovementStatus;
+  failure_code: EarnTransactionFailureCode | null;
   failure_reason: string | null;
   /** Optimistic chain commitment (vault only); not settlement. */
   confirmed_at: string | null;
@@ -719,15 +724,15 @@ const positionAccountingEvents = z.array(
     }),
   ])
 );
-const siblingRedemptions = z.array(positionAccountingEvents);
+const siblingEvents = z.array(positionAccountingEvents);
 export type PositionAccountingEvent = z.infer<typeof positionAccountingEvents>[number];
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
   events: PositionAccountingEvent[];
   sharedHolding: boolean;
-  /** Zero-share siblings can retain part of a cancelled operator redemption. */
-  siblingRedemptions: PositionAccountingEvent[][];
+  /** Separate claims on the same physical holding, including closed positions. */
+  siblingEvents: PositionAccountingEvent[][];
   preparedOwnerTransaction: boolean;
   /** Net delivered shares, unknown when a finalized movement lacks units. */
   settledShares: string | null;
@@ -763,6 +768,7 @@ interface AdvanceVaultMovementInput {
   /** Validated pre-balance of a provider's single share account. */
   sharesBefore?: string;
   sharesOut?: string | null;
+  failureCode?: EarnTransactionFailureCode;
   failureReason?: string | null;
   confirmedAt?: string | null;
   settledAt?: string | null;
@@ -930,6 +936,8 @@ function _vaultSettlementFilter(
   };
 }
 
+const storedFailureCode = earnTransactionFailureCodeSchema.nullable();
+
 function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
   const payout = payoutSwapColumnsSchema.parse(row);
   // Old revisions populated these columns from the requested maximum. Keep
@@ -949,6 +957,7 @@ function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
     direction: row.direction as EarnMovementDirection,
     position_id: row.position_id as string,
     status: row.status as EarnMovementStatus,
+    failure_code: storedFailureCode.parse(row.failure_code),
     failure_reason: row.failure_reason as string | null,
     confirmed_at: row.confirmed_at as string | null,
     chain_finalized_at: row.chain_finalized_at == null ? null : String(row.chain_finalized_at),
@@ -1051,6 +1060,7 @@ function mapFulfilledQueueMovement(row: Record<string, unknown>): EarnMovementRo
     direction: "withdrawal",
     position_id: String(row.position_id),
     status: "finalized",
+    failure_code: null,
     failure_reason: null,
     confirmed_at: settledAt,
     chain_finalized_at: null,
@@ -1744,7 +1754,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       AND pending_position.custody_wallet_id = execution.custody_wallet_id
                 WHERE execution.organization_id = ?
                   AND execution.environment = ?
-                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) IN (SELECT id FROM holdings)
                UNION ALL
                -- A matching receipt always withholds. Before the scan finds it,
                -- a prepared build only blocks inference of a balance change.
@@ -1755,8 +1765,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            SELECT position_id,
                   jsonb_agg(event) FILTER (WHERE event ->> 'kind' <> 'prepared') AS events,
                   bool_or(event ->> 'kind' = 'prepared') AS prepared_owner_transaction,
-                  bool_or(event ->> 'kind' = 'cancelled' AND share_delta < 0
-                          AND event ->> 'intermediateMint' IS NOT NULL) AS returned_intermediate,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
                   COALESCE(SUM(unvalued_deposit_count), 0) AS unvalued_deposit_count,
                   COALESCE(SUM(finalized_withdrawals), 0)::text AS finalized_withdrawals,
@@ -1772,18 +1780,18 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             GROUP BY position_id
            ), sibling_exposure AS (
              SELECT siblings.id,
-                    bool_or(peer.settled_shares IS NULL OR peer.settled_shares::numeric > 0
-                         OR peer.unsettled_movement_count > 0 OR peer.open_withdrawal_request_count > 0)
+                    bool_or(peer.unsettled_movement_count > 0 OR peer.open_withdrawal_request_count > 0)
                       AS shared_holding,
-                    -- Recovery can spend outside units too. Replay just these
-                    -- candidates with their own balances, even for a detail read.
-                    jsonb_agg(peer.events) FILTER (WHERE peer.returned_intermediate
-                      AND peer.settled_shares::numeric <= 0) AS redemptions
+                    bool_or(peer.prepared_owner_transaction) AS prepared,
+                    -- Lifetime share deltas miss outside transfers and returned
+                    -- intermediates. Replay each peer with its own observations.
+                    jsonb_agg(peer.events) FILTER (WHERE peer.events IS NOT NULL) AS histories
                FROM siblings JOIN ledgers peer ON peer.position_id = siblings.sibling_id
               GROUP BY siblings.id
            )
            SELECT ledger.*, COALESCE(sibling.shared_holding, false) AS shared_holding,
-                  COALESCE(sibling.redemptions, '[]'::jsonb) AS sibling_redemptions
+                  COALESCE(sibling.prepared, false) AS sibling_prepared,
+                  COALESCE(sibling.histories, '[]'::jsonb) AS sibling_events
              FROM ledgers ledger
              LEFT JOIN sibling_exposure sibling ON sibling.id = ledger.position_id
             WHERE ledger.position_id IN (SELECT id FROM requested)`
@@ -1803,15 +1811,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.changedSince,
           params.organizationId,
           params.environment,
-          params.positionIds,
           params.organizationId,
-          params.environment,
-          params.positionIds
+          params.environment
         )
         .all<{
           position_id: string;
           events: unknown;
-          sibling_redemptions: unknown;
+          sibling_prepared: boolean;
+          sibling_events: unknown;
           shared_holding: boolean;
           prepared_owner_transaction: boolean | null;
           settled_shares: string | null;
@@ -1829,8 +1836,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         totals.set(row.position_id, {
           events: positionAccountingEvents.parse(row.events ?? []),
           sharedHolding: row.shared_holding,
-          siblingRedemptions: siblingRedemptions.parse(row.sibling_redemptions),
-          preparedOwnerTransaction: row.prepared_owner_transaction === true,
+          siblingEvents: siblingEvents.parse(row.sibling_events),
+          preparedOwnerTransaction: row.prepared_owner_transaction === true || row.sibling_prepared,
           settledShares: row.settled_shares,
           finalizedDeposits: row.finalized_deposits,
           unvaluedDepositCount: Number(row.unvalued_deposit_count),
@@ -2261,6 +2268,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const values: unknown[] = [input.toStatus];
       for (const [column, value] of [
         ["shares_out", input.sharesOut],
+        ["failure_code", input.failureCode],
         ["failure_reason", input.failureReason],
         ["settled_at", input.settledAt],
       ] as const) {

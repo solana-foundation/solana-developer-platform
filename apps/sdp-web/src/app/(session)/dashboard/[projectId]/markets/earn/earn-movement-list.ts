@@ -1,4 +1,5 @@
 import type { Operation, OperationStatusFilter } from "@sdp/types/operations";
+import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import {
   type EarnMovement,
   type EarnMovementWord,
@@ -16,6 +17,22 @@ export interface EarnMovementQuery {
   word?: EarnMovementWord;
   strategyId?: string;
   search: string;
+}
+
+/** The URL fields a switch to unfiltered Activity must reset. */
+export function earnActivityParams(query: EarnMovementQuery, page = 1) {
+  return {
+    [EARN_MOVEMENT_PARAM]: null,
+    activityKind: query.kind ?? null,
+    activityStatus: query.word ?? null,
+    activityStrategy: query.strategyId ?? null,
+    activitySearch: query.search || null,
+    activityPage: activityPageParam(page),
+  };
+}
+
+export function activityPageParam(page: number) {
+  return page > 1 ? String(page) : null;
 }
 
 /**

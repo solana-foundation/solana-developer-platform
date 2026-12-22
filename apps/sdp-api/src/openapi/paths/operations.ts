@@ -35,9 +35,11 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       .string()
       .optional()
       .describe(
-        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
+        "Comma-separated list of features. API keys receive nextAction.expiresAt for pending custody approvals when known. The custody-deadline token remains optional. Unknown features are ignored."
       ),
   });
+  const transactionFailure =
+    "For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).";
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,
@@ -53,11 +55,10 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     },
     responses: {
       200: {
-        description:
-          "Filters apply before pagination. An operation may have advanced since it matched the filter.",
+        description: `Filters apply before pagination. An operation may have advanced since it matched the filter. ${transactionFailure}`,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "ownerAddress"),
     },
   });
   registry.registerPath({
@@ -72,10 +73,11 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     responses: {
       200: {
         description:
-          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
+          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). " +
+          transactionFailure,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "operationId"),
     },
   });
   const bodies = {
@@ -93,10 +95,13 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
-    const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      action === "submit" ? "signedTransaction" : "operationId"
+    );
     if (action === "submit") {
-      errors[400].description =
-        "For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
+      errors[400].description +=
+        " For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409].description =
         "Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
@@ -104,8 +109,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       const conflict =
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";
       if (action === "refresh") {
-        errors[400].description =
-          "The selected route may have closed. Without `optionId`, refresh keeps the current route.";
+        errors[400].description +=
+          " The selected route may have closed. Without `optionId`, refresh keeps the current route.";
         errors[409] = {
           ...earnDepositConflictResponse,
           description: `${conflict} ${earnDepositConflictResponse.description}`,
@@ -119,7 +124,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       submit:
         "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](/docs/earn/integration-details#async-custody-execution).",
       refresh:
-        "Updates the terms or selects a withdrawal route before submission. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
+        "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:
         "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.",
     };
@@ -159,7 +164,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
                 description:
                   action === "refresh"
                     ? "Rebuilt preparation. Review the returned transaction."
-                    : "Submission accepted. Poll the operation until it finishes. If the result is uncertain, follow the [retry rules](/docs/earn/integration-details#retries-and-idempotency).",
+                    : "Submission accepted. A signed transaction may already have landed, so SDP accepts it for tracking even after blockhash expiry. Poll the operation until it finishes. Follow the [retry rules](/docs/earn/integration-details#transaction-expiry) before preparing a replacement.",
                 content: jsonContent(response),
               },
             }),

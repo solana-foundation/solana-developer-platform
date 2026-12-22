@@ -113,16 +113,32 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   discovered: z.boolean().optional(),
   periodStartedAt: utcTimestampSchema.optional().openapi({
     description:
-      "First SDP deposit in the current earnings period. Present when the ledger establishes the period, even while a recent settlement or missing live value prevents attribution.",
+      "First SDP deposit in the current earnings period. Omitted when costBasis is null. The date can be available before the live value or earnings.",
   }),
   attribution: z
     .object({
-      sdpShares: earnLiveDecimalAmountSchema,
-      externalShares: earnLiveDecimalAmountSchema,
-      sdpIntermediateAmount: earnLiveDecimalAmountSchema,
-      externalIntermediateAmount: earnLiveDecimalAmountSchema,
-      sdpTokenValue: earnLiveDecimalAmountSchema,
-      externalTokenValue: earnLiveDecimalAmountSchema,
+      sdpShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Shares SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Remaining shares SDP attributes to sources outside SDP. Decimal string.",
+      }),
+      sdpIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Intermediate token units SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Remaining intermediate token units SDP attributes to outside sources. Decimal string.",
+      }),
+      sdpTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value of the shares and intermediate units attributed to SDP deposits, in the deposit token. Decimal string.",
+      }),
+      externalTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value left after SDP subtracts sdpTokenValue from the full holding value, in the deposit token. Decimal string.",
+      }),
       lifetimeEarned: signedDecimalAmount.nullable(),
     })
     .optional()

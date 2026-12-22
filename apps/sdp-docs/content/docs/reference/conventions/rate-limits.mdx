@@ -1,9 +1,18 @@
 ---
 title: Rate limits
-description: Check your request limits and when to retry a 429.
+description: Distinguish API quotas from shared IP limits and decide when to retry a 429.
 ---
 
-Requests count against a limit per minute. Under `/v1`, a request with an API key counts against that key's tier (keys start on `standard`), and one without a key counts against its IP address. Outside `/v1`, every request counts against its IP address, even one that sends a key. The health checks and a few other public routes aren't limited.
+Two limits can stop the same request. The edge checks traffic from your
+public IP address before the API checks your key. A key can have requests
+left when the edge starts returning `429`.
+
+## API quotas
+
+Under `/v1`, requests with an API key count against that key's tier (keys
+start on `standard`). Requests without a key count against the caller's IP
+address. Outside `/v1`, the public API counts requests by IP even if you
+send a key. Health checks and a few other public routes skip this API limit.
 
 <RateLimitTable />
 
@@ -15,8 +24,38 @@ responses can omit the rate limit headers.
 
 | Header | Means |
 | --- | --- |
-| `X-RateLimit-Limit` | Requests allowed per window |
-| `X-RateLimit-Remaining` | Requests left in this window |
-| `X-RateLimit-Reset` | When this window ends, in Unix seconds |
+| `X-RateLimit-Limit` | Requests allowed per API window |
+| `X-RateLimit-Remaining` | Requests left in this API window |
+| `X-RateLimit-Reset` | When this API window ends, in Unix seconds |
 
-Past a limit, a request gets `429` with the code `RATE_LIMITED` and a `Retry-After` header. Wait that many seconds before you send it again.
+## Shared IP limits
+
+Workers, projects and API keys behind the same public IP share the edge
+limit across endpoints. For example, a burst from one worker can delay
+another worker's first request. The restriction can last several minutes
+past the API window. Switching keys or paths won't clear it.
+
+## Handling a 429
+
+Check the status and `Content-Type` before parsing the body. An API quota
+rejection returns JSON with `error.code` set to `RATE_LIMITED` and a
+`Retry-After` header in seconds. An
+[edge rejection](/docs/reference/conventions/errors#edge-rejections) can
+return HTML without an API request ID, quota headers or `Retry-After`.
+
+1. **With `Retry-After`**, wait at least that many seconds. A later `429`
+   can come from another limit. Read each response separately.
+2. **Without a usable `Retry-After`**, check the body. JSON with an
+   `error.code` is an API error. Pause requests that share the affected
+   limit. For example, an exhausted fee sponsorship budget can affect all
+   sponsored operations in a project or organization.
+
+   Without an API error code, pause requests to this API across workers
+   sharing the IP. If present, use `X-SDP-Edge-Backoff-Seconds` as a
+   conservative wait. It covers a full edge window plus the block. This
+   header can appear on any response and gives no exact reset time. If
+   neither header gives a wait, start with several minutes.
+3. Resume with one request. Add random jitter and increase the wait after
+   each further `429`. Cap retries and stop if the limit persists. For a
+   write, keep the same [idempotency key](/docs/developing-with-sdp/idempotency)
+   and request body.

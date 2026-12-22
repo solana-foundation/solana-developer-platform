@@ -143,54 +143,70 @@ function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
   return timed.map(({ step }) => step);
 }
 
-type Step = PositionAccountingEvent | Close | ReceiptEvent[];
+type Balance = Extract<PositionAccountingEvent, { kind: "balance" }>;
+type Step = ReceiptEvent | Close | ReceiptEvent[] | (Balance & { canRestart: boolean });
 
-/** An intent can land after another request closes. Reorder all receipts,
- * keeping the other steps in time order. Each observation bounds the slots
- * on either side of it. A displaced request must still precede its close. */
-function timeline(events: readonly PositionAccountingEvent[]) {
+function receiptBatches(steps: readonly (PositionAccountingEvent | Close)[]) {
+  const bySlot = new Map<bigint, { slot: bigint; lastIndex: number; events: ReceiptEvent[] }>();
+  for (const [index, step] of steps.entries()) {
+    if (!("slot" in step) || step.slot == null) continue;
+    const slot = BigInt(step.slot);
+    const batch = bySlot.get(slot);
+    if (batch) {
+      batch.events.push(step);
+      batch.lastIndex = index;
+    } else {
+      bySlot.set(slot, { slot, lastIndex: index, events: [step] });
+    }
+  }
+  return [...bySlot.values()].sort((a, b) => (a.slot < b.slot ? -1 : 1));
+}
+
+/** Keep a slot together until all its receipts and every earlier slot have
+ * been encountered. A bank bounds the slots it could have observed. */
+export function positionTimeline(events: readonly PositionAccountingEvent[]) {
   const steps = chronologicalSteps(events);
   if (!steps) return null;
-  const receipts = steps.flatMap((event) =>
-    "slot" in event && event.slot != null ? [{ event, slot: BigInt(event.slot) }] : []
-  );
-  receipts.sort((a, b) => (a.slot === b.slot ? 0 : a.slot < b.slot ? -1 : 1));
+  const batches = receiptBatches(steps);
   const banks = steps.flatMap((step) => (step.kind === "balance" ? [BigInt(step.newestSlot)] : []));
   const ordered: Step[] = [];
-  const pending = new Map<string, Close>();
+  const pendingCloses = new Map<string, Close>();
   const reserved = new Set<string>();
-  let index = 0;
-  function appendReceipts(count: number, limit: bigint | undefined) {
-    while (index < count) {
-      const slot = receipts[index].slot;
-      if (limit !== undefined && slot > limit) break;
-      const group: ReceiptEvent[] = [];
-      while (receipts[index]?.slot === slot) group.push(receipts[index++].event);
-      ordered.push(group);
-      for (const event of group) {
+  let next = 0;
+  function appendReceipts(index: number, limit: bigint | undefined) {
+    while (next < batches.length) {
+      const batch = batches[next];
+      if (batch.lastIndex > index || (limit !== undefined && batch.slot > limit)) break;
+      next++;
+      ordered.push(batch.events);
+      for (const event of batch.events) {
         if (!("closedAt" in event)) continue;
-        reserved.add(event.id);
-        const close = pending.get(event.id);
+        // A displaced request still has to reserve its units before closing.
+        const close = pendingCloses.get(event.id);
         if (close) ordered.push(close);
+        else reserved.add(event.id);
       }
     }
   }
 
   let bank = 0;
-  let seen = 0;
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     if ("slot" in step && step.slot != null) {
-      seen++;
-      appendReceipts(seen, banks[bank]);
+      appendReceipts(index, banks[bank]);
     } else if (step.kind === "balance") {
-      // The newest bank is an upper bound, not proof that this read
-      // included a later intent. Only release receipts already encountered.
-      ordered.push(step);
+      // Keep tracking escrow even if earlier inventory cannot be reconstructed.
+      const canRestart =
+        reserved.size === 0 &&
+        compare(step.shares, "0") === 0 &&
+        compare(step.intermediateAmount, "0") === 0;
+      ordered.push({ ...step, canRestart });
       bank++;
-      appendReceipts(seen, banks[bank]);
-    } else if (step.kind === "close" && step.request.slot != null && !reserved.has(step.id)) {
-      pending.set(step.id, step);
+      appendReceipts(index, banks[bank]);
+    } else if (step.kind === "close") {
+      if (reserved.delete(step.id)) ordered.push(step);
+      else pendingCloses.set(step.id, step);
     } else {
+      if ("closedAt" in step) reserved.add(step.id);
       ordered.push(step);
     }
   }
@@ -225,7 +241,7 @@ class HoldingLedger {
     return this.shares.total === "0" && this.intermediate.total === "0" && !this.reserved.size;
   }
 
-  private hasExposure() {
+  hasExposure() {
     return (
       this.shares.sdp !== "0" ||
       this.intermediate.sdp !== "0" ||
@@ -395,25 +411,12 @@ class HoldingLedger {
 }
 
 function replayLedger(events: readonly PositionAccountingEvent[], allowMissingLastShares: boolean) {
-  const steps = timeline(events);
+  const steps = positionTimeline(events);
   if (!steps) return null;
   let ledger: HoldingLedger | null = new HoldingLedger();
-  let pending = 0;
   for (const step of steps) {
-    // Track escrow even while the old period cannot be reconstructed. A
-    // zero in the wallet alone cannot clear a reservation awaiting payout.
-    for (const event of Array.isArray(step) ? step : [step]) {
-      if ("closedAt" in event) pending++;
-      if (event.kind === "close") pending--;
-    }
     if (!ledger) {
-      if (
-        !Array.isArray(step) &&
-        step.kind === "balance" &&
-        pending === 0 &&
-        compare(step.shares, "0") === 0 &&
-        compare(step.intermediateAmount, "0") === 0
-      ) {
+      if (!Array.isArray(step) && step.kind === "balance" && step.canRestart) {
         ledger = new HoldingLedger();
         ledger.lifetime.known = false;
       }
@@ -424,10 +427,11 @@ function replayLedger(events: readonly PositionAccountingEvent[], allowMissingLa
   return ledger;
 }
 
-/** An unprovable recovery cannot grant the opposite claim exclusive ownership. */
-export function hasIntermediateExposure(events: readonly PositionAccountingEvent[]): boolean {
+/** An unverifiable sibling cannot grant this claim exclusive ownership.
+ * Only units still attributed to SDP matter, including returned intermediate units. */
+export function hasSiblingExposure(events: readonly PositionAccountingEvent[]): boolean {
   const ledger = replayLedger(events, false);
-  return ledger === null || ledger.intermediate.sdp !== "0";
+  return ledger === null || ledger.ambiguous || ledger.hasExposure();
 }
 
 export function replayPosition(

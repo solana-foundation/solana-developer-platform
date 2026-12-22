@@ -2522,6 +2522,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
   });
 
   it("reads positions and wallets once each, both shelves and the feed, from the tab row's read stamp", async () => {
+    window.history.replaceState(null, "", "/?scope=customers&activityPage=3");
     const user = userEvent.setup();
     renderWorkspace();
     vi.clearAllMocks();
@@ -2532,6 +2533,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalledOnce());
     expect(mocks.refreshPositions).toHaveBeenCalledOnce();
     expect(mocks.refreshStrategies).toHaveBeenCalledTimes(2);
+    expect(window.location.search).toBe("?scope=customers");
     // The activity feed reads again too, so Movements needs no Refresh of its own.
     await waitFor(() => expect(earnDashboardClient.operations).toHaveBeenCalled());
     // The stamp is the shelf's one refresh now.

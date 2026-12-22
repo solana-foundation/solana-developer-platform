@@ -16,7 +16,6 @@ import { internalError, notFound, providerUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
-import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
@@ -36,7 +35,7 @@ import {
   recordPositionObservations,
 } from "./position-hydration";
 import { positionPrincipalOf, readSettledPrincipals } from "./position-ledger";
-import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
+import type { earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
   if (!positionId.startsWith(DISCOVERED_EARN_POSITION_PREFIX)) return null;
@@ -196,8 +195,11 @@ export async function readEarnPosition(
 
 /** GET /v1/earn/positions/{positionId}. */
 export async function getEarnPosition(
-  c: ValidatedContext<{ param: typeof earnPositionParamsSchema }>
+  c: ValidatedContext<{
+    param: typeof earnPositionParamsSchema;
+    query: typeof earnPositionQuerySchema;
+  }>
 ) {
   const { positionId } = c.req.valid("param");
-  return success(c, await readEarnPosition(c, positionId, parseQuery(c, earnPositionQuerySchema)));
+  return success(c, await readEarnPosition(c, positionId, c.req.valid("query")));
 }

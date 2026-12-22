@@ -2659,6 +2659,43 @@ describe("Earn position earnings", () => {
     }
   });
 
+  it("recognizes a closed sibling whose remaining shares left outside SDP", async () => {
+    const reference = "closed-outside";
+    const owner = await seedSettledHistory({ reference, deposit: "3", walletId: null });
+    const db = getDb(env);
+    await db.execute("UPDATE earn_movements SET created_at = ? WHERE position_id = ?", [
+      SETTLED_AT,
+      owner,
+    ]);
+    await db.execute("UPDATE earn_positions SET closed_at = sdp_iso_now() WHERE id = ?", [owner]);
+    const custody = await seedSettledHistory({
+      reference,
+      deposit: "4",
+      walletId: await seedWallet(),
+    });
+    const detail = async () => (await get(`positions/${custody}`)).json();
+    // A close flag alone cannot establish zero inventory.
+    expect(await detail()).toMatchObject({ data: { costBasis: null } });
+    const now = new Date().toISOString();
+    await ledger().recordPositionObservations({
+      organizationId: tenant.org.id,
+      environment: "sandbox",
+      readStartedAt: now,
+      observedAt: now,
+      observations: [
+        {
+          positionId: owner,
+          oldestSlot: 10,
+          newestSlot: 10,
+          shares: "0",
+          intermediateMint: null,
+          intermediateAmount: "0",
+        },
+      ],
+    });
+    expect(await detail()).toMatchObject({ data: { costBasis: "4", earned: "6" } });
+  });
+
   it("checks in-flight deposits even when the opposite claim was closed", async () => {
     const reference = "closed-claim";
     const custody = await seedSettledHistory({

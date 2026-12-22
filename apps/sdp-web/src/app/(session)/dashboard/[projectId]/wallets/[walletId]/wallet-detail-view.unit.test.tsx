@@ -17,11 +17,7 @@ import {
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
-import {
-  dashboardRouter,
-  resetDashboardNavigation,
-  setDashboardUrl,
-} from "@/test/dashboard-navigation";
+import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { required } from "@/test/required";
@@ -364,9 +360,8 @@ describe("Overview", () => {
     serveLedger(page([OUTGOING_ROW, INCOMING_ROW]));
     await renderView(wallet, "overview", null);
 
-    fireEvent.click(await screen.findByText("Pay"));
-
-    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+    const link = await screen.findByRole("link", { name: "Pay" });
+    expect(link.getAttribute("href")).toBe(
       `/dashboard/${SANDBOX_PROJECT.id}/activity/${OUTGOING_ROW.id}`
     );
   });

@@ -153,6 +153,7 @@ export async function admitPlumeTransaction(
   if (additionalSigners.length > 0)
     plan.providerTransaction = {
       transactionBase64: bytes.toString("base64"),
+      resolvedLookupTables: tables,
       additionalSigners,
       lastValidBlockHeight: latest.value.lastValidBlockHeight.toString(),
     };

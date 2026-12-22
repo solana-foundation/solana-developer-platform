@@ -151,6 +151,16 @@ Enable a hot workspace and a **Program Call** policy permitting the SDP API user
 vault, programs and destinations, with your required approvers and designated signer.
 Transfer policies alone do not authorize program calls.
 
+For an Earn deposit or withdrawal, [review the transaction](/docs/earn/integration-details#review-a-custody-transaction)
+before submitting. Match the source vault and network, then compare each
+`terms.transactionSummary.instructions` program and its writable accounts
+with your approved programs and destinations. Check swap and account setup
+instructions too. Keep your approval rules in place for unfamiliar calls.
+
+The review covers SDP's request. Fireblocks adds the durable nonce and
+can change compute instructions and priority fees. Check those separately
+in Fireblocks. The vault pays, even when `terms.fees` is `null`.
+
 SDP sends an unsigned transaction with `signOnly: false` and `useDurableNonce: true`.
 Fireblocks manages approvals, the transaction lifetime, fees and broadcast. Fund the
 vault's SOL balance for network fees and rent. SDP polls the original execution;

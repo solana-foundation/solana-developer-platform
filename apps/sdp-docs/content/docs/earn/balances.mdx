@@ -5,6 +5,11 @@ description: Read positions, earnings and totals, including holdings opened outs
 ---
 
 Pass `ownerAddress` to `GET /v1/earn/positions` for one wallet's holdings.
+Both positions and [activity](#activity) accept any base58 Solana address
+that decodes to 32 bytes, including a program-derived address. A malformed
+address returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_address`. A valid address with no matches returns `200` and an empty list.
+
 These examples use `api` and `headers` from the [quickstart](/docs/earn/quickstart).
 
 <Tabs items={["TypeScript", "curl"]}>
@@ -123,8 +128,8 @@ through `/submit`. All values use the deposit token.
 - `costBasis` is the amount deposited through SDP in this period minus the SDP
   share of settled payouts. It can be negative.
 - `earned` is `attribution.sdpTokenValue` minus `costBasis`.
-- `periodStartedAt` marks the first deposit in this period. SDP returns it
-  when the ledger establishes the date, even before it can value the holding. A full
+- `periodStartedAt` marks the first deposit in this period. SDP omits it
+  when `costBasis` is null. The date can be available before the live value. A full
   exit followed by another deposit starts a new period under the same position
   ID. `createdAt` stays the same. `attribution.lifetimeEarned` includes earlier
   periods when their history is available.

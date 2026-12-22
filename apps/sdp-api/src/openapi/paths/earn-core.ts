@@ -1,6 +1,6 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { EARN_PAYOUT_SWAP_CAUSES } from "@sdp/types/earn";
-import { errorResponseSchema, successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   earnCorePositionDetailSchema,
   earnDashboardPositionsResponseSchema,
@@ -60,7 +60,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         description: "One page of strategies. A missing rate means the APY is unknown.",
         content: jsonContent(earnDiscoveryResponseSchema),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },
   });
   registry.registerPath({
@@ -80,7 +80,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "ownerAddress"),
     },
   });
   registry.registerPath({
@@ -104,13 +104,20 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           )
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "positionId"),
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
-    const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      "amount.value"
+    );
+    errors[400].description +=
+      " For `invalid_signing_address`, use a signing wallet. Program-derived addresses cannot sign. For `transaction_too_large`, retry without `feePayer` if you set it.";
     if (direction === "deposit") {
+      errors[400].description +=
+        " Check `source.ownerAddress` even when a separate `feePayer` pays. Check `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
@@ -119,6 +126,10 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
     } else {
+      errors[400].description +=
+        " Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token. Find the cause in `details.cause` (" +
+        EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
+        ").";
       errors[503].description =
         "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
     }
@@ -168,18 +179,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         },
         202: {
           description:
-            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
+            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.",
           content: jsonContent(response),
-        },
-        400: {
-          description:
-            (direction === "deposit"
-              ? "Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. If the owner pays, use a signing wallet for `source.ownerAddress`."
-              : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, withdraw in the deposit token; `details.cause` is " +
-                EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
-                ".") +
-            " A program the transaction invokes cannot pay its fees. For a separate `feePayer`, use a signing wallet or omit the field. For `transaction_too_large`, retry without `feePayer` if you set it.",
-          content: jsonContent(errorResponseSchema),
         },
         ...errors,
       },

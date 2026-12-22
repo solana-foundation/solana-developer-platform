@@ -1,7 +1,7 @@
 import { addDecimalAmounts } from "@sdp/payments/decimal";
 import { describe, expect, it } from "vitest";
 import type { PositionAccountingEvent } from "@/db/repositories/earn-movements.repository";
-import { replayPosition as replayAtMintPrecision } from "./position-attribution";
+import { positionTimeline, replayPosition as replayAtMintPrecision } from "./position-attribution";
 
 const replayPosition = (
   events: readonly PositionAccountingEvent[],
@@ -215,6 +215,21 @@ describe("Earn proportional accounting", () => {
     });
   });
 
+  it.each(["51", "52"])(
+    "holds slot %s behind an earlier bank until every preceding receipt has been seen",
+    (slot) => {
+      const events = [
+        { ...deposit("5", "4", 1), before: "10", slot },
+        { ...balance("0", 2), newestSlot: 51 },
+        { ...deposit("10", "9", 3), before: "0", slot: "51" },
+      ];
+      expect(replayPosition(events, live("15", "15"))).toMatchObject({
+        period: { known: true, deposits: "13", startedAt: time(3) },
+        attribution: { sdpShares: "15", lifetimeEarned: "2" },
+      });
+    }
+  );
+
   it("never closes a displaced request before its reservation", () => {
     const events = [
       { ...request("fulfilled", 1, "10", null, "11"), before: "10", slot: "52" },
@@ -261,6 +276,13 @@ describe("Earn proportional accounting", () => {
       balance("0", 3),
       deposit("5", "4", 5),
     ];
+    // An unmatched close would independently invalidate a premature reset.
+    // Check the reset decision on both sides of the close.
+    const steps = positionTimeline([...events, balance("0", 6)]);
+    expect(steps?.filter((step) => !Array.isArray(step) && step.kind === "balance")).toMatchObject([
+      { at: time(3), canRestart: false },
+      { at: time(6), canRestart: true },
+    ]);
     expect(replayPosition(events, live("5", "5"))).toBeNull();
   });
 

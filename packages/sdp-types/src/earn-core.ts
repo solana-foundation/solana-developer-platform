@@ -124,7 +124,7 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
    * that just settled may be missing from the live value.
    */
   earned: string | null;
-  /** First deposit of the current period, independent of live valuation. */
+  /** First deposit of the current period. Absent when costBasis is null. */
   periodStartedAt?: string;
   /** Absent while ownership or valuation cannot be reconciled. */
   attribution?: EarnPositionAttribution;

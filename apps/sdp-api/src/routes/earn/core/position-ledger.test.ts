@@ -33,7 +33,7 @@ const settled: PositionLedgerTotals = {
   ],
   preparedOwnerTransaction: false,
   sharedHolding: false,
-  siblingRedemptions: [],
+  siblingEvents: [],
   settledShares: "2",
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
@@ -70,6 +70,36 @@ describe("Earn position ledger", () => {
     expect(settledPrincipal({ ...settled, recentChangeCount: 2 }, mint)?.changedNearLiveRead).toBe(
       true
     );
+  });
+
+  it("keeps a sibling claim until its cancelled operator redemption has no SDP units left", () => {
+    const cancelled = {
+      kind: "cancelled" as const,
+      id: "operator",
+      at: "2026-11-22T00:00:00.000Z",
+      closedAt: "2026-11-23T00:00:00.000Z",
+      before: "2",
+      shares: "2",
+      amount: null,
+      intermediateMint: mint,
+      intermediateAmount: "3",
+    };
+    const events = [...settled.events, cancelled];
+    expect(settledPrincipal({ ...settled, siblingEvents: [events] }, mint)?.sharedHolding).toBe(
+      true
+    );
+    const empty = {
+      kind: "balance" as const,
+      id: "after-recovery",
+      at: "2026-11-24T00:00:00.000Z",
+      newestSlot: 10,
+      shares: "0",
+      intermediateMint: mint,
+      intermediateAmount: "0",
+    };
+    expect(
+      settledPrincipal({ ...settled, siblingEvents: [[...events, empty]] }, mint)?.sharedHolding
+    ).toBe(false);
   });
 
   it("replays shared claims together and never substitutes the whole wallet value", () => {
