@@ -833,15 +833,17 @@ export function useEarnWalletPositionSummary({
 }
 
 export function useEarnCustomers(
-  query: EarnCustomersQuery,
+  query: EarnCustomersQuery | null,
   { refreshInterval }: { refreshInterval: number | undefined }
 ) {
   const project = useProjectId();
-  const key = earnQueryKeys.customers(project, query);
+  const key = query === null ? null : earnQueryKeys.customers(project, query);
   const read = JSON.stringify(key);
   const { data, error, mutate } = useSWR(
     key,
-    async () => ({ read, customers: await earnDashboardClient.customers(query) }),
+    query === null
+      ? null
+      : async () => ({ read, customers: await earnDashboardClient.customers(query) }),
     { refreshInterval, keepPreviousData: true }
   );
   return {
