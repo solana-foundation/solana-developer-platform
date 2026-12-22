@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   validateDeployment: vi.fn(),
   readMintDecimals: vi.fn(),
   accountExists: vi.fn(),
+  initializedAccounts: vi.fn(),
   minimumBalanceForRentExemption: vi.fn(),
   parseTransactionLifecycleEvents: vi.fn(),
   clientOptions: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock("@vedatech/svm-sdk", async (importOriginal) => ({
 vi.mock("./mint", () => ({ readMintDecimals: mocks.readMintDecimals }));
 vi.mock("./accounts", () => ({
   accountExists: mocks.accountExists,
+  initializedAccounts: mocks.initializedAccounts,
   minimumBalanceForRentExemption: mocks.minimumBalanceForRentExemption,
 }));
 // Partial: a fresh client's RPC is only handed to the (mocked) SDK, so it stays
@@ -198,6 +200,7 @@ function primeVault(assets: { mint: string; allowDeposits: boolean }[]): void {
   });
   mocks.readMintDecimals.mockResolvedValue(6);
   mocks.accountExists.mockResolvedValue(true);
+  mocks.initializedAccounts.mockResolvedValue(new Set());
   mocks.minimumBalanceForRentExemption.mockResolvedValue(1_000n);
   mocks.parseTransactionLifecycleEvents.mockReturnValue([]);
 }
@@ -832,7 +835,7 @@ describe("rent attribution and share-account truth", () => {
    * re-funded, or a zero-SOL custody wallet fails its first deposit with the
    * fee sponsored and the rent not — the smoky failure of 2026-09-02.
    */
-  it("charges the sponsor for every ATA create, preserving order and count", async () => {
+  it("charges the sponsor for every missing ATA, preserving order", async () => {
     primeDepositWithCreates();
     mocks.accountExists.mockResolvedValue(false);
 
@@ -850,13 +853,30 @@ describe("rent attribution and share-account truth", () => {
     expect(mocks.accountExists).toHaveBeenCalledWith(expect.anything(), "confirmed", SHARE_ATA);
   });
 
-  it("reports createsShareAccount false when the share account already exists", async () => {
+  // Kora charges the sponsor full rent for each create it funds, even a no-op,
+  // which put every sponsored deposit over mainnet's per-transaction cap.
+  it("creates only the missing accounts when a sponsor pays, and still reports the share account", async () => {
     primeDepositWithCreates();
     mocks.accountExists.mockResolvedValue(true);
+    mocks.initializedAccounts.mockResolvedValue(new Set([SHARE_ATA, VAULT_ATA]));
 
-    const plan = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
+    const repeat = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
 
-    expect(plan.createsShareAccount).toBe(false);
+    expect(repeat.instructions).toEqual([depositInstruction]);
+    expect(repeat.createsShareAccount).toBe(false);
+    expect(mocks.initializedAccounts).toHaveBeenCalledWith(expect.anything(), "confirmed", [
+      SHARE_ATA,
+      VAULT_ATA,
+    ]);
+
+    mocks.accountExists.mockResolvedValue(false);
+    mocks.initializedAccounts.mockResolvedValue(new Set([VAULT_ATA]));
+
+    const first = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
+
+    expect(first.instructions).toHaveLength(2);
+    expect(first.instructions[0]?.accounts?.[1]).toEqual({ address: SHARE_ATA, role: 1 });
+    expect(first.createsShareAccount).toBe(true);
   });
 
   it("leaves the owner as the funding payer when no rentPayer is supplied", async () => {
@@ -869,6 +889,8 @@ describe("rent attribution and share-account truth", () => {
     expect(plan.instructions[1]?.accounts?.[0]).toEqual({ address: OWNER, role: 3 });
     // Truth about rent is reported either way — the funder differs, not the fact.
     expect(plan.createsShareAccount).toBe(true);
+    // A wallet-paid create of an existing account is free, so nobody asks.
+    expect(mocks.initializedAccounts).not.toHaveBeenCalled();
   });
 
   it("omits createsShareAccount when the plan creates no share account", async () => {
