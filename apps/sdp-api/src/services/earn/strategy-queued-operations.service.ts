@@ -14,7 +14,11 @@ import type {
 } from "@sdp/earn/types";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { EARN_PREPARATION_REFUSAL, type EarnPreparationRefusal } from "@sdp/types/earn";
+import {
+  EARN_PREPARATION_REFUSAL,
+  type EarnPreparationRefusal,
+  INSUFFICIENT_WITHDRAWAL_LIQUIDITY,
+} from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_ROUTE_BY_ID,
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
@@ -171,6 +175,12 @@ const closed = (reason: string | null): PlannedWithdrawalExitOutcome => ({
   refusal: EARN_PREPARATION_REFUSAL.provider,
 });
 
+const unavailable = (reason: string): PlannedWithdrawalExitOutcome => ({
+  status: "closed",
+  reason,
+  refusal: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
+});
+
 /** A provider refusal closes the exit; any other failure leaves it unreadable. */
 function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
   if (cause instanceof StrategyOutputTooSmallError)
@@ -183,8 +193,7 @@ function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
 /** A route its provider reports closed, with the provider's own first reason. */
 function blocked(issues: readonly EarnVaultDepositQuoteIssue[]): PlannedWithdrawalExitOutcome {
   const issue = issues[0];
-  if (issue?.code === "INSUFFICIENT_WITHDRAWAL_LIQUIDITY")
-    return { status: "closed", reason: issue.message, refusal: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE };
+  if (issue?.code === INSUFFICIENT_WITHDRAWAL_LIQUIDITY) return unavailable(issue.message);
   return closed(issue?.message ?? null);
 }
 
@@ -377,7 +386,7 @@ export async function planStrategyWithdrawal(
       if (queueClient !== null && !providerOrder) {
         if (queueRead.status === "rejected") return failedExit(queueRead.reason);
         if (queueRead.value?.instant !== true)
-          return closed("Instant withdrawals are unavailable.");
+          return unavailable("Instant withdrawals are unavailable.");
       }
       const quote = supportsVaultWithdrawQuote(client)
         ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
@@ -424,7 +433,7 @@ export async function planStrategyWithdrawal(
       if (queueRead.status === "rejected") return failedExit(queueRead.reason);
       const queueAsset = queueRead.value?.queueAsset;
       if (!queueRead.value?.queued || !queueAsset?.allowWithdrawals)
-        return closed("The withdrawal queue is closed.");
+        return unavailable("The withdrawal queue is closed.");
       if (compareDecimalAmounts(shares, queueAsset.minimumShares) < 0)
         return closed(
           `Queued withdrawals require at least ${shareQuantity(queueAsset.minimumShares)}.`
@@ -542,6 +551,24 @@ function closedRouteDetails(plan: StrategyWithdrawalPlan, exit: PlannedWithdrawa
   return { reason: exit.outcome.refusal };
 }
 
+/** A silent exit must not label another exit's explanation. A combined message
+ * can carry a single remedy only when every contributing exit agrees. */
+function combinedRouteDetails(plan: StrategyWithdrawalPlan) {
+  const explained = plan.exits.filter(
+    ({ outcome }) => outcome.status === "closed" && outcome.reason !== null
+  );
+  const exits = explained.length === 0 ? plan.exits : explained;
+  const first = exits[0];
+  if (!first) return undefined;
+  const details = closedRouteDetails(plan, first);
+  if (!details) return undefined;
+  return exits.every(
+    ({ outcome }) => outcome.status === "closed" && outcome.refusal === details.reason
+  )
+    ? details
+    : undefined;
+}
+
 /** Prepare the route a caller named, or say why it can't be taken now. */
 function prepareNamedRoute(
   plan: StrategyWithdrawalPlan,
@@ -636,8 +663,7 @@ export function selectStrategyWithdrawal(
   }
   if (plan.deferred !== null) throw plan.deferred;
   // Keep each distinct reason. A lone refusal already tells the caller what to fix.
-  const first = plan.exits[0];
-  const details = first && closedRouteDetails(plan, first);
+  const details = combinedRouteDetails(plan);
   if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE, details);
   throw badRequest(
     [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" "),

@@ -50,10 +50,11 @@ The customer still owns the position and signs each action.
    `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
    co-signs and broadcasts. Poll the operation for the result.
 
-**Keep the original blockhash.** If it expires before submission, prepare
-again with a new idempotency key and have the customer review and sign again.
-If submission timed out, retry with the same body and key. Check the original
-operation before starting over to avoid moving funds twice.
+**Keep the original blockhash.** If it expires before you send anything,
+prepare again with a new idempotency key and have the customer sign again.
+If submission timed out, retry with the same body and key. After `202`,
+keep polling. A [failed operation with `TRANSACTION_EXPIRED`](/docs/earn/integration-details#transaction-expiry)
+confirms that the transaction never landed.
 
 ## The flow
 

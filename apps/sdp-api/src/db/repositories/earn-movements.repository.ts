@@ -17,6 +17,10 @@ import {
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
 import {
+  type EarnTransactionFailureCode,
+  earnTransactionFailureCodeSchema,
+} from "@sdp/types/operations";
+import {
   EARN_ATOMIC_DEPOSIT_PROVIDERS,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
 } from "@sdp/types/provider-access";
@@ -166,6 +170,7 @@ export interface EarnMovementRow {
   direction: EarnMovementDirection;
   position_id: string;
   status: EarnMovementStatus;
+  failure_code: EarnTransactionFailureCode | null;
   failure_reason: string | null;
   /** Optimistic chain commitment (vault only); not settlement. */
   confirmed_at: string | null;
@@ -699,6 +704,7 @@ interface AdvanceVaultMovementInput {
   organizationId: string;
   toStatus: string;
   sharesOut?: string | null;
+  failureCode?: EarnTransactionFailureCode;
   failureReason?: string | null;
   confirmedAt?: string | null;
   settledAt?: string | null;
@@ -866,6 +872,8 @@ function _vaultSettlementFilter(
   };
 }
 
+const storedFailureCode = earnTransactionFailureCodeSchema.nullable();
+
 function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
   const payout = payoutSwapColumnsSchema.parse(row);
   // Old revisions populated these columns from the requested maximum. Keep
@@ -885,6 +893,7 @@ function mapMovementRow(row: Record<string, unknown>): EarnMovementRow {
     direction: row.direction as EarnMovementDirection,
     position_id: row.position_id as string,
     status: row.status as EarnMovementStatus,
+    failure_code: storedFailureCode.parse(row.failure_code),
     failure_reason: row.failure_reason as string | null,
     confirmed_at: row.confirmed_at as string | null,
     chain_finalized_at: row.chain_finalized_at == null ? null : String(row.chain_finalized_at),
@@ -987,6 +996,7 @@ function mapFulfilledQueueMovement(row: Record<string, unknown>): EarnMovementRo
     direction: "withdrawal",
     position_id: String(row.position_id),
     status: "finalized",
+    failure_code: null,
     failure_reason: null,
     confirmed_at: settledAt,
     chain_finalized_at: null,
@@ -2062,6 +2072,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const values: unknown[] = [input.toStatus];
       for (const [column, value] of [
         ["shares_out", input.sharesOut],
+        ["failure_code", input.failureCode],
         ["failure_reason", input.failureReason],
         ["settled_at", input.settledAt],
       ] as const) {

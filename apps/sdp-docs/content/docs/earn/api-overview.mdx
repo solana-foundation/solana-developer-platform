@@ -4,7 +4,9 @@ title: API overview
 description: Choose an Earn endpoint and read the strategy, position or operation it returns.
 ---
 
-Send `Authorization: Bearer <key>` on every request. Use `earn.read` to
+Send `Authorization: Bearer <key>` on every request. The [`Bearer` prefix](/docs/developing-with-sdp/authentication) is case-insensitive. Keep the key exactly as issued.
+
+Use `earn.read` to
 read, `earn.execute` to prepare, submit or refresh, and `earn.manage` to
 cancel. Execute and Manage both include Read.
 
@@ -45,8 +47,10 @@ unfamiliar, show `error.message`. Avoid matching message text or simulation logs
 | `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
 | `withdrawal_limit_exceeded` | Request less or withdraw the whole position. |
 | `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
-| `deposit_ineligible` | Check [wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer. |
 | `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
+
+For `409 CONFLICT` with `deposit_ineligible`, check
+[wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer.
 
 These reasons cover common refusals. See [deposits](/docs/earn/deposits#funding-errors)
 and [withdrawals](/docs/earn/withdrawals#withdrawal-limits) for examples and
@@ -198,7 +202,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `prepared` | Waiting for a route choice, signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
 | `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
-| `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
+| `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
@@ -214,7 +218,9 @@ Check the final outcome before acting.
 | --- | --- |
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
 | `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
-| `failed` | Check `error`. Only prepare another operation with a new key after confirming the first didn't execute. |
+| `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
+| `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
+| `failed` with `TRANSACTION_FAILED` | Check the transaction and resolve the failure before retrying. An execution error keeps this code even after the blockhash expires. |
 | `failed` with `CUSTODY_EXECUTION_REFUSED` | Review found no effect on the position. Don't retry automatically. |
 | `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |

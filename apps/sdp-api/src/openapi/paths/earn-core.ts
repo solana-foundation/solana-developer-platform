@@ -26,11 +26,12 @@ import {
   earnPositionsQuerySchema,
 } from "@/routes/earn/core/read-schemas";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
+import { EARN_QUOTAS } from "@/routes/earn/quotas";
 import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
-  earnPreparationErrors,
+  earnPreparationExamples,
   preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
@@ -62,7 +63,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         description: "One page of strategies. A missing rate means the APY is unknown.",
         content: jsonContent(earnDiscoveryResponseSchema),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },
   });
   registry.registerPath({
@@ -82,7 +83,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503]),
+      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "ownerAddress", EARN_QUOTAS.positions),
     },
   });
   registry.registerPath({
@@ -106,13 +107,25 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           )
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
+      ...earnErrorResponses(
+        [400, 401, 403, 404, 429, 500, 503],
+        "positionId",
+        EARN_QUOTAS.positions
+      ),
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
-    const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    const errors = earnErrorResponses(
+      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      "amount.value",
+      direction === "deposit" ? EARN_QUOTAS.deposit : undefined
+    );
+    errors[400].description +=
+      " For `invalid_signing_address`, use a signing wallet. Invoked programs cannot pay fees. Omit `feePayer` if invalid or for `transaction_too_large`.";
     if (direction === "deposit") {
+      errors[400].description +=
+        " Check `source.ownerAddress`, `amount.mint`, precision and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `insufficient_token_balance`, fund `details.mint` (including `missing_token_account`). For `deposit_limit_exceeded`, deposit less.";
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
@@ -121,9 +134,14 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
     } else {
+      errors[400].description +=
+        " For `withdrawal_limit_exceeded`, [withdraw less or all](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, check `details.routes`. For `payout_swap_unavailable`, withdraw the deposit token. Check `details.cause` (" +
+        EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
+        ").";
       errors[503].description =
         "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
     }
+    errors[400].description += preparationRefusals;
     registry.registerPath({
       ...common,
       method: "post",
@@ -173,18 +191,16 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
             "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.",
           content: jsonContent(response),
         },
-        400: {
-          description:
-            (direction === "deposit"
-              ? "For `insufficient_token_balance`, fund `details.mint` or deposit less. `details.cause` can be `missing_token_account`. For `deposit_limit_exceeded`, reduce the amount. Check [precision and limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`."
-              : "For `withdrawal_limit_exceeded`, [withdraw less or all](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `payout_swap_unavailable`, use the deposit token. `details.cause` can be " +
-                EARN_PAYOUT_SWAP_CAUSES.map((cause) => `\`${cause}\``).join(", ") +
-                ".") +
-            preparationRefusals +
-            " Use a signing wallet as payer. For `transaction_too_large`, retry without `feePayer`.",
-          content: earnPreparationErrors(direction),
-        },
         ...errors,
+        400: {
+          ...errors[400],
+          content: {
+            "application/json": {
+              ...errors[400].content["application/json"],
+              examples: earnPreparationExamples(direction),
+            },
+          },
+        },
       },
     });
   }

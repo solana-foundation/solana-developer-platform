@@ -17,14 +17,32 @@ import { badRequest, serviceUnavailable } from "@/lib/errors";
 import { LIGHTHOUSE_PROGRAM_ADDRESS } from "./payout-balance-check";
 
 const index = z.union([z.number(), z.bigint().transform(Number)]).pipe(z.int().min(0).max(255));
-const trace = z.array(
+export const simulationTrace = z.array(
   z.object({
     index,
     instructions: z.array(
-      z.xor([z.object({ programIdIndex: index }), z.object({ programId: z.string() })])
+      z.xor([
+        z.object({
+          programIdIndex: index,
+          accounts: z.unknown().optional(),
+          data: z.unknown().optional(),
+        }),
+        z.object({ programId: z.string(), parsed: z.unknown().optional() }),
+      ])
     ),
   })
 );
+
+export type SimulationInstruction = z.infer<typeof simulationTrace>[number]["instructions"][number];
+
+function innerProgram(instruction: SimulationInstruction, keys: readonly string[]) {
+  const program =
+    "programIdIndex" in instruction
+      ? keys[instruction.programIdIndex]
+      : keys.find((key) => key === instruction.programId);
+  if (!program) incompleteTrace();
+  return program;
+}
 
 const tokenPrograms = new Set<string>(Object.values(SPL_TOKEN_PROGRAMS));
 
@@ -36,6 +54,7 @@ function incompleteTrace(): never {
  * Each outer instruction's program, by static account index, and every account key in the order
  * inner-instruction indexes count them. v1 carries no lookup tables, so its keys are its static
  * accounts; v0 appends the keys loaded from the very tables used to compile it.
+ * Missing keys prevent attributing a refusal and must block a sponsored swap.
  */
 export function resolveSimulationMessage(
   transaction: Transaction,
@@ -51,7 +70,7 @@ export function resolveSimulationMessage(
       keys: [...message.staticAccounts],
     };
   }
-  if (message.version !== 0) incompleteTrace();
+  if (message.version !== 0) return undefined;
 
   // Solana orders all loaded writable keys before all loaded read-only
   // keys. Resolve them from the very tables used to compile this message.
@@ -60,7 +79,7 @@ export function resolveSimulationMessage(
     for (const lookup of message.addressTableLookups ?? []) {
       for (const offset of lookup[kind]) {
         const key = lookupTables[lookup.lookupTableAddress]?.[offset];
-        if (!key) incompleteTrace();
+        if (!key) return undefined;
         keys.push(key);
       }
     }
@@ -96,12 +115,11 @@ export function assertSponsoredSwapPrograms(input: {
   providerPrograms: readonly string[];
   depositTokenMint: string;
 }): void {
-  const parsed = trace.safeParse(input.innerInstructions);
+  const parsed = simulationTrace.safeParse(input.innerInstructions);
   if (!parsed.success) incompleteTrace();
-  const { staticAccounts, programIndexes, keys } = resolveSimulationMessage(
-    input.transaction,
-    input.lookupTables
-  );
+  const message = resolveSimulationMessage(input.transaction, input.lookupTables);
+  if (!message) incompleteTrace();
+  const { staticAccounts, programIndexes, keys } = message;
   let observedVenue = false;
   for (const group of parsed.data) {
     const programIndex = programIndexes[group.index];
@@ -110,11 +128,7 @@ export function assertSponsoredSwapPrograms(input: {
     if (!parent) incompleteTrace();
     const swap = parent === JUPITER_AGGREGATOR_PROGRAM_ID;
     for (const instruction of group.instructions) {
-      const program =
-        "programIdIndex" in instruction
-          ? keys[instruction.programIdIndex]
-          : keys.find((key) => key === instruction.programId);
-      if (!program) incompleteTrace();
+      const program = innerProgram(instruction, keys);
       if (isSharedProgram(parent, program)) continue;
       if (swap && JUPITER_SWAP_SPONSORED_PROGRAMS.includes(program)) {
         if (program !== JUPITER_AGGREGATOR_PROGRAM_ID) observedVenue = true;

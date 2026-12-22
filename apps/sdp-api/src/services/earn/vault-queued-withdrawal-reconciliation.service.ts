@@ -674,9 +674,12 @@ async function recoverExpiredUnknownAction(
           `Expired cancellation ${actionRow.id} found queue request in ${lookup.status}`
         );
       }
+      const recovered = await recoverFinalizedReceipt(env, ledger, actionRow, rpc);
+      if (recovered !== null) return recovered;
       await ledger.failActionAndRecoverRequest({
         actionId: actionRow.id,
         organizationId: actionRow.organization_id,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Cancellation blockhash expired while the queue request remained open",
         nonce: lookup.request.nonce,
         creationTimestamp: lookup.request.creationTimestamp,
@@ -772,9 +775,12 @@ async function recoverExpiredUnknownParAction(
   if (lookup.status !== "closedOrUnknown") {
     assertLiveParRequest(request, lookup);
     if (actionRow.action === "cancel") {
+      const recovered = await recoverFinalizedReceipt(env, ledger, actionRow, rpc);
+      if (recovered !== null) return recovered;
       await ledger.failActionAndRecoverRequest({
         actionId: actionRow.id,
         organizationId: actionRow.organization_id,
+        failureCode: "TRANSACTION_EXPIRED",
         failureReason: "Cancellation blockhash expired while the par redemption remained open",
         lastIndexError: null,
       });
@@ -843,6 +849,32 @@ async function recoverExpiredUnknownParAction(
   return recoverAbsentCreation(env, ledger, actionRow, request, rpc);
 }
 
+/** Missing signature history can hide either a successful or a failed transaction.
+ * Only a missing receipt allows the caller to continue proving expiry. */
+async function recoverFinalizedReceipt(
+  env: Env,
+  ledger: QueueLedger,
+  actionRow: EarnVaultWithdrawalRequestActionRow,
+  rpc: HistoryRpc
+): Promise<"advanced" | "failed" | null> {
+  const transaction = await finalizedQueueTransaction(rpc, actionRow.signature);
+  if (transaction === null) return null;
+  if (!transaction.meta || transaction.meta.err === undefined) {
+    throw new Error(`Queued withdrawal action ${actionRow.id} has no historical execution result`);
+  }
+  if (transaction.meta.err !== null) {
+    await failAction(ledger, actionRow, describeError(transaction.meta.err));
+    return "failed";
+  }
+  await projectFinalizedAction(env, ledger, actionRow, rpc, transaction);
+  await ledger.advanceAction({
+    actionId: actionRow.id,
+    organizationId: actionRow.organization_id,
+    toStatus: "finalized",
+  });
+  return "advanced";
+}
+
 /**
  * Release a never-landed create only after finalized expiry, a slot-fenced
  * signature miss, absent provider state/history, and two spaced transaction
@@ -855,25 +887,8 @@ async function recoverAbsentCreation(
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc
 ): Promise<"advanced" | "failed" | "unchanged"> {
-  const transaction = await finalizedQueueTransaction(rpc, actionRow.signature);
-  if (transaction !== null) {
-    if (transaction.meta === null || transaction.meta.err === undefined) {
-      throw new Error(
-        `Queued withdrawal action ${actionRow.id} has no historical execution result`
-      );
-    }
-    if (transaction.meta.err !== null) {
-      await failAction(ledger, actionRow, describeError(transaction.meta.err));
-      return "failed";
-    }
-    await projectFinalizedAction(env, ledger, actionRow, rpc, transaction);
-    await ledger.advanceAction({
-      actionId: actionRow.id,
-      organizationId: actionRow.organization_id,
-      toStatus: "finalized",
-    });
-    return "advanced";
-  }
+  const recoveredReceipt = await recoverFinalizedReceipt(env, ledger, actionRow, rpc);
+  if (recoveredReceipt !== null) return recoveredReceipt;
   if (
     request.nonce !== null ||
     request.creation_timestamp !== null ||
@@ -890,6 +905,7 @@ async function recoverAbsentCreation(
   const recovered = await ledger.failActionAndRecoverRequest({
     actionId: actionRow.id,
     organizationId: actionRow.organization_id,
+    failureCode: "TRANSACTION_EXPIRED",
     failureReason:
       "Transaction blockhash expired without a provider request or finalized transaction",
   });
@@ -904,6 +920,7 @@ async function failAction(
   await ledger.failActionAndRecoverRequest({
     actionId: actionRow.id,
     organizationId: actionRow.organization_id,
+    failureCode: "TRANSACTION_FAILED",
     failureReason: reason,
   });
 }

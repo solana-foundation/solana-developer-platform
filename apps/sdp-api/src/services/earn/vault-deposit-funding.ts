@@ -14,7 +14,11 @@ import {
   TRANSFER_DISCRIMINATOR,
 } from "@solana-program/token";
 import { z } from "zod";
-import { resolveSimulationMessage } from "./sponsored-swap";
+import {
+  resolveSimulationMessage,
+  type SimulationInstruction,
+  simulationTrace,
+} from "./sponsored-swap";
 import {
   instructionFailure,
   rpcIndex,
@@ -22,24 +26,62 @@ import {
 } from "./vault-simulation-error";
 
 const failedInstruction = z.object({ InstructionError: instructionFailure });
-const trace = z.array(
-  z.object({
-    index: rpcIndex,
-    instructions: z.array(
-      z.object({
-        programIdIndex: rpcIndex,
-        accounts: z.array(rpcIndex),
-        data: z.string(),
-      })
-    ),
-  })
-);
+const transferInfo = z.object({ source: z.string(), authority: z.string() });
+const parsedTransfer = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("transfer"), info: transferInfo }),
+  z.object({ type: z.literal("transferChecked"), info: transferInfo.extend({ mint: z.string() }) }),
+]);
+const compiledTransfer = z.object({ accounts: z.array(rpcIndex), data: z.string() });
+
+interface FundingLeg {
+  tokenProgram: Address;
+  ata: Address;
+  mint: string;
+  owner: Address;
+}
+
+/** RPC nodes can return a parsed SPL transfer or its compiled instruction.
+ * Only the indexed form requires lookup-table addresses. */
+function fundsFromOwner(
+  transfer: SimulationInstruction,
+  { tokenProgram, ata, mint, owner }: FundingLeg,
+  transaction: Transaction,
+  lookupTables: AddressesByLookupTableAddress
+): boolean {
+  if ("programId" in transfer) {
+    if (transfer.programId !== tokenProgram) return false;
+    const result = parsedTransfer.safeParse(transfer.parsed);
+    if (!result.success) return false;
+    const parsed = result.data;
+    return (
+      parsed.info.source === ata &&
+      parsed.info.authority === owner &&
+      (parsed.type === "transfer" || parsed.info.mint === mint)
+    );
+  }
+  const compiled = compiledTransfer.safeParse(transfer);
+  if (!compiled.success) return false;
+  const message = resolveSimulationMessage(transaction, lookupTables);
+  if (!message || message.keys[transfer.programIdIndex] !== tokenProgram) return false;
+  const { keys } = message;
+  const { accounts, data } = compiled.data;
+  const source = accounts[0];
+  if (source === undefined || keys[source] !== ata || !/^[1-9A-HJ-NP-Za-km-z]{9,14}$/.test(data))
+    return false;
+  const bytes = getBase58Encoder().encode(data);
+  const checked = bytes[0] === TRANSFER_CHECKED_DISCRIMINATOR && bytes.length === 10;
+  if (!checked && !(bytes[0] === TRANSFER_DISCRIMINATOR && bytes.length === 9)) return false;
+  const checkedMint = accounts[1];
+  if (checked && (checkedMint === undefined || keys[checkedMint] !== mint)) return false;
+  const authority = accounts[checked ? 3 : 2];
+  return authority !== undefined && keys[authority] === owner;
+}
 
 /** Only the input account in the vault's deposit instruction is the owner's to fund.
  * A share account, vault account or swap output with the same Anchor error isn't. */
 function missingInput(
   input: EarnVaultDepositSource,
-  message: ReturnType<typeof resolveSimulationMessage>,
+  message: NonNullable<ReturnType<typeof resolveSimulationMessage>>,
   outer: number,
   ata: Address,
   logs: readonly string[]
@@ -91,12 +133,11 @@ export async function depositFundingFailure(input: {
   if (!token) return;
   const tokenProgram = address(SPL_TOKEN_PROGRAMS[token.tokenProgram]);
   const [ata] = await findAssociatedTokenPda({ owner, mint: address(mint), tokenProgram });
-  const message = resolveSimulationMessage(input.transaction, input.lookupTables);
-  const { keys } = message;
   const reason = EARN_PREPARATION_REFUSAL.tokens;
   if (detail.Custom === 3012) {
-    if (!input.depositSource || !missingInput(input.depositSource, message, outer, ata, logs))
-      return;
+    if (!input.depositSource) return;
+    const message = resolveSimulationMessage(input.transaction, input.lookupTables);
+    if (!message || !missingInput(input.depositSource, message, outer, ata, logs)) return;
     return {
       refusal: { reason, mint, cause: "missing_token_account" },
       message: `The wallet has no ${token.symbol} funding account. Send ${token.symbol} to the wallet and retry.`,
@@ -106,29 +147,20 @@ export async function depositFundingFailure(input: {
 
   // Custom 1 has a different meaning in every program. Require the failed
   // token transfer itself, including its source and signing authority.
-  const groups = trace.safeParse(input.innerInstructions);
+  const groups = simulationTrace.safeParse(input.innerInstructions);
   if (!groups.success) return;
   const transfer = groups.data.find((group) => group.index === outer)?.instructions.at(-1);
   if (
     !transfer ||
-    keys[transfer.programIdIndex] !== tokenProgram ||
-    !logs.some((line) => line === `Program ${tokenProgram} failed: custom program error: 0x1`)
+    !logs.some((line) => line === `Program ${tokenProgram} failed: custom program error: 0x1`) ||
+    !fundsFromOwner(
+      transfer,
+      { tokenProgram, ata, mint, owner },
+      input.transaction,
+      input.lookupTables
+    )
   )
     return;
-  const source = transfer.accounts[0];
-  if (
-    source === undefined ||
-    keys[source] !== ata ||
-    !/^[1-9A-HJ-NP-Za-km-z]{9,14}$/.test(transfer.data)
-  )
-    return;
-  const data = getBase58Encoder().encode(transfer.data);
-  const checked = data[0] === TRANSFER_CHECKED_DISCRIMINATOR && data.length === 10;
-  if (!checked && !(data[0] === TRANSFER_DISCRIMINATOR && data.length === 9)) return;
-  const checkedMint = transfer.accounts[1];
-  if (checked && (checkedMint === undefined || keys[checkedMint] !== mint)) return;
-  const authority = transfer.accounts[checked ? 3 : 2];
-  if (authority === undefined || keys[authority] !== owner) return;
   return {
     refusal: { reason, mint },
     message: `The wallet has too little ${token.symbol}. Fund the wallet or deposit a smaller amount.`,

@@ -69,30 +69,32 @@ export function refuseTerminally(
  * tier's worth through. Per instance; another instance pays for its own first
  * refusal. A tier raised mid-window waits out the remainder of that window.
  */
-const throttled = new BoundedLruMap<string, number>(TERMINAL_REFUSAL_MAX_TRACKED);
+const throttled = new BoundedLruMap<string, { admitAtMs: number; resetAtMs: number }>(
+  TERMINAL_REFUSAL_MAX_TRACKED
+);
 
 /** Throws RATE_LIMITED for a hash refused by its tier until a later instant. */
 export function assertNotThrottled(
   keyHash: string,
-  setRetryAfter: (seconds: number) => void,
+  setHeaders: (retryAfter: number, resetAtMs: number) => void,
   now = Date.now()
 ): void {
-  const until = throttled.get(keyHash);
-  if (until === undefined) {
+  const cached = throttled.get(keyHash);
+  if (cached === undefined) {
     return;
   }
-  if (until <= now) {
+  if (cached.admitAtMs <= now) {
     throttled.delete(keyHash);
     return;
   }
-  const retryAfter = Math.max(1, Math.ceil((until - now) / 1000));
-  setRetryAfter(retryAfter);
+  const retryAfter = Math.max(1, Math.ceil((cached.admitAtMs - now) / 1000));
+  setHeaders(retryAfter, cached.resetAtMs);
   throw rateLimited(`Rate limit exceeded. Retry after ${retryAfter} seconds.`);
 }
 
-/** Remembers that the key's tier refuses it until `admitAtMs`. */
-export function rememberThrottled(keyHash: string, admitAtMs: number): void {
-  throttled.set(keyHash, admitAtMs);
+/** The sliding window can admit another request before the reported bucket resets. */
+export function rememberThrottled(keyHash: string, admitAtMs: number, resetAtMs: number): void {
+  throttled.set(keyHash, { admitAtMs, resetAtMs });
 }
 
 /** Forget every refusal, so a test starts from a cold instance. */

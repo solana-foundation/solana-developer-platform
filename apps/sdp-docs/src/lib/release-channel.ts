@@ -39,11 +39,12 @@ export type PublicSurface = {
   grantableActions: readonly { module: ActionModule; verbs: readonly ActionVerb[] }[];
   allModules: readonly SdpModule[];
   allRampProviders: readonly RampProviderId[];
-  /** The API's rate limits, which `<RateLimitTable />` shows (apps/sdp-api/src/middleware/rate-limit.ts). */
+  /** General limits for `<RateLimitTable />` and published Earn quotas for `<MeteredQuotaTable />`. */
   rateLimits: {
     windowSeconds: number;
     perApiKey: number;
     unauthenticatedPerIp: number;
+    metered: readonly { operation: string; actorMax: number; orgMax: number }[];
   };
 };
 

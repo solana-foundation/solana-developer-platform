@@ -99,6 +99,10 @@ export function suggestedEarnPayoutMint(
   return earnSwapSourceTokens(cluster).some((token) => token.mint === first) ? first : null;
 }
 
+/** Provider quote issues with a specific preparation remedy. */
+export const DEPOSIT_CAP_EXCEEDED = "DEPOSIT_CAP_EXCEEDED";
+export const INSUFFICIENT_WITHDRAWAL_LIQUIDITY = "INSUFFICIENT_WITHDRAWAL_LIQUIDITY";
+
 /** Shared preparation refusals. Eligibility and route availability retain their own details. */
 export const EARN_PREPARATION_REFUSAL = {
   sol: "insufficient_sol",
@@ -106,7 +110,7 @@ export const EARN_PREPARATION_REFUSAL = {
   depositLimit: "deposit_limit_exceeded",
   withdrawalLimit: "withdrawal_limit_exceeded",
   provider: "provider_refused",
-} as const;
+} as const satisfies Record<string, Lowercase<string>>;
 export type EarnPreparationRefusal =
   (typeof EARN_PREPARATION_REFUSAL)[keyof typeof EARN_PREPARATION_REFUSAL];
 

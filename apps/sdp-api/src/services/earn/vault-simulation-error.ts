@@ -638,6 +638,7 @@ function describeVerdictBody(
       // no cause so it holds on both; the remedy still fixes the common one.
       case "InvalidAccountForFee":
         return {
+          refusal: solRefusal(fee),
           message: `${feePayerNoun} cannot pay the network fee. ${feeRemedy}`,
           fault: feeFault,
           ...feeCause,

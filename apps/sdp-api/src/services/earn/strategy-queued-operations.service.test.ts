@@ -279,6 +279,29 @@ describe("shared strategy withdrawal routes", () => {
     await expect(route({ position, shares: "2" }, { id: "direct" })).rejects.toMatchObject({
       statusCode: 400,
       message: "Instant withdrawals are unavailable.",
+      details: {
+        reason: "withdrawal_route_unavailable",
+        route: "direct",
+        routes: ["solver_queue"],
+      },
+    });
+  });
+
+  it("names only the open instant exit when the requested queue is closed", async () => {
+    const original = queued.getWithdrawalOptions.getMockImplementation();
+    if (!original) throw new Error("Missing provider option fixture");
+    queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
+      ...(await original()),
+      queued: false,
+    }));
+    await expect(route({ position, shares: "2" }, { id: "solver_queue" })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "The withdrawal queue is closed.",
+      details: {
+        reason: "withdrawal_route_unavailable",
+        route: "solver_queue",
+        routes: ["direct"],
+      },
     });
   });
 
@@ -358,6 +381,37 @@ describe("shared strategy withdrawal routes", () => {
     expect(par.quoteParRedemption).not.toHaveBeenCalled();
   });
 
+  it("uses the explained exit's details and omits a conflicting remedy", async () => {
+    const planned = await plan({ position, shares: "2" });
+    const select = (reason: string | null) =>
+      selectStrategyWithdrawal({
+        ...planned,
+        exits: planned.exits.map(({ route }) => ({
+          route,
+          outcome:
+            route.id === "direct"
+              ? { status: "closed", reason, refusal: "withdrawal_route_unavailable" }
+              : {
+                  status: "closed",
+                  reason: "Withdraw less.",
+                  refusal: "withdrawal_limit_exceeded",
+                },
+        })),
+      });
+    expect(() => select(null)).toThrow(
+      expect.objectContaining({
+        message: "Withdraw less.",
+        details: { reason: "withdrawal_limit_exceeded" },
+      })
+    );
+    expect(() => select("No liquidity.")).toThrow(
+      expect.objectContaining({
+        message: "No liquidity. Withdraw less.",
+        details: undefined,
+      })
+    );
+  });
+
   it("answers every route's reason when none is open", async () => {
     const original = queued.getWithdrawalOptions.getMockImplementation();
     if (!original) throw new Error("Missing provider option fixture");
@@ -366,9 +420,10 @@ describe("shared strategy withdrawal routes", () => {
       instant: false,
       queued: false,
     }));
-    await expect(route({ position, shares: "2" })).rejects.toThrow(
-      "Instant withdrawals are unavailable. The withdrawal queue is closed."
-    );
+    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
+      message: "Instant withdrawals are unavailable. The withdrawal queue is closed.",
+      details: { reason: "withdrawal_route_unavailable", route: "direct", routes: [] },
+    });
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
     expect(buildQueued).not.toHaveBeenCalled();

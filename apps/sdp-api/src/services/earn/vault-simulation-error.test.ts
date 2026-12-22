@@ -17,6 +17,7 @@ describe("describeVaultSimulationError", () => {
       for (const error of [
         "AccountNotFound",
         "InsufficientFundsForFee",
+        "InvalidAccountForFee",
         { InsufficientFundsForRent: { account_index: 0 } },
       ]) {
         expect(describeVaultSimulationError(error, fee).refusal).toEqual({
@@ -30,7 +31,6 @@ describe("describeVaultSimulationError", () => {
   );
 
   it.each([
-    "InvalidAccountForFee",
     { InsufficientFundsForRent: { account_index: 3 } },
     { InstructionError: [0, { Custom: 3012 }] },
     { InstructionError: [0, { Custom: 1 }] },

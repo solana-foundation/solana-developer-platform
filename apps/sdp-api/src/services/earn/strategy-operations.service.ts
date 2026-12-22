@@ -242,7 +242,10 @@ async function projectQueuedOperation(
       operation,
       status === "failed"
         ? {
-            code: supersedingRelease === null ? "TRANSACTION_FAILED" : "REDEMPTION_SUPERSEDED",
+            code:
+              supersedingRelease === null
+                ? (request.failure_code ?? "TRANSACTION_FAILED")
+                : "REDEMPTION_SUPERSEDED",
             message:
               supersedingRelease === null
                 ? (request.failure_reason ?? "Withdrawal request failed")
@@ -323,7 +326,7 @@ function projectMovementOperation(
   const movementError: Operation["error"] =
     status === "failed"
       ? {
-          code: "TRANSACTION_FAILED",
+          code: movement.failure_code ?? "TRANSACTION_FAILED",
           message: movement.failure_reason ?? "Strategy transaction failed",
         }
       : null;

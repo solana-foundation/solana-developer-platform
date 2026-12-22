@@ -480,8 +480,32 @@ describe("vault execution validation", () => {
         statusCode: 400,
         code: "BAD_REQUEST",
         message: expect.stringContaining(field),
+        details: { errors: [{ path: field, reason: "invalid_signing_address" }] },
       });
       expect(factory.createClusterRpc).not.toHaveBeenCalled();
+      expect(simulateSend).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["caller-provided", "sponsored"] as const)(
+    "rejects an invoked owner even with a %s fee payer",
+    async (kind) => {
+      const owner = address("11111111111111111111111111111111");
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: planForOwner(owner),
+          owner,
+          fee:
+            kind === "sponsored"
+              ? { kind, sponsor: feePayerAddress, feePayment: feePayment() }
+              : { kind, feePayer: feePayerAddress },
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        details: { errors: [{ path: "source.ownerAddress", reason: "invalid_signing_address" }] },
+      });
       expect(simulateSend).not.toHaveBeenCalled();
     }
   );
@@ -580,6 +604,56 @@ describe("vault execution validation", () => {
       simulateSend.mockResolvedValue(missing("user_shares_ata"));
       await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
     });
+
+    it.each(["transfer", "transferChecked"] as const)(
+      "recognizes the owner's jsonParsed %s only on the failed funding leg",
+      async (type) => {
+        const ata = await source();
+        const info = {
+          source: ata,
+          destination: feePayerAddress,
+          authority: ownerAddress,
+          ...(type === "transfer"
+            ? { amount: "10" }
+            : { mint, tokenAmount: { amount: "10", decimals: 6, uiAmountString: "0.00001" } }),
+        };
+        const transfer = {
+          program: "spl-token",
+          programId: TOKEN_PROGRAM_ADDRESS,
+          parsed: { type, info },
+          stackHeight: 2n,
+        };
+        const failure = `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`;
+        const response = (instruction: unknown, logs: string[]) => ({
+          value: {
+            err: { InstructionError: [0n, { Custom: 1n }] },
+            logs,
+            innerInstructions: [{ index: 0n, instructions: [{ programId: program }, instruction] }],
+          },
+        });
+        simulateSend.mockResolvedValue(response(transfer, [failure]));
+        await expect(simulate(ata)).resolves.toMatchObject({
+          ok: false,
+          refusal: { reason: "insufficient_token_balance", mint },
+        });
+        expect(simulateSend).toHaveBeenCalledTimes(1);
+        for (const invalid of [
+          { ...transfer, programId: program },
+          { ...transfer, parsed: { type: "burn", info } },
+          { ...transfer, parsed: { type, info: { ...info, source: feePayerAddress } } },
+          { ...transfer, parsed: { type, info: { ...info, authority: feePayerAddress } } },
+          {
+            ...transfer,
+            parsed: { type: "transferChecked", info: { ...info, mint: feePayerAddress } },
+          },
+        ]) {
+          simulateSend.mockResolvedValue(response(invalid, [failure]));
+          await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+        }
+        simulateSend.mockResolvedValue(response(transfer, []));
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
+    );
 
     it("checks the failed transfer's source before blaming the owner", async () => {
       const ata = await source();

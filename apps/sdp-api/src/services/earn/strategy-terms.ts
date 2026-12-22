@@ -9,6 +9,7 @@ import {
 import { EARN_PREPARATION_REFUSAL, EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { AppError, badRequest } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 
 /** Check the requested token amount before exposure arithmetic or conversion to shares. */
 export function assertStrategyTokenAmount(
@@ -20,17 +21,29 @@ export function assertStrategyTokenAmount(
     // Catalogue sync admits only known deposit tokens. Older positions can
     // still exit using their live value and the share mint's actual scale.
     if (direction === "withdraw") return;
-    throw badRequest("This strategy's deposit token is unsupported.");
+    throw invalidField(
+      "amount.mint",
+      "invalid_value",
+      "This strategy's deposit token is unsupported."
+    );
   }
   try {
     acceptTokenAmount(amount.value, token.decimals, { positive: true });
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
     if (error.reason === "too_precise")
-      throw badRequest(`${token.symbol} supports up to ${token.decimals} decimal places.`);
+      throw invalidField(
+        "amount.value",
+        error.reason,
+        `${token.symbol} supports up to ${token.decimals} decimal places.`
+      );
     if (error.reason === "out_of_range")
-      throw badRequest(`This amount is too large for ${token.symbol}.`);
-    throw badRequest(error.message);
+      throw invalidField(
+        "amount.value",
+        error.reason,
+        `This amount is too large for ${token.symbol}.`
+      );
+    throw invalidField("amount.value", "invalid_value", error.message);
   }
 }
 

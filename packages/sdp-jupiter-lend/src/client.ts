@@ -30,6 +30,7 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
+import { INSUFFICIENT_WITHDRAWAL_LIQUIDITY } from "@sdp/types/earn";
 import {
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
   type JupiterLendMarket,
@@ -650,7 +651,7 @@ export class JupiterLendVaultDirectClient
           if (message !== undefined) {
             return {
               ...quote,
-              blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+              blockingIssues: [{ code: INSUFFICIENT_WITHDRAWAL_LIQUIDITY, message }],
             };
           }
           // Allow a possible exit, but only call a remainder large enough
