@@ -31,8 +31,8 @@ import { discoveredEarnPositionRow } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
+  persistPositionRead,
   projectEarnCorePosition,
-  recordPositionObservations,
 } from "./position-hydration";
 import { positionPrincipalOf, readSettledPrincipals } from "./position-ledger";
 import type { earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
@@ -151,27 +151,31 @@ export async function readEarnPosition(
     position: { id: row.id, provider: row.provider, providerReference: row.vault_address },
   });
   const liveReadStartedAt = Date.now();
-  const { holdings, live, closedPositionIds } = await hydrateEarnPositionRows(c, [row], addresses, {
+  const page = await hydrateEarnPositionRows(c, [row], addresses, {
     sourceType: row.custody_wallet_id ? "wallet" : "address",
     discoveredIds: discovered ? new Set([row.id]) : undefined,
     minimumSlotByPositionId: balanceContext?.minimumSlotByPositionId,
   });
+  const { holdings, live } = page;
   const holding = holdings[0];
   if (!holding) throw internalError("Earn position is missing its instrument identity");
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
   // The ledger reads after the live read, as the list's does.
-  const [ledgerRead, current] = await Promise.all([
-    readSettledPrincipals(
-      repository,
-      { organizationId: row.organization_id, environment: row.environment },
-      [row],
-      liveReadStartedAt,
-      live
-    ),
-    readPersistedClosure(repository, row, holding, closedPositionIds.has(row.id)),
-  ]);
-  const principals = await recordPositionObservations(repository, ledgerRead);
+  const ledgerRead = await readSettledPrincipals(
+    repository,
+    { organizationId: row.organization_id, environment: row.environment },
+    [row],
+    liveReadStartedAt,
+    live
+  );
+  const { principals, closedPositionIds } = await persistPositionRead(repository, ledgerRead, page);
+  const current = await readPersistedClosure(
+    repository,
+    row,
+    holding,
+    closedPositionIds.has(row.id)
+  );
   const position = projectEarnCorePosition(row, current, value, {
     discovered,
     feeSponsored: isEarnPositionFeeSponsored(

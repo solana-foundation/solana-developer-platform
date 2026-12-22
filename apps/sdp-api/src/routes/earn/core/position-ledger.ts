@@ -173,6 +173,8 @@ export function earnedFigures(
 }
 
 export interface PositionLedgerRead {
+  /** Stale or unversioned evidence cannot retire a tracked holding. */
+  unverified: ReadonlySet<string>;
   totals: ReadonlyMap<string, PositionLedgerTotals>;
   principals: ReadonlyMap<string, EarnPositionPrincipal | null>;
   batch: Parameters<EarnMovementsRepository["recordPositionObservations"]>[0];
@@ -206,7 +208,7 @@ export async function readSettledPrincipals(
     positionIds: [...positionIds],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
   });
-  const { principals, observations } = reconcilePositionPrincipals(
+  const { principals, observations, unverified } = reconcilePositionPrincipals(
     rows,
     liveReadStartedAt,
     live,
@@ -215,6 +217,7 @@ export async function readSettledPrincipals(
   return {
     totals,
     principals,
+    unverified,
     batch: {
       ...scope,
       readStartedAt: new Date(liveReadStartedAt).toISOString(),
@@ -251,18 +254,23 @@ function reconcilePositionPrincipals(
   totals: ReadonlyMap<string, PositionLedgerTotals>
 ) {
   const principals = new Map<string, EarnPositionPrincipal | null>();
+  const unverified = new Set<string>();
   const observations: (PositionObservation & { oldestSlot: number; newestSlot: number })[] = [];
   for (const row of rows) {
     const claim =
       row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id), row.token_mint);
     const value = live.get(row.id);
-    if (!claim || (value && staleBalance(claim.events, value, liveReadStartedAt))) {
+    if (claim && value && staleBalance(claim.events, value, liveReadStartedAt)) {
+      unverified.add(row.id);
+    }
+    if (!claim || unverified.has(row.id)) {
       principals.set(row.id, null);
       continue;
     }
     const { principal, observation } = replayHolding([claim], value);
     // An unversioned difference cannot establish the order of transfers.
     if (observation && !value?.slots) {
+      unverified.add(row.id);
       principals.set(row.id, null);
       continue;
     }
@@ -276,7 +284,7 @@ function reconcilePositionPrincipals(
       });
     }
   }
-  return { principals, observations };
+  return { principals, observations, unverified };
 }
 
 /** Reuse the result of reconciling an individual position against its live balance. */

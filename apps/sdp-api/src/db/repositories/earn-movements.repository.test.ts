@@ -1000,6 +1000,60 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(true);
     });
 
+    it.each([false, true])(
+      "allows only the closing read's own multi-slot zero (newer balance: %s)",
+      async (refilled) => {
+        const created = await ledger.createSignedVaultDepositIntent(intent());
+        const settledAt = "2026-08-19T12:30:00.000Z";
+        await ledger.advanceVaultMovement({
+          movementId: created.movement.id,
+          organizationId: ORG,
+          toStatus: "finalized",
+          confirmedAt: settledAt,
+          settledAt,
+        });
+        const [row] = await positions();
+        const positionId = created.position.id;
+        const save = (
+          readStartedAt: string,
+          observedAt: string,
+          oldestSlot: number,
+          shares: string
+        ) =>
+          ledger.recordPositionObservations({
+            organizationId: ORG,
+            environment: "sandbox",
+            readStartedAt,
+            observedAt,
+            observations: [
+              {
+                positionId,
+                oldestSlot,
+                newestSlot: oldestSlot + 1,
+                shares,
+                intermediateMint: null,
+                intermediateAmount: "0",
+              },
+            ],
+          });
+        const recordedAt = "2026-08-19T12:31:01.000Z";
+        expect(await save("2026-08-19T12:31:00.000Z", recordedAt, 100, "0")).toContain(positionId);
+        const close = {
+          positionId,
+          organizationId: ORG,
+          observedUpdatedAt: row.updated_at,
+          oldestSlot: 100,
+        };
+        expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+        if (refilled) {
+          expect(
+            await save("2026-08-19T12:32:00.000Z", "2026-08-19T12:32:01.000Z", 102, "5")
+          ).toContain(positionId);
+        }
+        expect(await ledger.closeVaultPositionIfEmpty({ ...close, recordedAt })).toBe(!refilled);
+      }
+    );
+
     it("refuses a close whose zero-share snapshot predates a deposit that refilled the holding", async () => {
       const created = await ledger.createSignedVaultDepositIntent(intent());
       const settledAt = "2026-08-19T12:30:00.000Z";

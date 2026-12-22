@@ -2199,6 +2199,83 @@ describe("Earn position earnings", () => {
     });
   });
 
+  it.each(["list", "detail", "customers"])(
+    "keeps a zero holding open after a failed %s write until a read saves the zero",
+    async (surface) => {
+      const reference = "retry-zero";
+      const id = await seedSettledHistory({
+        reference,
+        deposit: "100",
+        sharesOut: "100",
+        walletId: null,
+      });
+      const repo = ledger();
+      const factory = vi
+        .spyOn(movements, "createPostgresEarnMovementsRepository")
+        .mockReturnValue(repo);
+      const write = vi.spyOn(repo, "recordPositionObservations");
+      const closure = () =>
+        getDb(env).queryOne("SELECT closed_at FROM earn_positions WHERE id = ?", [id]);
+      try {
+        write.mockRejectedValueOnce(new Error("Observation write failed"));
+        nextHolding("0", "0");
+        const response =
+          surface === "customers"
+            ? await getAsDashboard(
+                "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true&includeOwnerAddresses=true"
+              )
+            : await get(surface === "detail" ? `positions/${id}` : "positions");
+        expect(response.status).toBe(200);
+        const { data } = await response.json();
+        expect(surface === "detail" ? data : data.positions[0]).toMatchObject({
+          id,
+          shares: "0",
+          closedAt: null,
+          costBasis: null,
+          earned: null,
+        });
+        expect(await closure()).toEqual({ closed_at: null });
+        // An overlapping read can also reject this position without throwing.
+        write.mockResolvedValueOnce(new Set());
+        nextHolding("0", "0");
+        expect((await readPositions("")).byId(id)).toMatchObject({ closedAt: null, earned: null });
+        expect(await closure()).toEqual({ closed_at: null });
+        nextHolding("0", "0");
+        expect((await readPositions("")).positions).toHaveLength(0);
+        expect(await closure()).toEqual({ closed_at: expect.any(String) });
+        expect(
+          await getDb(env).queryMany(
+            "SELECT shares FROM earn_position_observations WHERE position_id = ?",
+            [id]
+          )
+        ).toEqual([{ shares: "0" }]);
+        expect(write).toHaveBeenCalledTimes(3);
+      } finally {
+        write.mockRestore();
+        factory.mockRestore();
+      }
+      const deposit = await signDeposit({ reference, amount: "9", walletId: null });
+      expect(deposit.positionId).toBe(id);
+      await ledger().advanceVaultMovement({
+        movementId: deposit.movementId,
+        organizationId: tenant.org.id,
+        toStatus: "finalized",
+        confirmedAt: SETTLED_AT,
+        settledAt: SETTLED_AT,
+        sharesOut: "10",
+        sharesBefore: "100",
+        receiptSlot: "150",
+      });
+      await backdateLedger(id);
+      nextHolding("110", "110");
+      expect((await readPositions("")).byId(id)).toMatchObject({
+        costBasis: "9",
+        earned: "1",
+        attribution: { externalShares: "100", lifetimeEarned: null },
+      });
+    }
+  );
+
   it("returns balances when an observation write fails and retries on the next read", async () => {
     const changed = await seedSettledHistory({
       reference: "outside-inflow",

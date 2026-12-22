@@ -78,8 +78,8 @@ import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./positio
 import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
+  persistPositionRead,
   projectEarnCorePosition,
-  recordPositionObservations,
 } from "./position-hydration";
 import {
   type EarnPositionPrincipal,
@@ -483,18 +483,33 @@ async function loadEarnPositions(
     completedScopes: new Set<string>(),
     rejectedPositionIds: new Set<string>(),
   };
-  const hydrate = (rows: readonly EarnReadablePositionRow[]) =>
-    hydrateEarnPositionRows(c, rows, addresses, {
+  // Reconcile each page before deciding which rows can be skipped. Summaries
+  // and discovery already collect all rows in a single page.
+  const liveReadStartedAt = Date.now();
+  const hydrate = async (rows: readonly EarnReadablePositionRow[]) => {
+    const hydrated = await hydrateEarnPositionRows(c, rows, addresses, {
       sourceType: includeAddress ? "address" : "wallet",
       minimumSlotByPositionId: balanceContext?.minimumSlotByPositionId,
       discoveredIds,
       discoverAll: query.discover,
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
-  // One cutoff for every live read below, continuation pages included.
-  const liveReadStartedAt = Date.now();
-  const { holdings, live, closedPositionIds } = await hydrate(candidateRows);
-  const hydratedRows = [...candidateRows];
+    if (query.includeCustomerRoutes && query.includeOwnerAddresses) {
+      const result = await customerHistory(
+        getDb(c.env),
+        repo,
+        { ...scope, projectId },
+        rows,
+        hydrated,
+        liveReadStartedAt
+      );
+      return { ...hydrated, ...result };
+    }
+    const ledger = await readSettledPrincipals(repo, scope, rows, liveReadStartedAt, hydrated.live);
+    const result = await persistPositionRead(repo, ledger, hydrated);
+    return { ...hydrated, ...result, history: undefined };
+  };
+  const { holdings, live, closedPositionIds, principals, history } = await hydrate(candidateRows);
   const observedRows = candidateRows.filter((row) => {
     if (closedPositionIds.has(row.id)) return false;
     if (!discoveredIds.has(row.id)) return true;
@@ -509,7 +524,9 @@ async function loadEarnPositions(
     if (!lastScanned) throw internalError("Earn position page has no continuation row");
     page = await readPage({ createdAt: lastScanned.created_at, id: lastScanned.id }, query.limit);
     const next = await hydrate(page.rows);
-    hydratedRows.push(...page.rows);
+    next.principals.forEach((principal, id) => {
+      principals.set(id, principal);
+    });
     holdings.push(...next.holdings);
     for (const [id, value] of next.live) live.set(id, value);
     observedRows.push(...page.rows.filter((row) => !next.closedPositionIds.has(row.id)));
@@ -528,34 +545,10 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const readLedgers = async () => {
-    if (query.includeCustomerRoutes && query.includeOwnerAddresses) {
-      return customerHistory(
-        getDb(c.env),
-        repo,
-        { ...scope, projectId },
-        hydratedRows,
-        live,
-        liveReadStartedAt
-      );
-    }
-    // A zero balance can close a row on any page. Retain its evidence even
-    // when the caller requested neither that row nor a summary.
-    const ledgerRead = await readSettledPrincipals(
-      repo,
-      scope,
-      hydratedRows,
-      liveReadStartedAt,
-      live
-    );
-    return { principals: await recordPositionObservations(repo, ledgerRead), history: undefined };
-  };
-  const [{ principals, history }, strategies] = await Promise.all([
-    // After every live read, so each movement those reads reflect has a ledger row.
-    readLedgers(),
-    // Only legacy rows missing a strategy ID need retained catalogue metadata.
-    discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
-  ]);
+  // Only legacy rows missing a strategy ID need retained catalogue metadata.
+  const strategies =
+    discoveryCatalogue ??
+    (visible.some((row) => row.strategy_id == null) ? await readCatalogue() : []);
   const strategyIds = earnStrategyIdsByInstrument(strategies);
   const custodyWallets = new Map<string | null, ReadableWallets[number]>(
     wallets.map((wallet) => [wallet.id, wallet])

@@ -7,9 +7,11 @@ import {
 import type { EarnPositionAttribution } from "@sdp/types/earn-core";
 import { assertNever } from "@sdp/types/payments";
 import { normalizeNullableStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
-import type {
-  PositionAccountingEvent,
-  PositionObservation,
+import { z } from "zod";
+import {
+  type PositionAccountingEvent,
+  type PositionObservation,
+  positionAccountingEventSchema,
 } from "@/db/repositories/earn-movements.repository";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 
@@ -55,10 +57,24 @@ function credit(pool: Pool, amount: string, sdp: string) {
   pool.sdp = add(pool.sdp, sdp);
 }
 
-type Request = Extract<PositionAccountingEvent, { kind: "fulfilled" | "cancelled" }>;
-type Close = { kind: "close"; id: string; request: Request };
-
-type ReceiptEvent = Exclude<PositionAccountingEvent, { kind: "balance" }>;
+// The repository validates stored events once. Timeline variants extend
+// those schemas without parsing the same receipts again during replay.
+const [movement, request, balance] = positionAccountingEventSchema.options;
+const receipt = z.discriminatedUnion("kind", [movement, request]);
+const close = z.object({ kind: z.literal("close"), id: z.string(), request });
+const timedEvent = z.discriminatedUnion("kind", [...positionAccountingEventSchema.options, close]);
+const timelineStep = z.discriminatedUnion("kind", [
+  movement,
+  request,
+  balance.extend({ canRestart: z.boolean() }),
+  close,
+  z.object({ kind: z.literal("batch"), events: z.array(receipt) }),
+]);
+type Request = z.infer<typeof request>;
+type ReceiptEvent = z.infer<typeof receipt>;
+type Close = z.infer<typeof close>;
+type TimedEvent = z.infer<typeof timedEvent>;
+type Step = z.infer<typeof timelineStep>;
 
 function follows(previous: ReceiptEvent, next: ReceiptEvent) {
   if (previous.before === null || previous.shares === null || next.before === null) return false;
@@ -108,7 +124,7 @@ function orderSameSlot(events: ReceiptEvent[], startingShares: string) {
 }
 
 function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
-  const timed: { atMs: number; step: PositionAccountingEvent | Close }[] = [];
+  const timed: { atMs: number; step: TimedEvent }[] = [];
   for (const event of events) {
     if (!event.at) return null;
     const atMs = parseStoredTimestamp(event.at);
@@ -133,7 +149,7 @@ function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
     fulfilled: 2,
     cancelled: 2,
     close: 3,
-  } as const satisfies Record<PositionAccountingEvent["kind"] | "close", number>;
+  } as const satisfies Record<TimedEvent["kind"], number>;
   timed.sort(
     (a, b) =>
       a.atMs - b.atMs ||
@@ -143,10 +159,7 @@ function chronologicalSteps(events: readonly PositionAccountingEvent[]) {
   return timed.map(({ step }) => step);
 }
 
-type Balance = Extract<PositionAccountingEvent, { kind: "balance" }>;
-type Step = ReceiptEvent | Close | ReceiptEvent[] | (Balance & { canRestart: boolean });
-
-function receiptBatches(steps: readonly (PositionAccountingEvent | Close)[]) {
+function receiptBatches(steps: readonly TimedEvent[]) {
   const bySlot = new Map<bigint, { slot: bigint; lastIndex: number; events: ReceiptEvent[] }>();
   for (const [index, step] of steps.entries()) {
     if (!("slot" in step) || step.slot == null) continue;
@@ -178,7 +191,7 @@ export function positionTimeline(events: readonly PositionAccountingEvent[]) {
       const batch = batches[next];
       if (batch.lastIndex > index || (limit !== undefined && batch.slot > limit)) break;
       next++;
-      ordered.push(batch.events);
+      ordered.push({ kind: "batch", events: batch.events });
       for (const event of batch.events) {
         if (!("closedAt" in event)) continue;
         // A displaced request still has to reserve its units before closing.
@@ -193,21 +206,35 @@ export function positionTimeline(events: readonly PositionAccountingEvent[]) {
   for (const [index, step] of steps.entries()) {
     if ("slot" in step && step.slot != null) {
       appendReceipts(index, banks[bank]);
-    } else if (step.kind === "balance") {
-      // Keep tracking escrow even if earlier inventory cannot be reconstructed.
-      const canRestart =
-        reserved.size === 0 &&
-        compare(step.shares, "0") === 0 &&
-        compare(step.intermediateAmount, "0") === 0;
-      ordered.push({ ...step, canRestart });
-      bank++;
-      appendReceipts(index, banks[bank]);
-    } else if (step.kind === "close") {
-      if (reserved.delete(step.id)) ordered.push(step);
-      else pendingCloses.set(step.id, step);
-    } else {
-      if ("closedAt" in step) reserved.add(step.id);
-      ordered.push(step);
+      continue;
+    }
+    switch (step.kind) {
+      case "balance": {
+        // Track escrow even if earlier inventory cannot be reconstructed.
+        const canRestart =
+          reserved.size === 0 &&
+          compare(step.shares, "0") === 0 &&
+          compare(step.intermediateAmount, "0") === 0;
+        ordered.push({ ...step, canRestart });
+        bank++;
+        appendReceipts(index, banks[bank]);
+        break;
+      }
+      case "close":
+        if (reserved.delete(step.id)) ordered.push(step);
+        else pendingCloses.set(step.id, step);
+        break;
+      case "cancelled":
+      case "fulfilled":
+        reserved.add(step.id);
+        ordered.push(step);
+        break;
+      case "deposit":
+      case "withdrawal":
+        ordered.push(step);
+        break;
+      default:
+        return assertNever(step);
     }
   }
   return ordered;
@@ -384,15 +411,15 @@ class HoldingLedger {
   }
 
   applyStep(step: Step, allowMissingLastShares: boolean) {
-    if (!Array.isArray(step)) return this.apply(step, allowMissingLastShares);
-    const batch = orderSameSlot(step, this.shares.total);
+    if (step.kind !== "batch") return this.apply(step, allowMissingLastShares);
+    const batch = orderSameSlot(step.events, this.shares.total);
     if (!batch) return false;
     return batch.every((event, index) =>
       this.apply(event, allowMissingLastShares && index === batch.length - 1)
     );
   }
 
-  private apply(event: PositionAccountingEvent | Close, allowMissingShares: boolean) {
+  private apply(event: TimedEvent, allowMissingShares: boolean) {
     switch (event.kind) {
       case "balance":
         return this.balance(event.shares, event.intermediateMint, event.intermediateAmount);
@@ -416,7 +443,7 @@ function replayLedger(events: readonly PositionAccountingEvent[], allowMissingLa
   let ledger: HoldingLedger | null = new HoldingLedger();
   for (const step of steps) {
     if (!ledger) {
-      if (!Array.isArray(step) && step.kind === "balance" && step.canRestart) {
+      if (step.kind === "balance" && step.canRestart) {
         ledger = new HoldingLedger();
         ledger.lifetime.known = false;
       }

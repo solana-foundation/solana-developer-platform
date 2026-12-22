@@ -175,7 +175,8 @@ observation.
 
 If SDP can't save a balance change, you still get the live balance. The
 affected position has `null` for `costBasis` and `earned`, and SDP omits
-`attribution`. Read the position again for a fresh estimate.
+`attribution`. If the balance is zero, the position stays open until SDP
+can save the change. Read the position again for a fresh estimate.
 
 If shares leave the wallet without a known payout, SDP can't calculate
 earnings for that period. After a full exit, the next SDP deposit starts a

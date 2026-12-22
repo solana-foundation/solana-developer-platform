@@ -6,8 +6,7 @@ import type {
   EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type { OperationScope } from "@/db/repositories/operations.repository";
-import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
-import { recordPositionObservations } from "./position-hydration";
+import { type HydratedEarnPage, persistPositionRead } from "./position-hydration";
 import {
   positionPrincipalOf,
   readSettledPrincipals,
@@ -18,12 +17,16 @@ import {
 /** A single ledger aggregation for current and historical positions. No provider reads for history. */
 export async function customerHistory(
   db: DatabaseExecutor,
-  repo: Pick<EarnMovementsRepository, "aggregatePositionLedgers" | "recordPositionObservations">,
+  repo: Pick<
+    EarnMovementsRepository,
+    "aggregatePositionLedgers" | "recordPositionObservations" | "closeVaultPositionIfEmpty"
+  >,
   scope: OperationScope,
   current: readonly EarnPositionRow[],
-  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  page: HydratedEarnPage,
   liveReadStartedAt: number
 ) {
+  const { live } = page;
   const rows = await listCustomerHistory(db, scope);
   const ledgerRead = await readSettledPrincipals(
     repo,
@@ -33,7 +36,7 @@ export async function customerHistory(
     live,
     rows.filter((row) => row.tracked).map((row) => row.id)
   );
-  const principals = await recordPositionObservations(repo, ledgerRead);
+  const { principals, closedPositionIds } = await persistPositionRead(repo, ledgerRead, page);
   const positions: CustomerLedger[] = rows.map((row) => {
     const ledger = row.tracked ? ledgerRead.totals.get(row.id) : undefined;
     const value = live.get(row.id);
@@ -83,5 +86,5 @@ export async function customerHistory(
     positions,
     references: Object.fromEntries(refs.map((row) => [row.owner_address, row.external_id])),
   };
-  return { principals, history };
+  return { principals, history, closedPositionIds };
 }

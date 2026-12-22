@@ -279,7 +279,7 @@ describe("Earn proportional accounting", () => {
     // An unmatched close would independently invalidate a premature reset.
     // Check the reset decision on both sides of the close.
     const steps = positionTimeline([...events, balance("0", 6)]);
-    expect(steps?.filter((step) => !Array.isArray(step) && step.kind === "balance")).toMatchObject([
+    expect(steps?.filter((step) => step.kind === "balance")).toMatchObject([
       { at: time(3), canRestart: false },
       { at: time(6), canRestart: true },
     ]);

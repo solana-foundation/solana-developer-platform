@@ -345,6 +345,8 @@ export interface EarnMovementsRepository {
      */
     observedUpdatedAt: string;
     oldestSlot?: number;
+    /** Exact zero saved by this read. Its newest slot may exceed its own oldest slot. */
+    recordedAt?: string;
   }): Promise<boolean>;
   /**
    * Finalized withdrawals in one environment whose payout was not observed at
@@ -704,26 +706,25 @@ const movementEvent = accountingEvent.extend({
   amount: z.string().nullable(),
   slot: z.string().regex(/^\d+$/).nullish(),
 });
-const positionAccountingEvents = z.array(
-  z.discriminatedUnion("kind", [
-    movementEvent.extend({
-      kind: z.enum(EARN_MOVEMENT_DIRECTIONS),
-      shares: z.string().nullable(),
-    }),
-    movementEvent.extend({
-      kind: z.enum(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES),
-      intermediateMint: z.string().nullable(),
-      intermediateAmount: z.string().nullable(),
-      closedAt: z.string().nullable(),
-    }),
-    accountingEvent.extend({
-      kind: z.literal("balance"),
-      newestSlot: z.int().nonnegative(),
-      intermediateMint: z.string().nullable(),
-      intermediateAmount: z.string(),
-    }),
-  ])
-);
+export const positionAccountingEventSchema = z.discriminatedUnion("kind", [
+  movementEvent.extend({
+    kind: z.enum(EARN_MOVEMENT_DIRECTIONS),
+    shares: z.string().nullable(),
+  }),
+  movementEvent.extend({
+    kind: z.enum(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES),
+    intermediateMint: z.string().nullable(),
+    intermediateAmount: z.string().nullable(),
+    closedAt: z.string().nullable(),
+  }),
+  accountingEvent.extend({
+    kind: z.literal("balance"),
+    newestSlot: z.int().nonnegative(),
+    intermediateMint: z.string().nullable(),
+    intermediateAmount: z.string(),
+  }),
+]);
+const positionAccountingEvents = z.array(positionAccountingEventSchema);
 const siblingEvents = z.array(positionAccountingEvents);
 export type PositionAccountingEvent = z.infer<typeof positionAccountingEvents>[number];
 
@@ -1358,6 +1359,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 AND NOT EXISTS (
                   SELECT 1 FROM earn_position_observations snapshot
                    WHERE snapshot.position_id = earn_positions.id AND snapshot.status = 'active'
+                     AND snapshot.observed_at IS DISTINCT FROM ?::timestamptz
                      AND snapshot.newest_slot > bank.oldest_slot
                 )
                 AND NOT EXISTS (
@@ -1386,7 +1388,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             params.oldestSlot ?? null,
             params.positionId,
             params.organizationId,
-            params.observedUpdatedAt
+            params.observedUpdatedAt,
+            params.recordedAt ?? null
           )
           .first<{ id: string }>();
         return Boolean(closed);

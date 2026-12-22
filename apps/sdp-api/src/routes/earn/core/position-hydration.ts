@@ -1,13 +1,10 @@
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
-import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
-import {
-  createPostgresEarnMovementsRepository,
-  type EarnMovementsRepository,
-  type EarnReadablePositionRow,
+import type {
+  EarnMovementsRepository,
+  EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
-import { getAuth } from "@/lib/auth";
 import { internalError } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
 import {
@@ -25,32 +22,65 @@ import {
   type PositionLedgerRead,
 } from "./position-ledger";
 
-/**
- * Keep live balances available if the separate observation transaction rolls
- * back. Only positions whose accounting needed the missing evidence lose
- * their estimates, just as when another reader won the position lock.
- */
-export async function recordPositionObservations(
+export interface HydratedEarnPage {
+  holdings: EarnPositionHolding[];
+  live: Map<string, HydratedVaultPositionValue>;
+  discoveredIds?: ReadonlySet<string>;
+}
+
+async function saveObservations(
   repository: Pick<EarnMovementsRepository, "recordPositionObservations">,
-  { principals, batch }: PositionLedgerRead
-) {
-  if (batch.observations.length === 0) return principals;
-  let recorded: ReadonlySet<string>;
+  batch: PositionLedgerRead["batch"]
+): Promise<ReadonlySet<string>> {
+  if (!batch.observations.length) return new Set();
   try {
-    recorded = await repository.recordPositionObservations(batch);
+    return await repository.recordPositionObservations(batch);
   } catch {
     // Database errors can contain the failing row. Keep wallet data out of logs.
     getLogger().warn(
       { environment: batch.environment, observationCount: batch.observations.length },
       "Earn position observations could not be saved. Withholding affected earnings."
     );
-    recorded = new Set();
+    return new Set();
   }
-  const confirmed = new Map(principals);
+}
+
+/** Save evidence before closing an empty row. A missed write leaves that row
+ * visible so a later list read can retry, including after a concurrent read. */
+export async function persistPositionRead(
+  repository: Pick<
+    EarnMovementsRepository,
+    "recordPositionObservations" | "closeVaultPositionIfEmpty"
+  >,
+  ledger: PositionLedgerRead,
+  { holdings, live, discoveredIds }: HydratedEarnPage
+) {
+  const { batch } = ledger;
+  const recorded = await saveObservations(repository, batch);
+  const principals = new Map(ledger.principals);
+  const keepOpen = new Set(ledger.unverified);
   for (const { positionId } of batch.observations) {
-    if (!recorded.has(positionId)) confirmed.set(positionId, null);
+    if (recorded.has(positionId)) continue;
+    principals.set(positionId, null);
+    keepOpen.add(positionId);
   }
-  return confirmed;
+  const closedPositionIds = new Set<string>();
+  await closeEmptyHydratedPositions(
+    async (positionId, observedUpdatedAt) => {
+      const closed = await repository.closeVaultPositionIfEmpty({
+        positionId,
+        organizationId: batch.organizationId,
+        observedUpdatedAt,
+        oldestSlot: live.get(positionId)?.slots?.oldest,
+        recordedAt: recorded.has(positionId) ? batch.observedAt : undefined,
+      });
+      if (closed) closedPositionIds.add(positionId);
+      return closed;
+    },
+    holdings.filter(({ id }) => !discoveredIds?.has(id) && !keepOpen.has(id)),
+    live
+  );
+  return { principals, closedPositionIds };
 }
 
 /** List and detail resolve the same identities before one batched provider read. */
@@ -61,11 +91,7 @@ export async function hydrateEarnPositionRows(
   options: Omit<VaultPositionHydrationOptions, "rowsReadAt"> & {
     discoveredIds?: ReadonlySet<string>;
   }
-): Promise<{
-  holdings: EarnPositionHolding[];
-  live: Map<string, HydratedVaultPositionValue>;
-  closedPositionIds: ReadonlySet<string>;
-}> {
+): Promise<HydratedEarnPage> {
   const rowsReadAt = markVaultPositionRowsRead();
   const { discoveredIds, ...hydrationOptions } = options;
   const holdings = rows.map((row): EarnPositionHolding => {
@@ -103,23 +129,7 @@ export async function hydrateEarnPositionRows(
     })),
     { ...hydrationOptions, rowsReadAt }
   );
-  const repository = createPostgresEarnMovementsRepository(getDb(c.env));
-  const closedPositionIds = new Set<string>();
-  await closeEmptyHydratedPositions(
-    async (positionId, observedUpdatedAt) => {
-      const closed = await repository.closeVaultPositionIfEmpty({
-        positionId,
-        organizationId: getAuth(c).organizationId,
-        observedUpdatedAt,
-        oldestSlot: live.get(positionId)?.slots?.oldest,
-      });
-      if (closed) closedPositionIds.add(positionId);
-      return closed;
-    },
-    holdings.filter((holding) => !discoveredIds?.has(holding.id)),
-    live
-  );
-  return { holdings, live, closedPositionIds };
+  return { holdings, live, discoveredIds };
 }
 
 function instrumentKey(input: {
