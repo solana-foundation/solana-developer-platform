@@ -462,7 +462,7 @@ export async function planStrategyWithdrawal(
         return closed("Redemption at par pays another token");
       const redemption = parRedemptionTerms(input, par);
       if ("reason" in redemption) return closed(redemption.reason);
-      const { terms, minimumRemainingShares } = redemption;
+      const { terms, ...remaining } = redemption;
       const quote = await parClient.quoteParRedemption(
         runtime,
         terms.intermediateAmount === undefined
@@ -479,7 +479,7 @@ export async function planStrategyWithdrawal(
           terms,
           scale: { shareDecimals: quote.shareDecimals, assetDecimals: quote.assetDecimals },
         },
-        ...(minimumRemainingShares === undefined ? {} : { minimumRemainingShares }),
+        ...remaining,
         option: routeOption(route, route.id, {
           estimatedSeconds: null,
           amount: { mint: quote.assetMint, value: quote.assets },
