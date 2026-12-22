@@ -54,7 +54,6 @@ const mocks = vi.hoisted(() => ({
   validateDeployment: vi.fn(),
   readMintDecimals: vi.fn(),
   accountExists: vi.fn(),
-  initializedAccounts: vi.fn(),
   minimumBalanceForRentExemption: vi.fn(),
   parseTransactionLifecycleEvents: vi.fn(),
   clientOptions: vi.fn(),
@@ -83,9 +82,10 @@ vi.mock("@vedatech/svm-sdk", async (importOriginal) => ({
   },
 }));
 vi.mock("./mint", () => ({ readMintDecimals: mocks.readMintDecimals }));
-vi.mock("./accounts", () => ({
+// Partial: `initializedAccounts` stays real and reads through `fetch` below.
+vi.mock("./accounts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./accounts")>()),
   accountExists: mocks.accountExists,
-  initializedAccounts: mocks.initializedAccounts,
   minimumBalanceForRentExemption: mocks.minimumBalanceForRentExemption,
 }));
 // Partial: a fresh client's RPC is only handed to the (mocked) SDK, so it stays
@@ -200,7 +200,6 @@ function primeVault(assets: { mint: string; allowDeposits: boolean }[]): void {
   });
   mocks.readMintDecimals.mockResolvedValue(6);
   mocks.accountExists.mockResolvedValue(true);
-  mocks.initializedAccounts.mockResolvedValue(new Set());
   mocks.minimumBalanceForRentExemption.mockResolvedValue(1_000n);
   mocks.parseTransactionLifecycleEvents.mockReturnValue([]);
 }
@@ -225,6 +224,17 @@ interface AssetDataFixture {
 
 /** The fronted asset's own account, or null while the chain holds none. */
 let assetData: AssetDataFixture | null = null;
+
+/** Token accounts the chain already holds. */
+let tokenAccounts: ReadonlySet<string> = new Set();
+
+const RPC_TOKEN_ACCOUNT = {
+  data: ["", "base64"],
+  executable: false,
+  lamports: 2_039_280,
+  owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  space: 0,
+};
 
 function frontedAssetData(fields: Partial<AssetDataFixture>): AssetDataFixture {
   return {
@@ -256,7 +266,7 @@ function rpcAssetData(fixture: AssetDataFixture) {
 
 /**
  * Answer each batched read at a slot past every scope's floor: every account
- * absent but the fronted asset's own, which is `assetData`.
+ * absent but the fronted asset's own, which is `assetData`, and `tokenAccounts`.
  */
 function answerAccountReads() {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
@@ -267,9 +277,10 @@ function answerAccountReads() {
       VAULT,
       address(USDC_DEVNET)
     );
-    const value = sent.params[0].map((key) =>
-      key === assetDataAddress && assetData !== null ? rpcAssetData(assetData) : null
-    );
+    const value = sent.params[0].map((key) => {
+      if (tokenAccounts.has(key)) return RPC_TOKEN_ACCOUNT;
+      return key === assetDataAddress && assetData !== null ? rpcAssetData(assetData) : null;
+    });
     const result = { context: { slot: 150 }, value };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: sent.id, result }), {
       headers: { "content-type": "application/json" },
@@ -284,6 +295,7 @@ beforeEach(() => {
   resetVedaReadCaches();
   heldReads = [];
   assetData = null;
+  tokenAccounts = new Set();
   answerAccountReads();
 });
 
@@ -858,19 +870,15 @@ describe("rent attribution and share-account truth", () => {
   it("creates only the missing accounts when a sponsor pays, and still reports the share account", async () => {
     primeDepositWithCreates();
     mocks.accountExists.mockResolvedValue(true);
-    mocks.initializedAccounts.mockResolvedValue(new Set([SHARE_ATA, VAULT_ATA]));
+    tokenAccounts = new Set([SHARE_ATA, VAULT_ATA]);
 
     const repeat = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
 
     expect(repeat.instructions).toEqual([depositInstruction]);
     expect(repeat.createsShareAccount).toBe(false);
-    expect(mocks.initializedAccounts).toHaveBeenCalledWith(expect.anything(), "confirmed", [
-      SHARE_ATA,
-      VAULT_ATA,
-    ]);
 
     mocks.accountExists.mockResolvedValue(false);
-    mocks.initializedAccounts.mockResolvedValue(new Set([VAULT_ATA]));
+    tokenAccounts = new Set([VAULT_ATA]);
 
     const first = await buildVedaDepositPlan(runtime, config, { ...input, rentPayer: SPONSOR });
 
@@ -890,7 +898,7 @@ describe("rent attribution and share-account truth", () => {
     // Truth about rent is reported either way — the funder differs, not the fact.
     expect(plan.createsShareAccount).toBe(true);
     // A wallet-paid create of an existing account is free, so nobody asks.
-    expect(mocks.initializedAccounts).not.toHaveBeenCalled();
+    expect(heldReads.flatMap((read) => read.addresses)).not.toContain(VAULT_ATA);
   });
 
   it("omits createsShareAccount when the plan creates no share account", async () => {

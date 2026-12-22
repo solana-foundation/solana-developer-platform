@@ -570,19 +570,23 @@ async function assetTakesDeposits(
 
 /**
  * A sponsored plan's instructions: creates of accounts that already exist are
- * dropped and the rest charge `sponsor` (both reasons in ./rent.ts). One
- * batched read, sent only for a sponsored plan.
+ * dropped and the rest charge `sponsor` (both reasons in ./rent.ts). Sent only
+ * for a sponsored plan. `held` names an account the operation's batched read
+ * already holds: asked on its own it costs no request, and the others share one.
  */
 async function sponsorMissingAtaCreates(
   shared: SharedClient,
   instructions: readonly Instruction[],
-  sponsor: Address
+  sponsor: Address,
+  held?: Address
 ): Promise<readonly Instruction[]> {
-  const existing = await initializedAccounts(
-    shared.rpc,
-    shared.commitment,
-    createdAtaAddresses(instructions)
+  const created = createdAtaAddresses(instructions);
+  const [known, read] = await Promise.all(
+    [created.filter((ata) => ata === held), created.filter((ata) => ata !== held)].map((atas) =>
+      initializedAccounts(shared.rpc, shared.commitment, atas)
+    )
   );
+  const existing = new Set([...(known ?? []), ...(read ?? [])]);
   return chargeAtaCreationRentTo(withoutExistingAtaCreates(instructions, existing), sponsor);
 }
 
@@ -701,14 +705,14 @@ export async function buildVedaDepositPlan(
   // rest. The swap is the only way to honour `rentPayer` here: the SDK names
   // the owner as every create's funding payer and offers no alternative (see
   // ./rent.ts).
-  let instructions = plan.instructions as readonly Instruction[];
+  let instructions: readonly Instruction[] = plan.instructions;
   if (sponsor !== undefined) {
     const allowedUser = allowedUserAccountForDeposit(instructions, config.vaultProgramAddress);
     const owesAllowedUserRent =
       allowedUser !== undefined &&
       !(await accountExists(operation.shared.rpc, operation.shared.commitment, allowedUser));
     const [sponsored, rent] = await Promise.all([
-      sponsorMissingAtaCreates(operation.shared, instructions, sponsor),
+      sponsorMissingAtaCreates(operation.shared, instructions, sponsor, shareAta),
       owesAllowedUserRent
         ? minimumBalanceForRentExemption(runtime.rpcUrl, VEDA_ALLOWED_USER_ACCOUNT_SIZE)
         : undefined,
@@ -1392,7 +1396,7 @@ export async function buildVedaQueuedWithdrawalRequestPlan(
 
   const sponsor =
     input.rentPayer === undefined || input.rentPayer === input.owner ? undefined : input.rentPayer;
-  let instructions = sdkPlan.instructions as readonly Instruction[];
+  let instructions: readonly Instruction[] = sdkPlan.instructions;
   if (sponsor !== undefined) {
     const accountSizes = queuedWithdrawalOwnerFundedAccountSizes(
       instructions,
