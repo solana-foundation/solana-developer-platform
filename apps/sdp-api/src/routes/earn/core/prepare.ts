@@ -93,6 +93,7 @@ import {
   assertStrategyTokenAmount,
   strategySharesForTokenAmount,
 } from "@/services/earn/strategy-terms";
+import { custodyTransactionSummary } from "@/services/earn/transaction-summary";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
@@ -287,18 +288,31 @@ async function preparedTransactionAction(
   fee: VaultFeeMode | undefined,
   kind: "earn.strategy_transaction" | "earn.queued_transaction"
 ): Promise<PreparedOperationAction> {
-  const { transaction, lastValidBlockHeight, feeMode } =
+  const { transaction, lastValidBlockHeight, feeMode, lookupTables } =
     "unsignedTransaction" in built
       ? {
           transaction: built.unsignedTransaction,
           lastValidBlockHeight: built.lastValidBlockHeight,
           feeMode: built.feeMode,
+          lookupTables: built.build.lookupTables,
         }
       : {
           transaction: built.unsigned_transaction,
           lastValidBlockHeight: built.last_valid_block_height,
           feeMode: built.fee_mode,
+          lookupTables: built.lookupTables,
         };
+  const bytes = Uint8Array.from(getBase64Encoder().encode(transaction));
+  if (source.wallet !== null) {
+    terms.transactionSummary = custodyTransactionSummary({
+      walletId: source.wallet.id,
+      bytes,
+      lookupTables,
+      feeMode,
+      providerExecuted: fee?.kind === "provider-executed",
+      lastValidBlockHeight,
+    });
+  }
   // The provider sets compute pricing and can add instructions after approval.
   // Pricing SDP's input message would understate the wallet's liability.
   if (fee?.kind === "provider-executed") {
@@ -309,7 +323,7 @@ async function preparedTransactionAction(
   try {
     const { fee } = await getTransactionNetworkFee(
       createClusterRpc({ timeoutMs: 2_000 }),
-      Uint8Array.from(getBase64Encoder().encode(transaction)),
+      bytes,
       "confirmed"
     );
     terms.fees = [

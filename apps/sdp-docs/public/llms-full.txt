@@ -1281,7 +1281,8 @@ follow [its instructions](/docs/earn/integration-details#next-actions).
 
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
 `source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`. When
-`nextAction.type` is `submit`, omit `signedTransaction`. Follow any
+`nextAction.type` is `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+and omit `signedTransaction`. Follow any
 [approval instructions](/docs/earn/integration-details#async-custody-execution).
 
 ---
@@ -1311,7 +1312,8 @@ The owner pays by default. You can name a separate `feePayer` that also
 signs, or [request SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee).
 A program the transaction invokes cannot pay its fees.
 
-For `source.walletId`, submit without `signedTransaction`. Your
+For `source.walletId`, [review the custody transaction](/docs/earn/integration-details#review-a-custody-transaction)
+and submit without `signedTransaction`. Your
 [custody provider](/docs/earn/integration-details#async-custody-execution)
 may also require approval or broadcast the transaction itself.
 
@@ -1589,6 +1591,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `nextAction` | Whether to sign, submit, select a route, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
+| `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
 | `canCancel` | Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
@@ -1946,7 +1949,8 @@ signing and show them to anyone you ask to sign.
 
 ## Sign and submit
 
-For a custody wallet, call `/submit` with `actionId` and `version` only.
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+alongside the quoted amounts. Call `/submit` with `actionId` and `version` only.
 Follow any [provider approval steps](/docs/earn/integration-details#async-custody-execution).
 Async providers broadcast the transaction and charge fees to the wallet.
 Fund it with SOL even when `terms.fees` is `null`.
@@ -2439,6 +2443,9 @@ cancel the preparation at `POST /v1/operations/{operationId}/cancel`.
 
 ## Sign, submit and track
 
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+for the selected route. A refresh replaces that review.
+
 Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
@@ -2731,7 +2738,7 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 | `sign_transaction` | Sign the unchanged `transaction` with the owner's wallet and any `feePayer`. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is available and pays nothing. Choose an `id` from `terms.options`. Send it as `optionId` to `/refresh` and review the new terms. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
+| `submit` | SDP custody wallets only. [Review the transaction](#review-a-custody-transaction). Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
 | `sign_in_provider` | Follow `instructions` or `handoffUrl` to approve with your provider before `expiresAt` if supplied. Keep polling. Don't submit again. |
 | `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
@@ -2753,6 +2760,39 @@ check the operation first. Only submit the same signed bytes, and only if
 the wallet kept the original message and blockhash. Never prepare a
 replacement just because the status is still `prepared`.
 
+## Review a custody transaction
+
+When `nextAction.type` is `submit`, read `terms.transactionSummary` before
+authorizing the deposit or withdrawal. Log it with the operation ID, `actionId`,
+`version` and the rest of `terms`. A refresh replaces the action and version.
+Review the new pair before submitting, even if the amount stayed the same.
+
+1. Check `walletId` and `network`. Compare the mint and decimal value in
+   `terms.inputAmount` with the amount you intend to spend. Check
+   `terms.estimate`, `terms.minimum` and any `terms.swap` or `terms.payout`
+   for the output assets and limits. A recovery can have no payout.
+2. Check `feePayer` against the expected Solana address. `feeKind` identifies
+   who pays even when `terms.fees` is `null`. A missing quote leaves the
+   fee unknown. Account rent is separate.
+3. Compare each `instructions` entry with your policy in order. Check
+   `programAddress` and each account's `address`, `signer` and `writable`
+   flags. These permissions apply across the message. Repeated accounts
+   keep their positions. The list covers top-level calls only.
+4. Compare `dataLength` and `dataSha256` with the raw instruction data in
+   the custody request when available. Hash the bytes before any base64
+   encoding and compare lowercase hex. A `null` `name` means SDP couldn't
+   identify the instruction. A matching program alone doesn't verify a call.
+
+`providerChanges` is `none` when the provider signs the reviewed message
+unchanged. Its `lastValidBlockHeight` limits that message. With `unknown`,
+the provider can add instructions and set fees. Check the final request at
+the provider and follow the [approval deadline](#async-custody-execution).
+
+The summary contains no signing bytes. It's absent for owner signing,
+route selection, older preparations and wallets outside the API key's
+scope. Project history can still show the operation. If your policy
+requires a review and details are missing, stop before submitting.
+
 ## Async custody execution
 
 For async custody, approve the request at the provider. The provider
@@ -2763,10 +2803,10 @@ provider can add instructions and set a priority fee, so `terms.fees` is
 
 1. Call `/submit` once without `signedTransaction`. Keep polling the same
    operation, even if you don't know whether the provider got the request.
-2. For `sign_in_provider`, approve at the provider. Send
-   `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
-   a comma-separated list. SDP ignores unknown features.
+2. For `sign_in_provider`, check `nextAction.expiresAt` before approving
+   at the provider. Both operation `GET` endpoints return the UTC deadline
+   to API keys when known. The `custody-deadline` feature header is optional.
+   There's no approval deadline at preparation.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -37045,6 +37085,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -37277,7 +37371,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
+- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.
 
   Same fields as `200`.
 
@@ -37866,6 +37960,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -38098,7 +38246,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
+- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction) with the amounts, then omit `signedTransaction`. SDP requests signing through the connected provider.
 
   Same fields as `200`.
 
@@ -38469,7 +38617,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`sdp-operation-features`** · `string`
 
-  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
+  Comma-separated list of features. API keys receive nextAction.expiresAt for pending custody approvals when known. The custody-deadline token remains optional. Unknown features are ignored.
 
 ## Responses
 
@@ -38672,6 +38820,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
 
         - **`inputAmount`** · `object | null`
 
@@ -39203,7 +39405,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`sdp-operation-features`** · `string`
 
-  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
+  Comma-separated list of features. API keys receive nextAction.expiresAt for pending custody approvals when known. The custody-deadline token remains optional. Unknown features are ignored.
 
 ## Responses
 
@@ -39406,6 +39608,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
 
         - **`inputAmount`** · `object | null`
 
@@ -40084,6 +40340,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -40533,13 +40843,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Refresh an operation
 Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
-> Updates the terms or selects a withdrawal route before submission.
+> Updates terms or selects a withdrawal route.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/refresh`
 
-You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.
+Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -40770,6 +41080,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
 
         - **`inputAmount`** · `object | null`
 
@@ -41470,6 +41834,60 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`transactionSummary`** · `object`
+
+          Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations.
+
+          - **`walletId`** · `string` · required · min length 1 · max length 256
+
+            SDP custody wallet authorizing this action.
+
+          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+
+          - **`feePayer`** · `string` · required · min length 1 · max length 256
+
+            Solana address that pays the network fee on the reviewed message.
+
+          - **`feeKind`** · `string` · required · one of `network_wallet`, `network_partner`, `network_sponsored`
+
+            Who pays, even when terms.fees is null.
+
+          - **`providerChanges`** · `string` · required · one of `none`, `unknown`
+
+            With none, the custody provider signs the reviewed message unchanged. With unknown, the provider controls broadcast and can add a nonce, change compute instructions and set fees. Those changes are unavailable at preparation.
+
+          - **`lastValidBlockHeight`** · `string | null` · required · pattern `^\d+$`
+
+            Last valid Solana block height for the reviewed transaction. Null for provider broadcast. For pending approvals, check nextAction.expiresAt.
+
+          - **`instructions`** · `object[]` · required
+
+            Top-level instructions in execution order, before custody provider changes. Excludes inner calls.
+
+            - **`programAddress`** · `string` · required · min length 1 · max length 256
+
+            - **`name`** · `string | null` · required · min length 1 · max length 256
+
+              Recognized instruction name, or null when SDP has no decoder for this call.
+
+            - **`accounts`** · `object[]` · required
+
+              Accounts in instruction order, with transaction-wide permissions. Repeated accounts retain their positions.
+
+              - **`address`** · `string` · required · min length 1 · max length 256
+
+              - **`signer`** · `boolean` · required
+
+              - **`writable`** · `boolean` · required
+
+            - **`dataLength`** · `integer` · required · min 0
+
+              Instruction data length in bytes.
+
+            - **`dataSha256`** · `string` · required · pattern `^[0-9a-f]{64}$`
+
+              Lowercase hex SHA-256 of the raw instruction data. Compare with the same instruction in the custody request.
 
         - **`inputAmount`** · `object | null`
 
@@ -45349,6 +45767,16 @@ Fireblocks uses [provider-submitted program calls](https://developers.fireblocks
 Enable a hot workspace and a **Program Call** policy permitting the SDP API user,
 vault, programs and destinations, with your required approvers and designated signer.
 Transfer policies alone do not authorize program calls.
+
+For an Earn deposit or withdrawal, [review the transaction](/docs/earn/integration-details#review-a-custody-transaction)
+before submitting. Match the source vault and network, then compare each
+`terms.transactionSummary.instructions` program and its writable accounts
+with your approved programs and destinations. Check swap and account setup
+instructions too. Keep your approval rules in place for unfamiliar calls.
+
+The review covers SDP's request. Fireblocks adds the durable nonce and
+can change compute instructions and priority fees. Check those separately
+in Fireblocks. The vault pays, even when `terms.fees` is `null`.
 
 SDP sends an unsigned transaction with `signOnly: false` and `useDurableNonce: true`.
 Fireblocks manages approvals, the transaction lifetime, fees and broadcast. Fund the
