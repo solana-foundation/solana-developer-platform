@@ -188,7 +188,11 @@ beforeEach(() => {
       lastValidBlockHeight: 100n,
     },
   }));
-  mocks.compile.mockReturnValue({ bytes: Uint8Array.of(1), lastValidBlockHeight: "100" });
+  mocks.compile.mockReturnValue({
+    lookupTables: {},
+    bytes: Uint8Array.of(1),
+    lastValidBlockHeight: "100",
+  });
 });
 
 afterEach(() => {

@@ -134,34 +134,40 @@ describe("earnActivityWallet", () => {
 });
 
 describe("rememberActivityOwners", () => {
+  const row = (address: string, wallet: string) => ({
+    walletTarget: { kind: "customer", address } as const,
+    wallet,
+  });
+
   it("adds the customers rows name and forgets none the next rows leave out", () => {
     const first = rememberActivityOwners(new Map(), [
-      { owner: ACME, wallet: "acme" },
-      { owner: ACME, wallet: "acme" },
-      { wallet: "Treasury" },
+      row(ACME, "acme"),
+      row(ACME, "acme"),
+      { walletTarget: { kind: "wallet", id: "cwlt_treasury" }, wallet: "Treasury" },
+      { wallet: "—" },
     ]);
     expect([...first]).toEqual([[ACME, "acme"]]);
-    const second = rememberActivityOwners(first, [{ owner: UNNAMED, wallet: "HN7cAB…e4YWrH" }]);
+    const second = rememberActivityOwners(first, [row(UNNAMED, "HN7cAB…e4YWrH")]);
     expect([...second.keys()]).toEqual([ACME, UNNAMED]);
   });
 
   it("calls a customer by the ID its newest row carries, and never by its address again", () => {
-    const byAddress = { owner: UNNAMED, wallet: "HN7cAB…e4YWrH" };
-    const byId = { owner: UNNAMED, wallet: "beta-fund" };
+    const byAddress = row(UNNAMED, "HN7cAB…e4YWrH");
+    const byId = row(UNNAMED, "beta-fund");
     const before = rememberActivityOwners(new Map(), [byAddress]);
     const named = rememberActivityOwners(before, [byId, byAddress]);
     expect([...named]).toEqual([[UNNAMED, "beta-fund"]]);
     // Not every read carries the ID, so a row without it says nothing new.
     expect(rememberActivityOwners(named, [byAddress])).toBe(named);
 
-    const rows = [{ owner: UNNAMED, wallet: "beta-fund-2" }, byId];
+    const rows = [row(UNNAMED, "beta-fund-2"), byId];
     const renamed = rememberActivityOwners(named, rows);
     expect([...renamed]).toEqual([[UNNAMED, "beta-fund-2"]]);
     expect(rememberActivityOwners(renamed, rows)).toBe(renamed);
   });
 
   it("hands back the same wallets when the rows name no new one, so a render settles", () => {
-    expect(rememberActivityOwners(owners, [{ owner: ACME, wallet: "acme" }])).toBe(owners);
+    expect(rememberActivityOwners(owners, [row(ACME, "acme")])).toBe(owners);
     expect(rememberActivityOwners(owners, [])).toBe(owners);
   });
 });

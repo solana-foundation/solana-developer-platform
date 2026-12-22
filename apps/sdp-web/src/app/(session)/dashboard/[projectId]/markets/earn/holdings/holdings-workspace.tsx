@@ -29,6 +29,7 @@ import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { TabRowReadStamp } from "@/components/read-stamp";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
+import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import { EarnHoldingsWorkspaceContent } from "./holdings-workspace-content";
@@ -159,6 +160,7 @@ export function EarnHoldingsWorkspace({
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
   // newest page. The stamp spins until every read has settled.
   const refreshHoldings = async () => {
+    replaceDashboardSearchParams({ activityPage: null });
     await Promise.allSettled([
       refreshHoldingsBalances(),
       shelf.refresh(),
@@ -214,6 +216,7 @@ export function EarnHoldingsWorkspace({
           onReview={openReview}
           positions={positions}
           shelf={shelf.strategies}
+          shelfFailed={Boolean(shelf.error)}
           strategies={catalogueStrategies}
           wallets={wallets}
           walletsFailed={Boolean(walletsError)}

@@ -2,6 +2,7 @@ import type { OperationSource } from "@sdp/types/operations";
 import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { FilterMenuSearchOption } from "@sdp/ui/filter-menu";
 import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
+import type { IdentityTarget } from "@/components/dashboard-identity";
 import { shortenMarketAddress } from "./earn-format";
 import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
 
@@ -15,17 +16,18 @@ export type EarnActivityOwners = ReadonlyMap<string, string>;
  * the address was read without it and never takes it away.
  *
  * @param known - The wallets rows have named so far.
- * @param rows - Activity's rows, newest first: `owner` is a customer wallet's address, `wallet`
- *   what it is called.
+ * @param rows - Activity's rows, newest first: `walletTarget` says whose wallet each moved, and
+ *   `wallet` what it is called.
  * @returns The wallets known now, `known` itself when the rows change none.
  */
 export function rememberActivityOwners(
   known: EarnActivityOwners,
-  rows: readonly { owner?: string; wallet: string }[]
+  rows: readonly { walletTarget?: IdentityTarget; wallet: string }[]
 ): EarnActivityOwners {
   const next = new Map(known);
-  for (const { owner, wallet } of rows.toReversed()) {
-    if (owner === undefined) continue;
+  for (const { walletTarget, wallet } of rows.toReversed()) {
+    if (walletTarget?.kind !== "customer") continue;
+    const owner = walletTarget.address;
     const hasId = wallet !== shortenMarketAddress(owner);
     if (hasId || !next.has(owner)) next.set(owner, wallet);
   }

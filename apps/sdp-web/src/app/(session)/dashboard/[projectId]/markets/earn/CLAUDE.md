@@ -118,17 +118,26 @@ its active ids (`useEarnActiveMovementIds`) once, then only when the feed names
 active work no walk has seen, so a completion reads nothing and its row stays
 listed. Neither read polls, so the list stays one batched poll, and the feed and
 these reads never write each other's caches: SWR drops a read in flight when its
-key is mutated. The feed keeps the last 100 operations it watched end (`ended`),
-which Activity lists, so a movement that ends past the feed's newest page keeps
-its row and final word under a filter. The read stamp re-reads the filtered
-reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
-(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps each
-filter's pages beside its read, never in its cache, and they belong to the
-read they follow, so a refresh clears a failed page, drops one still loading,
-and holds Load more until the newest page is read.
+key is mutated. Customers and All, which the feed does not list, read their
+newest page again on return and on focus. The feed keeps the last 100 operations
+it watched end (`ended`), which Activity lists, so a movement that ends past the
+feed's newest page keeps its row and final word under a filter. The read stamp
+re-reads the filtered reads (`isEarnFilteredMovementKey`) and turns the list back
+to its first page (the feed's `refreshes`, `usePagedList`'s `restart`). Load more
+keeps each filter's pages in a cache key of their own (`movementOlderPages`), so
+Back restores them, and they belong to the read they follow, so a refresh clears
+a failed page, drops one still loading, and holds Load more until the newest
+page is read.
 A row's word is the feed's projection, never the stored status a read matched. A
 withdrawal names no strategy or wallet until SDP records its movement, so a row
 the API listed under one belongs to it (`matchesEarnMovementQuery`).
+
+The URL holds the Filter and the page (`earnActivityParams` writes them,
+`readEarnActivityParams` reads them back), so Back from the strategy, wallet or
+customer a row links to (`DashboardIdentity`) lands on the same rows. A strategy
+or wallet the Filter does not offer leaves the URL. Until the shelf or the
+wallets that say so are read, Activity lists and requests nothing, so a restored
+filter never shows as if it were off.
 
 Wallet (`earn-activity-wallets.ts`) sends a custody wallet's id as `walletId`
 and a customer's address as `ownerAddress`. The API refuses either in a scope

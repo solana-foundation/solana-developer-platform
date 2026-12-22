@@ -35,7 +35,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       .string()
       .optional()
       .describe(
-        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
+        "Comma-separated list of features. API keys receive nextAction.expiresAt for pending custody approvals when known. The custody-deadline token remains optional. Unknown features are ignored."
       ),
   });
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
@@ -119,7 +119,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       submit:
         "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](/docs/earn/integration-details#async-custody-execution).",
       refresh:
-        "Updates the terms or selects a withdrawal route before submission. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
+        "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:
         "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.",
     };

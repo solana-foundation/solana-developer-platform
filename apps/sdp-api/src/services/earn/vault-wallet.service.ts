@@ -205,7 +205,7 @@ export type WalletBuiltTransaction = Pick<
   | "payout_swap_input"
   | "unsigned_transaction"
   | "last_valid_block_height"
->;
+> & { lookupTables?: UnsignedVaultTransaction["lookupTables"] };
 
 /** A wallet deposit build. The open cluster scope decides its environment and cluster. */
 export type WalletDepositBuildInput = WalletBuildContext & {
@@ -700,7 +700,7 @@ export async function buildWalletDepositTransaction(
   });
   return {
     kind: "built",
-    built,
+    built: { ...built, lookupTables: unsigned.lookupTables },
     swap: swapLeg,
     quote,
   };
@@ -1095,7 +1095,8 @@ export async function buildWalletWithdrawalTransaction(
     createdBy: input.userId ?? null,
     initiatedByKeyId: input.apiKeyId ?? null,
   });
-  return swapLeg === undefined ? built : { ...built, payoutSwap: swapLeg };
+  const result = { ...built, lookupTables: unsigned.lookupTables };
+  return swapLeg === undefined ? result : { ...result, payoutSwap: swapLeg };
 }
 
 export interface VerifiedSignedWalletTransaction {

@@ -9,9 +9,9 @@ Every route follows these rules:
 - [Authentication](/docs/developing-with-sdp/authentication): send an API key in the `Authorization` header. Its grants decide what it can do.
 - [Environments](/docs/developing-with-sdp#environments): a project runs in sandbox (devnet) or production (mainnet-beta), and its keys work in that environment only.
 - [Idempotency](/docs/developing-with-sdp/idempotency): send an `Idempotency-Key` to retry a mutation safely. Routes that move money require one.
-- [Errors](/docs/reference/conventions/errors): one error envelope, with a code to branch on.
+- [Errors](/docs/reference/conventions/errors): handle JSON errors and edge rejections.
 - [Pagination](/docs/reference/conventions/pagination): lists return one page at a time.
-- [Rate limits](/docs/reference/conventions/rate-limits): each API key gets a set number of requests per minute.
+- [Rate limits](/docs/reference/conventions/rate-limits): API keys have individual quotas and can share an IP limit.
 - [Versioning](/docs/reference/conventions/versioning): the version is in the path, and a breaking change gets a new one.
 
-A successful JSON response wraps its payload in `data`, with `meta.requestId` beside it. A `204` has no body, and the health checks answer with their own. Every response also carries the request ID in `X-Request-ID`: quote it when you report a problem.
+A successful JSON response wraps its payload in `data`, with `meta.requestId` beside it. A `204` has no body, and the health checks answer with their own. Quote the API's `X-Request-ID` when you report a problem. For an [edge rejection](/docs/reference/conventions/errors#edge-rejections), include `X-Cloud-Trace-Id` if available.

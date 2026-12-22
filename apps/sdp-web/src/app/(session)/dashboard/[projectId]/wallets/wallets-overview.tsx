@@ -29,6 +29,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { WalletsToolbarRowHold } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
+import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import { ReadStamp } from "@/components/read-stamp";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -176,12 +177,14 @@ function WalletIdentifier({
   return (
     <div className="min-w-0">
       <dt className="text-meta text-tertiary">{label}</dt>
-      <dd className="relative z-10 flex min-w-0 items-center gap-1.5">
+      <dd className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 truncate text-body text-primary">
           <span aria-hidden="true">{displayValue}</span>
           <span className="sr-only">{value}</span>
         </span>
-        <WalletMetadataCopyButton value={value} label={copyLabel} tooltip={value} />
+        <span className="relative z-10">
+          <WalletMetadataCopyButton value={value} label={copyLabel} tooltip={value} />
+        </span>
       </dd>
     </div>
   );
@@ -283,11 +286,11 @@ function WalletsList({
       </TableHeader>
       <TableBody>
         {items.map((item) => (
-          <TableRow key={item.wallet.walletId}>
+          <TableRow key={item.wallet.walletId} className={DASHBOARD_TABLE_ROW_LINK.row}>
             <TableCell>
               <Link
                 href={item.href}
-                className="flex min-w-0 items-center gap-3 text-primary underline-offset-4 hover:underline"
+                className={`${DASHBOARD_TABLE_ROW_LINK.link} flex min-w-0 items-center gap-3 text-primary underline-offset-4 hover:underline`}
               >
                 {item.provider ? <WalletProviderMark provider={item.provider} size="nav" /> : null}
                 <span className="truncate">{item.name}</span>
@@ -307,15 +310,17 @@ function WalletsList({
                   <span aria-hidden="true">{formatWalletMeta(item.wallet.publicKey, 4, 4)}</span>
                   <span className="sr-only">{item.wallet.publicKey}</span>
                 </span>
-                <WalletMetadataCopyButton
-                  value={item.wallet.publicKey}
-                  label={t("DashboardCustody.walletAddress")}
-                  tooltip={item.wallet.publicKey}
-                />
+                <span className="relative z-10">
+                  <WalletMetadataCopyButton
+                    value={item.wallet.publicKey}
+                    label={t("DashboardCustody.walletAddress")}
+                    tooltip={item.wallet.publicKey}
+                  />
+                </span>
               </span>
             </TableCell>
             <TableCell>
-              <div className="flex justify-end">
+              <div className="relative z-10 flex justify-end">
                 <WalletRowActions
                   item={item}
                   pinned={favoriteIds.has(item.wallet.walletId)}

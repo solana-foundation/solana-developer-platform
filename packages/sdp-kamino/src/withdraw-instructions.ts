@@ -8,6 +8,7 @@ import {
 } from "@solana-program/token";
 import { SdpKaminoError } from "./errors";
 import type { ShareTokenAccountBalance } from "./share-balances";
+import { KVAULT_DISCRIMINATORS } from "./vault-instruction";
 
 /**
  * Instruction verification for a K-Vault exit.
@@ -46,9 +47,9 @@ export interface RoleTaggedInstruction {
  */
 export const KVAULT_SHARE_REDEEMING_DISCRIMINATORS: readonly Uint8Array[] = [
   // kvault `withdraw` (draws from reserves as needed).
-  Uint8Array.from([183, 18, 70, 156, 148, 109, 161, 34]),
+  Uint8Array.from(KVAULT_DISCRIMINATORS.withdraw),
   // kvault `withdraw_from_available` (vault-idle liquidity only).
-  Uint8Array.from([19, 131, 112, 155, 170, 220, 34, 57]),
+  Uint8Array.from(KVAULT_DISCRIMINATORS.withdraw_from_available),
 ];
 
 /**
