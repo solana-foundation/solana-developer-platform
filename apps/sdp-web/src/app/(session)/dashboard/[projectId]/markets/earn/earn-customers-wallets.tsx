@@ -409,8 +409,8 @@ function walletListRead(
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
   if (!isSameList) return { status: "loading" };
-  const unsettled = !isCurrent || customers.total > 0 || (!filtered && isReading);
-  if (customers.customers.length === 0 && unsettled) return { status: "loading" };
+  if (customers.customers.length === 0 && (!isCurrent || (!filtered && isReading)))
+    return { status: "loading" };
   return {
     status: "read",
     rows: customers.customers.map((customer) => customerWalletRow(customer, view)),
@@ -494,7 +494,7 @@ export function CustomersByWallet({
           />
         }
       >
-        {total > WALLET_PAGE_SIZES[0] ? (
+        {(customers.customers?.total ?? 0) > WALLET_PAGE_SIZES[0] ? (
           <RowsPerPageSelect onChange={resize} sizes={WALLET_PAGE_SIZES} value={pageSize} />
         ) : null}
         <SearchInput
