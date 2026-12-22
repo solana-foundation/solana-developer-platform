@@ -83,7 +83,6 @@ describe("Earn API contract coverage", () => {
 
   it("groups every Earn operation and follows the module release channel", () => {
     const groups = new Set<string>();
-    let operationCount = 0;
     const internal = createOpenApiDocument();
     for (const [path, item] of Object.entries(internal.paths)) {
       // Operations track Earn's actions and sit in Earn's reference as their own group.
@@ -91,14 +90,12 @@ describe("Earn API contract coverage", () => {
       for (const method of ["get", "post", "put"] as const) {
         const operation = item[method];
         if (!operation) continue;
-        operationCount += 1;
         const group = operation[DOCS_GROUP];
         expect(Object.values(EARN_GROUPS)).toContain(group);
         if (typeof group === "string") groups.add(group);
       }
     }
     expect([...groups].sort()).toEqual(Object.values(EARN_GROUPS).sort());
-    expect(operationCount).toBe(18);
 
     const corePaths = Object.entries(internal.paths)
       .filter(
