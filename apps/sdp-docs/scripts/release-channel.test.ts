@@ -309,7 +309,7 @@ describe("docs follow the release channel", () => {
     assert.match(compiledText(PAGE, EXPERIMENTAL), /Stripe/);
   });
 
-  it("shows only the operation quotas the channel publishes", () => {
+  it("labels the Earn quotas only on channels that publish them", () => {
     const source = "<MeteredQuotaTable />\n";
     const surface: PublicSurface = {
       ...EXPERIMENTAL,
@@ -319,11 +319,13 @@ describe("docs follow the release channel", () => {
       },
     };
     assert.equal(expandDocsBlocks(source, "rate-limits.mdx", { surface: STABLE }).trim(), "");
-    assert.match(
-      expandDocsBlocks(source, "rate-limits.mdx", { surface }),
-      /Earn position reads \| 30 \| 120/
-    );
-    assert.match(compiledText(source, surface), /Earn position reads/);
+    assert.doesNotMatch(compiledText(source, STABLE), /Earn/);
+    const markdown = expandDocsBlocks(source, "rate-limits.mdx", { surface });
+    assert.match(markdown, /Earn operations only/);
+    assert.match(markdown, /Earn position reads \| 30 \| 120/);
+    const compiled = compiledText(source, surface);
+    assert.match(compiled, /Earn operations only/);
+    assert.match(compiled, /Earn position reads/);
   });
 
   it("indexes the blocks' rows for search", () => {

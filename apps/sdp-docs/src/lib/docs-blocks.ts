@@ -49,7 +49,7 @@ import { apiUrl, canonicalSite } from "./site";
  *   dedupes on the request id, and for how long.
  * - `<ApiKeyGrantsTable />`: the actions an API key can be granted, by module.
  * - `<RateLimitTable />`: the API's general limits with and without a key.
- * - `<MeteredQuotaTable />`: additional actor and organization quotas on this channel.
+ * - `<MeteredQuotaTable />`: actor and organization quotas for Earn where published.
  * - `<TutorialLinks />`: tutorials available on this build.
  * - `<ApiExample operation="..." />`: a request from the public reference and
  *   snippet model.
@@ -174,7 +174,7 @@ const BLOCKS = {
   MeteredQuotaTable: ({ rateLimits }) => {
     if (rateLimits.metered.length === 0) return "";
     return [
-      "Each row has a separate quota. Operations in the same row share both limits.",
+      "This table covers Earn operations only. Each row has its own pair of quotas. Operations in the same row share both limits.",
       table(
         [
           `Requests per ${windowLabel(rateLimits.windowSeconds)}`,

@@ -858,7 +858,7 @@ across projects. Another key can use the last request in that shared quota.
 The general limit still applies, so requests to other endpoints can also
 leave you with fewer calls.
 
-Each row has a separate quota. Operations in the same row share both limits.
+This table covers Earn operations only. Each row has its own pair of quotas. Operations in the same row share both limits.
 
 | Requests per minute | Per key or member | Per organization |
 | --- | --- | --- |
