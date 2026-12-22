@@ -1,3 +1,5 @@
+import type { MeteredQuotaConfig } from "@/middleware/metered-quota";
+
 /** Each name identifies one actor counter and one shared organization counter. */
 export const EARN_QUOTAS = {
   positions: {
@@ -18,6 +20,6 @@ export const EARN_QUOTAS = {
     actorMax: 60,
     orgMax: 240,
   },
-} as const;
+} as const satisfies Record<string, MeteredQuotaConfig & { operation: string }>;
 
 export type EarnQuota = (typeof EARN_QUOTAS)[keyof typeof EARN_QUOTAS];
