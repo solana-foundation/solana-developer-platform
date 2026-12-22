@@ -92,7 +92,7 @@ export const SDP_TERMS: {
   version: "2026-12-22",
   title: "Terms of Use",
   effectiveDate: "Last Modified: December 22, 2026",
-  enforcedFrom: null,
+  enforcedFrom: "2027-01-04T17:00:00.000Z",
   sections: parseSdpTermsMarkdown(SDP_TERMS_MARKDOWN),
 };
 
