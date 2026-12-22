@@ -187,8 +187,9 @@ function stripImports(source: string): string {
 
 /** Recognizes direct schemas and the schemas returned by a request-scoped selector. */
 function containsValidator(chain: string, validator: string): boolean {
-  const schema = /^validateBody\((\w+)$/.exec(validator)?.[1];
-  if (schema === undefined) return chain.includes(validator);
+  const match = /^(validateBody|validateQuery)\((\w+)$/.exec(validator);
+  if (!match) return chain.includes(validator);
+  const [, middleware, schema] = match;
 
   function returnsSchema(expression: Expression): boolean {
     if (isParenthesizedExpression(expression)) return returnsSchema(expression.expression);
@@ -203,7 +204,7 @@ function containsValidator(chain: string, validator: string): boolean {
     if (
       isCallExpression(node) &&
       isIdentifier(node.expression) &&
-      node.expression.text === "validateBody"
+      node.expression.text === middleware
     ) {
       const argument = node.arguments[0];
       if (argument !== undefined) {
@@ -230,6 +231,18 @@ describe("validated handler wiring", () => {
     expect(containsValidator(chain, "validateBody(createTransferSchema")).toBe(true);
     expect(containsValidator(chain, "validateBody(walletTransferSchema")).toBe(true);
     expect(containsValidator(chain, "validateBody(otherSchema")).toBe(false);
+  });
+
+  it("recognizes both query selector branches with a custom error formatter", () => {
+    const chain =
+      '.get("/", validateQuery((c) => isDashboard(c) ? dashboardSchema : publicSchema, invalidFields), ';
+    expect(containsValidator(chain, "validateQuery(dashboardSchema")).toBe(true);
+    expect(containsValidator(chain, "validateQuery(publicSchema")).toBe(true);
+    expect(containsValidator(chain, "validateQuery(invalidFields")).toBe(false);
+    expect(containsValidator(chain, "validateBody(publicSchema")).toBe(false);
+    expect(
+      containsValidator('.post("/", validateBody(publicSchema), ', "validateQuery(publicSchema")
+    ).toBe(false);
   });
 
   it.each([
