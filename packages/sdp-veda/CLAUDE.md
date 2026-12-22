@@ -350,6 +350,22 @@ three for a sponsored first deposit or request, whose rent minima follow the
 plan. A cold read (first per endpoint and TTL) costs 8: the program
 validations, the facts fill and the asset listing come first by necessity.
 
+## Many owners are read in one operation
+
+`readVaultPositionsForOwners` opens one operation for every holding. It reads
+each referenced vault's quote accounts (vault, asset data, both mints) in one
+`getMultipleAccounts`, then each chunk of owners' Token-2022 associated share
+accounts and allowed-user records in one more (`readOwnerHoldings`). The SDK's
+own `getUserPosition` and `previewWithdraw` then run per owner, answered from
+those held batches, so a snapshot carries exactly the fields and conversion of
+`readVaultPositions`. It counts only the associated share account; it never
+lists an owner's token accounts. A holding's shares and its value can come from
+two slots, where the single read uses one. Measured 2026-12-22, warm, through
+`verify:earn-owner-batch`: devnet Test Vault, 20 owners, 26 requests per owner
+→ 3; each mainnet PRIME vault, 2 owners, 3 → 4. Each batch is followed by the
+SDK's block time for its slot, shared when two batches land on one slot, so N
+owners of one chunk (up to 50) cost 4 at most.
+
 ## Compliance approvals are not implemented
 
 A Veda vault may run in compliance mode, where a deposit needs an Ed25519-signed

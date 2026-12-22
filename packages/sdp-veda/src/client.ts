@@ -1,3 +1,4 @@
+import { toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { VedaEarnClient } from "@sdp/earn/providers/veda/client";
 import type {
   EarnProvenRpcResolver,
@@ -9,6 +10,9 @@ import type {
   EarnVaultDirectProvider,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultQueuedWithdrawalCancelInput,
@@ -56,12 +60,14 @@ import {
   previewVedaQueuedWithdrawal,
   previewVedaWithdraw,
   readVedaPosition,
+  readVedaPositionsForOwners,
   readVedaQueuedWithdrawalRequest,
   readVedaQueuedWithdrawalRequests,
   readVedaWithdrawalOptions,
 } from "./sdk";
 import type {
   VedaInstructionPlan,
+  VedaPosition,
   VedaQueuedWithdrawalRequest,
   VedaQueuedWithdrawalRequestPlan,
   VedaRuntime,
@@ -233,6 +239,7 @@ export class VedaVaultDirectClient
   implements
     EarnVaultDirectProvider,
     EarnVaultDepositQuoteProvider,
+    EarnVaultOwnerBatchProvider,
     EarnVaultQueuedWithdrawProvider,
     EarnVaultWithdrawProvider,
     EarnVaultWithdrawQuoteProvider
@@ -678,23 +685,59 @@ export class VedaVaultDirectClient
           // A full-shelf read reports HOLDINGS; an explicitly requested vault may
           // still return a truthful zero balance.
           if (readAllHoldings && position.shares === "0") return [];
-          return [
-            {
-              providerReference: String(position.vault),
-              owner: String(position.owner),
-              cluster: position.cluster,
-              shares: position.shares,
-              withdrawableShares: position.withdrawableShares,
-              unlockTimestamp: position.unlockTimestamp,
-              ...(position.tokenValue === undefined ? {} : { tokenValue: position.tokenValue }),
-              tokenMint: String(position.tokenMint),
-              shareMint: String(position.shareMint),
-            },
-          ];
+          return [toEarnVaultPositionSnapshot(position)];
         });
       }
     );
   }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    return this.withRuntime(
+      ctx,
+      "Reading vault positions",
+      async (runtime, config, assertActive) => {
+        const results = await readVedaPositionsForOwners(
+          runtime,
+          config,
+          input.holdings.map(({ owner, providerReference }) => ({
+            owner,
+            vault: providerReference,
+          })),
+          assertActive
+        );
+        return toOwnerPositionsRead(
+          input.holdings,
+          results,
+          toEarnVaultPositionSnapshot,
+          (cause) =>
+            new SdpVedaError(
+              "VAULT_UNREADABLE",
+              `Veda could not read any of ${input.holdings.length} requested vault positions.`,
+              { cause }
+            )
+        );
+      }
+    );
+  }
+}
+
+function toEarnVaultPositionSnapshot(position: VedaPosition): EarnVaultPositionSnapshot {
+  const snapshot: EarnVaultPositionSnapshot = {
+    providerReference: String(position.vault),
+    owner: String(position.owner),
+    cluster: position.cluster,
+    shares: position.shares,
+    withdrawableShares: position.withdrawableShares,
+    unlockTimestamp: position.unlockTimestamp,
+    tokenMint: String(position.tokenMint),
+    shareMint: String(position.shareMint),
+  };
+  if (position.tokenValue !== undefined) snapshot.tokenValue = position.tokenValue;
+  return snapshot;
 }
 
 function hasReadableInnerInstructions({

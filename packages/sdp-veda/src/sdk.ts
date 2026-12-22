@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
 import {
@@ -1754,14 +1755,118 @@ export async function readVedaPosition(
 ): Promise<VedaPosition> {
   const unreadable = (cause: unknown) => vaultUnreadable(input.vault, config.cluster, cause);
   const operation = await openVaultOperation(runtime, config, input.vault, unreadable);
-  const { vaultClient } = operation;
-  let position: z.infer<typeof userPositionSchema>;
   try {
     const accounts = await Promise.all([
       vaultQuoteAccounts(config, operation.facts, input.vault, operation.assetMint),
       holderAccounts(config, operation.facts, input.vault, input.owner),
     ]);
     await holdAccounts(operation.shared, accounts.flat());
+  } catch (cause) {
+    throw unreadable(cause);
+  }
+  return heldVedaPosition(runtime, config, operation, input, unreadable);
+}
+
+interface OwnerVault {
+  vault: Address;
+  operation: VaultOperation;
+  quoteAccounts: Address[];
+}
+
+interface OwnerHoldingRead {
+  operation: VaultOperation;
+  input: VedaPositionInput;
+  accounts: Address[];
+}
+
+export async function readVedaPositionsForOwners(
+  runtime: VedaRuntime,
+  config: VedaClusterConfig,
+  holdings: ReadonlyArray<{ vault: string; owner: string }>,
+  assertActive: () => void
+): Promise<Array<PromiseSettledResult<VedaPosition>>> {
+  assertActive();
+  const shared = sharedClient(runtime, config);
+  const vaultReads = new Map<string, PromiseSettledResult<OwnerVault>>();
+  await Promise.all(
+    [...new Set(holdings.map((holding) => holding.vault))].map(async (reference) => {
+      try {
+        const vault = address(reference);
+        const unreadable = (cause: unknown) => vaultUnreadable(vault, config.cluster, cause);
+        const operation = await openVaultOperation(runtime, config, vault, unreadable);
+        const quoteAccounts = await vaultQuoteAccounts(
+          config,
+          operation.facts,
+          vault,
+          operation.assetMint
+        ).catch((cause: unknown) => {
+          throw unreadable(cause);
+        });
+        vaultReads.set(reference, {
+          status: "fulfilled",
+          value: { vault, operation, quoteAccounts },
+        });
+      } catch (reason) {
+        vaultReads.set(reference, { status: "rejected", reason });
+      }
+    })
+  );
+  assertActive();
+
+  const opened = [...vaultReads].flatMap(([reference, read]) =>
+    read.status === "fulfilled" ? [{ reference, read: read.value }] : []
+  );
+  try {
+    if (opened.length > 0) {
+      await holdAccounts(
+        shared,
+        opened.flatMap(({ read }) => read.quoteAccounts)
+      );
+    }
+  } catch (cause) {
+    for (const { reference, read } of opened) {
+      vaultReads.set(reference, {
+        status: "rejected",
+        reason: vaultUnreadable(read.vault, config.cluster, cause),
+      });
+    }
+  }
+
+  return readOwnerHoldings({
+    holdings,
+    assertActive,
+    derive: async (holding): Promise<OwnerHoldingRead> => {
+      const vaultRead = vaultReads.get(holding.vault);
+      if (vaultRead === undefined) {
+        throw vaultUnreadable(holding.vault, config.cluster, undefined);
+      }
+      if (vaultRead.status === "rejected") throw vaultRead.reason;
+      const { vault, operation } = vaultRead.value;
+      const owner = address(holding.owner);
+      return {
+        operation,
+        input: { vault, owner },
+        accounts: await holderAccounts(config, operation.facts, vault, owner),
+      };
+    },
+    fetch: (accounts) => holdAccounts(shared, accounts),
+    read: ({ operation, input }) =>
+      heldVedaPosition(runtime, config, operation, input, (cause) =>
+        vaultUnreadable(input.vault, config.cluster, cause)
+      ),
+  });
+}
+
+async function heldVedaPosition(
+  runtime: VedaRuntime,
+  config: VedaClusterConfig,
+  operation: VaultOperation,
+  input: VedaPositionInput,
+  unreadable: (cause: unknown) => SdpVedaError
+): Promise<VedaPosition> {
+  const { vaultClient } = operation;
+  let position: z.infer<typeof userPositionSchema>;
+  try {
     position = userPositionSchema.parse(await vaultClient.getUserPosition(input.owner));
   } catch (cause) {
     throw unreadable(cause);
