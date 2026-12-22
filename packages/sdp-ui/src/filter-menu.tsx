@@ -211,6 +211,19 @@ export interface FilterMenuOption<T extends string = string> {
   label: string;
 }
 
+/** Browsers report a pointer at rest as moving where a scroll brings a choice under it, or away. */
+function isResting({ movementX, movementY }: PointerEvent) {
+  return movementX === 0 && movementY === 0;
+}
+
+/**
+ * A choice the arrows scrolled past a resting pointer moves no focus: the menu would take it back
+ * from the search field they had just reached.
+ */
+function ignoreRestingPointer(event: PointerEvent) {
+  if (isResting(event)) event.preventDefault();
+}
+
 /**
  * A filter's choices as a single-select list with an "any" entry first; picking "any" clears
  * the filter.
@@ -231,13 +244,12 @@ export function FilterMenuOptions({
       value={value ?? ""}
       onValueChange={(next) => onChange(next === "" ? undefined : next)}
     >
-      <DropdownMenuRadioItem value="" className="text-body font-normal">
-        {anyLabel}
-      </DropdownMenuRadioItem>
-      {options.map((option) => (
+      {[{ value: "", label: anyLabel }, ...options].map((option) => (
         <DropdownMenuRadioItem
           key={option.value}
           value={option.value}
+          onPointerLeave={ignoreRestingPointer}
+          onPointerMove={ignoreRestingPointer}
           className="text-body font-normal"
         >
           {option.label}
@@ -265,12 +277,12 @@ function keepFocus(event: PointerEvent) {
 
 /**
  * Hover moves focus as in any menu, but never out of a search field, where it would cut a word, nor
- * to a choice the arrows scrolled under a resting pointer: Safari sends a move there too, one that
- * went nowhere.
+ * to a choice the arrows scrolled under a resting pointer.
  */
 function guardHoverFocus(event: PointerEvent) {
-  const isResting = event.movementX === 0 && event.movementY === 0;
-  if (isResting || document.activeElement instanceof HTMLInputElement) event.preventDefault();
+  if (isResting(event) || document.activeElement instanceof HTMLInputElement) {
+    event.preventDefault();
+  }
 }
 
 /**
@@ -400,6 +412,8 @@ export function FilterMenuChecks<T extends string>({
           key={option.value}
           checked={values.includes(option.value)}
           onSelect={(event) => event.preventDefault()}
+          onPointerLeave={ignoreRestingPointer}
+          onPointerMove={ignoreRestingPointer}
           onCheckedChange={(checked) =>
             onChange(
               options

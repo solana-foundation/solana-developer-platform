@@ -4,7 +4,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FilterMenu, FilterMenuOptions, FilterMenuSearchOptions } from "./filter-menu";
+import {
+  FilterMenu,
+  FilterMenuChecks,
+  FilterMenuOptions,
+  FilterMenuSearchOptions,
+} from "./filter-menu";
 import { EnglishUiI18nProvider } from "./testing/english-ui-i18n";
 
 function setViewport(width: number) {
@@ -345,6 +350,66 @@ describe("Filter section with its own search", () => {
       expect(document.activeElement).toBe(stop);
     }
   });
+
+  it.each(["one choice", "several"])(
+    "keeps the field the arrows reach when that scrolls a section of %s past a resting pointer",
+    async (kind) => {
+      setViewport(390);
+      const user = userEvent.setup();
+      const options = [{ value: "open", label: "Open" }];
+      const choices =
+        kind === "several" ? (
+          <FilterMenuChecks onChange={() => undefined} options={options} values={[]} />
+        ) : (
+          <FilterMenuOptions
+            anyLabel="Any status"
+            onChange={() => undefined}
+            options={options}
+            value={undefined}
+          />
+        );
+      render(
+        <EnglishUiI18nProvider>
+          <FilterMenu
+            label="Filter"
+            searchPlaceholder="Filter by…"
+            sections={[
+              { id: "status", label: "Status", content: choices },
+              {
+                id: "wallet",
+                label: "Wallet",
+                content: (
+                  <FilterMenuSearchOptions
+                    anyLabel="Any"
+                    onChange={() => undefined}
+                    options={[]}
+                    searchPlaceholder="Name or address"
+                    value={undefined}
+                  />
+                ),
+              },
+            ]}
+          />
+        </EnglishUiI18nProvider>
+      );
+      await user.click(screen.getByRole("button", { name: "Filter" }));
+      const open = screen.getByRole(kind === "several" ? "menuitemcheckbox" : "menuitemradio", {
+        name: "Open",
+      });
+      const field = screen.getByRole("textbox", { name: "Name or address" });
+      movePointer(open);
+      expect(document.activeElement).toBe(open);
+      await user.keyboard("{ArrowDown}");
+      const still = { pointerType: "mouse", movementX: 0, movementY: 0 };
+      fireEvent.pointerLeave(open, { ...still, relatedTarget: field });
+      expect(document.activeElement).toBe(field);
+      fireEvent.pointerMove(open, still);
+      expect(document.activeElement).toBe(field);
+      // One that really moves still takes it, as in any menu.
+      movePointer(open);
+      expect(document.activeElement).toBe(open);
+    }
+  );
 
   it.each(["Shift", "Alt", "Control", "Meta"])(
     "leaves an arrow held with %s to the field, which may select text with it",
