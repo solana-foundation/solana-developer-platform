@@ -1,7 +1,7 @@
 import { resetWisdomTreeTokenCache } from "@sdp/earn/providers/wisdomtree/connect";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
-import type { EarnMovementDirection } from "@sdp/types/earn";
+import { EARN_MOVEMENT_DIRECTIONS, type EarnMovementDirection } from "@sdp/types/earn";
 import { providerReportStatusFromData } from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
@@ -332,7 +332,7 @@ describe("an order the provider does not report", () => {
     });
   });
 
-  it.each(["deposit", "withdrawal"] as const)(
+  it.each(EARN_MOVEMENT_DIRECTIONS)(
     "marks a %s only after a day, then checks it hourly with one provider request",
     async (direction) => {
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);

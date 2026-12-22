@@ -8,7 +8,10 @@ import {
   EARN_MOVEMENT_TRANSITIONS,
   EARN_TERMINAL_MOVEMENT_STATUSES,
 } from "@sdp/types/earn";
-import type { EarnProviderReportStatus } from "@sdp/types/earn-provider-orders";
+import {
+  EARN_PROVIDER_REPORT_STATUSES,
+  type EarnProviderReportStatus,
+} from "@sdp/types/earn-provider-orders";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -322,7 +325,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(
         await ledger.transitionProviderReport({ ...order, report: report("expected") })
       ).toBeNull();
-      for (const status of ["unreported", "expected"] as const) {
+      for (const status of [...EARN_PROVIDER_REPORT_STATUSES].reverse()) {
         const change = { report: report(status) };
         for (const other of elsewhere)
           expect(await ledger.transitionProviderReport({ ...other, ...change })).toBeNull();
