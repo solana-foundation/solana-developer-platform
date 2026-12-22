@@ -7,6 +7,7 @@ import {
   getWithdrawContext,
 } from "@jup-ag/lend/earn";
 import { badRequest } from "@sdp/earn/errors";
+import { readOwnerHoldings, toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import {
   type JupiterLendCatalogueRead,
   JupiterLendEarnClient,
@@ -20,6 +21,9 @@ import type {
   EarnVaultDepositQuoteProvider,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultTransactionPlan,
@@ -253,7 +257,8 @@ export class JupiterLendVaultDirectClient
   implements
     EarnVaultWithdrawProvider,
     EarnVaultDepositQuoteProvider,
-    EarnVaultWithdrawQuoteProvider
+    EarnVaultWithdrawQuoteProvider,
+    EarnVaultOwnerBatchProvider
 {
   constructor(
     private readonly resolveProvenRpcUrl: EarnProvenRpcResolver,
@@ -687,6 +692,47 @@ export class JupiterLendVaultDirectClient
     }
   }
 
+  private async marketPosition(
+    owner: PublicKey,
+    market: AdmittedMarket,
+    account: AccountInfo<Buffer> | null | undefined,
+    accounting: () => Promise<WithdrawalAccounting>,
+    assertActive: () => void
+  ): Promise<EarnVaultPositionSnapshot | null> {
+    try {
+      this.assertShareMint(market.derivedShare, market);
+      if (account === undefined) throw new Error("Jupiter Lend share-account read was incomplete");
+      const shareAtoms = this.shareBalance(account, market);
+      assertActive();
+      if (shareAtoms === null || shareAtoms.isZero()) return null;
+      const { estimate, highestPayout, withdrawableShares } = await accounting();
+      assertActive();
+      const shares = fromAtoms(shareAtoms, market.decimals);
+      const available = BN.min(shareAtoms, withdrawableShares);
+      const immediatelyWithdrawable = highestPayout(available).lt(MIN_OPERATE_AMOUNT)
+        ? new BN(0)
+        : available;
+      const tokenValue = estimate(shareAtoms);
+      return {
+        providerReference: market.assetMint,
+        owner: owner.toBase58(),
+        cluster: "mainnet-beta",
+        shares,
+        withdrawableShares: fromAtoms(immediatelyWithdrawable, market.decimals),
+        tokenValue: fromAtoms(tokenValue, market.decimals),
+        tokenMint: market.assetMint,
+        shareMint: market.shareMint,
+      };
+    } catch (error) {
+      if (error instanceof SdpJupiterLendError) throw error;
+      throw new SdpJupiterLendError(
+        "VAULT_UNREADABLE",
+        `Could not read the Jupiter Lend ${market.symbol} position`,
+        { cause: error }
+      );
+    }
+  }
+
   async readVaultPositions(
     ctx: EarnRuntimeContext,
     input: EarnVaultPositionInput
@@ -723,64 +769,110 @@ export class JupiterLendVaultDirectClient
         return (
           await Promise.all(
             markets.map(async (market, index): Promise<EarnVaultPositionSnapshot[]> => {
-              try {
-                this.assertShareMint(market.derivedShare, market);
-                const account = accounts[index];
-                if (account === undefined)
-                  throw new Error("Jupiter Lend share-account read was incomplete");
-                const shareAtoms = this.shareBalance(account, market);
-                assertActive();
-                // A missing ATA is a confirmed zero. For full-shelf discovery that is
-                // not a holding; an exact requested-vault read still returns the
-                // truthful zero snapshot.
-                if (shareAtoms === null || shareAtoms.isZero()) {
-                  if (input.providerReferences.length === 0) return [];
-                  return [
-                    {
-                      providerReference: market.assetMint,
-                      owner: owner.toBase58(),
-                      cluster: "mainnet-beta",
-                      shares: "0",
-                      withdrawableShares: "0",
-                      tokenValue: "0",
-                      tokenMint: market.assetMint,
-                      shareMint: market.shareMint,
-                    },
-                  ];
-                }
-                const { estimate, highestPayout, withdrawableShares } =
-                  await this.withdrawalAccounting(connection, market);
-                assertActive();
-                const shares = fromAtoms(shareAtoms, market.decimals);
-                const available = BN.min(shareAtoms, withdrawableShares);
-                const immediatelyWithdrawable = highestPayout(available).lt(MIN_OPERATE_AMOUNT)
-                  ? new BN(0)
-                  : available;
-                const tokenValue = estimate(shareAtoms);
-                return [
-                  {
-                    providerReference: market.assetMint,
-                    owner: owner.toBase58(),
-                    cluster: "mainnet-beta",
-                    shares,
-                    withdrawableShares: fromAtoms(immediatelyWithdrawable, market.decimals),
-                    tokenValue: fromAtoms(tokenValue, market.decimals),
-                    tokenMint: market.assetMint,
-                    shareMint: market.shareMint,
-                  },
-                ];
-              } catch (error) {
-                if (error instanceof SdpJupiterLendError) throw error;
-                throw new SdpJupiterLendError(
-                  "VAULT_UNREADABLE",
-                  `Could not read the Jupiter Lend ${market.symbol} position`,
-                  { cause: error }
-                );
-              }
+              const position = await this.marketPosition(
+                owner,
+                market,
+                accounts[index],
+                () => this.withdrawalAccounting(connection, market),
+                assertActive
+              );
+              if (position !== null) return [position];
+              // A missing ATA is a confirmed zero. For full-shelf discovery that is
+              // not a holding; an exact requested-vault read still returns the
+              // truthful zero snapshot.
+              if (input.providerReferences.length === 0) return [];
+              return [zeroPosition(owner, market)];
             })
           )
         ).flat();
       }
     );
   }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    return this.withConnection(
+      ctx,
+      "Reading the Jupiter Lend positions",
+      async (connection, assertActive) => {
+        const accounting = new Map<AdmittedMarket, Promise<WithdrawalAccounting>>();
+        const marketAccounting = (market: AdmittedMarket): Promise<WithdrawalAccounting> => {
+          const known = accounting.get(market);
+          if (known) return known;
+          const read = this.withdrawalAccounting(connection, market);
+          accounting.set(market, read);
+          return read;
+        };
+        const results = await readOwnerHoldings({
+          holdings: input.holdings,
+          assertActive,
+          derive: ({ owner, providerReference }) => {
+            const market = this.market(providerReference);
+            const ownerKey = publicKey("owner", owner);
+            const shareAccount = associatedTokenAddress(ownerKey, market.share).toBase58();
+            return { market, owner: ownerKey, shareAccount, accounts: [shareAccount] };
+          },
+          fetch: async (addresses) => {
+            let accounts: Array<AccountInfo<Buffer> | null>;
+            try {
+              accounts = await connection.getMultipleAccountsInfo(
+                addresses.map((address) => new PublicKey(address))
+              );
+            } catch (error) {
+              throw new SdpJupiterLendError(
+                "VAULT_UNREADABLE",
+                `Could not read ${addresses.length} Jupiter Lend share accounts`,
+                { cause: error }
+              );
+            }
+            const byAddress = new Map<string, AccountInfo<Buffer> | null>();
+            addresses.forEach((address, index) => {
+              const account = accounts[index];
+              if (account !== undefined) byAddress.set(address, account);
+            });
+            return byAddress;
+          },
+          read: async (holding, accounts) =>
+            (await this.marketPosition(
+              holding.owner,
+              holding.market,
+              accounts.get(holding.shareAccount),
+              () => marketAccounting(holding.market),
+              assertActive
+            )) ?? zeroPosition(holding.owner, holding.market),
+        });
+        return toOwnerPositionsRead(
+          input.holdings,
+          results,
+          (position) => position,
+          (cause) =>
+            new SdpJupiterLendError(
+              "VAULT_UNREADABLE",
+              `Could not read any of ${input.holdings.length} requested Jupiter Lend positions`,
+              { cause }
+            )
+        );
+      }
+    );
+  }
+}
+
+type WithdrawalAccounting = Awaited<
+  ReturnType<JupiterLendVaultDirectClient["withdrawalAccounting"]>
+>;
+
+function zeroPosition(owner: PublicKey, market: AdmittedMarket): EarnVaultPositionSnapshot {
+  return {
+    providerReference: market.assetMint,
+    owner: owner.toBase58(),
+    cluster: "mainnet-beta",
+    shares: "0",
+    withdrawableShares: "0",
+    tokenValue: "0",
+    tokenMint: market.assetMint,
+    shareMint: market.shareMint,
+  };
 }

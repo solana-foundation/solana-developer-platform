@@ -78,6 +78,14 @@ unreadable, never zero. Concurrent reads share one in-flight withdrawal
 liquidity request to lite-api, under the same read-floor and 2 s join-window
 rules.
 
+`readVaultPositionsForOwners` reads every holding's associated share account
+through `getMultipleAccountsInfo` (100 accounts a request) and counts only that
+account, decoded as above. A market's rate and withdrawal liquidity are read
+once per reference, the first time a holding of it has shares. Measured on
+mainnet on 2026-12-22 for the 20 largest holders of each market: 56 and 49 RPC
+requests read per owner, 6 each read together (1 `getMultipleAccounts` plus the
+5 market reads), and one catalogue call per market instead of one per holder.
+
 ## Amount limits and rounding
 
 The admitted markets charge no fee on a direct deposit or redemption.
