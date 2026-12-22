@@ -412,6 +412,7 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
   }): Promise<"first" | "repeat" | "gone">;
   advanceRequest(input: {
     /** Finalized balance before the request consumed shares or a free intermediate. */
+    receiptSlot?: string;
     unitsBefore?: string;
     withdrawalRequestId: string;
     organizationId: string;
@@ -1810,11 +1811,17 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           .first<Record<string, unknown>>();
         if (!row) return null;
         const request = mapRequest(row);
-        if (input.unitsBefore !== undefined) {
+        if (input.unitsBefore !== undefined || input.receiptSlot !== undefined) {
           await tx.execute(
-            `INSERT INTO earn_request_balances (request_id, organization_id, environment, units_before)
-             VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-            [request.id, request.organization_id, request.environment, input.unitsBefore]
+            `INSERT INTO earn_request_balances (request_id, organization_id, environment, units_before, receipt_slot)
+             VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+            [
+              request.id,
+              request.organization_id,
+              request.environment,
+              input.unitsBefore ?? null,
+              input.receiptSlot ?? null,
+            ]
           );
         }
         if (input.toStatus === "fulfilled") {

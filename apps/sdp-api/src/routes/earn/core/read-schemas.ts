@@ -203,7 +203,7 @@ export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
       .optional(),
     includeCustomerRoutes: booleanFlag
       .describe(
-        "Dashboard sessions only. Limits tracked positions to routes where this project prepared a deposit for the owner. The summary also includes the full live balance on watched routes, including deposits made outside SDP."
+        "Dashboard sessions only. Limits tracked positions to routes where this project prepared a deposit for the owner. The summary also includes the full live balance on watched routes, including deposits made outside SDP. With includeOwnerAddresses, customerHistory includes settled positions after exit."
       )
       .optional(),
   })

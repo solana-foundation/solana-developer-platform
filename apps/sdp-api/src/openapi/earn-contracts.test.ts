@@ -32,6 +32,16 @@ describe("Earn API contract coverage", () => {
     expect([...documented].sort()).toEqual([...runtime].sort());
   });
 
+  it("documents customer identity and legacy rows only on dashboard reads", () => {
+    const internal = createOpenApiDocument();
+    const published = createPublicOpenApiDocument({ releaseChannel: "experimental" });
+    for (const field of ["activityWallet", "ownerWallets", "legacyMovements"]) {
+      expect(JSON.stringify(internal)).toContain(`"${field}"`);
+      expect(JSON.stringify(published)).not.toContain(`"${field}"`);
+    }
+    expect(published.paths["/v1/earn/customer-reference"]).toBeUndefined();
+  });
+
   it("authenticates every Earn operation and publishes only the core group", () => {
     const internal = createOpenApiDocument();
     const published = createPublicOpenApiDocument({ releaseChannel: "experimental" });
@@ -88,7 +98,7 @@ describe("Earn API contract coverage", () => {
       }
     }
     expect([...groups].sort()).toEqual(Object.values(EARN_GROUPS).sort());
-    expect(operationCount).toBe(17);
+    expect(operationCount).toBe(18);
 
     const corePaths = Object.entries(internal.paths)
       .filter(

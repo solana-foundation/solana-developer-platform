@@ -1,6 +1,8 @@
 import { type FetchedTransaction, tokenBalanceEvidence } from "@sdp/rpc/solana";
 import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 
+import type { EarnMovementDirection } from "@sdp/types/earn";
+
 /**
  * These adapters read one owner share account. A Kamino receipt, for
  * example, cannot tell us how many units were also in a farm. Never infer
@@ -11,7 +13,7 @@ export function shareBalanceBefore(
   provider: string,
   owner: string,
   mint: string | null,
-  direction: string,
+  direction: EarnMovementDirection,
   units: string
 ): string | undefined {
   if (!mint || !["hastra", "jupiter_lend", "veda"].includes(provider)) return;

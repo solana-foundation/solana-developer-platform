@@ -108,6 +108,7 @@ interface QueueReconciliationStats {
 }
 
 interface RawTransactionResponse {
+  slot?: bigint | number;
   blockTime?: bigint | number | null;
   meta: {
     err: unknown | null;
@@ -943,7 +944,11 @@ async function transactionObservation(
   signature: string,
   observed?: RawTransactionResponse,
   abortSignal?: AbortSignal
-): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
+): Promise<{
+  receipt: RawTransactionResponse;
+  logs: readonly string[] | null;
+  blockTime: string | null;
+} | null> {
   const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature, abortSignal));
   if (
     transaction === null ||
@@ -953,6 +958,7 @@ async function transactionObservation(
   )
     return null;
   return {
+    receipt: transaction,
     logs: transaction.meta?.logMessages ?? null,
     blockTime:
       transaction.blockTime === null || transaction.blockTime === undefined
@@ -1060,11 +1066,11 @@ async function projectFinalizedAction(
   const deadline = createVaultDeadline(timeoutMs);
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, deadline);
   if (!client) throw new Error(`Queued withdrawal provider ${request.provider} is unavailable`);
-  const logs = await deadline.run("Queued transaction observation", () =>
-    transactionLogs(rpc, actionRow.signature, observed)
+  const observation = await deadline.run("Queued transaction observation", () =>
+    transactionObservation(rpc, actionRow.signature, observed)
   );
   const events = await deadline.run("Queued transaction events", () =>
-    lifecycleEvents(env, client, request, logs)
+    lifecycleEvents(env, client, request, observation?.logs ?? null)
   );
   if (actionRow.action === "request") {
     const event = events.find(
@@ -1082,7 +1088,8 @@ async function projectFinalizedAction(
       toStatus: statusAt(event.maturityTimestamp, event.deadlineTimestamp),
       nonce: event.nonce,
       creationTimestamp: event.creationTimestamp,
-      unitsBefore: requestUnitsBefore(request, observed),
+      receiptSlot: observation?.receipt.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observation?.receipt),
       quotedAssets: event.assets,
       maturityTimestamp: event.maturityTimestamp,
       deadlineTimestamp: event.deadlineTimestamp,
@@ -1146,7 +1153,8 @@ async function projectFinalizedParAction(
       organizationId: request.organization_id,
       toStatus: "pending",
       creationTimestamp: event.occurredAt,
-      unitsBefore: requestUnitsBefore(request, observed),
+      receiptSlot: observation?.receipt.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observation?.receipt),
       lastIndexError: null,
     });
     return;

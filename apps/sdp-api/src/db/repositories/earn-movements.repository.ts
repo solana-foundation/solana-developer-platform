@@ -7,6 +7,8 @@ import type {
   EarnMovementStatus,
 } from "@sdp/types/earn";
 import {
+  EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  EARN_MOVEMENT_DIRECTIONS,
   EARN_MOVEMENT_TRANSITIONS,
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
@@ -20,6 +22,7 @@ import {
   EARN_ATOMIC_DEPOSIT_PROVIDERS,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
 } from "@sdp/types/provider-access";
+import { z } from "zod";
 import {
   type DatabaseClient as AppDb,
   asTransactionalClient,
@@ -357,6 +360,7 @@ export interface EarnMovementsRepository {
    */
   recordWithdrawalPayout(params: {
     sharesBefore?: string;
+    receiptSlot?: string;
     movementId: string;
     organizationId: string;
     tokenAmountSettled: string;
@@ -382,6 +386,7 @@ export interface EarnMovementsRepository {
   /** A fixed-input receipt can only fill in missing shares. */
   recordDepositShares(params: {
     sharesBefore?: string;
+    receiptSlot?: string;
     movementId: string;
     organizationId: string;
     sharesOut: string;
@@ -418,9 +423,10 @@ export interface EarnMovementsRepository {
   recordPositionObservations(params: {
     organizationId: string;
     environment: SdpEnvironment;
+    readStartedAt: string;
     observedAt: string;
     observations: readonly PositionObservation[];
-  }): Promise<void>;
+  }): Promise<ReadonlySet<string>>;
   /**
    * Net deposits across all organizations in one vault (ADR 0004).
    * Only observed token payouts reduce a position's settled deposits.
@@ -682,24 +688,36 @@ export interface PositionObservation {
 }
 
 /** Queue units leave at request time, even if payment arrives days later. */
-export type PositionAccountingEvent = { at: string; id: string } & (
-  | {
-      kind: "deposit" | "withdrawal";
-      shares: string | null;
-      amount: string | null;
-      before: string | null;
-    }
-  | {
-      kind: "fulfilled" | "cancelled";
-      before: string | null;
-      shares: string;
-      amount: string | null;
-      intermediateMint: string | null;
-      intermediateAmount: string | null;
-      closedAt: string;
-    }
-  | { kind: "balance"; shares: string; intermediateMint: string | null; intermediateAmount: string }
+const accountingEvent = z.object({
+  at: z.string(),
+  id: z.string(),
+  shares: z.string(),
+});
+const movementEvent = accountingEvent.extend({
+  before: z.string().nullable(),
+  amount: z.string().nullable(),
+  slot: z.string().regex(/^\d+$/).nullish(),
+});
+const positionAccountingEvents = z.array(
+  z.discriminatedUnion("kind", [
+    movementEvent.extend({
+      kind: z.enum(EARN_MOVEMENT_DIRECTIONS),
+      shares: z.string().nullable(),
+    }),
+    movementEvent.extend({
+      kind: z.enum(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES),
+      intermediateMint: z.string().nullable(),
+      intermediateAmount: z.string().nullable(),
+      closedAt: z.string(),
+    }),
+    accountingEvent.extend({
+      kind: z.literal("balance"),
+      intermediateMint: z.string().nullable(),
+      intermediateAmount: z.string(),
+    }),
+  ])
 );
+export type PositionAccountingEvent = z.infer<typeof positionAccountingEvents>[number];
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
@@ -736,6 +754,7 @@ interface AdvanceVaultMovementInput {
   movementId: string;
   organizationId: string;
   toStatus: string;
+  receiptSlot?: string;
   /** Validated pre-balance of a provider's single share account. */
   sharesBefore?: string;
   sharesOut?: string | null;
@@ -1378,7 +1397,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(
           `UPDATE earn_movements
               SET token_amount_settled = ?,
-                  provider_data = provider_data || jsonb_strip_nulls(jsonb_build_object('sharesBefore', ?::text)),
+                  provider_data = provider_data || jsonb_strip_nulls(jsonb_build_object('sharesBefore', ?::text, 'receiptSlot', ?::text)),
                   payout_swap_settled = CASE WHEN payout_swap_mint IS NULL THEN NULL
                     ELSE COALESCE(payout_swap_settled, ?) END,
                   updated_at = sdp_iso_now()
@@ -1392,6 +1411,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .bind(
           params.tokenAmountSettled,
           params.sharesBefore ?? null,
+          params.receiptSlot ?? null,
           params.payoutSwapSettled ?? null,
           params.movementId,
           params.organizationId
@@ -1450,11 +1470,17 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return Boolean(
         await db.execute(
           `UPDATE earn_movements SET shares_out = ?, updated_at = sdp_iso_now(),
-            provider_data = provider_data || jsonb_strip_nulls(jsonb_build_object('sharesBefore', ?::text))
+            provider_data = provider_data || jsonb_strip_nulls(jsonb_build_object('sharesBefore', ?::text, 'receiptSlot', ?::text))
           WHERE id = ? AND organization_id = ? AND provider IN (${fixedInputDeposits})
             AND execution_model = 'vault_direct' AND direction = 'deposit'
             AND status = 'finalized' AND shares_out IS NULL`,
-          [params.sharesOut, params.sharesBefore ?? null, params.movementId, params.organizationId]
+          [
+            params.sharesOut,
+            params.sharesBefore ?? null,
+            params.receiptSlot ?? null,
+            params.movementId,
+            params.organizationId,
+          ]
         )
       );
     },
@@ -1486,11 +1512,16 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     },
 
     async recordPositionObservations(params) {
-      if (!params.observations.length) return;
-      // One batch for changes and post-exit checks. Concurrent readers can observe
-      // the same units. Absolute snapshots make their replay idempotent.
-      await db
-        .prepare(
+      // Lock in a stable order, then check in a fresh READ COMMITTED snapshot.
+      // Only accept a balance if the last recorded read finished before this
+      // one started. Request start times alone cannot order overlapping reads.
+      return db.transaction(async (tx) => {
+        await tx.queryMany(
+          `SELECT id FROM earn_positions WHERE organization_id = ? AND environment = ?
+            AND id = ANY(?::text[]) ORDER BY id FOR UPDATE`,
+          [params.organizationId, params.environment, params.observations.map((o) => o.positionId)]
+        );
+        const recorded = await tx.queryMany<{ position_id: string }>(
           `INSERT INTO earn_position_observations
            (organization_id, environment, position_id, provider, observed_at, shares,
             intermediate_mint, intermediate_amount)
@@ -1501,17 +1532,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            JOIN earn_positions p ON p.id = o."positionId"
           WHERE p.organization_id = ? AND p.environment = ? AND p.cost_basis_known
             AND NOT EXISTS (SELECT 1 FROM earn_position_observations newer
-                             WHERE newer.position_id = p.id AND newer.observed_at >= ?::timestamptz)
-         ON CONFLICT DO NOTHING`
-        )
-        .bind(
-          params.observedAt,
-          JSON.stringify(params.observations),
-          params.organizationId,
-          params.environment,
-          params.observedAt
-        )
-        .run();
+                             WHERE newer.position_id = p.id AND newer.status = 'active'
+                               AND newer.observed_at >= ?::timestamptz)
+         ON CONFLICT DO NOTHING RETURNING position_id`,
+          [
+            params.observedAt,
+            JSON.stringify(params.observations),
+            params.organizationId,
+            params.environment,
+            params.readStartedAt,
+          ]
+        );
+        return new Set(recorded.map((row) => row.position_id));
+      });
     },
 
     async aggregatePositionLedgers(params) {
@@ -1546,14 +1579,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,
-                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count,
+                    CASE WHEN sdp_try_parse_timestamp(updated_at) >= ?::timestamptz THEN 1 ELSE 0 END AS recent_change_count,
                     CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
                          WHEN direction = 'deposit' THEN shares_out::numeric
                          ELSE -amount_settled::numeric END AS share_delta,
                     CASE WHEN status = 'finalized' AND amount_settled::numeric IS DISTINCT FROM 0
                          THEN jsonb_build_object(
                            'kind', direction, 'at', sdp_format_timestamp(sdp_try_parse_timestamp(created_at)),
-                           'id', id, 'before', provider_data ->> 'sharesBefore',
+                           'id', id, 'before', provider_data ->> 'sharesBefore', 'slot', provider_data ->> 'receiptSlot',
                            'shares', CASE WHEN direction = 'deposit' THEN shares_out ELSE amount_settled END,
                            'amount', CASE WHEN direction = 'deposit' THEN amount_settled ELSE token_amount_settled END
                          ) END AS event
@@ -1578,7 +1611,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                           THEN 1 ELSE 0 END,
                      0,
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
-                     CASE WHEN GREATEST(request.updated_at, persisted.updated_at) >= ? THEN 1 ELSE 0 END,
+                     CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
+                                        sdp_try_parse_timestamp(persisted.updated_at)) >= ?::timestamptz THEN 1 ELSE 0 END,
                      -- An operator redemption burns its shares into the
                      -- intermediate when it lands, so a cancel hands back the
                      -- intermediate and the shares stay gone.
@@ -1586,11 +1620,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                             OR (request.status = 'cancelled'
                                 AND request.mechanism = 'operator_redemption')
                           THEN -request.shares::numeric ELSE 0 END,
-                     CASE WHEN request.status IN ('fulfilled', 'cancelled') THEN jsonb_build_object(
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN jsonb_build_object(
                        'kind', request.status, 'id', request.id,
                        'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
                        'closedAt', sdp_format_timestamp(sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at))),
-                       'shares', request.shares, 'before', inventory.units_before,
+                       'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot,
                        'amount', COALESCE(persisted.token_amount_settled, request.assets_paid),
                        'intermediateMint', request.intermediate_mint,
                        'intermediateAmount', request.intermediate_amount
@@ -1598,7 +1632,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 FROM earn_vault_withdrawal_requests request
                 LEFT JOIN earn_request_balances inventory ON inventory.request_id = request.id
                   AND inventory.organization_id = request.organization_id
-                  AND inventory.environment = request.environment
+                  AND inventory.environment = request.environment AND inventory.status = 'active'
                 LEFT JOIN earn_movements persisted ON persisted.withdrawal_request_id = request.id
                   AND persisted.position_id = request.position_id
                   AND persisted.organization_id = request.organization_id
@@ -1612,7 +1646,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                         'at', sdp_format_timestamp(observed_at), 'shares', shares,
                         'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
                  FROM earn_position_observations
-                WHERE organization_id = ? AND environment = ? AND position_id = ANY(?::text[])
+                WHERE status = 'active' AND organization_id = ? AND environment = ? AND position_id = ANY(?::text[])
                UNION ALL
                -- An execution the custody provider owns is a movement in
                -- flight: while it is open the provider may still settle it,
@@ -1729,7 +1763,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         )
         .all<{
           position_id: string;
-          events: PositionAccountingEvent[] | null;
+          events: unknown;
           shared_holding: boolean;
           prepared_owner_transaction: boolean | null;
           settled_shares: string | null;
@@ -1745,7 +1779,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const totals = new Map<string, PositionLedgerTotals>();
       for (const row of result.results ?? []) {
         totals.set(row.position_id, {
-          events: row.events ?? [],
+          events: positionAccountingEvents.parse(row.events ?? []),
           sharedHolding: row.shared_holding,
           preparedOwnerTransaction: row.prepared_owner_transaction === true,
           settledShares: row.settled_shares,
@@ -3080,17 +3114,18 @@ function appendProviderSettlementMetadata(
   assignments: string[],
   values: unknown[]
 ): void {
-  if (input.sharesBefore !== undefined) {
+  if (input.sharesBefore !== undefined || input.receiptSlot !== undefined) {
     if (
       input.toStatus !== "finalized" ||
-      !isDecimalString(input.sharesBefore) ||
+      (input.sharesBefore !== undefined && !isDecimalString(input.sharesBefore)) ||
+      (input.receiptSlot !== undefined && !/^\d+$/.test(input.receiptSlot)) ||
       input.providerSettlement
     )
       throw new Error("Expected a finalized direct share observation");
     assignments.push(
-      "provider_data = jsonb_set(provider_data, '{sharesBefore}', to_jsonb(?::text))"
+      "provider_data = provider_data || jsonb_strip_nulls(jsonb_build_object('sharesBefore', ?::text, 'receiptSlot', ?::text))"
     );
-    values.push(input.sharesBefore);
+    values.push(input.sharesBefore ?? null, input.receiptSlot ?? null);
   }
   if (input.providerSettlement !== undefined) {
     const evidence = earnProviderSettlementSchema.parse(input.providerSettlement);

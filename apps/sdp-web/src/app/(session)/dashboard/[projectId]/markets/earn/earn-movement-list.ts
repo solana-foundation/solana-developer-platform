@@ -24,8 +24,12 @@ export interface EarnMovementQuery {
  * one stored status, so the reader counts the rows it names to know when a page is full.
  */
 export interface EarnMovementHistoryFilter {
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   kind?: Operation["kind"];
-  status: Extract<OperationStatusFilter, "movement" | "completed" | "failed" | "cancelled">;
+  status: Extract<
+    OperationStatusFilter,
+    "active" | "movement" | "completed" | "failed" | "cancelled"
+  >;
   strategyId?: string;
   word?: EarnMovementWord;
 }
@@ -71,7 +75,10 @@ const WORD_READS = {
  * @param query - The Filter and search.
  * @returns The reads, null where the feed answers alone; `never` when nothing can match.
  */
-export function earnMovementReads(query: EarnMovementQuery): {
+export function earnMovementReads(
+  query: EarnMovementQuery,
+  scope: import("@sdp/types/unified-transactions").ActivityScope = "organization"
+): {
   history: EarnMovementHistoryFilter | null;
   active: EarnMovementActiveFilter | null;
   never: boolean;
@@ -83,6 +90,13 @@ export function earnMovementReads(query: EarnMovementQuery): {
   }
   const kind = query.kind ?? wordKind;
   const { strategyId } = query;
+  // The live treasury feed must never seed a customer or combined page.
+  if (scope !== "organization")
+    return {
+      history: { scope, kind, status: word?.status ?? "movement", strategyId, word: query.word },
+      active: null,
+      never: false,
+    };
   const active = strategyId === undefined ? null : { kind, strategyId };
   if (word?.status === "active") return { history: null, active, never: false };
   if (word === undefined && kind === undefined && strategyId === undefined) {

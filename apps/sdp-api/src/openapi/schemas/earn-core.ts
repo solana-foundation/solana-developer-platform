@@ -1,3 +1,4 @@
+import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
@@ -192,7 +193,7 @@ const coreSummarySchema = summarySchema.extend({
 });
 
 /** Scope totals include the complete selected scope, not just the current position page. */
-function positionsPageSchema(position: typeof earnCorePositionSchema) {
+function positionsPageSchema(position: typeof earnCorePositionSchema, dashboard = false) {
   return successResponseSchema(
     withOpenApi(
       z.object({
@@ -200,7 +201,16 @@ function positionsPageSchema(position: typeof earnCorePositionSchema) {
         hasMore: z.boolean(),
         nextCursor: z.string().nullable(),
         balanceReadContext: earnBalanceReadContextSchema.optional(),
-        summary: coreSummarySchema.optional(),
+        summary: (dashboard
+          ? coreSummarySchema.extend({
+              customerHistory: customerHistorySchema
+                .optional()
+                .describe(
+                  "With includeCustomerRoutes and owner addresses. Settled flows by position, including closed positions, with project-specific wallet references."
+                ),
+            })
+          : coreSummarySchema
+        ).optional(),
         coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
         discovery: z
           .object({
@@ -223,5 +233,6 @@ export const earnDashboardPositionsResponseSchema = positionsPageSchema(
       description:
         "With includePayoutSuggestions=true, as a position detail read returns it. Absent otherwise.",
     }),
-  })
+  }),
+  true
 );

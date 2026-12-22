@@ -2151,6 +2151,17 @@ Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See
 [activity filters](/docs/reference/api/earn/list-operations).
 
+### Reconcile customer and treasury activity
+
+For a treasury report, request positions with `sourceType=wallet` and
+use `scope=organization` on both [transactions](/docs/reference/api/payments/list-unified-transactions)
+and [transaction totals](/docs/reference/api/payments/summarize-unified-transactions).
+Use `scope=customers` for external owner movements across the project.
+Omitting the transaction scope includes all permitted rows, including
+older rows whose ownership is unknown. These filters apply before paging.
+The operations API still defaults to custody wallets. Pass `ownerAddress`
+for one customer's operations, including after a full exit. The dashboard also lists older Earn movements that predate operations.
+
 ---
 
 ### Withdraw funds
@@ -2638,6 +2649,46 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
   })
 });
 ```
+
+## Review customer activity
+
+In the dashboard, **Activity** and **Earn → Activity** open on **Organization**.
+Select **Customers** for external owners or **All** to see both. Sending
+funds from treasury to a customer and receiving them back are organization
+transfers. A deposit or withdrawal signed by that customer stays with the
+customer even if you sponsor the network fee. The Activity CSV follows
+the selected filters.
+
+In **Earn → Customers**, use **Active** for current holdings and pending
+payouts, **Closed** for wallets with a past holding and no remaining
+position or pending payout, or **All** for both. A returning wallet
+appears once. Select a wallet under **By wallet** or **By strategy** to
+see its strategies, settled amounts by deposit token and operation history.
+
+To link a wallet to your own records, include an optional `"externalId": "customer_12345"`
+alongside `source` in the `POST /v1/earn/deposit` request.
+Use 1 to 128 letters, digits, underscores or hyphens. Keep names, emails and
+other personal details in your system.
+
+If the wallet has no ID, dashboard members with `earn.manage` can also
+open the wallet in **Earn → Customers** and choose **Add reference**.
+Check the ID before saving. The first ID supplied through either the dashboard
+or an accepted deposit preparation is permanent for this wallet in this
+project and environment. SDP audits dashboard assignments.
+
+Repeat the same ID or omit it on later deposits. A different ID returns 409.
+A preparation alone does not add a wallet to Customers. You can search for
+the ID even after the wallet exits.
+
+The summary follows the selected wallet view. Estimated APY weights current
+rates by open position value. A closed wallet has no current APY. The dollar
+figures count supported USD stablecoins at face value. Other assets keep
+their token units on the detail page. Each operation retains its token amount.
+
+Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
+or a failed operation can appear in history without changing those totals.
+A balance can include funds deposited outside SDP. Estimated earnings
+are unavailable when SDP cannot reconcile the balance with its records.
 
 ---
 
@@ -16158,6 +16209,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 ## Query parameters
 
+- **`scope`** · `string` · one of `organization`, `customers`, `all`
+
+  Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.
+
 - **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
 
 - **`kind`** · `string`
@@ -16479,6 +16534,10 @@ Leaves out `external_send` and `internal_transfer` unless `kind` names one. Tota
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
 ## Query parameters
+
+- **`scope`** · `string` · one of `organization`, `customers`, `all`
+
+  Whose assets move. organization includes treasury transfers and custody movements. customers selects external owner movements. all (default) includes legacy rows with unknown ownership. Sponsorship does not change ownership.
 
 - **`module`** · `string` · one of `payments`, `earn`, `dvp`, `issuance`
 
@@ -36781,6 +36840,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 ## Request body
 
 `application/json` · required
+
+- **`externalId`** · `string` · min length 1 · max length 128 · pattern `^[A-Za-z0-9_-]+$`
+
+  Optional customer reference for an ownerAddress, such as customer_12345. Use an opaque ID without personal information. The first reference binds this wallet in this project and environment. Omit it or repeat it on later deposits.
 
 - **`strategyId`** · `string` · required · min length 1 · max length 256
 

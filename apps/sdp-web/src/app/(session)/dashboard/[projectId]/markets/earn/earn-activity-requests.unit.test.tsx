@@ -177,6 +177,10 @@ function answer(path: string): Response {
   const matching = server.operations
     .filter(
       (operation) =>
+        (query.get("scope") === "all" ||
+          (query.get("scope") === "customers") ===
+            (operation.intent.kind === "earn.deposit" &&
+              "ownerAddress" in operation.intent.source)) &&
         (ids === undefined || ids.includes(operation.id)) &&
         matchesStatus(operation, query.get("status")) &&
         (query.get("kind") === null || operation.kind === query.get("kind")) &&
@@ -185,12 +189,18 @@ function answer(path: string): Response {
     .sort(compareOperationsNewestFirst);
   const start = Number(query.get("cursor") ?? 0);
   const end = start + Number(query.get("limit") ?? matching.length);
-  return Response.json({
-    data: {
-      operations: matching.slice(start, end),
-      nextCursor: end < matching.length ? String(end) : null,
+  const data = {
+    operations: matching.slice(start, end),
+    nextCursor: end < matching.length ? String(end) : null,
+  };
+  if (!data.operations.some((op) => op.id === "external")) return Response.json({ data });
+  const ownerWallets = {
+    external: {
+      address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+      externalId: "customer_12345",
     },
-  });
+  };
+  return Response.json({ data: { ...data, ownerWallets } });
 }
 
 /** Completed deposits into the reserve, newer than every treasury row: they fill a page. */
@@ -356,6 +366,53 @@ afterEach(() => {
 });
 
 describe("Activity requests", () => {
+  it("isolates customer and all history from the treasury feed", async () => {
+    server.operations.push(
+      deposit("external", "submitted", 7, {
+        resourceRef: { kind: "earn.movement", id: "external_move" },
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "reserve",
+          source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
+          amount: { mint: USDC, value: "3" },
+        },
+      })
+    );
+    await renderActivity();
+    expect(rowIds()).not.toContain("external");
+    for (const [name, count] of [
+      ["Customers", 1],
+      ["All", 6],
+      ["Organization", 5],
+    ] as const) {
+      fireEvent.click(screen.getByRole("radio", { name }));
+      await advance(0);
+      expect(rowIds()).toHaveLength(count);
+      expect(rowIds().includes("external")).toBe(name !== "Organization");
+      if (name !== "Organization") expect(rowText("external")).toContain("customer_12345");
+      if (name !== "Organization")
+        expect(document.querySelector('[data-earn-activity-row="external"]')?.tagName).toBe("A");
+      expect(new URLSearchParams(window.location.search).get("scope")).toBe(
+        name === "Organization" ? null : name.toLowerCase()
+      );
+    }
+  });
+  it("updates only custody IDs already in All when the feed sees a withdrawal settle", async () => {
+    await renderActivity();
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await advance(0);
+    const initial = rowIds();
+    expect(initial).toContain("leaving");
+    expect(rowText("leaving")).not.toContain("Withdrawn");
+    newRequests();
+    completeWithdrawal("leaving");
+    server.operations.unshift(withdrawal("outside-page", "settling", 9));
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual(FEED_POLL);
+    expect(rowIds()).toEqual(initial);
+    expect(rowText("leaving")).toContain("Withdrawn");
+  });
+
   it("lists every movement from the feed's one poll, with no read per row", async () => {
     await renderActivity();
 

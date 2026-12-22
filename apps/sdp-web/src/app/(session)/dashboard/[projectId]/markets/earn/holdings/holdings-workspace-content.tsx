@@ -713,7 +713,9 @@ function HoldingsPositions({
       aside={
         recoverableWithdrawalId === undefined ? undefined : (
           <Button asChild size="sm" variant="outline">
-            <DashboardTabLink href={href(earnMovementHref(recoverableWithdrawalId))}>
+            <DashboardTabLink
+              href={href(earnMovementHref(recoverableWithdrawalId, "organization"))}
+            >
               {t("DashboardEarn.core.recoveryOptions")}
             </DashboardTabLink>
           </Button>

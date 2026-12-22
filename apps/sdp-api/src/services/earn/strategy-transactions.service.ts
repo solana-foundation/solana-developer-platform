@@ -476,7 +476,8 @@ async function recordStrategyTransaction(
         env,
         ledger,
         recorded.movement,
-        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined
+        "delivery" in finalizedExecution ? finalizedExecution.delivery : undefined,
+        finalizedExecution.slot
       );
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {

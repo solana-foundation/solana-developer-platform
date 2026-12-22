@@ -179,7 +179,10 @@ export async function verifyOwnerTransactionReceipt(
     signature: receipt.parsed.signature,
     signedTransactionBase64,
     lastValidBlockHeight: build.last_valid_block_height,
-    finalizedExecution: { delivery: { ...delivery, sharesBefore } },
+    finalizedExecution: {
+      slot: receipt.parsed.slot.toString(),
+      delivery: { ...delivery, sharesBefore },
+    },
   };
 }
 

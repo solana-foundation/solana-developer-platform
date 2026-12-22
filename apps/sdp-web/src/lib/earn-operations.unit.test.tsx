@@ -155,7 +155,10 @@ it("reads the operation behind a linked movement once per movement, a miss inclu
   expect(result.current).toBeUndefined();
   expect(
     transport.mock.calls.map(([path]) => new URL(path, "https://dashboard.test").search)
-  ).toEqual(["?movementId=movement&limit=1", "?movementId=missing&limit=1"]);
+  ).toEqual([
+    "?movementId=movement&limit=1&scope=organization",
+    "?movementId=missing&limit=1&scope=organization",
+  ]);
 });
 
 it("names nothing when a linked movement's read fails, and does not retry it", async () => {

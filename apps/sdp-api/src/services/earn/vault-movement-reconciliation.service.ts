@@ -671,7 +671,7 @@ async function reconcileFinalizedMovement(
     });
     return "confirmed";
   }
-  await settleMovement(env, ledger, movement, chain);
+  await settleMovement(env, ledger, movement, chain, receipt.slot);
   return "settled";
 }
 
@@ -830,7 +830,8 @@ export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string } | WithdrawalCredit
+  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string } | WithdrawalCredit,
+  receiptSlot?: string
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -841,6 +842,7 @@ export async function recordVerifiedVaultMovement(
     confirmedAt: observedAt,
     settledAt: providerOrder ? undefined : observedAt,
     ...delivery,
+    receiptSlot: providerOrder ? undefined : receiptSlot,
   });
   if (advanced === null) throw conflict("Verified vault movement changed before settlement");
   if (!providerOrder) return advanced;
@@ -894,7 +896,8 @@ async function settleMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  chain: ChainObservation
+  chain: ChainObservation,
+  slot: bigint
 ): Promise<void> {
   const position = await ledger.getPositionById({
     organizationId: movement.organization_id,
@@ -926,6 +929,7 @@ async function settleMovement(
       ? { tokenAmountSettled: credit?.amount, payoutSwapSettled: credit?.payoutSwapSettled }
       : credit && { sharesOut: credit.amount }),
     ...(depositReceipt ? { depositReceipt } : {}),
+    receiptSlot: slot.toString(),
     sharesBefore: credit?.sharesBefore,
   });
   // Bounded observation leaves empty-position closure to the next hydrated
@@ -1029,6 +1033,7 @@ export async function repairUnvaluedDeposits(
           await ledger.recordDepositShares({
             ...identity,
             sharesOut: credit.amount,
+            receiptSlot: credit.receiptSlot,
             sharesBefore: credit.sharesBefore,
           })
         )
@@ -1059,6 +1064,7 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
  * plus what a withdrawal's payout swap delivered.
  */
 interface MovementCredit {
+  receiptSlot: string;
   sharesBefore?: string;
   amount: string;
   payoutSwapSettled?: string | null;
@@ -1111,6 +1117,7 @@ async function observeMovementCredit(
       const amount = formatDecimalAmount(delta.baseUnits, delta.decimals);
       return {
         amount,
+        receiptSlot: transaction.slot.toString(),
         sharesBefore: shareBalanceBefore(
           transaction,
           movement.provider,
@@ -1138,6 +1145,7 @@ async function observeMovementCredit(
       credit && {
         amount: credit.tokenAmountSettled,
         payoutSwapSettled: credit.payoutSwapSettled,
+        receiptSlot: transaction.slot.toString(),
         sharesBefore: shareBalanceBefore(
           transaction,
           movement.provider,
@@ -1289,6 +1297,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         movementId: movement.id,
         organizationId: movement.organization_id,
         tokenAmountSettled: payout.amount,
+        receiptSlot: payout.receiptSlot,
         sharesBefore: payout.sharesBefore,
         payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });

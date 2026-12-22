@@ -4,8 +4,8 @@ import type { PositionAccountingEvent } from "@/db/repositories/earn-movements.r
 import { replayPosition } from "./position-attribution";
 
 const time = (n: number) => new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString();
-const deposit = (shares: string, amount: string, n = 1): PositionAccountingEvent => ({
-  kind: "deposit",
+const deposit = (shares: string, amount: string, n = 1) => ({
+  kind: "deposit" as const,
   at: time(n),
   id: `deposit-${n}`,
   shares,
@@ -125,13 +125,44 @@ describe("Earn proportional accounting", () => {
 
   it("withholds an inflow of ambiguous timing but accepts a proven later one", () => {
     const movements = [deposit("100", "100"), withdraw("50", "60", 2)];
-    expect(replayPosition(movements, live("150", "180"))).toBeNull();
+    const ambiguous = replayPosition(movements, live("150", "180"));
+    expect(ambiguous).toMatchObject({ period: { known: false }, observation: { shares: "150" } });
+    expect(ambiguous?.attribution).toBeUndefined();
+    const history = [...movements, balance("150", 3), balance("50", 4)];
+    expect(replayPosition(history, live("50", "60"))?.period.known).toBe(false);
+    expect(
+      replayPosition([...history, balance("0", 5), deposit("10", "9", 6)], live("10", "10"))
+    ).toMatchObject({
+      period: { known: true, deposits: "9" },
+      attribution: { lifetimeEarned: null },
+    });
     expect(replayPosition(movements, live("50", "60"))?.observation).toMatchObject({
       shares: "50",
     });
     expect(replayPosition([...movements, balance("50", 3)], live("150", "180"))).toMatchObject({
       attribution: { sdpShares: "50", externalShares: "100", lifetimeEarned: "20" },
     });
+  });
+
+  it("combines same-slot deposits without a pre-balance in either order", () => {
+    const events = [deposit("9", "9.75", 1), deposit("9", "9.75", 2)].map((event) => ({
+      ...event,
+      slot: "112",
+    }));
+    expect(replayPosition(events, live("18", "19.75"))).toMatchObject({
+      period: { deposits: "19.5", known: true },
+      attribution: { sdpShares: "18", lifetimeEarned: "0.25" },
+    });
+  });
+
+  it("only orders same-slot deposits when their pre-balances form a chain", () => {
+    const later = { ...deposit("100", "120", 1), before: "100", slot: "42" };
+    const first = { ...deposit("100", "100", 2), before: "0", slot: "42" };
+    expect(replayPosition([later, first], live("200", "240"))).toMatchObject({
+      period: { deposits: "220", known: true },
+      attribution: { sdpShares: "200", lifetimeEarned: "20" },
+    });
+    expect(replayPosition([later, { ...first, before: null }], live("200", "240"))).toBeNull();
   });
 
   it("preserves amounts beyond the safe integer range", () => {

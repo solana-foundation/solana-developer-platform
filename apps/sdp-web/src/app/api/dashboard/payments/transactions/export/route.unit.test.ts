@@ -86,12 +86,14 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
       .mockResolvedValueOnce(page(["txn_2"], null));
 
     const response = await GET(
-      exportRequest("?status=succeeded&counterpartyId=cpty_1&cursor=c9&cursors=c8&pageSize=50")
+      exportRequest(
+        "?scope=customers&status=succeeded&counterpartyId=cpty_1&cursor=c9&cursors=c8&pageSize=50"
+      )
     );
 
     expect(requestedPaths()).toEqual([
-      "/v1/transactions?limit=100&status=succeeded&counterpartyId=cpty_1",
-      "/v1/transactions?limit=100&status=succeeded&counterpartyId=cpty_1&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=customers&status=succeeded&counterpartyId=cpty_1",
+      "/v1/transactions?limit=100&scope=customers&status=succeeded&counterpartyId=cpty_1&cursor=cursor_2",
     ]);
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
@@ -101,12 +103,39 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
     expectDashboardNoStore(response);
     expect(await response.text()).toBe(
       [
-        "createdAt,id,module,moduleId,kind,status,moduleStatus,amount,token,counterpartyId,custodyWalletId,custodyWalletLabel,signature",
-        "2026-10-01T00:00:00.000Z,txn_1,payments,txn_1,pay,succeeded,completed,1,,,,,",
-        "2026-10-01T00:00:00.000Z,txn_2,payments,txn_2,pay,succeeded,completed,1,,,,,",
+        "createdAt,id,module,moduleId,kind,status,moduleStatus,amount,token,counterpartyId,custodyWalletId,custodyWalletLabel,signature,walletAddress,externalId",
+        "2026-10-01T00:00:00.000Z,txn_1,payments,txn_1,pay,succeeded,completed,1,,,,,,,",
+        "2026-10-01T00:00:00.000Z,txn_2,payments,txn_2,pay,succeeded,completed,1,,,,,,,",
         "",
       ].join("\r\n")
     );
+  });
+
+  it("identifies customer movements by owner address and optional external ID", async () => {
+    const deposit = {
+      ...transaction("deposit_1"),
+      module: "earn",
+      kind: "deposit",
+      moduleStatus: "finalized",
+    };
+    request.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          transactions: [
+            { ...deposit, activityWallet: { address: "OwnerA", externalId: "customer_12345" } },
+            { ...deposit, id: "deposit_2", activityWallet: { address: "OwnerB" } },
+          ],
+          nextCursor: null,
+        },
+      })
+    );
+    const response = await GET(exportRequest("?scope=customers"));
+    const rows = (await response.text()).trimEnd().split("\r\n");
+    expect(rows.map((row) => row.split(",").slice(-2))).toEqual([
+      ["walletAddress", "externalId"],
+      ["OwnerA", "customer_12345"],
+      ["OwnerB", ""],
+    ]);
   });
 
   it("stops at 5,000 rows however many pages remain", async () => {
@@ -135,9 +164,9 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
 
     expect(response.status).toBe(200);
     expect(requestedPaths()).toEqual([
-      "/v1/transactions?limit=100&status=succeeded",
-      "/v1/transactions?limit=100&status=succeeded&cursor=cursor_2",
-      "/v1/transactions?limit=100&status=succeeded&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded&cursor=cursor_2",
+      "/v1/transactions?limit=100&scope=organization&status=succeeded&cursor=cursor_2",
     ]);
     expect(exportedIds(await response.text())).toEqual(["id", "txn_1", "txn_2"]);
   });
@@ -192,6 +221,8 @@ describe("GET /api/dashboard/payments/transactions/export", () => {
     const response = await GET(exportRequest("?module=issuance&kind=mint&status=succeeded"));
 
     expect(response.status).toBe(200);
-    expect(requestedPaths()).toEqual(["/v1/transactions?limit=100&status=succeeded"]);
+    expect(requestedPaths()).toEqual([
+      "/v1/transactions?limit=100&scope=organization&status=succeeded",
+    ]);
   });
 });

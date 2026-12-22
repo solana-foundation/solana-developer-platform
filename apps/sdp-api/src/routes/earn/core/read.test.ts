@@ -1992,6 +1992,121 @@ describe("Earn position earnings", () => {
     });
   });
 
+  function nextHolding(shares: string, tokenValue: string) {
+    const snapshot = readVaultPositions.getMockImplementation();
+    if (!snapshot) throw new Error("Missing position fixture");
+    readVaultPositions.mockImplementationOnce(async (...args: Parameters<typeof snapshot>) =>
+      (await snapshot(...args)).map((row: EarnVaultPositionSnapshot) => ({
+        ...row,
+        shares,
+        withdrawableShares: shares,
+        tokenValue,
+      }))
+    );
+  }
+
+  it("keeps a surplus of unknown timing even after shares return to the ledger total", async () => {
+    const id = await seedSettledHistory({
+      reference: "ambiguous",
+      deposit: "100",
+      sharesOut: "100",
+      walletId: null,
+      exits: [{ shares: "50", payout: "60" }],
+    });
+    nextHolding("150", "180");
+    expect((await readPositions("")).byId(id)).toMatchObject({ costBasis: null, earned: null });
+    nextHolding("50", "60");
+    expect((await readPositions("")).byId(id)).toMatchObject({ costBasis: null, earned: null });
+  });
+
+  it("records a plain read's outside full exit before same-ID re-entry", async () => {
+    const reference = "outside-close";
+    const id = await seedSettledHistory({
+      reference,
+      deposit: "100",
+      sharesOut: "100",
+      walletId: null,
+    });
+    nextHolding("0", "0");
+    expect((await readPositions("")).positions).toHaveLength(0);
+    expect(await seedSettledHistory({ reference, deposit: "9", walletId: null })).toBe(id);
+    expect((await readPositions("")).byId(id)).toMatchObject({
+      costBasis: "9",
+      earned: "1",
+      attribution: { lifetimeEarned: null },
+    });
+  });
+
+  it("uses the SDP share of wallet value in customer history and the current period", async () => {
+    const id = await seedSettledHistory({
+      reference: "customer-mixed",
+      deposit: "100",
+      sharesOut: "100",
+      walletId: null,
+    });
+    nextHolding("200", "220");
+    const response = await getAsDashboard(
+      "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true&includeOwnerAddresses=true"
+    );
+    expect(await response.json()).toMatchObject({
+      data: {
+        positions: [{ id, earned: "10" }],
+        summary: { customerHistory: { positions: [{ id, earned: "10" }] } },
+      },
+    });
+    expect(readVaultPositions).toHaveBeenCalledTimes(1);
+  });
+
+  it("replays deposits by finalized slot even when the first signature landed last", async () => {
+    const input = { reference: "reordered", walletId: null, amount: "100" };
+    const first = await signDeposit(input);
+    const second = await signDeposit(input);
+    const settle = (movementId: string, receiptSlot: string, sharesBefore: string) =>
+      ledger().advanceVaultMovement({
+        movementId,
+        organizationId: tenant.org.id,
+        toStatus: "finalized",
+        confirmedAt: SETTLED_AT,
+        settledAt: SETTLED_AT,
+        sharesOut: "100",
+        sharesBefore,
+        receiptSlot,
+      });
+    await settle(second.movementId, "9", "0");
+    await settle(first.movementId, "10", "100");
+    await backdateLedger(first.positionId);
+    nextHolding("200", "220");
+    expect((await readPositions("")).byId(first.positionId)).toMatchObject({
+      costBasis: "200",
+      earned: "20",
+      attribution: { sdpShares: "200", externalShares: "0" },
+    });
+  });
+
+  it("only accepts one of two overlapping balance reads", async () => {
+    const positionId = await seedSettledHistory({
+      reference: "overlap",
+      deposit: "10",
+      walletId: null,
+    });
+    const record = (start: string, end: string, shares: string) =>
+      ledger().recordPositionObservations({
+        organizationId: tenant.org.id,
+        environment: "sandbox",
+        readStartedAt: start,
+        observedAt: end,
+        observations: [{ positionId, shares, intermediateMint: null, intermediateAmount: "0" }],
+      });
+    const saved = await Promise.all([
+      record("2026-12-01T11:00:00Z", "2026-12-01T11:00:03Z", "200"),
+      record("2026-12-01T11:00:01Z", "2026-12-01T11:00:02Z", "100"),
+    ]);
+    expect(saved.filter((ids) => ids.has(positionId))).toHaveLength(1);
+    expect(
+      (await record("2026-12-01T11:00:04Z", "2026-12-01T11:00:05Z", "220")).has(positionId)
+    ).toBe(true);
+  });
+
   it("leaves realized earnings in lifetime history after reopening the same position", async () => {
     const reference = "reopened";
     const positionId = await seedSettledHistory({
@@ -2009,6 +2124,15 @@ describe("Earn position earnings", () => {
       attribution: { lifetimeEarned: "2" },
     });
     expect(read.summary?.totalsByToken[0]).toMatchObject({ costBasis: "9", earned: "1" });
+    const dashboard = await getAsDashboard(
+      "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true&includeOwnerAddresses=true"
+    );
+    expect(await dashboard.json()).toMatchObject({
+      data: {
+        positions: [{ id: positionId, earned: "1" }],
+        summary: { customerHistory: { positions: [{ id: positionId, earned: "2" }] } },
+      },
+    });
   });
 
   it("returns earned as live value minus net settled principal for custody and owner-address holdings", async () => {

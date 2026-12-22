@@ -5,6 +5,7 @@ CREATE TABLE earn_position_observations (
     environment TEXT NOT NULL,
     position_id TEXT NOT NULL,
     provider TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
     observed_at TIMESTAMPTZ NOT NULL,
     shares TEXT NOT NULL CHECK (shares ~ '^[0-9]+([.][0-9]+)?$'),
     intermediate_mint TEXT,
@@ -27,7 +28,10 @@ CREATE TABLE earn_request_balances (
     request_id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL,
     environment TEXT NOT NULL,
-    units_before TEXT NOT NULL CHECK (units_before ~ '^[0-9]+([.][0-9]+)?$'),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+    receipt_slot TEXT CHECK (receipt_slot ~ '^[0-9]+$'),
+    units_before TEXT CHECK (units_before ~ '^[0-9]+([.][0-9]+)?$'),
+    CHECK (units_before IS NOT NULL OR receipt_slot IS NOT NULL),
     FOREIGN KEY (request_id, organization_id, environment)
         REFERENCES earn_vault_withdrawal_requests (id, organization_id, environment)
         ON DELETE CASCADE
