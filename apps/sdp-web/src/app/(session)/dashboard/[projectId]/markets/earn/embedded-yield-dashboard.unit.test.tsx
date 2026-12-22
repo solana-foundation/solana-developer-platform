@@ -30,6 +30,7 @@ import {
 } from "@/test/earn-customers";
 import { testCancellation, testEarnOperation } from "@/test/earn-operations";
 import { testEarnStrategy } from "@/test/earn-strategies";
+import { startFakeClock } from "@/test/fake-clock";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { required } from "@/test/required";
@@ -399,7 +400,7 @@ describe("Customers readings and strategies", () => {
   });
 
   it("reads an open strategy's first wallets once, each with what it holds there", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     renderCustomers({
       summary: testCustomersSummary([{ ...core, walletCount: 7 }]),
       customers: () =>
@@ -446,7 +447,7 @@ describe("Customers readings and strategies", () => {
 
 describe("Customers by wallet", () => {
   it("asks for the view's first page while the totals load, and not again once they land", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     const totals = Promise.withResolvers<Response>();
     renderCustomers({
       summary: () => totals.promise,
@@ -465,7 +466,7 @@ describe("Customers by wallet", () => {
       )
     );
     expect(walletCells(await findWalletTable())).toEqual([["Core USDC", "0", "0.00"]]);
-    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(() => new Promise<number>((resolve) => requestAnimationFrame(resolve)));
     expect(listReads()).toEqual(firstPage);
   });
 
@@ -519,7 +520,7 @@ describe("Customers by wallet", () => {
   });
 
   it("moves to the last page when a poll leaves the page it was on past the end", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     let total = 59;
     renderCustomers({
       summary: testCustomersSummary([core]),
@@ -590,6 +591,7 @@ describe("Customers by wallet", () => {
     const failure = within(await screen.findByRole("alert"));
     expect(failure.getByText("Couldn’t load Earn")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
+    expect(screen.queryByText(REFRESH_FAILED)).toBeNull();
     failing = false;
     fireEvent.click(failure.getByRole("button", { name: "Try again" }));
     expect(
@@ -618,7 +620,7 @@ describe("Customers by wallet", () => {
   });
 
   it("shows every wallet between a cleared search and the next one, never the cleared one", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     renderCustomers({
       summary: testCustomersSummary([core]),
       customers: ({ search }) => {
@@ -643,7 +645,7 @@ describe("Customers by wallet", () => {
   });
 
   it("shows all of an open strategy's wallets from page 1 at every press, without the search", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     renderCustomers({
       summary: testCustomersSummary([{ ...core, walletCount: 59 }, plus]),
       customers: () => listed([holdsCore], { total: 59 }),
@@ -750,7 +752,7 @@ describe("Customers without wallets or a fresh read", () => {
   });
 
   it("says a view has no wallets while another view has some, and stops reading its list", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     renderCustomers({
       summary: testCustomersSummary([], {
         closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
@@ -798,7 +800,7 @@ describe("Customers without wallets or a fresh read", () => {
       kept: () => screen.findByText("Veda · Closed"),
     },
   ])("keeps the last read of $place under a warning until a later one succeeds", async (row) => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     let failing = false;
     renderCustomers({
       summary: testCustomersSummary([core]),
@@ -821,7 +823,7 @@ describe("Customers without wallets or a fresh read", () => {
   });
 
   it("loads the list when an empty project's first wallet arrives", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    startFakeClock();
     let arrived = false;
     const firstWallet = Promise.withResolvers<Response>();
     renderCustomers({
