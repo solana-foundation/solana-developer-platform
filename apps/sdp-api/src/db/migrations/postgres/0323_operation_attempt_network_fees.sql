@@ -13,8 +13,8 @@ CREATE TABLE operation_attempt_network_fees (
     fee_mode TEXT NOT NULL CHECK (fee_mode IN ('wallet', 'partner', 'sponsored')),
     fee_payer TEXT NOT NULL,
     lamports BIGINT NOT NULL CHECK (lamports >= 0),
-    -- The block time, or the write time while the RPC has not dated the block.
-    landed_at TIMESTAMPTZ NOT NULL,
+    -- The block time. NULL until a read has one.
+    landed_at TIMESTAMPTZ,
     FOREIGN KEY (attempt_id, organization_id, project_id, environment)
         REFERENCES operation_attempts (id, organization_id, project_id, environment)
         ON DELETE CASCADE

@@ -12,7 +12,8 @@ export interface LandedNetworkFee {
  * Keep the first fee recorded for an attempt. Its own build says who paid: submission checked that
  * fee payer against the signed message, and a custody receipt another account paid for carries no
  * fee. An id that names no attempt, such as the request id of a movement older than operations,
- * records nothing, and neither does null.
+ * records nothing, and neither does null. A fee read before its block had a time stays undated
+ * until a later read has one.
  */
 export function insertNetworkFee(db: DatabaseExecutor, fee: LandedNetworkFee): Promise<number> {
   return db.execute(
@@ -34,11 +35,12 @@ export function insertNetworkFee(db: DatabaseExecutor, fee: LandedNetworkFee): P
      SELECT attempt.id, attempt.organization_id, attempt.project_id, attempt.environment,
             CASE WHEN build.custody_wallet_id IS NULL THEN build.owner_address END,
             build.fee_mode, COALESCE(build.fee_payer, build.owner_address), ?::bigint,
-            COALESCE(to_timestamp(?::double precision), now())
+            to_timestamp(?::double precision)
        FROM attempt
        JOIN build ON build.id = attempt.build_id
                  AND build.organization_id = attempt.organization_id
-     ON CONFLICT (attempt_id) DO NOTHING`,
+     ON CONFLICT (attempt_id) DO UPDATE SET landed_at = EXCLUDED.landed_at
+       WHERE operation_attempt_network_fees.landed_at IS NULL`,
     [fee.attemptId, fee.organizationId, fee.lamports, fee.blockTime]
   );
 }

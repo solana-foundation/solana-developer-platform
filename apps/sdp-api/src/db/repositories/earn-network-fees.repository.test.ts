@@ -158,15 +158,14 @@ describe("network fees", () => {
     expect(await fees()).toMatchObject([{ lamports: 5_000 }]);
   });
 
-  it("dates a fee when it is written while the block has no time", async () => {
+  it("leaves a fee undated until a later read has the block time", async () => {
     await seedDirectAttempt();
-    const before = Date.now();
     await insertNetworkFee(getDb(env), landed({ blockTime: null }));
-    const [fee] = await getDb(env).queryMany<{ landed_at: Date }>(
-      "SELECT landed_at FROM operation_attempt_network_fees"
-    );
-    // One second of slack for a database clock that trails this process.
-    expect(required(fee).landed_at.getTime()).toBeGreaterThanOrEqual(before - 1_000);
+    expect(await fees()).toMatchObject([{ lamports: 5_000, landed_at: null }]);
+
+    // Only the date is still open. The fee stays the first one read.
+    await insertNetworkFee(getDb(env), landed({ lamports: "9000" }));
+    expect(await fees()).toMatchObject([{ lamports: 5_000, landed_at: new Date(LANDED) }]);
   });
 
   it("records nothing for an id that names no attempt of the organization", async () => {

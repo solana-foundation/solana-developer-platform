@@ -228,7 +228,8 @@ Things that will bite:
 - **A missing network fee is unknown, never zero.**
   `operation_attempt_network_fees` (0323) holds what a landed transaction paid
   the network and who paid it: one row per attempt, first write wins, payer
-  taken from the attempt's own build. `recordNetworkFee`
+  taken from the attempt's own build. A null `landed_at` means no read had
+  the block time yet, and only a later read fills it. `recordNetworkFee`
   (`../../services/earn/network-fees.ts`) writes it from the receipt settlement
   already read. A new settlement path passes its receipt there and never reads
   one for the fee. It is reporting only: a failed write logs
