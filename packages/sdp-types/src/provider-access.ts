@@ -161,6 +161,8 @@ export type EarnDepositFloorSupport = "enforceable" | "unsupported";
  * compiler rejects one with a field missing.
  */
 export interface EarnProviderDescriptor {
+  /** A single owner token account covers the whole share position, including any staked units. */
+  readonly singleShareAccount: boolean;
   /** Informational provider requirements; stored strategy metadata cannot override them. */
   readonly participation: EarnStrategyParticipation;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
@@ -248,6 +250,7 @@ function deployedClusters(
  * deployment anywhere, they take deposits nowhere.
  */
 const UNIMPLEMENTED_PROVIDER = {
+  singleShareAccount: false,
   participation: UNKNOWN_EARN_STRATEGY_PARTICIPATION,
   depositStyle: "vault_direct",
   depositSettlement: "atomic",
@@ -260,6 +263,7 @@ const UNIMPLEMENTED_PROVIDER = {
 
 export const EARN_PROVIDER_DESCRIPTORS = {
   veda: {
+    singleShareAccount: true,
     // The catalogue half reads vaults on chain (@sdp/earn), the execution half
     // builds deposits and withdrawals (@sdp/veda). `VEDA_DEPLOYMENTS` names the
     // vaults that can be indexed; the Earn shelf names the ones offered.
@@ -310,6 +314,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     },
   },
   kamino: {
+    singleShareAccount: false,
     // Participation verified 2026-12-01: the Terms of Service (updated
     // 2026-08-07) §2 bar U.S. Persons and sanctioned countries and name no KYC
     // requirement.
@@ -335,6 +340,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(KAMINO_KVAULT_PROGRAM_IDS),
   },
   jupiter_lend: {
+    singleShareAccount: true,
     // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT and USDC rows are
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
@@ -359,6 +365,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
+    singleShareAccount: false,
     // Off the Earn shelf while new USDY exposure is paused. Catalogue and metrics
     // sync keep running; existing positions retain the reverse-swap withdrawal
     // adapter. The production catalogue carries mainnet USDY and the sandbox
@@ -394,6 +401,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(ONDO_DEPLOYMENTS),
   },
   hastra: {
+    singleShareAccount: true,
     // On the mainnet Earn shelf since 2026-12-18 (`EARN_SHELF`). SDP has
     // verified only Hastra's mainnet token/config deployment, so sandbox gets a
     // browse-only mirror. Exits stay registered if it ever comes off the shelf.
@@ -430,6 +438,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(HASTRA_DEPLOYMENTS),
   },
   wisdomtree: {
+    singleShareAccount: false,
     // Earn's provider guide adds a strategy to the shelf after end-to-end
     // validation. WTGXX needs a credentialed mainnet subscription and actual
     // USDC redemption before SDP offers it.
@@ -462,6 +471,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: [],
   },
   plume: {
+    singleShareAccount: false,
     // Add to the Earn shelf only after live cross-chain settlement and recovery
     // validation.
     //
@@ -513,6 +523,10 @@ function earnProviderDescriptor(provider: string): EarnProviderDescriptor | unde
   return Object.hasOwn(EARN_PROVIDER_DESCRIPTORS, provider)
     ? EARN_PROVIDER_DESCRIPTORS[provider as EarnProviderId]
     : undefined;
+}
+
+export function earnProviderUsesSingleShareAccount(provider: string): boolean {
+  return earnProviderDescriptor(provider)?.singleShareAccount === true;
 }
 
 /** Each provider's deposit shape (`EarnProviderDescriptor.depositStyle`). */

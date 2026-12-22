@@ -34,7 +34,7 @@ import { earnVaultWalletValue } from "./earn-vault-holding";
  * its withdrawals had pending when the read began (absent while the feed was unread).
  */
 export type EarnCustodyPosition = EarnVaultPosition &
-  Pick<EarnCorePosition, "costBasis" | "costBasisKnown" | "earned"> & {
+  Pick<EarnCorePosition, "costBasis" | "costBasisKnown" | "earned" | "attribution"> & {
     pendingExit?: EarnPendingExit | null;
   };
 

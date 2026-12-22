@@ -1731,7 +1731,11 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     expect(earnedReading()).toBe("≈$0.00");
-    expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000001\./ })).toBeDefined();
+    expect(
+      screen.getByRole("button", {
+        name: /Estimated earnings are −\$0\.000001\. For each open position, we count only funds deposited through SDP since its last full exit\./,
+      })
+    ).toBeDefined();
     expect(summaryFigure()).toBe("$125.25");
   });
 

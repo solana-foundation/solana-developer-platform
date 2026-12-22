@@ -112,7 +112,17 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "tokenValue": "100.37",
   "costBasisKnown": true,
   "costBasis": "100",
-  "earned": "0.37"
+  "earned": "0.37",
+  "periodStartedAt": "2026-11-20T15:00:41.000Z",
+  "attribution": {
+    "sdpShares": "98.41",
+    "externalShares": "0",
+    "sdpIntermediateAmount": "0",
+    "externalIntermediateAmount": "0",
+    "sdpTokenValue": "100.37",
+    "externalTokenValue": "0",
+    "lifetimeEarned": "0.37"
+  }
 }
 ```
 
@@ -122,10 +132,20 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `shares` | Strategy shares held. `withdrawableShares` estimates how many you can withdraw now, subject to [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
-| `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
-| `earned` | Live value, including any intermediate tokens, minus `costBasis`. `null` while either is unknown or a movement just settled. |
+| `costBasis` | SDP deposits since the last full exit minus their share of payouts, in `tokenMint`. `null` while SDP can't state it exactly. |
+| `periodStartedAt` | First SDP deposit of the current period. SDP omits it when `costBasis` is null. The date can be available before the live value. |
+| `earned` | Estimated earnings for this period equal `attribution.sdpTokenValue` minus `costBasis`. `null` while either is unknown or a movement just settled. |
 
-SDP leaves out a live value it can't read instead of showing zero. See
+SDP splits units and value between SDP deposits and outside activity in
+`attribution`. Each withdrawal takes the same proportion from both. Use
+`attribution.lifetimeEarned` to include earlier periods when available.
+If shares leave without a known payout, lifetime earnings stay `null` even
+after a new period starts. SDP omits `attribution` when it can't establish
+the split or the live value.
+
+SDP leaves out a live value it can't read. If SDP reads a balance change
+but can't save it, the position still shows the balance. Its `costBasis`
+and `earned` are `null` and SDP omits `attribution`. See
 [Balances and earnings](/docs/earn/balances).
 
 ## Operation

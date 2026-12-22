@@ -1012,7 +1012,11 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
     expect(detail("Est. earnings").textContent).toBe("−<0.01 USDC");
-    expect(screen.getByRole("button", { name: /Fees, rounding/ })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: /Estimated earnings are −<0\.01 USDC\. .*since its last full exit\./,
+      })
+    ).toBeTruthy();
   });
 
   it("keeps both signs and the available dates in the wallet breakdown", () => {

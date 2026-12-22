@@ -707,14 +707,24 @@ describe("current redemption release storage", () => {
       // Accepted is not final: the provider could still pay it.
       await expect(totals()).resolves.toMatchObject({
         openWithdrawalRequestCount: 1,
-        settledShares: "0",
+        events: [],
       });
 
       await p.land();
 
       await expect(totals()).resolves.toMatchObject({
         openWithdrawalRequestCount: 0,
-        settledShares: "-10",
+        events: [
+          {
+            kind: "cancelled",
+            id: "historical_A",
+            shares: "10",
+            intermediateMint: INTERMEDIATE,
+            intermediateAmount: "10",
+            closedAt: expect.any(String),
+            amount: null,
+          },
+        ],
         finalizedWithdrawals: "0",
         unvaluedWithdrawalCount: 0,
         unsettledMovementCount: 0,
@@ -788,7 +798,7 @@ describe("current redemption release storage", () => {
       await p.land();
       await expect(totals()).resolves.toMatchObject({
         openWithdrawalRequestCount: 1,
-        settledShares: "0",
+        events: [],
       });
     });
 
@@ -798,7 +808,7 @@ describe("current redemption release storage", () => {
       await finalize(p.input, "signature_of_a_replacement");
       await expect(totals()).resolves.toMatchObject({
         openWithdrawalRequestCount: 1,
-        settledShares: "0",
+        events: [],
       });
       await expect(
         queues().findSupersedingRedemptionRelease({
@@ -823,6 +833,13 @@ describe("current redemption release storage", () => {
           positionId: position(scope),
           organizationId: scope.organizationId,
           observedUpdatedAt,
+          oldestSlot: 100,
+          zero: {
+            readStartedAt: "2026-12-01T10:00:00.000Z",
+            observedAt: "2026-12-01T10:00:01.000Z",
+            newestSlot: 100,
+            intermediateMint: INTERMEDIATE,
+          },
         });
       const pending = await updatedAt();
       await expect(close(pending)).resolves.toBe(false);

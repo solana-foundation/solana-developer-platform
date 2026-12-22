@@ -17,9 +17,13 @@ import {
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
+  singleTokenBalanceBefore,
+  toParsedTokenBalance,
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
 import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -92,11 +96,13 @@ type ParLifecycleContext = Pick<
 
 interface ClosingEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingLifecycleEvent;
 }
 
 interface ClosingParEventObservation {
   signature: string;
+  slot?: string;
   event: ClosingParLifecycleEvent;
 }
 
@@ -113,6 +119,7 @@ interface QueueReconciliationStats {
 }
 
 interface RawTransactionResponse {
+  slot?: bigint | number;
   blockTime?: bigint | number | null;
   transaction: EarnVaultQueuedWithdrawalReceipt["transaction"];
   meta: EarnVaultQueuedWithdrawalReceipt["meta"] | null;
@@ -932,12 +939,16 @@ async function failAction(
   });
 }
 
+// Both projection paths already hold the complete finalized receipt. Keep
+// it for accounting even when lifecycle decoding needs only the logs.
+type FinalizedQueueReceipt = NonNullable<Awaited<ReturnType<typeof finalizedQueueTransaction>>>;
+
 /** A foreign receipt proves neither a closing event nor a failed or absent creation. */
 async function finalizedQueueTransaction(
   rpc: HistoryRpc,
   signature: string,
   abortSignal?: AbortSignal
-): Promise<RawTransactionResponse | null> {
+) {
   const transaction = await rpc
     // SAFETY: the signature comes from a verified intent or finalized address history.
     .getTransaction(signature as Signature, {
@@ -967,6 +978,7 @@ async function transactionObservation(
     return null;
   const logs = transaction.meta.logMessages ?? null;
   return {
+    slot: transaction.slot?.toString(),
     receipt: { transaction: transaction.transaction, meta: transaction.meta },
     logs,
     logsReadable: logs !== null && !logs.includes("Log truncated"),
@@ -1018,12 +1030,39 @@ async function parLifecycleEvents(
   );
 }
 
+/**
+ * Read only the requested inventory from the already authenticated creation
+ * receipt. The operator can delegate wYLDS without changing its balance.
+ * The validated request event, not a token delta, establishes units locked.
+ */
+function requestUnitsBefore(
+  request: EarnVaultWithdrawalRequestRow,
+  receipt: FinalizedQueueReceipt
+) {
+  if (!earnProviderUsesSingleShareAccount(request.provider)) return;
+  const recovery = compareDecimalAmounts(request.shares, "0") === 0;
+  const mint = recovery ? request.intermediate_mint : request.share_mint;
+  const units = recovery ? request.intermediate_amount : request.shares;
+  if (!mint || !units) return;
+  const decimals = recovery ? request.asset_decimals : request.share_decimals;
+  const balances = receipt.meta?.preTokenBalances;
+  if (!balances || decimals == null) return;
+  const amount = singleTokenBalanceBefore(
+    balances.map(toParsedTokenBalance),
+    { owner: request.owner_address, mint },
+    decimals
+  );
+  if (amount === undefined) return;
+  const value = formatDecimalAmount(amount, decimals);
+  return compareDecimalAmounts(value, units) >= 0 ? value : undefined;
+}
+
 async function projectFinalizedAction(
   env: Env,
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const request = await ledger.getById({
@@ -1062,6 +1101,8 @@ async function projectFinalizedAction(
       toStatus: statusAt(event.maturityTimestamp, event.deadlineTimestamp),
       nonce: event.nonce,
       creationTimestamp: event.creationTimestamp,
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       quotedAssets: event.assets,
       maturityTimestamp: event.maturityTimestamp,
       deadlineTimestamp: event.deadlineTimestamp,
@@ -1085,6 +1126,7 @@ async function projectFinalizedAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     nonce: event.nonce,
     cancelledAt: epochSecondsIso(event.cancelledAt),
   });
@@ -1096,7 +1138,7 @@ async function projectFinalizedParAction(
   actionRow: EarnVaultWithdrawalRequestActionRow,
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const deadline = createVaultDeadline(timeoutMs);
@@ -1125,6 +1167,8 @@ async function projectFinalizedParAction(
       organizationId: request.organization_id,
       toStatus: "pending",
       creationTimestamp: event.occurredAt,
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       lastIndexError: null,
     });
     return;
@@ -1146,6 +1190,7 @@ async function projectFinalizedParAction(
     organizationId: request.organization_id,
     toStatus: "cancelled",
     closingSignature: actionRow.signature,
+    closingSlot: observed.slot?.toString(),
     cancelledAt: epochSecondsIso(event.occurredAt),
     lastIndexError: null,
   });
@@ -1425,6 +1470,7 @@ async function projectClosingParEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       cancelledAt: epochSecondsIso(closing.event.occurredAt),
       lastIndexError: null,
     });
@@ -1435,6 +1481,7 @@ async function projectClosingParEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.occurredAt),
     lastIndexError: null,
@@ -1452,6 +1499,7 @@ export async function projectClosingEvent(
       organizationId: request.organization_id,
       toStatus: "cancelled",
       closingSignature: closing.signature,
+      closingSlot: closing.slot,
       nonce: closing.event.nonce,
       cancelledAt: epochSecondsIso(closing.event.cancelledAt),
       lastIndexError: null,
@@ -1463,6 +1511,7 @@ export async function projectClosingEvent(
     organizationId: request.organization_id,
     toStatus: "fulfilled",
     closingSignature: closing.signature,
+    closingSlot: closing.slot,
     nonce: closing.event.nonce,
     assetsPaid: closing.event.assetsPaid,
     fulfilledAt: epochSecondsIso(closing.event.fulfilledAt),
@@ -1494,7 +1543,7 @@ export async function findClosingEvent(
         candidate.requestAddress === request.request_address
     );
     if (event?.kind === "withdrawalCancelled" || event?.kind === "withdrawalFulfilled") {
-      return { signature, event };
+      return { signature, event, slot: observation?.slot };
     }
     if (!result?.conclusive) {
       throw new Error(`Queued withdrawal history ${signature} has no readable finalized receipt`);
@@ -1707,7 +1756,7 @@ export async function findClosingParEventInHistoryPage(
         String(candidate.requestAddress) === request.request_address
     );
     return event?.kind === "redemptionCancelled" || event?.kind === "redemptionFulfilled"
-      ? { signature, event }
+      ? { signature, event, slot: observation.slot }
       : null;
   });
 }

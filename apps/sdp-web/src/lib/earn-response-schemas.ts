@@ -48,6 +48,7 @@ const tokenTotal = z.object({
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: z.string().optional(),
+  sdpTokenValue: z.string().optional(),
   costBasis: ledgerFigure,
   earned: ledgerFigure,
 });
@@ -85,6 +86,18 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   strategyId: z.string().optional(),
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean(),
+  periodStartedAt: z.string().optional(),
+  attribution: z
+    .object({
+      sdpShares: z.string(),
+      externalShares: z.string(),
+      sdpIntermediateAmount: z.string(),
+      externalIntermediateAmount: z.string(),
+      sdpTokenValue: z.string(),
+      externalTokenValue: z.string(),
+      lifetimeEarned: ledgerFigure,
+    })
+    .optional(),
   costBasis: ledgerFigure,
   earned: ledgerFigure,
   balanceReadContext: earnBalanceReadContextSchema.optional(),

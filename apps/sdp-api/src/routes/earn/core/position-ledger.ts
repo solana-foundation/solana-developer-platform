@@ -2,16 +2,21 @@ import {
   addDecimalAmounts,
   subtractDecimalAmounts,
   sumDecimalAmounts,
-  sumSignedDecimalAmounts,
 } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
+import { type EarnPositionAttribution, LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import type {
   EarnMovementsRepository,
   EarnPositionRow,
+  PositionAccountingEvent,
   PositionLedgerTotals,
+  PositionObservation,
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
+import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
+import { replayPosition, requiresSharedReplay } from "./position-attribution";
 
 /**
  * A holding's settled principal as two unsigned ledger sums in its deposit
@@ -20,15 +25,26 @@ import { internalError } from "@/lib/errors";
  * unsigned inputs and either figure can be negative.
  */
 export interface EarnSettledPrincipal {
+  periodStartedAt?: string;
+  attribution?: EarnPositionAttribution;
   deposits: string;
   payouts: string;
   /** The ledger changed too close to the live read for its value to be trusted. */
   changedNearLiveRead: boolean;
 }
 
-/** Shares can only be combined within the same physical holding. */
-export interface EarnPositionPrincipal extends EarnSettledPrincipal {
-  settledShares: string | null;
+interface HoldingClaim {
+  events: readonly PositionAccountingEvent[];
+  tokenDecimals: number;
+  sharedHolding: boolean;
+  preparedOwnerTransaction: boolean;
+  changedNearLiveRead: boolean;
+}
+
+/** A single claim is reconciled once. Shared holdings need all claims for their summary. */
+export interface EarnPositionPrincipal {
+  claim: HoldingClaim;
+  principal: EarnSettledPrincipal | null;
 }
 
 /** What a position or total reports for its principal and yield. */
@@ -44,9 +60,12 @@ export interface EarnEarnedFigures {
  * unknown too: a missed deposit must never read as yield.
  */
 export function settledPrincipal(
-  totals: PositionLedgerTotals | undefined
-): EarnPositionPrincipal | null {
+  totals: PositionLedgerTotals | undefined,
+  tokenMint: string | null
+): HoldingClaim | null {
+  const token = tokenMint === null ? undefined : WELL_KNOWN_TOKEN_BY_MINT.get(tokenMint);
   if (
+    !token ||
     totals === undefined ||
     totals.unvaluedDepositCount > 0 ||
     totals.unvaluedWithdrawalCount > 0 ||
@@ -55,31 +74,64 @@ export function settledPrincipal(
   )
     return null;
   return {
-    settledShares: totals.settledShares,
-    deposits: totals.finalizedDeposits,
-    payouts: totals.finalizedWithdrawals,
+    tokenDecimals: token.decimals,
+    events: totals.events,
+    sharedHolding:
+      totals.sharedHolding || requiresSharedReplay(totals.events, totals.siblingEvents),
+    preparedOwnerTransaction: totals.preparedOwnerTransaction,
     changedNearLiveRead: totals.recentChangeCount > 0,
   };
 }
 
-/**
- * All current adapters report token units separately from their price. A
- * wallet transfer or direct withdrawal can change those units without a
- * ledger entry. Reconcile each holding before summing different instruments.
- * A fresh settlement can legitimately postdate the balance snapshot.
- */
+/** Observations can outlive a period whose profit cannot be priced. */
+export function replayHolding(
+  claims: readonly HoldingClaim[],
+  live: HydratedVaultPositionValue | undefined
+): {
+  principal: EarnSettledPrincipal | null;
+  observation?: Omit<PositionObservation, "positionId">;
+} {
+  const first = claims[0];
+  if (!first || (claims.length === 1 && first.sharedHolding)) return { principal: null };
+  const changedNearLiveRead = claims.some((claim) => claim.changedNearLiveRead);
+  const events = claims.flatMap((claim) => claim.events);
+  const replay = replayPosition(
+    events,
+    changedNearLiveRead ? undefined : live,
+    first.tokenDecimals
+  );
+  if (!replay || (replay.unitsChanged && claims.some((claim) => claim.preparedOwnerTransaction)))
+    return { principal: null };
+  const { period, observation, attribution } = replay;
+  return {
+    observation,
+    principal: period.known
+      ? {
+          periodStartedAt: period.startedAt ?? undefined,
+          deposits: period.deposits,
+          payouts: period.payouts,
+          changedNearLiveRead,
+          attribution,
+        }
+      : null,
+  };
+}
+
 export function holdingPrincipal(
-  claims: readonly (EarnPositionPrincipal | null)[],
-  liveShares: string | undefined
+  positions: readonly (EarnPositionPrincipal | null)[],
+  live: HydratedVaultPositionValue | undefined
 ): EarnSettledPrincipal | null {
-  const principal = claims.length === 1 ? claims[0] : combineSettledPrincipals(claims);
-  if (!principal || liveShares === undefined || principal.changedNearLiveRead) return principal;
-  const shares = [];
-  for (const claim of claims) {
-    if (claim?.settledShares == null) return null;
-    shares.push(claim.settledShares);
+  if (positions.length === 1) return positions[0]?.principal ?? null;
+  const claims: HoldingClaim[] = [];
+  for (const position of positions) {
+    if (!position) return null;
+    claims.push(position.claim);
   }
-  return sumSignedDecimalAmounts([...shares, `-${liveShares}`]) === "0" ? principal : null;
+  // With one remaining owner of this balance, an exited sibling contributes
+  // no units or proceeds to the current period.
+  const exclusive = positions.filter((position) => position && !position.claim.sharedHolding);
+  if (exclusive.length === 1) return exclusive[0]?.principal ?? null;
+  return replayHolding(claims, live).principal;
 }
 
 /** The principal of several holdings together, or null when any one is unknown. */
@@ -121,36 +173,139 @@ export function earnedFigures(
   };
 }
 
+export interface PositionLedgerRead {
+  /** Stale or unversioned evidence cannot retire a tracked holding. */
+  unverified: ReadonlySet<string>;
+  totals: ReadonlyMap<string, PositionLedgerTotals>;
+  principals: ReadonlyMap<string, EarnPositionPrincipal | null>;
+  batch: Parameters<EarnMovementsRepository["recordPositionObservations"]>[0];
+}
+
 /**
  * One ledger read for the holdings a read returns, with an entry for each.
  * Call it after the live read, with the time that read began. SDP records
  * its sends before broadcast. A wallet broadcast can affect the balance
  * before its receipt is observed. A settlement near the read withholds
  * `earned`. Pending owner receipts withhold both figures. Holdings with
- * unknown acquisition history skip the query and map to null.
+ * unknown acquisition history map to null. Customer history also requests
+ * lifetime totals for tracked positions that are no longer open.
  */
 export async function readSettledPrincipals(
   repository: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
   scope: { organizationId: string; environment: SdpEnvironment },
-  rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known">[],
-  liveReadStartedAt: number
-): Promise<ReadonlyMap<string, EarnPositionPrincipal | null>> {
-  const tracked = rows.filter((row) => row.cost_basis_known !== false);
+  rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known" | "token_mint">[],
+  liveReadStartedAt: number,
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  historyIds?: readonly string[]
+): Promise<PositionLedgerRead> {
+  const positionIds = new Set(historyIds);
+  for (const row of rows) {
+    if (row.cost_basis_known !== false) positionIds.add(row.id);
+  }
+  // A movement created while the query runs must sort after this balance.
+  const observedAt = new Date(Date.now()).toISOString();
   const totals = await repository.aggregatePositionLedgers({
     ...scope,
-    positionIds: [...new Set(tracked.map((row) => row.id))],
+    positionIds: [...positionIds],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
   });
-  return new Map(
-    rows.map((row) => [
-      row.id,
-      row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id)),
-    ])
+  const { principals, observations, unverified } = reconcilePositionPrincipals(
+    rows,
+    liveReadStartedAt,
+    live,
+    totals
   );
+  return {
+    totals,
+    principals,
+    unverified,
+    batch: {
+      ...scope,
+      readStartedAt: new Date(liveReadStartedAt).toISOString(),
+      observedAt,
+      observations,
+    },
+  };
+}
+
+/** A later HTTP response can come from a bank behind a prior read or a finalized receipt. */
+function staleBalance(
+  events: readonly PositionAccountingEvent[],
+  live: HydratedVaultPositionValue,
+  startedAt: number
+) {
+  return events.some((event) => {
+    if (event.kind === "balance") {
+      return (
+        !event.at ||
+        !(parseStoredTimestamp(event.at) < startedAt) ||
+        !live.slots ||
+        live.slots.oldest < event.newestSlot
+      );
+    }
+    const behind = (slot: string | null | undefined) =>
+      slot != null && (!live.slots || BigInt(live.slots.oldest) < BigInt(slot));
+    return behind(event.slot) || ("closingSlot" in event && behind(event.closingSlot));
+  });
+}
+
+/** Replay live positions without writing. The route decides when to persist the evidence. */
+function reconcilePositionPrincipals(
+  rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known" | "token_mint">[],
+  liveReadStartedAt: number,
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  totals: ReadonlyMap<string, PositionLedgerTotals>
+) {
+  const principals = new Map<string, EarnPositionPrincipal | null>();
+  const unverified = new Set<string>();
+  const observations: (PositionObservation & { oldestSlot: number; newestSlot: number })[] = [];
+  for (const row of rows) {
+    const history = totals.get(row.id);
+    const claim = row.cost_basis_known === false ? null : settledPrincipal(history, row.token_mint);
+    const value = live.get(row.id);
+    if (
+      claim &&
+      value &&
+      (staleBalance(claim.events, value, liveReadStartedAt) ||
+        (claim.sharedHolding &&
+          history?.siblingEvents.some((events) => staleBalance(events, value, liveReadStartedAt))))
+    ) {
+      unverified.add(row.id);
+    }
+    if (!claim || unverified.has(row.id)) {
+      principals.set(row.id, null);
+      continue;
+    }
+    const { principal, observation } = replayHolding([claim], value);
+    // An unversioned difference cannot establish the order of transfers.
+    if (observation && !value?.slots) {
+      unverified.add(row.id);
+      principals.set(row.id, null);
+      continue;
+    }
+    principals.set(row.id, { claim, principal });
+    if (observation && value?.slots) {
+      observations.push({
+        positionId: row.id,
+        ...observation,
+        oldestSlot: value.slots.oldest,
+        newestSlot: value.slots.newest,
+      });
+    }
+  }
+  return { principals, observations, unverified };
+}
+
+/** Reuse the result of reconciling an individual position against its live balance. */
+export function positionPrincipalOf(
+  principals: ReadonlyMap<string, EarnPositionPrincipal | null>,
+  positionId: string
+): EarnSettledPrincipal | null {
+  return settledPrincipalOf(principals, positionId)?.principal ?? null;
 }
 
 /** One holding's entry from a principals map; a holding without one is a caller bug. */
-export function settledPrincipalOf<T extends EarnSettledPrincipal>(
+export function settledPrincipalOf<T>(
   principals: ReadonlyMap<string, T | null>,
   positionId: string
 ): T | null {

@@ -973,6 +973,7 @@ describe("queued withdrawal reconciliation", () => {
         expect.objectContaining({
           toStatus: "fulfilled",
           closingSignature: "fill",
+          closingSlot: "123",
           assetsPaid: "0.999999",
         })
       );
@@ -1577,7 +1578,18 @@ describe("queued withdrawal reconciliation", () => {
         send: vi.fn().mockResolvedValue({
           transaction: { signatures: [action().signature] },
           blockTime: 1_800_000_100,
-          meta: { err: null, logMessages: ["authenticated Hastra lifecycle log"] },
+          slot: 151n,
+          meta: {
+            err: null,
+            logMessages: ["authenticated Hastra lifecycle log"],
+            preTokenBalances: [
+              {
+                owner: OWNER,
+                mint: SHARE_MINT,
+                uiTokenAmount: { amount: "25000000", decimals: 6 },
+              },
+            ],
+          },
         }),
       }),
       getSignaturesForAddress: vi.fn(),
@@ -1605,6 +1617,8 @@ describe("queued withdrawal reconciliation", () => {
     const projection = vi.mocked(ledger.advanceRequest).mock.calls.at(-1)?.[0];
     expect(projection).toMatchObject({
       toStatus: "pending",
+      receiptSlot: "151",
+      unitsBefore: "25",
       creationTimestamp: "1800000100",
     });
     expect(projection).not.toHaveProperty("quotedAssets");
@@ -1720,6 +1734,7 @@ describe("queued withdrawal reconciliation", () => {
       getTransaction: vi.fn().mockReturnValue({
         send: vi.fn().mockResolvedValue({
           transaction: { signatures: ["operator-fulfillment"] },
+          slot: 152n,
           blockTime: 1_800_000_200,
           meta: { err: null, logMessages: ["authenticated Hastra completion log"] },
         }),
@@ -1741,6 +1756,7 @@ describe("queued withdrawal reconciliation", () => {
       expect.objectContaining({
         toStatus: "fulfilled",
         closingSignature: "operator-fulfillment",
+        closingSlot: "152",
         assetsPaid: "10.25",
         fulfilledAt: "2027-01-15T08:03:20.000Z",
       })

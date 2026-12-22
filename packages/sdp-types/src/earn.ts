@@ -449,6 +449,10 @@ export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
   "completed",
   "held",
 ] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** Any unrecorded build may explain a live balance change, including a held receipt. */
+export const EARN_OWNER_UNRECORDED_STATUSES = EARN_OWNER_SCAN_STATUSES.filter(
+  (status) => status !== "completed"
+);
 /** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
 export const EARN_OWNER_WITHHOLDING_STATUSES = [
   ...EARN_OWNER_RECEIPT_STATUSES,

@@ -120,6 +120,7 @@ export interface StrategyRecordPositionInput extends HoldingsAllocationPosition 
   provider: string;
   providerReference: string;
   createdAt: string | null;
+  periodStartedAt?: string;
   costBasis: string | null;
   earned: string | null;
 }
@@ -511,7 +512,7 @@ function recordWallets(
     walletId,
     value: refreshing ? PENDING : totalFigure(total),
     earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
-    since: earliestDate(held.map((position) => position.createdAt)),
+    since: earliestDate(held.map((position) => position.periodStartedAt ?? position.createdAt)),
     incoming: incoming.get(walletId) ?? [],
   }));
 }
