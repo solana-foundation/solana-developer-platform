@@ -2,6 +2,23 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { RpcTransport } from "@solana/kit";
 import { fetchWithReadSocketRetry } from "./socket-retry";
 
+export interface RpcReadSlots {
+  oldest: number;
+  newest: number;
+}
+
+const observedSlots = new AsyncLocalStorage<{ range?: RpcReadSlots; incomplete: boolean }>();
+
+/** Capture the range of banks used by a single provider batch. A slot lookup
+ * alone says nothing about the balances. Never issue a separate request. */
+export function captureRpcReadSlots<T>(read: () => Promise<T>) {
+  return observedSlots.run({ incomplete: false }, async () => {
+    const value = await read();
+    const observed = observedSlots.getStore();
+    return { value, slots: observed?.incomplete ? undefined : observed?.range };
+  });
+}
+
 const reads = new AsyncLocalStorage<{
   minimumSlot: number;
   commitment: "confirmed" | "finalized";
@@ -91,6 +108,16 @@ export function prepareRpcRead(payload: unknown): unknown {
     throw new Error("Batched RPC balance reads require individual context validation");
   }
   const request = record(payload);
+  if (
+    !context &&
+    observedSlots.getStore() &&
+    request?.method === "getProgramAccounts" &&
+    Array.isArray(request.params)
+  ) {
+    const params = [...request.params];
+    params[1] = { ...record(params[1]), withContext: true };
+    return { ...request, params };
+  }
   if (!context || typeof request?.method !== "string") return payload;
   const index =
     request.method === "getSlot"
@@ -113,21 +140,33 @@ export function prepareRpcRead(payload: unknown): unknown {
 /** Validate the returned bank even when the RPC accepts minContextSlot. */
 export function observeRpcRead(payload: unknown, response: unknown): void {
   const context = reads.getStore();
+  const capture = observedSlots.getStore();
   const method = record(payload)?.method;
   if (
-    !context ||
+    (!context && !capture) ||
     typeof method !== "string" ||
     (!contextMethods.has(method) && method !== "getSlot")
   )
     return;
   const envelope = record(response);
   if (envelope?.error !== undefined) {
-    context.stale = true;
+    if (context) context.stale = true;
     return;
   }
   const slot =
     method === "getSlot" ? envelope?.result : record(record(envelope?.result)?.context)?.slot;
   const observed = typeof slot === "bigint" ? Number(slot) : slot;
+  if (capture && method !== "getSlot") {
+    if (typeof observed !== "number" || !Number.isSafeInteger(observed) || observed < 0) {
+      capture.incomplete = true;
+    } else if (capture.range) {
+      capture.range.oldest = Math.min(capture.range.oldest, observed);
+      capture.range.newest = Math.max(capture.range.newest, observed);
+    } else {
+      capture.range = { oldest: observed, newest: observed };
+    }
+  }
+  if (!context) return;
   if (
     !Number.isSafeInteger(observed) ||
     typeof observed !== "number" ||
@@ -142,7 +181,8 @@ export function observeRpcRead(payload: unknown, response: unknown): void {
 /** Verify the context on the wire without changing the SDK's requested result shape. */
 function restoreRpcResponse(payload: unknown, response: unknown): unknown {
   const request = record(payload);
-  if (!reads.getStore() || request?.method !== "getProgramAccounts") return response;
+  if ((!reads.getStore() && !observedSlots.getStore()) || request?.method !== "getProgramAccounts")
+    return response;
   const config = Array.isArray(request.params) ? record(request.params[1]) : undefined;
   if (config?.withContext === true) return response;
   const envelope = record(response);
@@ -153,7 +193,8 @@ function restoreRpcResponse(payload: unknown, response: unknown): unknown {
 /** `contextAwareRpcFetch` over `send`, e.g. a fetch that shares identical requests. */
 export function withRpcReadContextFetch(send: typeof fetch): typeof fetch {
   return async (input, init) => {
-    if (!reads.getStore() || typeof init?.body !== "string") return send(input, init);
+    if ((!reads.getStore() && !observedSlots.getStore()) || typeof init?.body !== "string")
+      return send(input, init);
     const originalPayload: unknown = JSON.parse(init.body);
     const payload = prepareRpcRead(originalPayload);
     try {

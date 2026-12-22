@@ -3,6 +3,7 @@ import {
   type EARN_OWNER_RECEIPT_STATUSES,
   EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
+  EARN_OWNER_UNRECORDED_STATUSES,
   EARN_OWNER_WITHHOLDING_STATUSES,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
@@ -45,8 +46,8 @@ const preparedOwnerBuild = `(
 const preparedOwnerTransaction = `${preparedOwnerBuild}
           AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
 
-/** A matched receipt can withhold earnings even when live shares are unchanged.
- * A held one keeps withholding them: the ledger never recorded what landed. */
+/** A prepared build blocks inference of an outside transfer. A matched or
+ * held receipt also withholds earnings when the live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
   SELECT p.id, o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
     FROM earn_positions p
@@ -58,7 +59,7 @@ export const PENDING_OWNER_TRANSACTION_POSITIONS = `
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
      AND ${preparedOwnerBuild}
-     AND o.owner_scan_status <> 'completed'`;
+     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {

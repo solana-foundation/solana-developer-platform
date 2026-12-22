@@ -17,7 +17,7 @@ import {
   type VaultPositionHydrationOptions,
 } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
-import { type EarnPositionPrincipal, earnedFigures, holdingPrincipal } from "./position-ledger";
+import { type EarnSettledPrincipal, earnedFigures } from "./position-ledger";
 
 /** List and detail resolve the same identities before one batched provider read. */
 export async function hydrateEarnPositionRows(
@@ -77,6 +77,7 @@ export async function hydrateEarnPositionRows(
         positionId,
         organizationId: getAuth(c).organizationId,
         observedUpdatedAt,
+        oldestSlot: live.get(positionId)?.slots?.oldest,
       });
       if (closed) closedPositionIds.add(positionId);
       return closed;
@@ -127,7 +128,7 @@ export function earnStrategyIdsByInstrument(
 
 /**
  * Every position surface preserves the same source, units and unknown values.
- * `principal` is the holding's own settled ledger from `readSettledPrincipals`,
+ * `principal` is the holding's own settled ledger from `reconcileSettledPrincipals`,
  * null when unknown.
  */
 export function projectEarnCorePosition(
@@ -138,14 +139,11 @@ export function projectEarnCorePosition(
     discovered: boolean;
     feeSponsored: boolean;
     strategyIds: ReadonlyMap<string, string>;
-    principal: EarnPositionPrincipal | null;
+    principal: EarnSettledPrincipal | null;
   }
 ): EarnCorePosition {
-  const principal = holdingPrincipal([input.principal], live);
-  const { costBasis, earned } = earnedFigures(
-    principal,
-    principal?.attribution?.sdpTokenValue ?? live?.tokenValue
-  );
+  const { principal } = input;
+  const { costBasis, earned } = earnedFigures(principal, principal?.attribution?.sdpTokenValue);
   return {
     id: row.id,
     source: row.custody_wallet_id
@@ -162,7 +160,7 @@ export function projectEarnCorePosition(
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
-    attribution: input.principal?.replay?.attribution ?? principal?.attribution,
+    attribution: principal?.attribution,
     closedAt: holding.closedAt,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,

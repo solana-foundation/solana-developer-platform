@@ -143,8 +143,9 @@ shows 40 USDC of net principal and 25 USDC of earnings.
 `attribution.sdpShares` and `attribution.externalShares` split the live
 shares. `sdpIntermediateAmount` and `externalIntermediateAmount` split any free
 intermediate balance. `sdpTokenValue` and `externalTokenValue` include each
-source's share of both balances. The split estimates ownership of the whole
-holding. Get a withdrawal quote for the amount you plan to sell.
+source's share of both balances. SDP rounds its share of the value to the
+deposit token's smallest unit and assigns the remainder to the external
+balance. Get a withdrawal quote for the amount you plan to sell.
 
 ### When earnings are unavailable
 
@@ -162,7 +163,16 @@ Both `costBasis` and `earned` are `null` in these cases.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable and for 30 seconds
-after settlement. SDP omits `attribution` until it can value the position.
+after settlement. SDP omits `attribution` when it can't establish ownership
+or value the position. A balance from an older slot can't replace a newer
+observation. Read the position again to get a fresh estimate.
+
+If shares leave the wallet without a known payout, SDP can't calculate
+earnings for that period. After a full exit, the next SDP deposit starts a
+new period even if the wallet received outside shares in between. The new
+period has its own cost basis and earnings. `lifetimeEarned` stays `null`
+because the earlier payout is unknown.
+
 A detail read with `afterMovementIds` can show the realized earnings after a
 full exit. A closed position leaves the summary along with its earnings.
 

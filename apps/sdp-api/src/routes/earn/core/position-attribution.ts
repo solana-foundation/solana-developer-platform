@@ -16,7 +16,7 @@ import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-po
 // during replay so a u64 balance with guard digits fits. Round only at the
 // API boundary, then give any remainder to the external inventory.
 const ALLOCATION_SCALE = 36;
-const report = (value: string) => roundDecimalAmount(value, 18);
+const reportUnits = (value: string) => roundDecimalAmount(value, 18);
 function add(left: string, right: string) {
   const sum = sumSignedDecimalAmounts([left, right]);
   if (sum === undefined) throw new Error("Invalid Earn inventory");
@@ -59,17 +59,51 @@ type Close = { kind: "close"; at: string; id: string; request: Request };
 
 type ReceiptEvent = Exclude<PositionAccountingEvent, { kind: "balance" }>;
 
-/** Within one slot we can only prove the order of consecutive deposits. */
-function compatibleDeposits(prior: ReceiptEvent | undefined, next: ReceiptEvent) {
-  if (prior?.kind !== "deposit" || next.kind !== "deposit") return false;
-  // Plain additions commute. Otherwise require a continuous sequence of balances.
-  if (prior.before === null && next.before === null) return true;
-  return (
-    prior.before !== null &&
-    prior.shares !== null &&
-    next.before !== null &&
-    compare(add(prior.before, prior.shares), next.before) === 0
-  );
+function follows(previous: ReceiptEvent, next: ReceiptEvent) {
+  if (previous.before === null || previous.shares === null || next.before === null) return false;
+  if (previous.kind !== "deposit" && compare(previous.before, previous.shares) < 0) return false;
+  const after =
+    previous.kind === "deposit"
+      ? add(previous.before, previous.shares)
+      : subtract(previous.before, previous.shares);
+  return compare(after, next.before) === 0;
+}
+
+/** Pure additions commute, as do proportional burns. Mixed receipts need
+ * a proven balance chain because a deposit can start a new period. */
+function orderSameSlot(events: ReceiptEvent[], startingShares: string) {
+  if (events.length < 2) return events;
+  const deposits = events.every((event) => event.kind === "deposit");
+  const exits = events.every((event) => event.kind !== "deposit");
+  if ((deposits || exits) && events.every((event) => event.before === null)) return events;
+  // A recovery spends a different mint. Its balance cannot order share receipts.
+  if (
+    events.some((event) => event.before === null || event.shares === null || event.shares === "0")
+  )
+    return null;
+  if (deposits || exits) {
+    events.sort((a, b) => {
+      if (a.before === null || b.before === null) return 0;
+      return deposits ? compare(a.before, b.before) : compare(b.before, a.before);
+    });
+    return events.every((event, index) => index === 0 || follows(events[index - 1], event))
+      ? events
+      : null;
+  }
+  const [first, second] = events;
+  if (events.length !== 2 || !first || !second) return null;
+  const forward = follows(first, second);
+  const reverse = follows(second, first);
+  if (forward && reverse) {
+    // Equal and opposite transfers form a cycle. The prior balance
+    // determines which receipt can begin it.
+    if (first.before !== null && compare(first.before, startingShares) === 0) return events;
+    if (second.before !== null && compare(second.before, startingShares) === 0)
+      return [second, first];
+    return null;
+  }
+  if (!forward && !reverse) return null;
+  return forward ? events : [second, first];
 }
 
 function timeline(events: readonly PositionAccountingEvent[]) {
@@ -104,9 +138,9 @@ function timeline(events: readonly PositionAccountingEvent[]) {
   // A signed intent may wait while a later one lands. Sort receipts by
   // finalized slot between independent observations. Never compare a slot
   // with a timestamp or use a non-transitive mixed comparator.
+  const ordered: (PositionAccountingEvent | Close | ReceiptEvent[])[] = [];
   let previousSlot: bigint | undefined;
   for (let i = 0; i < steps.length; ) {
-    const start = i;
     const batch = [];
     while (i < steps.length) {
       const event = steps[i];
@@ -115,28 +149,25 @@ function timeline(events: readonly PositionAccountingEvent[]) {
       i++;
     }
     if (!batch.length) {
-      i++;
+      ordered.push(steps[i++]);
       continue;
     }
-    batch.sort((a, b) => {
-      if (a.slot !== b.slot) return a.slot < b.slot ? -1 : 1;
-      // For deposits in one slot the proven pre-balances establish order.
-      if (a.event.before === null) return b.event.before === null ? 0 : 1;
-      if (b.event.before === null) return -1;
-      return compare(a.event.before, b.event.before);
-    });
-    for (const [index, { event, slot }] of batch.entries()) {
-      if (previousSlot !== undefined && slot < previousSlot) return null;
-      if (previousSlot === slot && !compatibleDeposits(batch[index - 1]?.event, event)) return null;
-      steps[start + index] = event;
+    batch.sort((a, b) => (a.slot === b.slot ? 0 : a.slot < b.slot ? -1 : 1));
+    for (let index = 0; index < batch.length; ) {
+      const slot = batch[index].slot;
+      if (previousSlot !== undefined && slot <= previousSlot) return null;
+      const group: ReceiptEvent[] = [];
+      while (batch[index]?.slot === slot) group.push(batch[index++].event);
+      ordered.push(group);
       previousSlot = slot;
     }
   }
-  return steps;
+  return ordered;
 }
 
 export interface ReplayedPosition {
   period: Period;
+  unitsChanged: boolean;
   attribution?: EarnPositionAttribution;
   observation?: Omit<PositionObservation, "positionId">;
 }
@@ -158,6 +189,10 @@ class HoldingLedger {
   period = emptyPeriod();
   readonly lifetime = emptyPeriod();
 
+  private empty() {
+    return this.shares.total === "0" && this.intermediate.total === "0" && !this.reserved.size;
+  }
+
   private hasExposure() {
     return (
       this.shares.sdp !== "0" ||
@@ -166,13 +201,15 @@ class HoldingLedger {
     );
   }
 
+  private markAmbiguous() {
+    this.ambiguous = true;
+    this.period.known = false;
+    this.lifetime.known = false;
+  }
+
   private observe(pool: Pool, units: string) {
     const change = compare(units, pool.total);
-    if (this.unconfirmedExits.delete(pool) && change > 0) {
-      this.ambiguous = true;
-      this.period.known = false;
-      this.lifetime.known = false;
-    }
+    if (this.unconfirmedExits.delete(pool) && change > 0) this.markAmbiguous();
     if (change < 0) {
       if (pool.sdp !== "0") {
         this.period.known = false;
@@ -189,6 +226,9 @@ class HoldingLedger {
     if (asset) this.mint = asset;
     this.observe(this.shares, units);
     this.observe(this.intermediate, amount);
+    // A confirmed empty holding ends the ambiguity even if external shares
+    // arrive before the next receipt. The old proceeds remain unknown.
+    if (this.empty()) this.ambiguous = false;
     return true;
   }
 
@@ -205,17 +245,25 @@ class HoldingLedger {
     allowMissingShares: boolean
   ) {
     if (event.amount === null) return false;
-    if (event.before !== null) this.observe(this.shares, event.before);
+    if (event.before !== null) {
+      this.observe(this.shares, event.before);
+      if (this.empty()) this.ambiguous = false;
+    }
     if (event.kind === "withdrawal") {
       if (event.shares === null) return false;
-      if (event.before === null) this.unconfirmedExits.add(this.shares);
+      if (event.before === null) {
+        this.unconfirmedExits.add(this.shares);
+        // The receipt proves at least this many shares were present, but
+        // not how much arrived outside SDP. Wait for a confirmed zero.
+        if (compare(event.shares, this.shares.total) > 0) {
+          this.markAmbiguous();
+          this.shares.total = event.shares;
+        }
+      }
       const burned = remove(this.shares, event.shares);
       return burned !== null && this.payout(burned, event.amount);
     }
-    const empty =
-      this.shares.total === "0" && this.intermediate.total === "0" && !this.reserved.size;
-    if (!this.hasExposure() && (!this.ambiguous || empty)) {
-      this.ambiguous = false;
+    if (!this.hasExposure() && !this.ambiguous) {
       this.period = { ...emptyPeriod(), startedAt: event.at };
     }
     this.period.deposits = add(this.period.deposits, event.amount);
@@ -298,46 +346,57 @@ class HoldingLedger {
 
 export function replayPosition(
   events: readonly PositionAccountingEvent[],
-  live: HydratedVaultPositionValue | undefined
+  live: HydratedVaultPositionValue | undefined,
+  tokenDecimals: number
 ): ReplayedPosition | null {
   if (events.some((e) => !e.at || ("closedAt" in e && !e.closedAt))) return null;
   const ledger = new HoldingLedger();
   const steps = timeline(events);
   if (!steps) return null;
   for (const step of steps) {
-    if (!ledger.apply(step, !live && step === steps.at(-1))) return null;
+    const events = Array.isArray(step) ? orderSameSlot(step, ledger.shares.total) : [step];
+    if (!events) return null;
+    for (const event of events) {
+      const last = step === steps.at(-1) && event === events.at(-1);
+      if (!ledger.apply(event, !live && last)) return null;
+    }
   }
   const { period, lifetime, shares, intermediate } = ledger;
   if (period.startedAt === null) return null;
+  // Preserve fractional ownership through replay. At the wire boundary,
+  // round monetary amounts once to the deposit mint's smallest unit.
+  const report = (amount: string) => roundDecimalAmount(amount, tokenDecimals);
+  period.deposits = report(period.deposits);
   period.payouts = report(period.payouts);
-  if (!live) return { period };
+  if (!live) return { period, unitsChanged: false };
   const residual = live.parIntermediate;
   const amount = residual?.amount ?? "0";
   // Save one matching post-exit observation when a pre-balance was absent.
   // This lets us distinguish a later inflow from a previously unseen one.
-  const changed =
-    ledger.unconfirmedExits.size > 0 ||
-    compare(live.shares, shares.total) !== 0 ||
-    compare(amount, intermediate.total) !== 0;
+  const unitsChanged =
+    compare(live.shares, shares.total) !== 0 || compare(amount, intermediate.total) !== 0;
+  const confirmingExit = ledger.unconfirmedExits.size > 0;
   if (!ledger.balance(live.shares, residual?.mint ?? null, amount)) return null;
-  const observation = changed
-    ? {
-        shares: live.shares,
-        intermediateMint: residual?.mint ?? null,
-        intermediateAmount: amount,
-      }
-    : undefined;
+  const observation =
+    unitsChanged || confirmingExit
+      ? {
+          shares: live.shares,
+          intermediateMint: residual?.mint ?? null,
+          intermediateAmount: amount,
+        }
+      : undefined;
   // Persist ambiguous balances as evidence. A later match to the original
   // ledger total cannot undo an unexplained change in inventory.
-  if (ledger.ambiguous || live.tokenValue === undefined) return { period, observation };
+  if (!period.known || live.tokenValue === undefined) return { period, unitsChanged, observation };
 
   const shareValue = portion(live.tokenValue, shares);
   const intermediateValue = portion(residual?.tokenValue ?? "0", intermediate);
   const sdpTokenValue = report(add(shareValue, intermediateValue));
-  const sdpShares = report(shares.sdp);
-  const sdpIntermediateAmount = report(intermediate.sdp);
+  const sdpShares = reportUnits(shares.sdp);
+  const sdpIntermediateAmount = reportUnits(intermediate.sdp);
   return {
     period,
+    unitsChanged,
     observation,
     attribution: {
       periodStartedAt: period.startedAt,
@@ -347,11 +406,11 @@ export function replayPosition(
       externalIntermediateAmount: subtract(intermediate.total, sdpIntermediateAmount),
       sdpTokenValue,
       externalTokenValue: subtract(
-        add(live.tokenValue, residual?.tokenValue ?? "0"),
+        report(add(live.tokenValue, residual?.tokenValue ?? "0")),
         sdpTokenValue
       ),
       lifetimeEarned: lifetime.known
-        ? subtract(add(report(lifetime.payouts), sdpTokenValue), lifetime.deposits)
+        ? subtract(add(report(lifetime.payouts), sdpTokenValue), report(lifetime.deposits))
         : null,
     },
   };

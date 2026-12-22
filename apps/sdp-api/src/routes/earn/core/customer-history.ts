@@ -12,10 +12,10 @@ import type {
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
 import {
-  holdingPrincipal,
+  positionPrincipalOf,
   reconcilePositionPrincipals,
+  replayHolding,
   settledPrincipal,
-  settledPrincipalOf,
 } from "./position-ledger";
 
 /** A single ledger aggregation for current and historical positions. No provider reads for history. */
@@ -28,6 +28,7 @@ export async function customerHistory(
   liveReadStartedAt: number
 ) {
   const rows = await listCustomerHistory(db, scope);
+  const observedAt = new Date(Date.now()).toISOString();
   const totals = await repo.aggregatePositionLedgers({
     ...scope,
     positionIds: [
@@ -46,7 +47,8 @@ export async function customerHistory(
     current,
     liveReadStartedAt,
     live,
-    totals
+    totals,
+    observedAt
   );
   const positions: CustomerLedger[] = rows.map((row) => {
     const ledger = row.tracked ? totals.get(row.id) : undefined;
@@ -54,14 +56,12 @@ export async function customerHistory(
     const closed = row.closed_at !== null && value === undefined;
     // The dashboard shows cumulative yield across re-entries. Only a
     // recorded closure can supply a zero when there is no live snapshot.
-    const reconciled =
-      closed && row.cost_basis_known
-        ? holdingPrincipal([settledPrincipal(ledger)], {
-            shares: "0",
-            withdrawableShares: "0",
-            tokenValue: "0",
-          })
-        : value && holdingPrincipal([settledPrincipalOf(principals, row.id)], value);
+    const closedClaim =
+      closed && row.cost_basis_known ? settledPrincipal(ledger, row.token_mint) : null;
+    const reconciled = closedClaim
+      ? replayHolding([closedClaim], { shares: "0", withdrawableShares: "0", tokenValue: "0" })
+          .principal
+      : value && positionPrincipalOf(principals, row.id);
     return {
       id: row.id,
       tracked: row.tracked,

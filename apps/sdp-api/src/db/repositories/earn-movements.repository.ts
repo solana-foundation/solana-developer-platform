@@ -339,6 +339,7 @@ export interface EarnMovementsRepository {
      * meantime: the close is refused and the next observation decides.
      */
     observedUpdatedAt: string;
+    oldestSlot?: number;
   }): Promise<boolean>;
   /**
    * Finalized withdrawals in one environment whose payout was not observed at
@@ -425,7 +426,7 @@ export interface EarnMovementsRepository {
     environment: SdpEnvironment;
     readStartedAt: string;
     observedAt: string;
-    observations: readonly PositionObservation[];
+    observations: readonly (PositionObservation & { oldestSlot: number; newestSlot: number })[];
   }): Promise<ReadonlySet<string>>;
   /**
    * Net deposits across all organizations in one vault (ADR 0004).
@@ -712,6 +713,7 @@ const positionAccountingEvents = z.array(
     }),
     accountingEvent.extend({
       kind: z.literal("balance"),
+      newestSlot: z.int().nonnegative(),
       intermediateMint: z.string().nullable(),
       intermediateAmount: z.string(),
     }),
@@ -721,9 +723,9 @@ export type PositionAccountingEvent = z.infer<typeof positionAccountingEvents>[n
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
-  events?: PositionAccountingEvent[];
-  sharedHolding?: boolean;
-  preparedOwnerTransaction?: boolean;
+  events: PositionAccountingEvent[];
+  sharedHolding: boolean;
+  preparedOwnerTransaction: boolean;
   /** Net delivered shares, unknown when a finalized movement lacks units. */
   settledShares: string | null;
   /** Σ finalized deposits, deposit-token units. */
@@ -1337,12 +1339,20 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           .prepare(
             `UPDATE earn_positions
                 SET closed_at = sdp_iso_now(), updated_at = sdp_iso_now()
+               FROM (SELECT COALESCE(?::bigint, -1) AS oldest_slot) bank
               WHERE id = ? AND organization_id = ? AND closed_at IS NULL
                 AND updated_at = ?
                 AND NOT EXISTS (
-                  SELECT 1 FROM earn_movements unsettled
-                   WHERE unsettled.position_id = earn_positions.id
-                     AND unsettled.status IN ('requested', 'submitted', 'confirmed')
+                  SELECT 1 FROM earn_position_observations snapshot
+                   WHERE snapshot.position_id = earn_positions.id AND snapshot.status = 'active'
+                     AND snapshot.newest_slot > bank.oldest_slot
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM earn_movements movement
+                   WHERE movement.position_id = earn_positions.id
+                     AND (movement.status IN ('requested', 'submitted', 'confirmed')
+                       OR (movement.status = 'finalized' AND
+                           (movement.provider_data ->> 'receiptSlot')::numeric > bank.oldest_slot))
                 )
                 -- A queued request escrows shares away from the wallet, so a
                 -- perfectly truthful live balance of zero does not mean the
@@ -1351,12 +1361,20 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 -- can restore the wallet balance without creating a movement.
                 AND NOT EXISTS (
                   SELECT 1 FROM earn_vault_withdrawal_requests queued
+                    LEFT JOIN earn_request_balances inventory ON inventory.request_id = queued.id
+                      AND inventory.status = 'active'
                    WHERE queued.position_id = earn_positions.id
-                     AND queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                     AND (queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+                       OR inventory.receipt_slot::numeric > bank.oldest_slot)
                 )
               RETURNING id`
           )
-          .bind(params.positionId, params.organizationId, params.observedUpdatedAt)
+          .bind(
+            params.oldestSlot ?? null,
+            params.positionId,
+            params.organizationId,
+            params.observedUpdatedAt
+          )
           .first<{ id: string }>();
         return Boolean(closed);
       });
@@ -1523,17 +1541,18 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         );
         const recorded = await tx.queryMany<{ position_id: string }>(
           `INSERT INTO earn_position_observations
-           (organization_id, environment, position_id, provider, observed_at, shares,
+           (organization_id, environment, position_id, provider, observed_at, newest_slot, shares,
             intermediate_mint, intermediate_amount)
          SELECT p.organization_id, p.environment, p.id, p.provider, ?::timestamptz,
-                o.shares, o."intermediateMint", o."intermediateAmount"
-           FROM jsonb_to_recordset(?::jsonb) AS o("positionId" text, shares text,
+                o."newestSlot", o.shares, o."intermediateMint", o."intermediateAmount"
+           FROM jsonb_to_recordset(?::jsonb) AS o("positionId" text, "oldestSlot" bigint, "newestSlot" bigint, shares text,
                 "intermediateMint" text, "intermediateAmount" text)
            JOIN earn_positions p ON p.id = o."positionId"
           WHERE p.organization_id = ? AND p.environment = ? AND p.cost_basis_known
             AND NOT EXISTS (SELECT 1 FROM earn_position_observations newer
                              WHERE newer.position_id = p.id AND newer.status = 'active'
-                               AND newer.observed_at >= ?::timestamptz)
+                               AND (newer.observed_at >= ?::timestamptz
+                                    OR newer.newest_slot > o."oldestSlot"))
          ON CONFLICT DO NOTHING RETURNING position_id`,
           [
             params.observedAt,
@@ -1556,7 +1575,27 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       // idx_earn_vault_withdrawal_requests_position).
       const result = await db
         .prepare(
-          `WITH facts AS (
+          `WITH requested AS (
+             SELECT unnest(?::text[]) AS id
+           ), siblings AS (
+             -- Even a detail read must check the other claim on this wallet.
+             SELECT p.id, other.id AS sibling_id
+               FROM earn_positions p
+               JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
+                AND (wallet.id = p.custody_wallet_id OR
+                     (wallet.project_id = p.project_id AND wallet.public_key = p.owner_address))
+               JOIN earn_positions other ON other.organization_id = p.organization_id
+                AND other.environment = p.environment AND other.provider = p.provider
+                AND other.vault_address = p.vault_address AND other.share_mint = p.share_mint
+                AND other.token_mint = p.token_mint AND other.kind = 'vault_direct'
+                AND ((p.owner_address IS NOT NULL AND other.custody_wallet_id = wallet.id)
+                  OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
+                      AND other.project_id = wallet.project_id))
+              WHERE p.id IN (SELECT id FROM requested)
+                AND p.organization_id = ? AND p.environment = ? AND other.closed_at IS NULL
+           ), holdings AS (
+             SELECT id FROM requested UNION SELECT sibling_id FROM siblings
+           ), facts AS (
              SELECT position_id,
                     CASE WHEN direction = 'deposit' AND status = 'finalized'
                          THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
@@ -1593,7 +1632,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                FROM earn_movements
               WHERE organization_id = ?
                 AND environment = ?
-                AND position_id = ANY(?::text[])
+                AND position_id IN (SELECT id FROM holdings)
                 -- A request owns its units, timing and payout. Count it once,
                 -- including when the fulfillment writer has materialized it.
                 AND withdrawal_request_id IS NULL
@@ -1639,11 +1678,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   AND persisted.environment = request.environment
                WHERE request.organization_id = ?
                  AND request.environment = ?
-                 AND request.position_id = ANY(?::text[])
+                 AND request.position_id IN (SELECT id FROM holdings)
                UNION ALL
                SELECT position_id, 0::numeric, 0, 0::numeric, 0, 0, 0, 0, 0, 0::numeric,
                       jsonb_build_object('kind', 'balance', 'id', position_id,
-                        'at', sdp_format_timestamp(observed_at), 'shares', shares,
+                        'at', sdp_format_timestamp(observed_at), 'newestSlot', newest_slot, 'shares', shares,
                         'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
                  FROM earn_position_observations
                 WHERE status = 'active' AND organization_id = ? AND environment = ? AND position_id = ANY(?::text[])
@@ -1707,26 +1746,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, pending.matched::int, 0, 0, 0::numeric,
                       jsonb_build_object('kind', 'prepared')
                  FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
-            )
+           ), ledgers AS (
            SELECT position_id,
                   jsonb_agg(event) FILTER (WHERE event ->> 'kind' <> 'prepared') AS events,
                   bool_or(event ->> 'kind' = 'prepared') AS prepared_owner_transaction,
-                  EXISTS (
-                    -- Resolve the opposite claim through the wallet. A vault
-                    -- can have many customers but only one claim per source.
-                    SELECT 1 FROM earn_positions p
-                      JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
-                       AND (wallet.id = p.custody_wallet_id OR
-                            (wallet.project_id = p.project_id AND wallet.public_key = p.owner_address))
-                      JOIN earn_positions other ON other.organization_id = p.organization_id
-                       AND other.environment = p.environment AND other.provider = p.provider
-                       AND other.vault_address = p.vault_address AND other.share_mint = p.share_mint
-                       AND other.token_mint = p.token_mint AND other.kind = 'vault_direct'
-                       AND ((p.owner_address IS NOT NULL AND other.custody_wallet_id = wallet.id)
-                         OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
-                             AND other.project_id = wallet.project_id))
-                     WHERE p.id = facts.position_id AND other.closed_at IS NULL
-                  ) AS shared_holding,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
                   COALESCE(SUM(unvalued_deposit_count), 0) AS unvalued_deposit_count,
                   COALESCE(SUM(finalized_withdrawals), 0)::text AS finalized_withdrawals,
@@ -1739,17 +1762,31 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   CASE WHEN COUNT(share_delta) = COUNT(*)
                        THEN SUM(share_delta)::text END AS settled_shares
              FROM facts
-            GROUP BY position_id`
+            GROUP BY position_id
+           )
+           SELECT ledger.*,
+                  EXISTS (
+                    -- A failed first deposit and a fully exited claim have no
+                    -- units left. Missing receipts and open exits remain unsafe.
+                    SELECT 1 FROM siblings
+                      JOIN ledgers peer ON peer.position_id = siblings.sibling_id
+                     WHERE siblings.id = ledger.position_id
+                       AND (peer.settled_shares IS NULL OR peer.settled_shares::numeric > 0
+                         OR peer.unsettled_movement_count > 0 OR peer.open_withdrawal_request_count > 0)
+                  ) AS shared_holding
+             FROM ledgers ledger
+            WHERE ledger.position_id IN (SELECT id FROM requested)`
         )
         .bind(
+          params.positionIds,
+          params.organizationId,
+          params.environment,
           params.changedSince,
           params.organizationId,
           params.environment,
-          params.positionIds,
           params.changedSince,
           params.organizationId,
           params.environment,
-          params.positionIds,
           params.organizationId,
           params.environment,
           params.positionIds,

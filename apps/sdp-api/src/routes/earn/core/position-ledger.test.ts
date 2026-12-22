@@ -1,15 +1,38 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it, vi } from "vitest";
 import type { PositionLedgerTotals } from "@/db/repositories/earn-movements.repository";
 import {
   combineSettledPrincipals,
   earnedFigures,
   holdingPrincipal,
-  readSettledPrincipals,
+  reconcileSettledPrincipals,
+  replayHolding,
   settledPrincipal,
   settledPrincipalOf,
 } from "./position-ledger";
 
+const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
 const settled: PositionLedgerTotals = {
+  events: [
+    {
+      kind: "deposit",
+      at: "2026-11-20T00:00:00.000Z",
+      id: "a",
+      amount: "4",
+      shares: "3",
+      before: null,
+    },
+    {
+      kind: "withdrawal",
+      at: "2026-11-21T00:00:00.000Z",
+      id: "b",
+      amount: "1.5",
+      shares: "1",
+      before: "3",
+    },
+  ],
+  preparedOwnerTransaction: false,
+  sharedHolding: false,
   settledShares: "2",
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
@@ -28,9 +51,10 @@ const principal = (deposits: string, payouts: string, changedNearLiveRead: boole
 
 describe("Earn position ledger", () => {
   it("states a principal only while every movement is settled and valued", () => {
-    expect(settledPrincipal(settled)).toEqual({
-      ...principal("4", "1.5", false),
-      settledShares: "2",
+    expect(settledPrincipal(settled, mint)).toMatchObject({
+      events: settled.events,
+      tokenDecimals: 6,
+      changedNearLiveRead: false,
     });
     for (const count of [
       "unvaluedDepositCount",
@@ -38,25 +62,100 @@ describe("Earn position ledger", () => {
       "unsettledMovementCount",
       "openWithdrawalRequestCount",
     ] as const) {
-      expect(settledPrincipal({ ...settled, [count]: 1 })).toBeNull();
+      expect(settledPrincipal({ ...settled, [count]: 1 }, mint)).toBeNull();
     }
-    expect(settledPrincipal(undefined)).toBeNull();
-    expect(settledPrincipal({ ...settled, recentChangeCount: 2 })).toEqual({
-      ...principal("4", "1.5", true),
-      settledShares: "2",
-    });
+    expect(settledPrincipal(undefined, mint)).toBeNull();
+    expect(settledPrincipal(settled, "unknown-mint")).toBeNull();
+    expect(settledPrincipal({ ...settled, recentChangeCount: 2 }, mint)?.changedNearLiveRead).toBe(
+      true
+    );
   });
 
-  it("compares exact units per holding even when the value changes", () => {
-    const claim = settledPrincipal({ ...settled, settledShares: "2.000000001" });
-    expect(holdingPrincipal([claim], "2.0000000010")).toEqual(claim);
-    expect(holdingPrincipal([claim], "2")).toBeNull();
-    const exit = settledPrincipal({ ...settled, settledShares: "-0.000000001" });
-    expect(holdingPrincipal([claim, exit], "2")).toEqual(principal("8", "3", false));
-    expect(holdingPrincipal([claim], "2.000000002")).toBeNull();
-    expect(
-      holdingPrincipal([settledPrincipal({ ...settled, settledShares: null })], "2")
-    ).toBeNull();
+  it("replays shared claims together and never substitutes the whole wallet value", () => {
+    const claim = settledPrincipal({ ...settled, sharedHolding: true }, mint);
+    if (!claim) throw new Error("Missing settled claim");
+    const first = { claim, principal: null };
+    const second = {
+      claim: {
+        ...claim,
+        events: [
+          {
+            kind: "deposit" as const,
+            id: "c",
+            at: "2026-11-22T00:00:00.000Z",
+            amount: "4",
+            shares: "2",
+            before: null,
+          },
+        ],
+      },
+      principal: null,
+    };
+    const live = { shares: "8", withdrawableShares: "8", tokenValue: "20" };
+    expect(holdingPrincipal([first], live)).toBeNull();
+    expect(holdingPrincipal([first, second], live)).toMatchObject({
+      ...principal("8", "1.5", false),
+      attribution: { sdpTokenValue: "10", externalTokenValue: "10" },
+    });
+    expect(holdingPrincipal([null, first], live)).toBeNull();
+    const pending = { ...first, claim: { ...claim, preparedOwnerTransaction: true } };
+    expect(holdingPrincipal([pending, second], live)).toBeNull();
+  });
+
+  it("permits a matching post-exit confirmation during an abandoned prepare", () => {
+    const claim = settledPrincipal(
+      {
+        ...settled,
+        preparedOwnerTransaction: true,
+        events: settled.events.map((event) =>
+          event.kind === "withdrawal" ? { ...event, before: null } : event
+        ),
+      },
+      mint
+    );
+    if (!claim) throw new Error("Missing settled claim");
+    const live = { shares: "2", withdrawableShares: "2", tokenValue: "3" };
+    expect(replayHolding([claim], live)).toMatchObject({
+      principal: { deposits: "4", payouts: "1.5", attribution: { lifetimeEarned: "0.5" } },
+      observation: { shares: "2" },
+    });
+    expect(replayHolding([claim], { ...live, shares: "3" })).toEqual({ principal: null });
+  });
+
+  it("dates the live balance before a concurrent exit can pass the ledger query", async () => {
+    const start = Date.parse("2026-12-04T12:00:00.000Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start + 1);
+    const record = vi.fn(async () => new Set(["tracked"]));
+    try {
+      await reconcileSettledPrincipals(
+        {
+          aggregatePositionLedgers: async () => {
+            clock.mockReturnValue(start + 3);
+            return new Map([["tracked", settled]]);
+          },
+          recordPositionObservations: record,
+        },
+        { organizationId: "org", environment: "sandbox" },
+        [{ id: "tracked", token_mint: mint, cost_basis_known: true }],
+        start,
+        new Map([
+          [
+            "tracked",
+            {
+              shares: "3",
+              withdrawableShares: "3",
+              tokenValue: "4",
+              slots: { oldest: 100, newest: 100 },
+            },
+          ],
+        ])
+      );
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({ observedAt: new Date(start + 1).toISOString() })
+      );
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("derives signed figures from unsigned ledger sums", () => {
@@ -96,15 +195,15 @@ describe("Earn position ledger", () => {
   it("reads the ledger once, only for holdings with known history", async () => {
     const aggregatePositionLedgers = vi.fn(async () => new Map([["tracked", settled]]));
     const startedAt = Date.parse("2026-12-04T12:00:00.000Z");
-    // Imported and discovered holdings both carry cost_basis_known: false.
-    const principals = await readSettledPrincipals(
+    // Imported and discovered holdings both carry token_mint: mint, cost_basis_known: false.
+    const principals = await reconcileSettledPrincipals(
       { aggregatePositionLedgers, recordPositionObservations: vi.fn() },
       { organizationId: "org", environment: "sandbox" },
       [
-        { id: "tracked", cost_basis_known: true },
-        { id: "unread", cost_basis_known: true },
-        { id: "imported", cost_basis_known: false },
-        { id: "discovered", cost_basis_known: false },
+        { id: "tracked", token_mint: mint, cost_basis_known: true },
+        { id: "unread", token_mint: mint, cost_basis_known: true },
+        { id: "imported", token_mint: mint, cost_basis_known: false },
+        { id: "discovered", token_mint: mint, cost_basis_known: false },
       ],
       startedAt,
       new Map()
@@ -118,7 +217,10 @@ describe("Earn position ledger", () => {
     });
     expect(principals).toEqual(
       new Map([
-        ["tracked", { ...principal("4", "1.5", false), settledShares: "2" }],
+        [
+          "tracked",
+          { claim: settledPrincipal(settled, mint), principal: principal("4", "1.5", false) },
+        ],
         ["unread", null],
         ["imported", null],
         ["discovered", null],

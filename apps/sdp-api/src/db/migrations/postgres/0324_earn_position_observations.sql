@@ -7,6 +7,8 @@ CREATE TABLE earn_position_observations (
     provider TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
     observed_at TIMESTAMPTZ NOT NULL,
+    -- Next read must cover every bank used for this observation.
+    newest_slot BIGINT NOT NULL CHECK (newest_slot >= 0),
     shares TEXT NOT NULL CHECK (shares ~ '^[0-9]+([.][0-9]+)?$'),
     intermediate_mint TEXT,
     intermediate_amount TEXT NOT NULL CHECK (intermediate_amount ~ '^[0-9]+([.][0-9]+)?$'),

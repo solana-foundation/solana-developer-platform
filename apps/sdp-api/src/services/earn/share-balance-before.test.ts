@@ -1,5 +1,5 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type { FetchedTransaction } from "@sdp/rpc/solana";
+import { type FetchedTransaction, singleTokenBalanceBefore } from "@sdp/rpc/solana";
 import { expect, it } from "vitest";
 import { shareBalanceBefore } from "./share-balance-before";
 
@@ -34,4 +34,18 @@ it("uses only a proven single-account balance with the expected share delta", ()
     tx.postTokenBalances.push({ ...token, accountIndex: 1 });
     expect(shareBalanceBefore(tx, "veda", "owner", "share", "deposit", "100")).toBeUndefined();
   });
+});
+
+it("requires one identifiable pre-balance at the expected scale even for a delegation", () => {
+  const match = { owner: "owner", mint: "share" };
+  const row = { ...match, amount: "1000", decimals: 6, accountIndex: 0 };
+  const before = (rows: FetchedTransaction["preTokenBalances"]) =>
+    singleTokenBalanceBefore(rows, match, 6);
+  expect(before([row])).toBe("1000");
+  expect(before([])).toBeUndefined();
+  expect(before([row, { ...row, accountIndex: 1 }])).toBeUndefined();
+  expect(before([row, { ...row, owner: null }])).toBeUndefined();
+  expect(before([{ ...row, decimals: 9 }])).toBeUndefined();
+  expect(before([{ ...row, amount: "18446744073709551616" }])).toBeUndefined();
+  expect(before([{ ...row, amount: "-1" }])).toBeUndefined();
 });

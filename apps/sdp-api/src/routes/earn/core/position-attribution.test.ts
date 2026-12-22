@@ -1,7 +1,12 @@
 import { addDecimalAmounts } from "@sdp/payments/decimal";
 import { describe, expect, it } from "vitest";
 import type { PositionAccountingEvent } from "@/db/repositories/earn-movements.repository";
-import { replayPosition } from "./position-attribution";
+import { replayPosition as replayAtMintPrecision } from "./position-attribution";
+
+const replayPosition = (
+  events: readonly PositionAccountingEvent[],
+  value: Parameters<typeof replayAtMintPrecision>[1]
+) => replayAtMintPrecision(events, value, 6);
 
 const time = (n: number) => new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString();
 const deposit = (shares: string, amount: string, n = 1) => ({
@@ -22,6 +27,7 @@ const withdraw = (shares: string, amount: string, n: number): PositionAccounting
 });
 const balance = (shares: string, n: number, intermediateAmount = "0"): PositionAccountingEvent => ({
   kind: "balance",
+  newestSlot: n,
   at: time(n),
   id: `balance-${n}`,
   shares,
@@ -95,10 +101,9 @@ describe("Earn proportional accounting", () => {
 
   it("does not infer a price for an outside exit and resumes after a new deposit period", () => {
     const events = [deposit("100", "100"), balance("200", 2), balance("100", 3)];
-    expect(replayPosition(events, live("100", "140"))).toMatchObject({
-      period: { known: false },
-      attribution: { sdpShares: "50", externalShares: "50", lifetimeEarned: null },
-    });
+    const missing = replayPosition(events, live("100", "140"));
+    expect(missing?.period.known).toBe(false);
+    expect(missing?.attribution).toBeUndefined();
     expect(
       replayPosition([...events, balance("0", 4), deposit("10", "15", 5)], live("10", "14"))
     ).toMatchObject({
@@ -144,6 +149,70 @@ describe("Earn proportional accounting", () => {
     });
   });
 
+  it("starts a new period after an observed zero even when outside shares arrive first", () => {
+    const events = [
+      deposit("100", "100"),
+      withdraw("50", "60", 2),
+      balance("150", 3),
+      balance("0", 4),
+      { ...deposit("10", "9", 5), before: "100" },
+    ];
+    expect(replayPosition(events, live("110", "110"))).toMatchObject({
+      period: { known: true, deposits: "9", payouts: "0", startedAt: time(5) },
+      attribution: { sdpTokenValue: "10", externalTokenValue: "100", lifetimeEarned: null },
+    });
+  });
+
+  it("combines two proportional exits in one slot without losing later earnings", () => {
+    const initial = [deposit("100", "100"), balance("200", 2)];
+    const a = { ...withdraw("60", "72", 3), slot: "55" };
+    const b = { ...withdraw("40", "48", 4), slot: "55" };
+    for (const exits of [
+      [a, b],
+      [
+        { ...b, before: "140" },
+        { ...a, before: "200" },
+      ],
+    ]) {
+      expect(replayPosition([...initial, ...exits], live("100", "130"))).toMatchObject({
+        period: { known: true, payouts: "60" },
+        attribution: { sdpShares: "50", lifetimeEarned: "25" },
+      });
+    }
+  });
+
+  it.each(["10", "100"])("chains a same-slot full exit before a new %s-share deposit", (shares) => {
+    const events = [
+      deposit("100", "100"),
+      { ...deposit(shares, "9", 2), before: "0", slot: "55" },
+      { ...withdraw("100", "105", 3), before: "100", slot: "55" },
+    ];
+    expect(replayPosition(events, live(shares, "10"))).toMatchObject({
+      period: { deposits: "9", payouts: "0", startedAt: time(2) },
+      attribution: { lifetimeEarned: "6" },
+    });
+  });
+
+  it("recovers after a burn exceeded known shares and the holding later emptied", () => {
+    const events = [deposit("100", "100"), withdraw("150", "160", 2)];
+    expect(replayPosition(events, live("50", "60"))).toMatchObject({
+      period: { known: false },
+      observation: { shares: "50" },
+    });
+    expect(replayPosition([...events, deposit("10", "9", 3)], live("10", "10"))?.period.known).toBe(
+      false
+    );
+    expect(
+      replayPosition(
+        [...events, balance("50", 3), balance("0", 4), deposit("10", "9", 5)],
+        live("10", "10")
+      )
+    ).toMatchObject({
+      period: { known: true, deposits: "9", payouts: "0" },
+      attribution: { sdpTokenValue: "10", lifetimeEarned: null },
+    });
+  });
+
   it("combines same-slot deposits without a pre-balance in either order", () => {
     const events = [deposit("9", "9.75", 1), deposit("9", "9.75", 2)].map((event) => ({
       ...event,
@@ -163,6 +232,21 @@ describe("Earn proportional accounting", () => {
       attribution: { sdpShares: "200", lifetimeEarned: "20" },
     });
     expect(replayPosition([later, { ...first, before: null }], live("200", "240"))).toBeNull();
+  });
+
+  it("rounds cumulative proceeds and value only at the deposit mint scale", () => {
+    const movements = [deposit("1", "1"), balance("3", 2), withdraw("1", "1", 3)];
+    expect(replayAtMintPrecision(movements, live("2", "1"), 6)).toMatchObject({
+      period: { payouts: "0.333333" },
+      attribution: {
+        sdpTokenValue: "0.333333",
+        externalTokenValue: "0.666667",
+        lifetimeEarned: "-0.333334",
+      },
+    });
+    expect(replayAtMintPrecision(movements, live("2", "1"), 9)?.attribution?.sdpTokenValue).toBe(
+      "0.333333333"
+    );
   });
 
   it("preserves amounts beyond the safe integer range", () => {

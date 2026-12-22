@@ -113,7 +113,7 @@ export interface StrategyRecordPositionInput extends HoldingsAllocationPosition 
   provider: string;
   providerReference: string;
   createdAt: string | null;
-  attribution?: { periodStartedAt: string | null };
+  attribution?: { periodStartedAt: string };
   costBasis: string | null;
   earned: string | null;
 }

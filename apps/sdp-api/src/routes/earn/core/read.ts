@@ -82,7 +82,8 @@ import {
 import {
   type EarnPositionPrincipal,
   holdingPrincipal,
-  readSettledPrincipals,
+  positionPrincipalOf,
+  reconcileSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
 import {
@@ -537,7 +538,7 @@ async function loadEarnPositions(
         )
       : // A zero balance can close a row on any page. Retain its evidence even
         // when the caller requested neither that row nor a summary.
-        readSettledPrincipals(repo, scope, hydratedRows, liveReadStartedAt, live).then(
+        reconcileSettledPrincipals(repo, scope, hydratedRows, liveReadStartedAt, live).then(
           (principals) => ({ principals, history: undefined })
         );
   const [{ principals, history }, strategies] = await Promise.all([
@@ -561,7 +562,7 @@ async function loadEarnPositions(
         custodyWallets.get(row.custody_wallet_id)
       ),
       strategyIds,
-      principal: settledPrincipalOf(principals, row.id),
+      principal: positionPrincipalOf(principals, row.id),
     });
   });
   await attachRequestedPayoutSuggestions(c, query, positions, visible, discoveredIds);

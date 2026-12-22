@@ -1200,6 +1200,7 @@ describe("queued withdrawal reconciliation", () => {
         send: vi.fn().mockResolvedValue({
           transaction: { signatures: [action().signature] },
           blockTime: 1_800_000_100,
+          slot: 151n,
           meta: {
             err: null,
             logMessages: ["authenticated Hastra lifecycle log"],
@@ -1238,6 +1239,7 @@ describe("queued withdrawal reconciliation", () => {
     const projection = vi.mocked(ledger.advanceRequest).mock.calls.at(-1)?.[0];
     expect(projection).toMatchObject({
       toStatus: "pending",
+      receiptSlot: "151",
       unitsBefore: "25",
       creationTimestamp: "1800000100",
     });

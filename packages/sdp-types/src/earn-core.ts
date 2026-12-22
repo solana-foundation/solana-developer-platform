@@ -95,7 +95,7 @@ export type EarnPositionSource = { walletId: string } | { ownerAddress: string }
 
 /** Proportional accounting for the tracked strategy and owner. */
 export interface EarnPositionAttribution {
-  periodStartedAt: string | null;
+  periodStartedAt: string;
   sdpShares: string;
   externalShares: string;
   sdpIntermediateAmount: string;

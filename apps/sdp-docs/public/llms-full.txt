@@ -1489,6 +1489,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
 SDP splits units and value between SDP deposits and outside activity in
 `attribution`. Each withdrawal takes the same proportion from both. Use
 `attribution.lifetimeEarned` to include earlier periods when available.
+If shares leave without a known payout, lifetime earnings stay `null` even
+after a new period starts. SDP omits `attribution` when it can't establish
+the split or the live value.
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
@@ -2084,8 +2087,9 @@ shows 40 USDC of net principal and 25 USDC of earnings.
 `attribution.sdpShares` and `attribution.externalShares` split the live
 shares. `sdpIntermediateAmount` and `externalIntermediateAmount` split any free
 intermediate balance. `sdpTokenValue` and `externalTokenValue` include each
-source's share of both balances. The split estimates ownership of the whole
-holding. Get a withdrawal quote for the amount you plan to sell.
+source's share of both balances. SDP rounds its share of the value to the
+deposit token's smallest unit and assigns the remainder to the external
+balance. Get a withdrawal quote for the amount you plan to sell.
 
 ### When earnings are unavailable
 
@@ -2103,7 +2107,16 @@ Both `costBasis` and `earned` are `null` in these cases.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable and for 30 seconds
-after settlement. SDP omits `attribution` until it can value the position.
+after settlement. SDP omits `attribution` when it can't establish ownership
+or value the position. A balance from an older slot can't replace a newer
+observation. Read the position again to get a fresh estimate.
+
+If shares leave the wallet without a known payout, SDP can't calculate
+earnings for that period. After a full exit, the next SDP deposit starts a
+new period even if the wallet received outside shares in between. The new
+period has its own cost basis and earnings. `lifetimeEarned` stays `null`
+because the earlier payout is unknown.
+
 A detail read with `afterMovementIds` can show the realized earnings after a
 full exit. A closed position leaves the summary along with its earnings.
 
@@ -2689,6 +2702,9 @@ Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.
 A balance can include funds deposited outside SDP. Estimated earnings
 are unavailable when SDP cannot reconcile the balance with its records.
+If shares leave without a known payout, a new deposit after a full exit
+starts a fresh [earnings period](/docs/earn/balances). Lifetime earnings
+remain unknown.
 
 ---
 
@@ -36137,9 +36153,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`attribution`** · `object`
 
-        Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.
+        Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include intermediate tokens. SDP rounds its share to the deposit token's precision and assigns the remainder to the external balance. `lifetimeEarned` includes prior periods and stays null after an outflow with unknown proceeds. SDP omits attribution during settlement, for a stale balance or when ownership or valuation is unknown.
 
-        - **`periodStartedAt`** · `string | null` · required · format `date-time`
+        - **`periodStartedAt`** · `string` · required · format `date-time`
 
         - **`sdpShares`** · `string` · required
 
@@ -36161,7 +36177,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-        Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
+        Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a balance that SDP cannot reconcile. If shares leave without a known payout, the next deposit after a full exit starts a new period with its own cost basis.
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
@@ -36621,9 +36637,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`attribution`** · `object`
 
-      Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.
+      Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include intermediate tokens. SDP rounds its share to the deposit token's precision and assigns the remainder to the external balance. `lifetimeEarned` includes prior periods and stays null after an outflow with unknown proceeds. SDP omits attribution during settlement, for a stale balance or when ownership or valuation is unknown.
 
-      - **`periodStartedAt`** · `string | null` · required · format `date-time`
+      - **`periodStartedAt`** · `string` · required · format `date-time`
 
       - **`sdpShares`** · `string` · required
 
@@ -36645,7 +36661,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
-      Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.
+      Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a balance that SDP cannot reconcile. If shares leave without a known payout, the next deposit after a full exit starts a new period with its own cost basis.
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 

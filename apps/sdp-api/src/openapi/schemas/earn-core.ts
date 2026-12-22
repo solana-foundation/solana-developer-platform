@@ -112,7 +112,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   discovered: z.boolean().optional(),
   attribution: z
     .object({
-      periodStartedAt: utcTimestampSchema.nullable(),
+      periodStartedAt: utcTimestampSchema,
       sdpShares: z.string(),
       externalShares: z.string(),
       sdpIntermediateAmount: z.string(),
@@ -124,7 +124,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
     .optional()
     .openapi({
       description:
-        "Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include the corresponding share of intermediate tokens. lifetimeEarned includes previous periods and is null for incomplete history. Absent during settlement or when ownership or valuation is unknown.",
+        "Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include intermediate tokens. SDP rounds its share to the deposit token's precision and assigns the remainder to the external balance. `lifetimeEarned` includes prior periods and stays null after an outflow with unknown proceeds. SDP omits attribution during settlement, for a stale balance or when ownership or valuation is unknown.",
     }),
   costBasisKnown: z.boolean().openapi({
     description:
@@ -132,7 +132,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
+      "Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a balance that SDP cannot reconcile. If shares leave without a known payout, the next deposit after a full exit starts a new period with its own cost basis.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({

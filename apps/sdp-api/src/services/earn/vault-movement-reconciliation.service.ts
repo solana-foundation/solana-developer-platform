@@ -5,7 +5,7 @@ import {
   readKaminoDepositReceipt,
 } from "@sdp/kamino/deposit-receipt";
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
+import { captureRpcReadSlots, readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type ChainHeight,
@@ -1186,10 +1186,12 @@ async function closePositionIfEmpty(
     if (!client) return;
     const { cluster } = currentClusterScope();
     // A close decision never reuses a provider request sent before this one.
-    const snapshots = await withReadFloor(readStamp(), () =>
-      client.readVaultPositions(
-        { env, environment: movement.environment },
-        { owner, providerReferences: [vault] }
+    const { value: snapshots, slots } = await captureRpcReadSlots(() =>
+      withReadFloor(readStamp(), () =>
+        client.readVaultPositions(
+          { env, environment: movement.environment },
+          { owner, providerReferences: [vault] }
+        )
       )
     );
     const snapshot = snapshots.find(
@@ -1210,6 +1212,7 @@ async function closePositionIfEmpty(
       positionId: position.id,
       organizationId: movement.organization_id,
       observedUpdatedAt: position.updated_at,
+      oldestSlot: slots?.oldest,
     });
   } catch (error) {
     getLogger().warn(

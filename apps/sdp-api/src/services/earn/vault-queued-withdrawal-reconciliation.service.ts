@@ -15,10 +15,13 @@ import {
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
+  singleTokenBalanceBefore,
+  toParsedTokenBalance,
 } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
 import { address, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -108,19 +111,8 @@ interface QueueReconciliationStats {
 }
 
 interface RawTransactionResponse {
-  slot?: bigint | number;
   blockTime?: bigint | number | null;
-  meta: {
-    err: unknown | null;
-    logMessages?: readonly string[] | null;
-    preTokenBalances?:
-      | readonly {
-          owner?: string;
-          mint: string;
-          uiTokenAmount: { amount: bigint | string; decimals: number | bigint };
-        }[]
-      | null;
-  } | null;
+  meta: { err: unknown | null; logMessages?: readonly string[] | null } | null;
 }
 
 interface RawSignatureInfo {
@@ -920,12 +912,16 @@ async function failAction(
   });
 }
 
+// Both projection paths already hold the complete finalized receipt. Keep
+// it for accounting even when lifecycle decoding needs only the logs.
+type FinalizedQueueReceipt = NonNullable<Awaited<ReturnType<typeof finalizedQueueTransaction>>>;
+
 /** A foreign receipt proves neither a closing event nor a failed or absent creation. */
 async function finalizedQueueTransaction(
   rpc: HistoryRpc,
   signature: string,
   abortSignal?: AbortSignal
-): Promise<RawTransactionResponse | null> {
+) {
   const transaction = await rpc
     // SAFETY: the signature comes from a verified intent or finalized address history.
     .getTransaction(signature as Signature, {
@@ -944,11 +940,7 @@ async function transactionObservation(
   signature: string,
   observed?: RawTransactionResponse,
   abortSignal?: AbortSignal
-): Promise<{
-  receipt: RawTransactionResponse;
-  logs: readonly string[] | null;
-  blockTime: string | null;
-} | null> {
+): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
   const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature, abortSignal));
   if (
     transaction === null ||
@@ -958,7 +950,6 @@ async function transactionObservation(
   )
     return null;
   return {
-    receipt: transaction,
     logs: transaction.meta?.logMessages ?? null,
     blockTime:
       transaction.blockTime === null || transaction.blockTime === undefined
@@ -1022,26 +1013,23 @@ async function parLifecycleEvents(
  */
 function requestUnitsBefore(
   request: EarnVaultWithdrawalRequestRow,
-  receipt?: RawTransactionResponse
+  receipt: FinalizedQueueReceipt
 ) {
-  if (request.provider !== "hastra" && request.provider !== "veda") return;
+  if (!earnProviderUsesSingleShareAccount(request.provider)) return;
   const recovery = compareDecimalAmounts(request.shares, "0") === 0;
   const mint = recovery ? request.intermediate_mint : request.share_mint;
   const units = recovery ? request.intermediate_amount : request.shares;
   if (!mint || !units) return;
-  const matches = receipt?.meta?.preTokenBalances?.filter(
-    (row) => row.owner === request.owner_address && row.mint === mint
+  const decimals = recovery ? request.asset_decimals : request.share_decimals;
+  const balances = receipt.meta?.preTokenBalances;
+  if (!balances || decimals == null) return;
+  const amount = singleTokenBalanceBefore(
+    balances.map(toParsedTokenBalance),
+    { owner: request.owner_address, mint },
+    decimals
   );
-  if (matches?.length !== 1) return;
-  const balance = matches[0]?.uiTokenAmount;
-  if (!balance || !/^\d{1,20}$/.test(String(balance.amount))) return;
-  const decimals = Number(balance.decimals);
-  if (
-    !Number.isInteger(decimals) ||
-    decimals !== (recovery ? request.asset_decimals : request.share_decimals)
-  )
-    return;
-  const value = formatDecimalAmount(balance.amount, decimals);
+  if (amount === undefined) return;
+  const value = formatDecimalAmount(amount, decimals);
   return compareDecimalAmounts(value, units) >= 0 ? value : undefined;
 }
 
@@ -1050,7 +1038,7 @@ async function projectFinalizedAction(
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const request = await ledger.getById({
@@ -1066,11 +1054,11 @@ async function projectFinalizedAction(
   const deadline = createVaultDeadline(timeoutMs);
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, deadline);
   if (!client) throw new Error(`Queued withdrawal provider ${request.provider} is unavailable`);
-  const observation = await deadline.run("Queued transaction observation", () =>
-    transactionObservation(rpc, actionRow.signature, observed)
+  const logs = await deadline.run("Queued transaction observation", () =>
+    transactionLogs(rpc, actionRow.signature, observed)
   );
   const events = await deadline.run("Queued transaction events", () =>
-    lifecycleEvents(env, client, request, observation?.logs ?? null)
+    lifecycleEvents(env, client, request, logs)
   );
   if (actionRow.action === "request") {
     const event = events.find(
@@ -1088,8 +1076,8 @@ async function projectFinalizedAction(
       toStatus: statusAt(event.maturityTimestamp, event.deadlineTimestamp),
       nonce: event.nonce,
       creationTimestamp: event.creationTimestamp,
-      receiptSlot: observation?.receipt.slot?.toString(),
-      unitsBefore: requestUnitsBefore(request, observation?.receipt),
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       quotedAssets: event.assets,
       maturityTimestamp: event.maturityTimestamp,
       deadlineTimestamp: event.deadlineTimestamp,
@@ -1124,7 +1112,7 @@ async function projectFinalizedParAction(
   actionRow: EarnVaultWithdrawalRequestActionRow,
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc,
-  observed?: RawTransactionResponse,
+  observed: FinalizedQueueReceipt,
   timeoutMs?: number
 ): Promise<void> {
   const deadline = createVaultDeadline(timeoutMs);
@@ -1153,8 +1141,8 @@ async function projectFinalizedParAction(
       organizationId: request.organization_id,
       toStatus: "pending",
       creationTimestamp: event.occurredAt,
-      receiptSlot: observation?.receipt.slot?.toString(),
-      unitsBefore: requestUnitsBefore(request, observation?.receipt),
+      receiptSlot: observed.slot?.toString(),
+      unitsBefore: requestUnitsBefore(request, observed),
       lastIndexError: null,
     });
     return;

@@ -1,7 +1,12 @@
-import { type FetchedTransaction, tokenBalanceEvidence } from "@sdp/rpc/solana";
+import {
+  type FetchedTransaction,
+  singleTokenBalanceBefore,
+  tokenBalanceEvidence,
+} from "@sdp/rpc/solana";
 import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 
 import type { EarnMovementDirection } from "@sdp/types/earn";
+import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
 
 /**
  * These adapters read one owner share account. A Kamino receipt, for
@@ -16,7 +21,7 @@ export function shareBalanceBefore(
   direction: EarnMovementDirection,
   units: string
 ): string | undefined {
-  if (!mint || !["hastra", "jupiter_lend", "veda"].includes(provider)) return;
+  if (!mint || !earnProviderUsesSingleShareAccount(provider)) return;
   const evidence = tokenBalanceEvidence(tx, { owner, mint });
   if (!("delta" in evidence) || !evidence.delta) return;
   const { baseUnits, decimals } = evidence.delta;
@@ -32,7 +37,8 @@ export function shareBalanceBefore(
     [...tx.preTokenBalances, ...tx.postTokenBalances].filter(matches).map((row) => row.accountIndex)
   );
   if (accounts.size !== 1) return;
-  const before = tx.preTokenBalances.find(matches);
-  // tokenBalanceEvidence also verifies creation and closure.
-  return before ? formatDecimalAmount(before.amount, decimals) : "0";
+  // Only a proven account creation can establish a missing zero balance.
+  if (!tx.preTokenBalances.some(matches)) return "0";
+  const before = singleTokenBalanceBefore(tx.preTokenBalances, { owner, mint }, decimals);
+  return before === undefined ? undefined : formatDecimalAmount(before, decimals);
 }

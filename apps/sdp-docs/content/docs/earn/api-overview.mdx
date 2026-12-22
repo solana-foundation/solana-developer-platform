@@ -137,6 +137,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
 SDP splits units and value between SDP deposits and outside activity in
 `attribution`. Each withdrawal takes the same proportion from both. Use
 `attribution.lifetimeEarned` to include earlier periods when available.
+If shares leave without a known payout, lifetime earnings stay `null` even
+after a new period starts. SDP omits `attribution` when it can't establish
+the split or the live value.
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).

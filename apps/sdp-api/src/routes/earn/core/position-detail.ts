@@ -34,7 +34,7 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { readSettledPrincipals, settledPrincipalOf } from "./position-ledger";
+import { positionPrincipalOf, reconcileSettledPrincipals } from "./position-ledger";
 import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
@@ -162,7 +162,7 @@ export async function readEarnPosition(
   if (discovered) requireDiscoveredHolding(value);
   // The ledger reads after the live read, as the list's does.
   const [principals, current] = await Promise.all([
-    readSettledPrincipals(
+    reconcileSettledPrincipals(
       repository,
       { organizationId: row.organization_id, environment: row.environment },
       [row],
@@ -179,7 +179,7 @@ export async function readEarnPosition(
       wallets.find((wallet) => wallet.id === row.custody_wallet_id)
     ),
     strategyIds: earnStrategyIdsByInstrument(strategies),
-    principal: settledPrincipalOf(principals, row.id),
+    principal: positionPrincipalOf(principals, row.id),
   });
   await attachPayoutSuggestions(c.env, [position], [{ row, discovered }]);
   if (balanceContext) {

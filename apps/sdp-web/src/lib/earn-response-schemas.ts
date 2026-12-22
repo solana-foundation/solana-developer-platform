@@ -88,7 +88,7 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   costBasisKnown: z.boolean(),
   attribution: z
     .object({
-      periodStartedAt: z.string().nullable(),
+      periodStartedAt: z.string(),
       sdpShares: z.string(),
       externalShares: z.string(),
       sdpIntermediateAmount: z.string(),

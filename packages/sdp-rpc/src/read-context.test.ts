@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { address, createSolanaRpcFromTransport, type RpcTransport } from "@solana/kit";
 import {
+  captureRpcReadSlots,
   contextAwareRpcFetch,
   currentMinimumRpcSlot,
   observeRpcRead,
@@ -23,6 +24,41 @@ const request = {
 const answer = (slot: number | bigint) => ({ result: { context: { slot }, value: [] } });
 
 describe("confirmed balance read contexts", () => {
+  it("captures the oldest and newest account banks without extra calls or a new minimum", async () => {
+    let calls = 0;
+    const send = withRpcReadContextFetch(async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), request);
+      calls++;
+      return Response.json(answer(calls === 1 ? 107 : 105));
+    });
+    const batch = await captureRpcReadSlots(async () => {
+      await Promise.all(
+        [1, 2].map(() => send("https://rpc.example", { body: JSON.stringify(request) }))
+      );
+      observeRpcRead({ method: "getSlot" }, { result: 120 });
+      assert.equal(currentMinimumRpcSlot(), undefined);
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual(batch.slots, { oldest: 105, newest: 107 });
+    const incomplete = await captureRpcReadSlots(async () => {
+      observeRpcRead(request, answer(105));
+      observeRpcRead(request, { result: { value: [] } });
+    });
+    assert.equal(incomplete.slots, undefined);
+  });
+
+  it("captures slots inside a minimum-slot scope without weakening its guard", async () => {
+    const read = (slot: number) =>
+      captureRpcReadSlots(() =>
+        withMinimumRpcSlot(100, async () => {
+          observeRpcRead(request, answer(slot));
+          return "balance";
+        })
+      );
+    assert.deepEqual(await read(101), { value: "balance", slots: { oldest: 101, newest: 101 } });
+    await assert.rejects(read(99), /behind/);
+  });
+
   it("requires a chain context instead of treating a later HTTP request as fresh", async () => {
     await assert.rejects(
       withMinimumRpcSlot(101, async () => {

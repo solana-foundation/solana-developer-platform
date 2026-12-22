@@ -234,8 +234,8 @@ function addToTokenTotal(
   if (tokenValue === undefined) total.unavailablePositionCount += 1;
   else {
     total.values.push(tokenValue);
-    if (principal && !principal.changedNearLiveRead)
-      total.attributedValues.push(principal.attribution?.sdpTokenValue ?? tokenValue);
+    if (principal?.attribution && !principal.changedNearLiveRead)
+      total.attributedValues.push(principal.attribution.sdpTokenValue);
   }
   total.principals.push(principal);
 }
