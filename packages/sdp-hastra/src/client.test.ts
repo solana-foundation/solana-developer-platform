@@ -5,6 +5,7 @@ import {
   assertFireblocksProposal,
 } from "@sdp/custody/testing/fireblocks-proposal";
 import type {
+  EarnProvenRpcResolver,
   EarnRuntimeContext,
   EarnSwapLeg,
   EarnSwapPort,
@@ -22,6 +23,7 @@ import {
   HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS,
   HASTRA_SWAP_COMPUTE_UNIT_LIMIT,
 } from "./constants";
+import { SdpHastraError } from "./errors";
 import { resetHastraReadCaches } from "./rpc";
 
 const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet-beta"];
@@ -32,6 +34,8 @@ if (!configuredUsdc) throw new Error("test premise: mainnet USDC is configured")
 const USDC = configuredUsdc;
 
 const OWNER = "C4XGF8r1gQP7p2PeKcRAFNwGAU1gCxiinRufqddY1m98";
+const OWNER_B = "9NVjHr6Zu5UU2oyn5a9jaP4JGPfQgpSTpZAT4o9F9tQD";
+const OWNER_C = "9GxTm4nsLus88fhgx3GDq8pADJGU5DnNua1nn8EuC4gh";
 const PAYER = "9jQqxu5N6bV1qkh1Yv5F6zSMDNFCV2eqRV8HqvcHhk9V";
 const FOREIGN_PROGRAM = "B8FDo5EGA2hZ7YMugcw8wPHUYDBQJfNkEYpduXFLHfdZ";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -114,6 +118,11 @@ await Promise.all([
   derive(STAKE_PROGRAM, "ticket", key(OWNER)),
   ...[USDC, DEPLOYMENT.primeMint, DEPLOYMENT.wYldsMint].map((mint) =>
     derive(ATA_PROGRAM, key(OWNER), key(TOKEN_PROGRAM), key(mint))
+  ),
+  ...[OWNER_B, OWNER_C].flatMap((owner) =>
+    [DEPLOYMENT.primeMint, DEPLOYMENT.wYldsMint].map((mint) =>
+      derive(ATA_PROGRAM, key(owner), key(TOKEN_PROGRAM), key(mint))
+    )
   ),
 ]);
 await Promise.all([
@@ -446,6 +455,30 @@ function instructionAmount(instruction: EarnVaultInstruction): bigint {
 
 function event(name: string, fields: Buffer[]): string {
   return `Program data: ${Buffer.concat([disc("event", name), ...fields]).toString("base64")}`;
+}
+
+const PRIME_HOLDINGS = [OWNER, OWNER_B, OWNER_C].map((owner) => ({
+  owner,
+  providerReference: DEPLOYMENT.primeMint,
+}));
+
+function withPrimeAndPledgedWyldsAndHeldWylds(fixture: ReturnType<typeof fixtureState>) {
+  fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {
+    owner: TOKEN_PROGRAM,
+    data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 100_000_000n),
+  });
+  fixture.accounts.set(ata(OWNER, DEPLOYMENT.wYldsMint), {
+    owner: TOKEN_PROGRAM,
+    data: tokenAccountData(DEPLOYMENT.wYldsMint, OWNER, 2_500_000_000n, false, {
+      delegate: fixture.addresses.redeemVaultAuthority,
+      amount: 2_000_000_000n,
+    }),
+  });
+  fixture.accounts.set(ata(OWNER_B, DEPLOYMENT.wYldsMint), {
+    owner: TOKEN_PROGRAM,
+    data: tokenAccountData(DEPLOYMENT.wYldsMint, OWNER_B, 2_000_000_000n),
+  });
+  return fixture;
 }
 
 beforeEach(() => resetHastraReadCaches());
@@ -1603,6 +1636,98 @@ describe("Hastra positions and deployment guardrails", () => {
   });
 });
 
+describe("Hastra multi-owner positions", () => {
+  it("answers each owner as the single read does, a wallet with no accounts as zero shares", async () => {
+    stubRpc(withPrimeAndPledgedWyldsAndHeldWylds(fixtureState()).accounts);
+    const client = makeClient();
+    const read = await client.readVaultPositionsForOwners(CTX, { holdings: PRIME_HOLDINGS });
+    const single = await Promise.all(
+      PRIME_HOLDINGS.map(({ owner, providerReference }) =>
+        client.readVaultPositions(CTX, { owner, providerReferences: [providerReference] })
+      )
+    );
+
+    expect(read).toEqual({ snapshots: single.flat(), failures: [] });
+    expect(read.snapshots).toMatchObject([
+      {
+        owner: OWNER,
+        shares: "100",
+        withdrawableShares: "100",
+        tokenValue: "125",
+        parIntermediate: { amount: "500", withdrawableAmount: "500", tokenValue: "500" },
+      },
+      { owner: OWNER_B, shares: "0", tokenValue: "0", parIntermediate: { amount: "2000" } },
+      { owner: OWNER_C, shares: "0", withdrawableShares: "0", tokenValue: "0" },
+    ]);
+  });
+
+  it("fails only the holdings it cannot read and returns the rest", async () => {
+    const fixture = withPrimeAndPledgedWyldsAndHeldWylds(fixtureState());
+    fixture.accounts.set(ata(OWNER_C, DEPLOYMENT.primeMint), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.primeMint, OWNER, 1_000_000n),
+    });
+    stubRpc(fixture.accounts);
+
+    const read = await makeClient().readVaultPositionsForOwners(CTX, {
+      holdings: [
+        { owner: OWNER, providerReference: DEPLOYMENT.primeMint },
+        { owner: OWNER_B, providerReference: DEPLOYMENT.wYldsMint },
+        { owner: "not-an-address", providerReference: DEPLOYMENT.primeMint },
+        { owner: OWNER_C, providerReference: DEPLOYMENT.primeMint },
+      ],
+    });
+
+    expect(read.snapshots).toMatchObject([{ owner: OWNER, shares: "100" }]);
+    expect(read.failures).toMatchObject([
+      {
+        owner: OWNER_B,
+        providerReference: DEPLOYMENT.wYldsMint,
+        cause: { code: "UNSUPPORTED_VAULT" },
+      },
+      {
+        owner: "not-an-address",
+        providerReference: DEPLOYMENT.primeMint,
+        cause: { code: "POSITION_UNREADABLE" },
+      },
+      {
+        owner: OWNER_C,
+        providerReference: DEPLOYMENT.primeMint,
+        cause: { code: "PROGRAM_MISMATCH" },
+      },
+    ]);
+  });
+
+  it("throws POSITION_UNREADABLE when no holding can be read", async () => {
+    stubRpc(fixtureState().accounts);
+    const read = makeClient().readVaultPositionsForOwners(CTX, {
+      holdings: [{ owner: OWNER, providerReference: DEPLOYMENT.wYldsMint }],
+    });
+
+    await expect(read).rejects.toBeInstanceOf(SdpHastraError);
+    await expect(read).rejects.toMatchObject({ code: "POSITION_UNREADABLE" });
+  });
+
+  it("answers an empty holdings list without resolving an endpoint or sending a request", async () => {
+    stubRpc(fixtureState().accounts);
+    const resolveRpcUrl = vi.fn<EarnProvenRpcResolver>(async () => "https://rpc.test");
+    const client = new HastraVaultDirectClient(
+      resolveRpcUrl,
+      (_label, operation) => operation(() => {}),
+      () => {
+        throw new Error("test premise: the read needs no swap port");
+      }
+    );
+
+    await expect(client.readVaultPositionsForOwners(CTX, { holdings: [] })).resolves.toEqual({
+      snapshots: [],
+      failures: [],
+    });
+    expect(resolveRpcUrl).not.toHaveBeenCalled();
+    expect(rpcCalls()).toEqual([]);
+  });
+});
+
 describe("Hastra RPC budget", () => {
   const REQUEST = pda(DEPLOYMENT.vaultMintProgramAddress, "redemption_request", key(OWNER))[0];
   const REQUEST_PDA = REQUEST;
@@ -1724,6 +1849,23 @@ describe("Hastra RPC budget", () => {
     stubRpc(fixture.accounts);
     await expect(read()).resolves.toEqual(cold);
     expect(requests()).toEqual([[...identity(fixture), ...vaults(fixture)], ownerShares]);
+  });
+
+  it("reads many owners with the state once and one request for all their accounts, cold and warm", async () => {
+    const fixture = withPrimeAndPledgedWyldsAndHeldWylds(fixtureState());
+    const read = () => makeClient().readVaultPositionsForOwners(CTX, { holdings: PRIME_HOLDINGS });
+    const ownerAccounts = [OWNER, OWNER_B, OWNER_C].flatMap((owner) => [
+      ata(owner, DEPLOYMENT.primeMint),
+      ata(owner, DEPLOYMENT.wYldsMint),
+    ]);
+
+    stubRpc(fixture.accounts);
+    const cold = await read();
+    expect(requests()).toEqual([identity(fixture), vaults(fixture), ownerAccounts]);
+
+    stubRpc(fixture.accounts);
+    await expect(read()).resolves.toEqual(cold);
+    expect(requests()).toEqual([[...identity(fixture), ...vaults(fixture)], ownerAccounts]);
   });
 
   it("scopes every position request to the minimum slot, cold and warm", async () => {
