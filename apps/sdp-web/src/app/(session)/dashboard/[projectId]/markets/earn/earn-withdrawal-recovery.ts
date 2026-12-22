@@ -26,7 +26,7 @@ export function awaitsProviderRequest(operation: Operation): boolean {
   );
 }
 
-/** Where an open provider request stands, as the strategy record and Activity say. */
+/** Where an open provider request stands, as the strategy record, Activity and Strategies say. */
 export type ProviderRequestState =
   /** Its payment window ended unpaid (`expired_cancelable`): its shares can come back. */
   | "ready"

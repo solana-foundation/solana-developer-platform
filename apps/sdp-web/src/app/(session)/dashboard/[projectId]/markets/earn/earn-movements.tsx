@@ -70,6 +70,7 @@ import {
   deliveredAmount,
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
+  earnInFlightReasonKey,
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
@@ -81,7 +82,6 @@ import {
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
-import { PROVIDER_REQUEST_WORDS, providerRequestState } from "./earn-withdrawal-recovery";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -119,12 +119,7 @@ function movementReason(
   t: ReturnType<typeof useTranslations>
 ): string | undefined {
   if (operation.error) return operation.error.message;
-  if (!isEarnOperationTerminal(operation)) {
-    const request = providerRequestState(operation) ?? "waiting";
-    return request === "waiting"
-      ? t(`DashboardEarn.core.status.${operation.status}` as const)
-      : t(PROVIDER_REQUEST_WORDS[request]);
-  }
+  if (!isEarnOperationTerminal(operation)) return t(earnInFlightReasonKey(operation));
   if (operation.status !== "completed") return undefined;
   const settlement = movementSettlement(operation);
   if (settlement === "released") {

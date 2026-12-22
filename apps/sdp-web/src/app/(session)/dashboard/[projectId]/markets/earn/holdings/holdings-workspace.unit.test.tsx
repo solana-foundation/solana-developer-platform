@@ -1230,6 +1230,38 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(liveRow()).queryByRole("link", { name: "Withdraw" })).toBeNull();
   });
 
+  // An exit of everything takes its position off the list, so only a partial one has a row to read.
+  it.each([
+    ["fulfillable", "Waiting for provider settlement"],
+    ["expired_cancelable", "Shares ready"],
+    ["cancelling", "Returning shares"],
+    ["closed_or_unknown", "Checking the outcome"],
+  ] as const)("says where a partial exit's %s request stands", async (status, why) => {
+    renderWorkspace();
+    await publishFeed([
+      liveExit({
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "earn_vault_position_live",
+          amount: { kind: "token", mint: USDC_MINT, value: "25" },
+        },
+        result: {
+          positionId: "earn_vault_position_live",
+          signature: "signature",
+          source: { walletId: "cwlt_live" },
+          settledAmount: null,
+          settlementOutcome: null,
+          withdrawalRequest: {
+            status,
+            paymentCanStartAt: "2026-11-18T00:00:00Z",
+            sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+          },
+        },
+      }),
+    ]);
+    expect(liveStatus()).toBe(`Withdrawing${why}`);
+  });
+
   it("reads a top-up on the position it adds to before SDP records it", async () => {
     renderWorkspace();
     const topUp = failedDeposit({

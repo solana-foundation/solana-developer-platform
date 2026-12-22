@@ -20,7 +20,12 @@ import {
   positionDisplayName,
 } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
-import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdrawal-recovery";
+import {
+  earnWithdrawalPositionIds,
+  isWithdrawalPosition,
+  PROVIDER_REQUEST_WORDS,
+  providerRequestState,
+} from "./earn-withdrawal-recovery";
 
 /**
  * How a movement reads in a list: its direction joined to where it stands ("Depositing",
@@ -349,6 +354,22 @@ export function earnMovementStatus(
         ? "neutral"
         : EARN_OPERATION_STATUS_TONE[operation.status],
   };
+}
+
+/**
+ * Why a movement under way stands where it does, as Activity and a Strategies position say under
+ * its word: what its status waits on, or where its provider request stands once that no longer
+ * waits for payment (`providerRequestState`). The status can't say that alone, since a withdrawal
+ * stays `settling` after its request ended unpaid.
+ *
+ * @param operation - A movement that has not ended (`isEarnMovementInFlight`).
+ * @returns The reason's message key.
+ */
+export function earnInFlightReasonKey(operation: EarnMovement): MessageKey {
+  const request = providerRequestState(operation) ?? "waiting";
+  return request === "waiting"
+    ? `DashboardEarn.core.status.${operation.status}`
+    : PROVIDER_REQUEST_WORDS[request];
 }
 
 /** A selected recovery alone proves neither a release nor a share return. */

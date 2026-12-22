@@ -58,8 +58,11 @@ deposit mint and can accept funding swaps on mainnet if deposits settle
 atomically. The total appears after discovery. A position's status is its
 newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
 as a word and its reason; while that is a withdrawal, its exit reads Withdraw
-more. SDP names a deposit's position only once it lands, so a queued or unsigned
-top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
+more. The reason comes from `earnInFlightReasonKey`, which Activity reads too:
+what the movement's status waits on, or where its provider request stands once
+that no longer waits for payment (Shares ready, Returning shares, Checking the
+outcome). SDP names a deposit's position only once it lands, so a queued or
+unsigned top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
 Available strategies and Active positions row links to its strategy's record
 (`EarnStrategyRecordRow`: the strategy cell's link covers the row, and controls
 in other cells sit above it with `EARN_ROW_CONTROL`); No longer offered rows
@@ -216,8 +219,8 @@ previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
-(`providerRequestState`, which Activity reads too: `result.withdrawalRequest.status`,
-never a deadline against the clock): Shares
+(`providerRequestState`, which Activity and Strategies read too:
+`result.withdrawalRequest.status`, never a deadline against the clock): Shares
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
 (from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
 promises neither payment nor return), Returning shares (`cancelling`), then

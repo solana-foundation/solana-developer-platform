@@ -33,6 +33,7 @@ import { LazyEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/m
 import {
   type EarnMovement,
   earnInFlightMovementByPosition,
+  earnInFlightReasonKey,
   earnMovementStatus,
   earnTopUpPosition,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
@@ -220,7 +221,7 @@ function positionStatusText(
   return {
     word: t(`DashboardEarn.movementStatus.${status.word}` as const),
     tone: status.tone,
-    reason: t(`DashboardEarn.core.status.${movement.status}` as const),
+    reason: t(earnInFlightReasonKey(movement)),
   };
 }
 
