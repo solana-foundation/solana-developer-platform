@@ -397,14 +397,20 @@ function walletListRead(
   {
     customers,
     isCurrent,
+    isSameList,
     isReading,
     error,
-  }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "isCurrent" | "isReading" | "error">
+  }: Pick<
+    ReturnType<typeof useEarnCustomers>,
+    "customers" | "isCurrent" | "isSameList" | "isReading" | "error"
+  >
 ): WalletListRead {
   if (customers === undefined)
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
-  if (customers.customers.length === 0 && !filtered && isReading) return { status: "loading" };
+  if (!isSameList) return { status: "loading" };
+  const unsettled = !isCurrent || customers.total > 0 || (!filtered && isReading);
+  if (customers.customers.length === 0 && unsettled) return { status: "loading" };
   return {
     status: "read",
     rows: customers.customers.map((customer) => customerWalletRow(customer, view)),
@@ -418,7 +424,7 @@ export function useCustomerWalletRead(
   { refreshInterval, enabled }: { refreshInterval: number; enabled: boolean }
 ) {
   const strategy = strategies?.find((row) => row.id === list.query.strategyId);
-  const customers = useEarnCustomers(
+  return useEarnCustomers(
     enabled
       ? {
           view: list.view,
@@ -429,14 +435,14 @@ export function useCustomerWalletRead(
           pageSize: list.pageSize,
         }
       : null,
-    { refreshInterval }
+    {
+      refreshInterval,
+      onRead: ({ total }) => {
+        const lastPage = Math.max(Math.ceil(total / list.pageSize), 1);
+        if (list.page > lastPage) list.setPage(lastPage);
+      },
+    }
   );
-  const total = customers.isCurrent ? customers.customers?.total : undefined;
-  if (total !== undefined) {
-    const lastPage = Math.max(Math.ceil(total / list.pageSize), 1);
-    if (list.page > lastPage) list.setPage(lastPage);
-  }
-  return customers;
 }
 
 export function CustomersByWallet({

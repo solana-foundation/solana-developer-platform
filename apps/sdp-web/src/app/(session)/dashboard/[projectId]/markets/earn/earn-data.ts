@@ -6,6 +6,7 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
+  type EarnCustomersResponse,
   type EarnCustomerView,
   type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
@@ -838,23 +839,41 @@ function customersPoll(refreshInterval: number | undefined) {
     : { refreshInterval };
 }
 
+function customersList(query: EarnCustomersQuery | null) {
+  return JSON.stringify(
+    query && [query.view, query.provider, query.providerReference, query.search, query.ownerAddress]
+  );
+}
+
 export function useEarnCustomers(
   query: EarnCustomersQuery | null,
-  { refreshInterval }: { refreshInterval: number | undefined }
+  {
+    refreshInterval,
+    onRead,
+  }: {
+    refreshInterval: number | undefined;
+    onRead?: (customers: EarnCustomersResponse) => void;
+  }
 ) {
   const project = useProjectId();
   const key = query === null ? null : earnQueryKeys.customers(project, query);
   const read = JSON.stringify(key);
+  const list = customersList(query);
   const { data, error, isValidating, mutate } = useSWR(
     key,
     query === null
       ? null
-      : async () => ({ read, customers: await earnDashboardClient.customers(query) }),
-    { ...customersPoll(refreshInterval), keepPreviousData: true }
+      : async () => ({ read, list, customers: await earnDashboardClient.customers(query) }),
+    {
+      ...customersPoll(refreshInterval),
+      keepPreviousData: true,
+      onSuccess: (answer) => onRead?.(answer.customers),
+    }
   );
   return {
     customers: data?.customers,
     isCurrent: data?.read === read,
+    isSameList: data?.list === list,
     isReading: isValidating,
     error,
     retry: () => void mutate(),

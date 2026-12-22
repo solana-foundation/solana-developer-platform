@@ -197,15 +197,6 @@ function CustomersPortfolio({
   const walletHeading = useRef<HTMLSpanElement>(null);
   const address = useDashboardSearchParam("customer");
 
-  if (!summary || !rows) {
-    return (
-      <RecordLoadError
-        description={t("DashboardMarkets.customers.readFailedLine")}
-        onRetry={onRetry}
-        title={t("DashboardMarkets.customers.readFailed")}
-      />
-    );
-  }
   if (address)
     return (
       <CustomerDetail
@@ -215,6 +206,15 @@ function CustomersPortfolio({
         refreshInterval={refreshInterval}
       />
     );
+  if (!summary || !rows) {
+    return (
+      <RecordLoadError
+        description={t("DashboardMarkets.customers.readFailedLine")}
+        onRetry={onRetry}
+        title={t("DashboardMarkets.customers.readFailed")}
+      />
+    );
+  }
   const picker = (
     <ScopePicker
       label={t("DashboardMarkets.customers.walletStatus")}
@@ -295,11 +295,11 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
     !address &&
     (summary === undefined ? error === undefined : summary.customerTotals[view].walletCount > 0);
   const walletRead = useCustomerWalletRead(wallets, rows, {
-    refreshInterval,
+    refreshInterval: earnWalletSummaryRefreshInterval(false),
     enabled: walletsListed,
   });
 
-  if (isInitialLoading) return <EmbeddedYieldPortfolioSkeleton />;
+  if (isInitialLoading && !address) return <EmbeddedYieldPortfolioSkeleton />;
 
   return (
     <DashboardWorkspaceOverviewPanel>
