@@ -1457,6 +1457,51 @@ describe("Earn customer balances", () => {
     });
   });
 
+  it("refreshes a legacy deposit cursor once on a quiet wallet before recording the exit", async () => {
+    const db = getDb(env);
+    const deposit = await externalDeposit(false);
+    const withdrawal = await ownerWithdrawal(discoveredHolding());
+    const { signature, slot } = withdrawal.entry;
+    // The previous worker saw the withdrawal, but saved only its signature.
+    await db.execute("UPDATE operations SET owner_scan_until_signature = ? WHERE id = ?", [
+      signature,
+      deposit.operation.id,
+    ]);
+    await scanDue(deposit.operation.id, false);
+    await observe();
+    expect(receiptReads()).toBe(0);
+    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+
+    // Nothing newer has landed. The old pass already checked the rest of the page.
+    const older = Array.from({ length: 199 }, (_, index) => ({
+      ...deposit.entry,
+      signature: sampleSignature(index + 1),
+      memo: null,
+    }));
+    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, ...older]);
+    const history = solanaRpc.getSignaturesForAddress;
+    const pages = vi
+      .spyOn(solanaRpc, "getSignaturesForAddress")
+      .mockImplementation(async (rpc, wallet, options) =>
+        options?.until === signature ? [] : history(rpc, wallet, options)
+      );
+    await scanDue(deposit.operation.id, true);
+    await observe();
+    expect(
+      await db.queryOne("SELECT owner_scan_until_slot FROM operations WHERE id = ?", [
+        deposit.operation.id,
+      ])
+    ).toEqual({ owner_scan_until_slot: slot });
+    expect(receiptReads()).toBe(0);
+
+    await scanDue(deposit.operation.id, true);
+    await scanDue(withdrawal.operation.id, true);
+    await observe();
+    expect(pages.mock.calls.map(([, , options]) => options?.until)).toEqual([undefined, signature]);
+    expect(receiptReads()).toBe(2);
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+  });
+
   it("sees a sibling owner build and receipt on a custody-only ledger read", async () => {
     const db = getDb(env);
     const walletId = await seedOperationCustodyWallet("sibling-receipt");

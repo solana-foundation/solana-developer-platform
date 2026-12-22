@@ -74,8 +74,9 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `held`, never claimed again; it stays pinned, and
 `PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
-A full pass has searched through `owner_scan_until_slot` (0329), its head's
-slot. It only grows, and a pass the previous image finished leaves it behind.
+A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
+searched. If the previous worker saved only a signature, the next deposit
+pass includes that signature once to recover its slot on a quiet wallet.
 `waitsForEarlierDeposit` holds back a withdrawal from discovered shares while an
 earlier deposit is unrecorded: until its scan searches past the withdrawal, or,
 once submitted, until the worker records or fails it.

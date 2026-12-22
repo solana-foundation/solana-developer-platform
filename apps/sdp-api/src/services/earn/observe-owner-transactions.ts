@@ -61,6 +61,8 @@ function findCandidate(scan: OwnerTransactionScan, page: SignatureInfo[]) {
   const full = vaultRequestMemo(memoKind, scan.build_id, false);
   const compact = vaultRequestMemo(memoKind, scan.build_id, true);
   for (const entry of page) {
+    // A refresh includes the previous pass's head. It already checked this far.
+    if (entry.signature === scan.owner_scan_until_signature) return null;
     // Allow for skew between block time and the database clock.
     if (entry.blockTime !== null && Number(entry.blockTime) < scan.prepared_epoch - 300)
       return null;
@@ -109,11 +111,13 @@ export async function observeOwnerTransactions(env: Env) {
       if (bank.blockTime === null || Number(bank.blockTime) <= scan.deadline_epoch) return null;
       minContextSlot = bank.slot;
     }
-    const {
-      owner_address: owner,
-      owner_scan_before_signature: before,
-      owner_scan_until_signature: until,
-    } = scan;
+    const { owner_address: owner, owner_scan_before_signature: before } = scan;
+    // The previous worker saved only a signature. On a quiet wallet an
+    // exclusive until would hide its slot and keep a withdrawal waiting.
+    const until =
+      scan.direction === "deposit" && before === null && scan.owner_scan_until_slot === null
+        ? null
+        : scan.owner_scan_until_signature;
     const key = JSON.stringify([owner, before, until, minContextSlot?.toString()]);
     return pages(key, () =>
       getSignaturesForAddress(rpc, address(owner), {
