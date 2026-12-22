@@ -19,8 +19,8 @@ and six WisdomTree onboarding operations:
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
-  project's custody wallet and strategy. It shares live money-in admission and
-  customer mapping; it never prepares or authorizes a transfer. `earn.read`,
+  project's custody wallet and strategy. It shares live money-in admission; it
+  never prepares or authorizes a transfer. `earn.read`,
   wallet bindings and actor/organization metered quotas apply. Provider
   eligibility stays out of the pinned public OpenAPI contract. Dashboard
   route checks return verified mints in `swapMints` and inconclusive checks in
@@ -176,7 +176,12 @@ It quotes, derives protection floors and simulates without signing, opening a
 custody proposal or broadcasting. Token quantities carry a mint and decimal
 string; withdrawal quantities explicitly name all, shares, token or intermediate.
 Keep live balance/precision/minimum checks in domain services, not only the UI.
-Preparation and refresh call `getFeeForMessage` once for the final transaction.
+Custody preparation and refresh derive `terms.transactionSummary` from the final
+message using the build's resolved lookup tables. The review lives beside the
+strict terms JSON, bound to the wallet, action and version. Only API keys in
+wallet scope receive it. Never include signing bytes or raw instruction data.
+Preparation and refresh call `getFeeForMessage` once for the final transaction
+unless the custody provider broadcasts it and sets the fees.
 The quote identifies its resolved fee payer and excludes account rent. An
 unavailable quote leaves the fee unknown.
 

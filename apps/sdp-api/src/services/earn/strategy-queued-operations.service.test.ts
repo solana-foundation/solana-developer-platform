@@ -52,6 +52,28 @@ const direct = {
     blockingIssues: [],
   })),
 };
+const queueQuote = {
+  assetMint: "token",
+  shares: "2",
+  shareDecimals: 9,
+  assets: "9.975",
+  assetDecimals: 6,
+  discountBps: 25,
+  maturityTimestamp: "2000000000",
+  deadlineTimestamp: "2000000120",
+  blockingIssues: [],
+};
+const parQuote = {
+  shares: "0",
+  shareDecimals: 9,
+  intermediateMint: "intermediate",
+  intermediateAmount: "2000",
+  assetMint: "token",
+  assets: "2000",
+  assetDecimals: 6,
+  blockingIssues: [],
+};
+const blockingIssues = [{ code: "PAUSED", message: "Withdrawals are paused." }];
 const queued = {
   ...direct,
   getWithdrawalOptions: vi.fn(async () => ({
@@ -73,17 +95,7 @@ const queued = {
       shareDecimals: 6,
     },
   })),
-  quoteQueuedWithdrawal: vi.fn(async () => ({
-    assetMint: "token",
-    shares: "2",
-    shareDecimals: 6,
-    assets: "9.975",
-    assetDecimals: 6,
-    discountBps: 25,
-    maturityTimestamp: "2000000000",
-    deadlineTimestamp: "2000000120",
-    blockingIssues: [],
-  })),
+  quoteQueuedWithdrawal: vi.fn(async () => queueQuote),
   buildQueuedWithdrawalRequest: vi.fn(),
   buildQueuedWithdrawalCancel: vi.fn(),
   readQueuedWithdrawalRequests: vi.fn(),
@@ -102,16 +114,7 @@ const par = {
     cancelable: true,
     operatorSettled: true,
   })),
-  quoteParRedemption: vi.fn(async () => ({
-    shares: "0",
-    shareDecimals: 6,
-    intermediateMint: "intermediate",
-    intermediateAmount: "2000",
-    assetMint: "token",
-    assets: "2000",
-    assetDecimals: 6,
-    blockingIssues: [],
-  })),
+  quoteParRedemption: vi.fn(async () => parQuote),
   buildParRedemptionRequest: vi.fn(),
   buildParRedemptionCancel: vi.fn(),
   readParRedemptionRequest: vi.fn(),
@@ -187,12 +190,15 @@ describe("shared strategy withdrawal routes", () => {
   ])("prepares the queue when %s names it", async (_, wanted) => {
     const selection = prepared(await route({ position, shares: "2" }, wanted));
     expect(selection.choice.minimumRemainingShares).toBe("1");
-    expect(selection.choice.terms).toEqual({
-      mechanism: "solver_queue",
-      shares: "2",
-      discountBps: 25,
-      // Three days for solvers, cut to the most this queue accepts.
-      deadlineSeconds: 3600,
+    expect(selection.choice.queued).toEqual({
+      terms: {
+        mechanism: "solver_queue",
+        shares: "2",
+        discountBps: 25,
+        // Three days for solvers, cut to the most this queue accepts.
+        deadlineSeconds: 3600,
+      },
+      scale: { shareDecimals: 9, assetDecimals: 6 },
     });
     expect(optionIds(selection)).toEqual(["solver_queue", "direct"]);
   });
@@ -218,7 +224,7 @@ describe("shared strategy withdrawal routes", () => {
       },
     });
     const selection = prepared(await route({ position, shares: "2" }, { id: "solver_queue" }));
-    expect(selection.choice.terms).toMatchObject({ deadlineSeconds: 3 * 86400 });
+    expect(selection.choice.queued).toMatchObject({ terms: { deadlineSeconds: 3 * 86400 } });
     // The option tells the reviewer the same window the request commits to.
     expect(selection.choice.option.fillWindowSeconds).toBe(3 * 86400);
   });
@@ -323,6 +329,23 @@ describe("shared strategy withdrawal routes", () => {
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "solver_queue",
+      { ...queued, quoteQueuedWithdrawal: async () => ({ ...queueQuote, blockingIssues }) },
+    ],
+    [
+      "operator_redemption",
+      { ...par, quoteParRedemption: async () => ({ ...parQuote, blockingIssues }) },
+    ],
+  ])("closes %s when its quote reports a blocker", async (id, client) => {
+    resolve.mockReturnValue(client);
+    await expect(route({ position, shares: "2" }, { id })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "Withdrawals are paused.",
+    });
+  });
+
   it("answers a closed route a caller names with its own reason", async () => {
     await expect(route({ position, shares: "0.5" }, { id: "solver_queue" })).rejects.toThrow(
       "Queued withdrawals require at least 1 share."
@@ -337,9 +360,9 @@ describe("shared strategy withdrawal routes", () => {
     const selection = prepared(await route({ position, intermediateAmount: "2000" }));
     expect(optionIds(selection)).toEqual(["operator_redemption"]);
     expect(selection.choice.minimumRemainingShares).toBeUndefined();
-    expect(selection.choice.terms).toEqual({
-      mechanism: "operator_redemption",
-      intermediateAmount: "2000",
+    expect(selection.choice.queued).toEqual({
+      terms: { mechanism: "operator_redemption", intermediateAmount: "2000" },
+      scale: { shareDecimals: 9, assetDecimals: 6 },
     });
     expect(par.quoteParRedemption).toHaveBeenCalledWith(expect.anything(), {
       providerReference: position.vaultAddress,
@@ -467,6 +490,7 @@ describe("shared strategy withdrawal routes", () => {
         position: { ...position, custodyWalletId: "actual-wallet" },
         custodyWalletId: "different-wallet",
         terms: { mechanism: "solver_queue", shares: "2", discountBps: 25, deadlineSeconds: 120 },
+        scale: { shareDecimals: 6, assetDecimals: 6 },
       })
     ).rejects.toThrow("authorized position");
     expect(buildQueued).not.toHaveBeenCalled();

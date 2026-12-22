@@ -32,6 +32,30 @@ for devnet deposits and withdrawals in a Next.js app.
 - Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
   mint and rolling window. All keys in a project share the allowance.
 
+## Sponsor the network fee
+
+SDP can pay network fees and eligible account rent on supported routes.
+The customer still owns the position and signs each action.
+
+1. **Prepare.** Add `"sponsorFees": true` next to `amount` on
+   each request. Use `source.ownerAddress` for
+   `POST /v1/earn/deposit` and `positionId` for `POST /v1/earn/withdraw`.
+   Omit `feePayer`. If sponsorship is unavailable, preparation fails
+   without charging the customer.
+2. **Sign.** Prepare when the customer is ready to sign. Show the terms,
+   then sign `nextAction.transaction` with the owner's wallet. Leave the
+   first signature slot empty. The wallet must support signing without sending.
+3. **Submit.** Send the partially signed transaction as base64 in
+   `signedTransaction` with `actionId` and `version` to
+   `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
+   co-signs and broadcasts. Poll the operation for the result.
+
+**Keep the original blockhash.** If it expires before you send anything,
+prepare again with a new idempotency key and have the customer sign again.
+If submission timed out, retry with the same body and key. After `202`,
+keep polling. A [failed operation with `TRANSACTION_EXPIRED`](/docs/earn/integration-details#transaction-expiry)
+confirms that the transaction never landed.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
@@ -51,15 +75,15 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
 keep the SDP memo intact and save the signature. Tracking can take longer or
 miss a deposit. Check the signature before retrying.
 
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout. The wallet can
-also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+before signing. A recovery returns assets without a payout. For unsponsored
+withdrawals, the wallet can also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
 using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
@@ -91,3 +115,43 @@ shows how to sign and submit.
 ### Withdrawals
 
 <ApiExample operation="prepare-earn-withdrawal" language="ts" />
+
+## Review customer activity
+
+In the dashboard, **Activity** and **Earn → Activity** open on **Organization**.
+Select **Customers** for external owners or **All** to see both. Sending
+funds from treasury to a customer and receiving them back are organization
+transfers. A deposit or withdrawal signed by that customer stays with the
+customer even if you sponsor the network fee. The Activity CSV follows
+the selected filters.
+
+In **Earn → Customers**, use **Active** for current holdings and pending
+payouts, **Closed** for wallets with a past holding and no remaining
+position or pending payout, or **All** for both. A returning wallet
+appears once. Select a wallet under **By wallet** or **By strategy** to
+see its strategies, settled amounts by deposit token and operation history.
+
+To link a wallet to your own records, include an optional `"externalId": "customer_12345"`
+alongside `source` in the `POST /v1/earn/deposit` request.
+Use 1 to 128 letters, digits, underscores or hyphens. Keep names, emails and
+other personal details in your system.
+
+If the wallet has no ID, dashboard members with `earn.manage` can also
+open the wallet in **Earn → Customers** and choose **Add reference**.
+Check the ID before saving. The first ID supplied through either the dashboard
+or an accepted deposit preparation is permanent for this wallet in this
+project and environment. SDP audits dashboard assignments.
+
+Repeat the same ID or omit it on later deposits. A different ID returns 409.
+A preparation alone does not add a wallet to Customers. You can search for
+the ID even after the wallet exits.
+
+The summary follows the selected wallet view. Estimated APY weights current
+rates by open position value. A closed wallet has no current APY. The dollar
+figures count supported USD stablecoins at face value. Other assets keep
+their token units on the detail page. Each operation retains its token amount.
+
+Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
+or a failed operation can appear in history without changing those totals.
+A balance can include funds deposited outside SDP. Estimated earnings
+are unavailable when SDP cannot reconcile the balance with its records.

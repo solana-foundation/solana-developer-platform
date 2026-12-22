@@ -6,9 +6,7 @@ import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { z } from "zod";
 import { kaminoClusterConfig } from "./programs";
 import type { KaminoRuntime } from "./types";
-
-const DEPOSIT = [242, 35, 198, 137, 82, 225, 242, 182];
-const DEPOSIT_WITH_FLOOR = [74, 127, 128, 80, 4, 221, 193, 91];
+import { KVAULT_DISCRIMINATORS } from "./vault-instruction";
 
 export interface KaminoDepositReceiptInput {
   signature: string;
@@ -145,8 +143,11 @@ function decodeDepositInstruction(instruction: z.infer<typeof outerInstruction>,
   } catch {
     return null;
   }
-  const hasFloor = bytes.length === 24 && DEPOSIT_WITH_FLOOR.every((b, i) => bytes[i] === b);
-  const isDeposit = bytes.length === 16 && DEPOSIT.every((b, i) => bytes[i] === b);
+  const hasFloor =
+    bytes.length === 24 &&
+    KVAULT_DISCRIMINATORS.deposit_with_min_shares_out.every((b, i) => bytes[i] === b);
+  const isDeposit =
+    bytes.length === 16 && KVAULT_DISCRIMINATORS.deposit.every((b, i) => bytes[i] === b);
   return hasFloor || isDeposit ? { instruction, bytes, hasFloor } : null;
 }
 

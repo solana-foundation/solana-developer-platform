@@ -31,7 +31,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
 most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+lists every allowed value. For `depositMint`, use the token's base58 Solana
+mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
@@ -85,8 +86,8 @@ for the full terms.
 
 Mainnet deposits require **$10 million in total value locked (TVL)**.
 This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check. Veda vaults skip it too: Veda reports no USD
-TVL, so SDP checks no figure for them and discovery lists them without one.
+withdrawals skip this check. Veda vaults skip it too, so discovery lists
+them whatever TVL they report.
 
 SDP uses the last successful provider report in USD. Failed refreshes
 keep the previous figure until it expires.

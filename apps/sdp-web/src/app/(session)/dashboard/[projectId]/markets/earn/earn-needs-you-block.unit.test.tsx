@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -163,6 +163,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
 });
 
@@ -200,9 +201,9 @@ describe("EarnNeedsYouBlock", () => {
     expect(rows.map((row) => row.getAttribute("href"))).toEqual([
       `${EARN}/strategy_steakhouse`,
       `${EARN}/strategy_steakhouse`,
-      `${EARN}?tab=movements&transaction=route`,
+      `${EARN}?tab=movements&transaction=route&scope=organization`,
       `${EARN}/strategy_steakhouse`,
-      `${EARN}?tab=movements&transaction=unlisted`,
+      `${EARN}?tab=movements&transaction=unlisted&scope=organization`,
     ]);
     const [unpaidRow, failedRow, routeRow, expiredRow, unlistedRow] = rows.map((row) =>
       within(row)
@@ -263,10 +264,10 @@ describe("EarnNeedsYouBlock", () => {
     // No record: the row opens the choice's review, which offers the recovery, else the
     // request's own review, which offers Recovery options.
     renderBlock([{ ...request, routeChoice }], { strategies: [] });
-    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=choice`);
+    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=choice&scope=organization`);
     cleanup();
     renderBlock([request], { strategies: [] });
-    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=unpaid`);
+    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=unpaid&scope=organization`);
   });
 
   it("titles the overview Needs action with its count, over plain rows", () => {
@@ -305,7 +306,14 @@ describe("EarnNeedsYouBlock", () => {
     expect(links).toHaveLength(6);
     // Activity lists every movement, with no Needs action filter, so the link counts nothing.
     expect(links.at(-1)?.textContent).toBe("Show all activity");
-    expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements`);
+    expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements&scope=organization`);
+    window.history.replaceState(
+      null,
+      "",
+      `${EARN}?scope=customers&activitySearch=abc&activityKind=earn.deposit&activityStrategy=old&activityStatus=failed&activityPage=3&transaction=previous`
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Show all activity" }));
+    expect(window.location.search).toBe("?scope=organization&tab=movements");
   });
 
   it("waits for the wallet list to name a wallet, and names none once it failed", () => {

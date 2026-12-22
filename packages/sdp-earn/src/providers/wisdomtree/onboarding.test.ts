@@ -4,8 +4,7 @@ import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibi
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
-import { WisdomTreeEarnClient } from "./client";
-import { resetWisdomTreeTokenCache } from "./connect";
+import { checkWisdomTreeConnectApproval, resetWisdomTreeTokenCache } from "./connect";
 import { WisdomTreeOnboardingClient } from "./onboarding";
 import {
   type WisdomTreePersonSubmission,
@@ -374,18 +373,17 @@ describe("WisdomTree onboarding wire contract", () => {
   });
 });
 
-describe("Moderator deposit identity", () => {
-  const earn = new WisdomTreeEarnClient();
+describe("Moderator customer approval", () => {
   const input = {
-    providerReference: WISDOMTREE_FUNDS[0].mint,
-    owner: "wallet",
+    address: "wallet",
+    fund: WISDOMTREE_FUNDS[0],
     customer: { moderatorReference: moderatorGuid, customerReference: childGuid },
   };
   it("rechecks the assigned child's wallet and products when a token freezes", async () => {
     const assigned = ok({ guid: moderatorGuid, client_organizations: [{ guid: childGuid }] });
     const fund = WISDOMTREE_FUNDS[0];
     const products = ok({ products: [{ exchange_code: fund.exchangeCode, can_trade: true }] });
-    const wallet = { public_key: input.owner, status: "Approved" };
+    const wallet = { public_key: input.address, status: "Approved" };
     const freeze = { ticker: fund.exchangeCode, contract_address: fund.mint, chain_id: null };
     const f = replies(
       ok(token),
@@ -396,8 +394,8 @@ describe("Moderator deposit identity", () => {
       ok({ data: { Solana: [{ ...wallet, is_frozen: true, frozen_tokens: [freeze] }] } }),
       products
     );
-    assert.equal((await earn.checkDepositEligibility(ctx, input)).eligible, true);
-    assert.deepEqual(await earn.checkDepositEligibility(ctx, input), {
+    assert.equal((await checkWisdomTreeConnectApproval(ctx, input)).eligible, true);
+    assert.deepEqual(await checkWisdomTreeConnectApproval(ctx, input), {
       eligible: false,
       reason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
       restriction: "fund_frozen",
@@ -419,7 +417,7 @@ describe("Moderator deposit identity", () => {
   });
   it("refuses revoked assignments before reading either customer's data", async () => {
     const f = replies(ok(token), ok({ guid: moderatorGuid, client_organizations: [] }));
-    assert.equal((await earn.checkDepositEligibility(ctx, input)).eligible, false);
+    assert.equal((await checkWisdomTreeConnectApproval(ctx, input)).eligible, false);
     assert.equal(f.mock.callCount(), 2);
   });
   it("never treats the moderator as a customer child", async () => {
@@ -429,7 +427,7 @@ describe("Moderator deposit identity", () => {
     );
     assert.equal(
       (
-        await earn.checkDepositEligibility(ctx, {
+        await checkWisdomTreeConnectApproval(ctx, {
           ...input,
           customer: { ...input.customer, customerReference: moderatorGuid },
         })

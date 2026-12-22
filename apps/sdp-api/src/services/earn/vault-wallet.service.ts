@@ -23,6 +23,7 @@ import {
   getPublicKeyFromAddress,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  getTransactionEncoder,
   isSolanaError,
   SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
   type Transaction,
@@ -35,6 +36,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { AppError, badRequest, internalError } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
@@ -150,11 +152,11 @@ function preparedStrategyFee(
   feePayer: string | undefined
 ): VaultFeeMode {
   if (context.fee !== undefined) {
-    if (context.custodyWalletId === undefined) {
+    if (context.custodyWalletId === undefined && context.fee.kind !== "sponsored") {
       throw internalError("Custody fee mode requires a custody wallet");
     }
     if (feePayer !== undefined) {
-      throw badRequest("A custody strategy operation cannot override its fee payer");
+      throw badRequest("A strategy operation cannot override its resolved fee payer");
     }
     return context.fee;
   }
@@ -204,7 +206,7 @@ export type WalletBuiltTransaction = Pick<
   | "payout_swap_input"
   | "unsigned_transaction"
   | "last_valid_block_height"
->;
+> & { lookupTables?: UnsignedVaultTransaction["lookupTables"] };
 
 /** A wallet deposit build. The open cluster scope decides its environment and cluster. */
 export type WalletDepositBuildInput = WalletBuildContext & {
@@ -464,19 +466,14 @@ export async function buildWalletDepositTransaction(
   // Provider-side KYC/eligibility for the END-USER wallet, before the build.
   // This is the B2B2C path's whole point of failure for regulated funds: the
   // partner's user signs, but only an issuer-verified wallet can RECEIVE the
-  // settlement. A refusal deliberately stays generic and non-enumerating;
-  // wallet registration, approval and product entitlement must not be
-  // distinguishable through this admission boundary.
-  await assertVaultDepositEligible(
-    client,
-    runtime,
-    {
-      phase: "before_build",
-      providerReference: input.providerReference,
-      owner: input.ownerAddress,
-    },
-    { organizationId: input.organizationId, projectId: input.projectId, database: env }
-  );
+  // settlement. A refusal deliberately stays generic and non-enumerating: a
+  // missing credential and a freeze must not be distinguishable through this
+  // admission boundary.
+  await assertVaultDepositEligible(client, runtime, {
+    phase: "before_build",
+    providerReference: input.providerReference,
+    owner: input.ownerAddress,
+  });
 
   const fetchSwap = async (narrow: boolean) => {
     if (!input.swap) return undefined;
@@ -573,11 +570,7 @@ export async function buildWalletDepositTransaction(
         vaultProviderErrorCode(error) === "COMPLIANCE_APPROVAL_REQUIRED" &&
         supportsDepositEligibility(client)
       ) {
-        throw depositIneligible(
-          client.provider,
-          input.ownerAddress,
-          client.depositEligibilityCustomerScope?.ineligibleReason
-        );
+        throw depositIneligible(client.provider, input.ownerAddress);
       }
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
@@ -708,7 +701,7 @@ export async function buildWalletDepositTransaction(
   });
   return {
     kind: "built",
-    built,
+    built: { ...built, lookupTables: unsigned.lookupTables },
     swap: swapLeg,
     quote,
   };
@@ -1103,7 +1096,8 @@ export async function buildWalletWithdrawalTransaction(
     createdBy: input.userId ?? null,
     initiatedByKeyId: input.apiKeyId ?? null,
   });
-  return swapLeg === undefined ? built : { ...built, payoutSwap: swapLeg };
+  const result = { ...built, lookupTables: unsigned.lookupTables };
+  return swapLeg === undefined ? result : { ...result, payoutSwap: swapLeg };
 }
 
 export interface VerifiedSignedWalletTransaction {
@@ -1135,36 +1129,84 @@ export async function verifySignedWalletTransaction(
   >,
   signedTransactionBase64: string
 ): Promise<VerifiedSignedWalletTransaction> {
+  const { signedBytes, decoded } = decodeMatchingTransaction(built, signedTransactionBase64);
+  const error = await walletSignatureError(built, decoded);
+  if (error) throw invalidField("signedTransaction", "invalid_value", error);
+
+  return {
+    bytes: signedBytes,
+    signature: getSignatureFromTransaction(decoded),
+    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
+  };
+}
+
+function decodeMatchingTransaction(
+  built: Pick<EarnWalletTransactionRow, "unsigned_transaction">,
+  signedTransactionBase64: string
+) {
   let signedBytes: Uint8Array;
   let decoded: ReturnType<ReturnType<typeof getTransactionDecoder>["decode"]>;
   try {
     signedBytes = Uint8Array.from(Buffer.from(signedTransactionBase64, "base64"));
     decoded = getTransactionDecoder().decode(signedBytes);
   } catch {
-    throw badRequest("signedTransaction is not a decodable Solana transaction");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_format",
+      "signedTransaction is not a decodable Solana transaction"
+    );
   }
 
   const unsigned = getTransactionDecoder().decode(
     Uint8Array.from(Buffer.from(built.unsigned_transaction, "base64"))
   );
   if (!bytesEqual(decoded.messageBytes, unsigned.messageBytes)) {
-    throw badRequest(
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
       "signedTransaction does not match the built transaction; sign the exact bytes SDP returned"
     );
   }
 
-  const error = await walletSignatureError(built, decoded);
-  if (error) throw badRequest(error);
+  return { signedBytes, decoded };
+}
 
-  return {
-    bytes: signedBytes,
-    // Slot zero: the fee payer's signature when a partner fee payer is set,
-    // the owner's otherwise — either way the transaction's on-chain id.
-    signature: getSignatureFromTransaction(decoded),
-    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
-    // value is re-encoded from the verified bytes rather than trusted verbatim.
-    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
-  };
+/** A partner naming the same address as Kora still owes both signatures. */
+export async function verifySponsoredOwnerTransaction(
+  built: Pick<
+    EarnWalletTransactionRow,
+    "fee_mode" | "owner_address" | "fee_payer" | "unsigned_transaction"
+  >,
+  transaction: string
+): Promise<string> {
+  const { signedBytes, decoded } = decodeMatchingTransaction(built, transaction);
+  const signers = Object.keys(decoded.signatures);
+  const owner = address(built.owner_address);
+  const signature = decoded.signatures[owner];
+  if (
+    built.fee_mode !== "sponsored" ||
+    !built.fee_payer ||
+    signers.length !== 2 ||
+    signers[0] !== built.fee_payer ||
+    signers[1] !== owner ||
+    decoded.signatures[address(built.fee_payer)] !== null ||
+    !bytesEqual(signedBytes, getTransactionEncoder().encode(decoded))
+  )
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "Return the original transaction with the SDP fee-payer signature empty"
+    );
+  if (
+    !signature ||
+    !(await verifySignature(await getPublicKeyFromAddress(owner), signature, decoded.messageBytes))
+  )
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "signedTransaction requires a valid owner signature"
+    );
+  return Buffer.from(signedBytes).toString("base64");
 }
 
 /** The same signer set and signature proof apply at submit and after finality. */

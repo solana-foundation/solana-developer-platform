@@ -121,6 +121,29 @@ describe("evaluateVaultExposure", () => {
     }
   });
 
+  it("drops the share bound for a TVL-exempt provider and keeps the absolute ceiling", () => {
+    const small = evaluateVaultExposure({
+      cap,
+      exposure: "0",
+      tvl: "5",
+      amount: "1",
+      tvlShareExempt: true,
+    });
+    expect(small).toMatchObject({
+      wouldBlock: false,
+      reason: "absolute_tvl_exempt",
+      limit: "5000000",
+    });
+    const over = evaluateVaultExposure({
+      cap,
+      exposure: "0",
+      tvl: "5",
+      amount: "5000001",
+      tvlShareExempt: true,
+    });
+    expect(over).toMatchObject({ wouldBlock: true, reason: "absolute_tvl_exempt" });
+  });
+
   it("never blocks an explicitly uncapped vault", () => {
     const verdict = evaluateVaultExposure({
       cap: null,
@@ -344,6 +367,24 @@ describe("assessVaultExposure", () => {
       limit: "100",
     });
   });
+
+  it.each(["plume", "veda"] as const)(
+    "applies only the absolute ceiling to a small %s vault",
+    async (provider) => {
+      const verdict = await assessInSandbox({
+        env: {},
+        strategy: { ...strategy, provider, risk_metadata: { tvlUsd: 5 } },
+        amount: "1",
+        stage: "admission" as const,
+        readExposure: async () => "0",
+      });
+      expect(verdict.evaluation).toMatchObject({
+        wouldBlock: false,
+        reason: "absolute_tvl_exempt",
+        limit: "5000000",
+      });
+    }
+  );
 
   it("uses the catalogue TVL for the share bound", async () => {
     const verdict = await assessInSandbox({

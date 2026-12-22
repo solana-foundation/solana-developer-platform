@@ -1,3 +1,4 @@
+import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { Arguments } from "swr";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 
@@ -12,15 +13,18 @@ export const earnQueryKeys = {
     swapMints?: string
   ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
+  movementOlderPages: () => "dashboard-earn-movement-older-pages",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",
   latestMovementHistory: () => "dashboard-earn-latest-movement-history",
   operation: (id: string) => ["dashboard-earn-operation", id] as const,
-  linkedOperation: (movementId: string) => ["dashboard-earn-linked-operation", movementId] as const,
+  linkedOperation: (movementId: string, scope: ActivityScope = "organization") =>
+    ["dashboard-earn-linked-operation", movementId, scope] as const,
   /** Activity's filtered history: one key per server filter, never the feed's. */
   movementHistory: (filter: EarnMovementHistoryFilter) =>
     [
       MOVEMENT_HISTORY_KEY,
+      filter.scope ?? "organization",
       filter.kind ?? "",
       filter.status,
       filter.strategyId ?? "",
@@ -35,6 +39,13 @@ export const earnQueryKeys = {
       [...activeIds].sort().join(","),
     ] as const,
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,
+  customerOperations: (project: string, address: string, cursor?: string) =>
+    ["customer-operations", project, address, cursor] as const,
+  isCustomerOperations: (key: Arguments, project: string, address: string) =>
+    Array.isArray(key) &&
+    key[0] === "customer-operations" &&
+    key[1] === project &&
+    key[2] === address,
   customerPositions: () => "dashboard-earn-wallet-position-summary",
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",

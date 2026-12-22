@@ -1,4 +1,5 @@
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
+import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { MessageKey } from "@/i18n/messages";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { transactionHref } from "@/lib/payments-routes";
@@ -85,10 +86,13 @@ export function earnStrategyHref(
  * (`EARN_MOVEMENT_PARAM`).
  *
  * @param id - The operation id, or the `earn.movement` reference, the row matches.
+ * @param scope - Explicit for treasury actions, since shallow tab navigation keeps the current scope.
  * @returns The Movements tab's href.
  */
-export function earnMovementHref(id: string): string {
-  return earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: id });
+export function earnMovementHref(id: string, scope?: ActivityScope): string {
+  const params: Record<string, string> = { [EARN_MOVEMENT_PARAM]: id };
+  if (scope) params.scope = scope;
+  return earnTabHref("movements", params);
 }
 
 /**

@@ -13,13 +13,17 @@ import type { TransactionsWorkspaceOptions } from "@/app/(session)/dashboard/[pr
 export function PaymentsActivityPanel({ options }: { options: TransactionsWorkspaceOptions }) {
   const searchParams = useSearchParams();
   // The module is fixed before parsing, so a kind the URL names (View all batches) is read as
-  // a Payments kind, and another module's kind is dropped.
-  const [initialFilters] = useState(() =>
-    parseTransactionFilters(
+  // a Payments kind, and another module's kind is dropped. Payments has no
+  // customer scope picker, so a copied Customers URL must not hide every payment.
+  const [initialFilters] = useState(() => {
+    const filters = parseTransactionFilters(
       { ...Object.fromEntries(searchParams), module: "payments" },
       options.modules
-    )
-  );
+    );
+    return filters.scope === "customers"
+      ? { ...filters, scope: undefined, cursor: undefined, cursors: [] }
+      : filters;
+  });
   return (
     <TransactionsWorkspace initialFilters={initialFilters} lockedModule="payments" {...options} />
   );

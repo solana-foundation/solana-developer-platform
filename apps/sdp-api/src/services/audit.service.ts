@@ -114,6 +114,7 @@ export type ResourceType =
   | "asset_profile"
   | "provider_credential"
   | "custody_connection"
+  | "earn_customer_reference"
   | "earn_movement"
   | "earn_operation"
   | "earn_strategy_pause"

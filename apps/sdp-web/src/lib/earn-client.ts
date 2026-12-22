@@ -5,13 +5,13 @@ import type {
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
+  dashboardOperationsPageSchema,
   OPERATION_FEATURES,
   OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationIntent,
   type OperationStatusFilter,
   operationResponseSchema,
-  operationsPageSchema,
   type RefreshOperation,
   type SubmitOperation,
 } from "@sdp/types/operations";
@@ -81,6 +81,8 @@ export type EarnPositionQuery = Pick<EarnPositionsQuery, "afterMovementIds">;
 
 /** Recovery filters are independent of the initiating dashboard surface. */
 export interface EarnOperationsQuery {
+  includeLegacy?: "true";
+  scope?: import("@sdp/types/unified-transactions").ActivityScope;
   operationIds?: string;
   kind?: Operation["kind"];
   status?: OperationStatusFilter;
@@ -221,9 +223,22 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      return operationsPageSchema.parse(
-        await read(queryPath("/v1/operations", query), { signal, headers: OPERATION_READ_HEADERS })
+      const page = dashboardOperationsPageSchema.parse(
+        await read(queryPath("/v1/operations", query), {
+          signal,
+          headers: OPERATION_READ_HEADERS,
+        })
       );
+      // Keep display metadata outside the strict operation wire format.
+      const { ownerWallets, ...result } = page;
+      if (!ownerWallets) return result;
+      return {
+        ...result,
+        operations: result.operations.map((operation) => {
+          const activityWallet = ownerWallets[operation.id];
+          return activityWallet ? { ...operation, activityWallet } : operation;
+        }),
+      };
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
       return operationResponseSchema.parse(

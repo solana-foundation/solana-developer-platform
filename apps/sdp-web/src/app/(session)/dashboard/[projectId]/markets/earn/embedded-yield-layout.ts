@@ -1,7 +1,3 @@
-/** The Customers readings, shared with their loading state: the first leads a phone's two columns. */
-export const CUSTOMER_READINGS =
-  "grid grid-cols-2 gap-x-8 gap-y-5 @2xl:flex @2xl:gap-x-16 [&>*:first-child]:col-span-2";
-
 /**
  * A By strategy row, 64px tall before its data lands too. Its hover wash bleeds 8px past the
  * rules on both sides, so the row's text stays on the section's edge.

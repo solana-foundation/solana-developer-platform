@@ -220,6 +220,13 @@ with `signOnly: false` and `useDurableNonce: true`. It owns approvals, nonce man
 fee payment and broadcast. Fund the vault's SOL balance for fees and rent. No Kora
 address lookup, sponsorship signature or SDP submission runs for this path.
 
+For policy checks, compare the [custody review](../../apps/sdp-docs/content/docs/earn/integration-details.mdx#review-a-custody-transaction)
+for the submitted `actionId` and `version` against the Program Call rule's
+initiator, vault, programs and destinations. The API key must include the
+wallet in scope. Verify nonce and compute changes separately in Fireblocks.
+An API key polling the operation gets the pending approval deadline in
+`nextAction.expiresAt` when known.
+
 `custody_async_transactions` holds one immutable execution per operation attempt.
 The row and any pending Earn deposit-exposure reservation commit before the create
 is claimed. The row id is the provider's permanent `externalTxId`.

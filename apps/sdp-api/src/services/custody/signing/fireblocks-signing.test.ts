@@ -52,6 +52,7 @@ import {
   reserveAsyncEarnDeposit,
 } from "@/services/earn/async-custody";
 import { resolveEarnCustodyExecution } from "@/services/earn/custody-resolution";
+import { custodyTransactionSummary } from "@/services/earn/transaction-summary";
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
 import {
   enableCorroboratingTestRpc,
@@ -595,6 +596,15 @@ describe("Fireblocks executes asynchronously", () => {
     const operations = createOperationsRepository(db);
     const operationScope = { ...scope, environment: "sandbox" as const };
     const buildId = "async-lease-build";
+    const requested = transaction();
+    const transactionSummary = custodyTransactionSummary({
+      bytes: Uint8Array.from(getTransactionEncoder().encode(requested)),
+      lookupTables: {},
+      walletId: BYOK_WALLET,
+      feeMode: "wallet",
+      providerExecuted: true,
+      lastValidBlockHeight: "1",
+    });
     const { record } = await operations.createOrReplay({
       ...operationScope,
       source: { walletId: BYOK_WALLET },
@@ -604,7 +614,14 @@ describe("Fireblocks executes asynchronously", () => {
       fingerprint: "action",
       prepared: {
         nextAction: { type: "submit" },
-        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        terms: {
+          transactionSummary,
+          expiresAt: null,
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [],
+        },
         buildRef: { kind: "earn.queued_transaction", id: buildId },
       },
     });
@@ -617,6 +634,7 @@ describe("Fireblocks executes asynchronously", () => {
     await seedWithdrawalLease(buildId);
     const input = {
       ...(await setup(BYOK_WALLET)),
+      transaction: requested,
       externalId: claim.attempt.id,
       reserve: async (tx: import("@/db/client").DatabaseExecutor) => {
         await operations.markAsyncDispatchStarted(operationScope, claim, tx);
@@ -653,6 +671,13 @@ describe("Fireblocks executes asynchronously", () => {
     });
     const app = new Hono<{ Bindings: Env }>();
     app.get("/", async (c) => {
+      if (c.req.header("Authorization"))
+        c.set("apiKey", {
+          ...operationScope,
+          id: "key",
+          grants: ["earn.read"],
+          walletAccess: { scope: "all" },
+        });
       const stored = await operations.get(operationScope, claim.operation.id);
       assert.isNotNull(stored);
       const [operation] = await approvalDeadlines(c, operationScope, [stored.operation]);
@@ -671,6 +696,17 @@ describe("Fireblocks executes asynchronously", () => {
       "Approve this transaction with your custody provider"
     );
     expect(modern.operation.canCancel).toBe(true);
+    const api = await app.request("/", { headers: { Authorization: "Bearer test" } }, env);
+    expect(await api.json()).toEqual(modern);
+    expect(modern.operation.terms.transactionSummary).toEqual(transactionSummary);
+    expect(transactionSummary).toMatchObject({
+      providerChanges: "unknown",
+      lastValidBlockHeight: null,
+      feePayer: WALLET.address,
+      instructions: [
+        { name: "Memo", accounts: [{ address: WALLET.address, writable: true, signer: true }] },
+      ],
+    });
     const combined = await app.request(
       "/",
       { headers: { "sdp-operation-features": "other, custody-deadline" } },

@@ -87,7 +87,9 @@ separate selection column or preparation-only submission is needed.
 Swap review terms and provider quote details live in `operations.swap_terms`
 and `operations.quote_details` alongside the strict `terms` JSON for rollback
 compatibility. Project them into the public terms only when their action ID
-matches the current action.
+matches the current action. For `operations.transaction_summary`, match
+the action ID, version and source wallet. An older revision can replace
+the action without touching this column.
 
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the
