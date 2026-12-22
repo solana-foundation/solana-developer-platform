@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
@@ -16,16 +18,102 @@ import {
 } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { getLogger } from "@/runtime/logger";
+import { logEvent } from "@/runtime/money-path-events";
+import { DISCOVERED_EARN_POSITION_PREFIX } from "./discovered-position";
 import {
+  type EarnPositionPrincipal,
   type EarnSettledPrincipal,
   earnedFigures,
   type PositionLedgerRead,
+  replayHolding,
 } from "./position-ledger";
 
 export interface HydratedEarnPage {
   holdings: EarnPositionHolding[];
   live: Map<string, HydratedVaultPositionValue>;
   discoveredIds?: ReadonlySet<string>;
+}
+
+export function holdingIdentity(holding: EarnPositionHolding) {
+  return JSON.stringify([
+    holding.ownerAddress,
+    holding.provider,
+    holding.providerReference,
+    holding.tokenMint,
+    holding.shareMint,
+  ]);
+}
+
+/** A custody row and an address row can name the same token account. Persist
+ * a change once, on a stable claim, so the next combined replay sees it. */
+function sharedObservations(
+  holdings: readonly EarnPositionHolding[],
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  principals: Map<string, EarnPositionPrincipal | null>
+) {
+  const groups = new Map<string, { id: string; claims: EarnPositionPrincipal["claim"][] }>();
+  for (const holding of holdings) {
+    const position = principals.get(holding.id);
+    if (!position?.claim.sharedHolding) continue;
+    const key = holdingIdentity(holding);
+    const group = groups.get(key) ?? { id: holding.id, claims: [] };
+    if (holding.id < group.id) group.id = holding.id;
+    group.claims.push(position.claim);
+    groups.set(key, group);
+  }
+  const observations = [];
+  for (const { id, claims } of groups.values()) {
+    if (claims.length < 2) continue;
+    const value = live.get(id);
+    const { observation } = replayHolding(claims, value);
+    if (!observation) continue;
+    if (!value?.slots) {
+      principals.set(id, null);
+      continue;
+    }
+    observations.push({
+      positionId: id,
+      ...observation,
+      oldestSlot: value.slots.oldest,
+      newestSlot: value.slots.newest,
+    });
+  }
+  return observations;
+}
+
+/** Count verified discoveries, never empty catalogue candidates or customer watches.
+ * Address and custody selectors for one physical balance share a digest. */
+async function reportExternalDetections(
+  repository: Pick<EarnMovementsRepository, "recordExternalDetections">,
+  { organizationId, environment }: PositionLedgerRead["batch"],
+  { holdings, live, discoveredIds }: HydratedEarnPage
+) {
+  if (!discoveredIds?.size) return;
+  const holdingDigests: string[] = [];
+  for (const holding of holdings) {
+    if (!discoveredIds.has(holding.id) || !holding.id.startsWith(DISCOVERED_EARN_POSITION_PREFIX))
+      continue;
+    const value = live.get(holding.id);
+    if (!value || isEarnVaultHoldingEmpty(value)) continue;
+    holdingDigests.push(
+      createHash("sha256")
+        .update(JSON.stringify([organizationId, environment, holdingIdentity(holding)]))
+        .digest("hex")
+    );
+  }
+  if (!holdingDigests.length) return;
+  try {
+    const count = await repository.recordExternalDetections({
+      organizationId,
+      environment,
+      holdingDigests,
+    });
+    if (count > 0)
+      logEvent("info", { event: "sdp_api_earn_external_positions_detected", environment, count });
+  } catch {
+    // No request identifiers, addresses or database errors in metric dimensions.
+    logEvent("warn", { event: "sdp_api_earn_external_detection_failed", environment });
+  }
 }
 
 async function saveObservations(
@@ -50,14 +138,16 @@ async function saveObservations(
 export async function persistPositionRead(
   repository: Pick<
     EarnMovementsRepository,
-    "recordPositionObservations" | "closeVaultPositionIfEmpty"
+    "recordExternalDetections" | "recordPositionObservations" | "closeVaultPositionIfEmpty"
   >,
   ledger: PositionLedgerRead,
   { holdings, live, discoveredIds }: HydratedEarnPage
 ) {
-  const { batch } = ledger;
-  const recorded = await saveObservations(repository, batch);
   const principals = new Map(ledger.principals);
+  const shared = sharedObservations(holdings, live, principals);
+  const batch = { ...ledger.batch, observations: [...ledger.batch.observations, ...shared] };
+  await reportExternalDetections(repository, batch, { holdings, live, discoveredIds });
+  const recorded = await saveObservations(repository, batch);
   const keepOpen = new Set(ledger.unverified);
   for (const { positionId } of batch.observations) {
     if (recorded.has(positionId)) continue;
@@ -67,12 +157,19 @@ export async function persistPositionRead(
   const closedPositionIds = new Set<string>();
   await closeEmptyHydratedPositions(
     async (positionId, observedUpdatedAt) => {
+      const value = live.get(positionId);
+      if (!value?.slots) return false;
       const closed = await repository.closeVaultPositionIfEmpty({
         positionId,
         organizationId: batch.organizationId,
         observedUpdatedAt,
-        oldestSlot: live.get(positionId)?.slots?.oldest,
-        recordedAt: recorded.has(positionId) ? batch.observedAt : undefined,
+        oldestSlot: value.slots.oldest,
+        zero: {
+          readStartedAt: batch.readStartedAt,
+          observedAt: batch.observedAt,
+          newestSlot: value.slots.newest,
+          intermediateMint: value.parIntermediate?.mint ?? null,
+        },
       });
       if (closed) closedPositionIds.add(positionId);
       return closed;

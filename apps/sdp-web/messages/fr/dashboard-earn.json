@@ -766,7 +766,7 @@
       "heldMore": "{count} stratégies de plus",
       "available": "disponibles",
       "netEarnings": "gains nets",
-      "earnedCaption": "Les gains nets sont de {amount}. Nous ajoutons les retraits réglés à la valeur des positions ouvertes et soustrayons les dépôts réglés. Les frais, les arrondis et les variations de valeur des parts peuvent réduire le résultat.",
+      "earnedCaption": "Les gains estimés sont de {amount}. Pour chaque position ouverte, nous comptons uniquement la part financée via SDP depuis le dernier retrait intégral.",
       "earnedUnavailable": "S'affiche dès que les gains de chaque position ouverte sont connus",
       "actionsLabel": "Faire travailler votre argent",
       "depositTile": "Déposer dans une stratégie",
@@ -793,6 +793,7 @@
       "movementsFailed": "L'activité récente n'a pas pu être lue."
     },
     "customers": {
+      "earnedCaption": "Les gains cumulés estimés des dépôts effectués via SDP sont de {amount}, positions clôturées comprises.",
       "customerWallets": "Wallets clients",
       "customerWalletsHint": "Dès que votre projet prépare un dépôt, nous affichons le solde complet du wallet dans cette stratégie, même si le propriétaire ne signe jamais. Cela inclut les dépôts antérieurs et les dépôts hors SDP.",
       "openPositions": "Positions ouvertes",

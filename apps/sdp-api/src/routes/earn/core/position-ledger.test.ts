@@ -34,7 +34,6 @@ const settled: PositionLedgerTotals = {
   preparedOwnerTransaction: false,
   sharedHolding: false,
   siblingEvents: [],
-  settledShares: "2",
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
   finalizedWithdrawals: "1.5",

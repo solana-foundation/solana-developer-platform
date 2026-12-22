@@ -1600,7 +1600,7 @@
       "heldMore": "{count} chiến lược nữa",
       "available": "khả dụng",
       "netEarnings": "lợi nhuận ròng",
-      "earnedCaption": "Lợi nhuận ròng là {amount}. Chúng tôi cộng các khoản rút đã quyết toán vào giá trị các vị thế đang mở và trừ đi các khoản nạp đã quyết toán. Phí, làm tròn và thay đổi giá trị cổ phần có thể làm giảm kết quả.",
+      "earnedCaption": "Lợi nhuận ước tính là {amount}. Với mỗi vị thế đang mở, chúng tôi chỉ tính phần vốn nạp qua SDP kể từ lần rút toàn bộ gần nhất.",
       "earnedUnavailable": "Hiển thị khi lợi nhuận của mọi vị thế đang mở được xác định",
       "actionsLabel": "Đưa tiền vào hoạt động",
       "depositTile": "Nạp vào chiến lược",
@@ -1627,6 +1627,7 @@
       "movementsFailed": "Không đọc được hoạt động gần đây."
     },
     "customers": {
+      "earnedCaption": "Tổng lợi nhuận ước tính từ các khoản nạp qua SDP là {amount}, bao gồm cả các vị thế đã đóng.",
       "customerWallets": "Wallet của khách hàng",
       "customerWalletsHint": "Khi dự án của bạn chuẩn bị một khoản nạp, chúng tôi hiển thị toàn bộ số dư của wallet trong chiến lược đó, ngay cả khi chủ sở hữu không bao giờ ký. Điều này bao gồm các khoản nạp trước đó và các khoản nạp ngoài SDP.",
       "openPositions": "Vị thế mở",

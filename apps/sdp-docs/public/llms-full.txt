@@ -2220,8 +2220,8 @@ because the earlier payout is unknown.
 A detail read with `afterMovementIds` can show the realized earnings after a
 full exit. A closed position leaves the summary along with its earnings.
 
-Token totals include `sdpTokenValue` when every included position can be
-valued. `tokenValue` still counts the full wallet balance. The totals for
+Token totals include `sdpTokenValue` only when SDP can determine the value
+of its deposits in every holding. `tokenValue` still counts the full wallet balance. The totals for
 `costBasis` and `earned` stay `null` while `summary.costBasisCoverage` is
 `unknown`.
 
@@ -2229,6 +2229,8 @@ A summary counts the wallet's balance in each strategy once. If two positions
 share a holding, SDP compares their combined shares with that balance. For
 example, positions with 3 and 2 shares can explain a balance of 5 together.
 The summary can show earnings even when neither position can on its own.
+If SDP sees shares leave that holding without a known payout, a later
+increase in shares can't restore the estimate for that period.
 
 If a cancelled withdrawal returns intermediate tokens, the summary keeps
 counting the deposits behind them even when that position has no shares
@@ -36567,7 +36569,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`sdpTokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted when any included holding is unresolved. tokenValue still includes outside units.
+            Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted unless SDP can determine the value of its deposits in every holding. tokenValue still includes outside units.
 
           - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 
@@ -36593,7 +36595,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`sdpTokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-          Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted when any included holding is unresolved. tokenValue still includes outside units.
+          Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted unless SDP can determine the value of its deposits in every holding. tokenValue still includes outside units.
 
         - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
 

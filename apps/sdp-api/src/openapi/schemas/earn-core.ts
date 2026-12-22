@@ -176,7 +176,7 @@ const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
 const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
   sdpTokenValue: earnLiveDecimalAmountSchema.optional().openapi({
     description:
-      "Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted when any included holding is unresolved. tokenValue still includes outside units.",
+      "Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted unless SDP can determine the value of its deposits in every holding. tokenValue still includes outside units.",
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:

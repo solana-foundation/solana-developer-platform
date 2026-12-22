@@ -1233,7 +1233,7 @@ async function closePositionIfEmpty(
       organizationId: movement.organization_id,
       observedUpdatedAt: position.updated_at,
       oldestSlot: slots.oldest,
-      settlementZero: {
+      zero: {
         readStartedAt,
         observedAt: new Date().toISOString(),
         newestSlot: slots.newest,

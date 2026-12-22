@@ -19,7 +19,10 @@ export async function customerHistory(
   db: DatabaseExecutor,
   repo: Pick<
     EarnMovementsRepository,
-    "aggregatePositionLedgers" | "recordPositionObservations" | "closeVaultPositionIfEmpty"
+    | "aggregatePositionLedgers"
+    | "recordExternalDetections"
+    | "recordPositionObservations"
+    | "closeVaultPositionIfEmpty"
   >,
   scope: OperationScope,
   current: readonly EarnPositionRow[],

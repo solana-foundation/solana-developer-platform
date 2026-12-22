@@ -967,6 +967,16 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(reopened.activated_at).not.toBeNull();
     });
 
+    const emptyRead = {
+      oldestSlot: 100,
+      zero: {
+        readStartedAt: "2026-08-19T12:31:00.000Z",
+        observedAt: "2026-08-19T12:31:01.000Z",
+        newestSlot: 100,
+        intermediateMint: null,
+      },
+    };
+
     it("refuses to close a holding while one of its movements is still unsettled", async () => {
       // A read can observe zero shares while a deposit is in flight (recorded,
       // not yet landed). Closing then would hide the position the landing
@@ -975,6 +985,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [pending] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: pending.updated_at,
@@ -993,6 +1004,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [settled] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: settled.updated_at,
@@ -1042,7 +1054,7 @@ describe("Unified earn movement ledger (postgres)", () => {
           positionId,
           organizationId: ORG,
           observedUpdatedAt: row.updated_at,
-          oldestSlot: 100,
+          ...emptyRead,
         };
         expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
         if (refilled) {
@@ -1050,7 +1062,12 @@ describe("Unified earn movement ledger (postgres)", () => {
             await save("2026-08-19T12:32:00.000Z", "2026-08-19T12:32:01.000Z", 102, "5")
           ).toContain(positionId);
         }
-        expect(await ledger.closeVaultPositionIfEmpty({ ...close, recordedAt })).toBe(!refilled);
+        expect(
+          await ledger.closeVaultPositionIfEmpty({
+            ...close,
+            zero: { ...close.zero, observedAt: recordedAt, newestSlot: 101 },
+          })
+        ).toBe(!refilled);
       }
     );
 
@@ -1090,7 +1107,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         organizationId: ORG,
         observedUpdatedAt: row.updated_at,
         oldestSlot: 101,
-        settlementZero: { readStartedAt, observedAt, newestSlot: 102, intermediateMint: null },
+        zero: { readStartedAt, observedAt, newestSlot: 102, intermediateMint: null },
       };
       // An overlapping observation still fences the close even at a lower slot.
       expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
@@ -1105,7 +1122,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(
         await ledger.closeVaultPositionIfEmpty({
           ...close,
-          settlementZero: { ...close.settlementZero, observedAt: "2026-08-19T12:31:02.000Z" },
+          zero: { ...close.zero, observedAt: "2026-08-19T12:31:02.000Z" },
         })
       ).toBe(true);
     });
@@ -1133,6 +1150,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       });
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1157,6 +1175,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       // is idempotent (second call reports nothing to do) and org-scoped.
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG_OTHER,
           observedUpdatedAt: observed.updated_at,
@@ -1164,6 +1183,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(false);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1171,6 +1191,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(true);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,

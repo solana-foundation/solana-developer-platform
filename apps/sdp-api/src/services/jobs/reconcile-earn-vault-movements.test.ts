@@ -1290,6 +1290,13 @@ describe("provider-order settlement boundary", () => {
         positionId: seeded.position.id,
         organizationId: ORG,
         observedUpdatedAt: position?.updated_at ?? "",
+        oldestSlot: 100,
+        zero: {
+          readStartedAt: "2026-08-19T12:31:00.000Z",
+          observedAt: "2026-08-19T12:31:01.000Z",
+          newestSlot: 100,
+          intermediateMint: null,
+        },
       })
     ).resolves.toBe(false);
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });

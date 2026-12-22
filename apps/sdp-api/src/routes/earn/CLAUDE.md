@@ -477,8 +477,14 @@ before grouping by deposit token. Full wallet totals and withdrawal limits
 still include external units. Free intermediates have a separate inventory.
 
 Record sparse balance changes only for settled, single-claim positions.
-Hydration saves a required zero before closing the row. Settlement saves a
-versioned zero and closes the tracked position in one transaction. If a write
+Sum `count` on `sdp_api_earn_external_positions_detected` for first verified
+external discoveries. Deduplicate by organization, environment and physical
+holding across list and detail reads. Never log wallet identifiers.
+
+When custody and address claims share a balance, record the combined change
+on one stable claim so the next summary can replay it. Both hydration and
+settlement close a tracked row only with a versioned zero. The close saves
+that zero in the same transaction if hydration skipped it. If a write
 fails or loses a race, keep the row visible for the next list or detail read.
 After an exit with no pre-balance, save the first matching balance too. An
 unexplained surplus at that point could have preceded or followed the exit,

@@ -38,6 +38,7 @@ const POSTGRES_TEST_TABLES = [
   "earn_vault_withdrawal_request_reservations",
   "earn_request_balances",
   "earn_vault_withdrawal_requests",
+  "earn_external_position_detections",
   "earn_position_observations",
   "earn_movements",
   "earn_positions",

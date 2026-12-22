@@ -77,6 +77,7 @@ import { attachPayoutSuggestions, type SuggestionRow } from "./payout-suggestion
 import { buildDiscoveredEarnPositionRows, customerPositionRows } from "./position-discovery";
 import {
   earnStrategyIdsByInstrument,
+  holdingIdentity,
   hydrateEarnPositionRows,
   persistPositionRead,
   projectEarnCorePosition,
@@ -255,13 +256,7 @@ function positionSummary(
   >();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
-    const identity = JSON.stringify([
-      holding.ownerAddress,
-      holding.provider,
-      holding.providerReference,
-      holding.tokenMint,
-      holding.shareMint,
-    ]);
+    const identity = holdingIdentity(holding);
     const principal = settledPrincipalOf(principals, holding.id);
     const existing = unique.get(identity);
     if (!existing) {

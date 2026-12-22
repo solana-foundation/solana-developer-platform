@@ -344,11 +344,9 @@ export interface EarnMovementsRepository {
      * meantime: the close is refused and the next observation decides.
      */
     observedUpdatedAt: string;
-    oldestSlot?: number;
-    /** Exact zero saved by this read. Its newest slot may exceed its own oldest slot. */
-    recordedAt?: string;
-    /** Settlement has no prior hydration write. Save its zero under the same lock as closure. */
-    settlementZero?: {
+    oldestSlot: number;
+    /** Save this verified zero with the close unless hydration already recorded it. */
+    zero: {
       readStartedAt: string;
       observedAt: string;
       newestSlot: number;
@@ -435,6 +433,11 @@ export interface EarnMovementsRepository {
     /** ISO time, compared with each row's `updated_at` (the `sdp_iso_now()` shape). */
     changedSince: string;
   }): Promise<Map<string, PositionLedgerTotals>>;
+  recordExternalDetections(params: {
+    organizationId: string;
+    environment: SdpEnvironment;
+    holdingDigests: string[];
+  }): Promise<number>;
   recordPositionObservations(params: {
     organizationId: string;
     environment: SdpEnvironment;
@@ -742,8 +745,6 @@ export interface PositionLedgerTotals {
   /** Separate claims on the same physical holding, including closed positions. */
   siblingEvents: PositionAccountingEvent[][];
   preparedOwnerTransaction: boolean;
-  /** Net delivered shares, unknown when a finalized movement lacks units. */
-  settledShares: string | null;
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
   /** Finalized deposits whose actual amount has not been observed. */
@@ -1339,6 +1340,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     },
 
     async closeVaultPositionIfEmpty(params) {
+      const { zero } = params;
       return db.transaction(async (executor) => {
         const transaction = asTransactionalClient(executor);
         // Same lock advanceVaultMovement takes: a deposit transition for this
@@ -1360,13 +1362,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           .prepare(
             `UPDATE earn_positions
                 SET closed_at = sdp_iso_now(), updated_at = sdp_iso_now()
-               FROM (SELECT COALESCE(?::bigint, -1) AS oldest_slot) bank
+               FROM (SELECT ?::bigint AS oldest_slot) bank
               WHERE id = ? AND organization_id = ? AND closed_at IS NULL
                 AND updated_at = ?
                 AND NOT EXISTS (
                   SELECT 1 FROM earn_position_observations snapshot
                    WHERE snapshot.position_id = earn_positions.id AND snapshot.status = 'active'
-                     AND snapshot.observed_at IS DISTINCT FROM ?::timestamptz
+                     AND NOT (snapshot.observed_at = ?::timestamptz AND snapshot.newest_slot = ?
+                              AND snapshot.shares::numeric = 0 AND snapshot.intermediate_amount::numeric = 0)
                      AND (snapshot.newest_slot > bank.oldest_slot
                           OR snapshot.observed_at >= ?::timestamptz)
                 )
@@ -1393,35 +1396,41 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
               RETURNING id`
           )
           .bind(
-            params.oldestSlot ?? null,
+            params.oldestSlot,
             params.positionId,
             params.organizationId,
             params.observedUpdatedAt,
-            params.recordedAt ?? null,
-            params.settlementZero?.readStartedAt ?? null
+            zero.observedAt,
+            zero.newestSlot,
+            zero.readStartedAt
           )
           .first<{ id: string }>();
         if (!closed) return false;
         // Only a close that passed every movement and queue guard establishes
         // a zero. A failed insert rolls back the close, leaving hydration a retry.
-        const zero = params.settlementZero;
-        if (zero) {
-          await transaction.execute(
-            `INSERT INTO earn_position_observations
-               (organization_id, environment, position_id, provider, observed_at, newest_slot,
-                shares, intermediate_mint, intermediate_amount)
-             SELECT organization_id, environment, id, provider, ?::timestamptz, ?, '0', ?, '0'
-               FROM earn_positions
-              WHERE id = ? AND organization_id = ? AND cost_basis_known`,
-            [
-              zero.observedAt,
-              zero.newestSlot,
-              zero.intermediateMint,
-              closed.id,
-              params.organizationId,
-            ]
-          );
-        }
+        await transaction.execute(
+          `INSERT INTO earn_position_observations
+             (organization_id, environment, position_id, provider, observed_at, newest_slot,
+              shares, intermediate_mint, intermediate_amount)
+           SELECT organization_id, environment, id, provider, ?::timestamptz, ?, '0', ?, '0'
+             FROM earn_positions p
+            WHERE id = ? AND organization_id = ? AND cost_basis_known
+              AND NOT EXISTS (
+                SELECT 1 FROM earn_position_observations snapshot
+                 WHERE snapshot.position_id = p.id AND snapshot.status = 'active'
+                   AND snapshot.observed_at = ?::timestamptz AND snapshot.newest_slot = ?
+                   AND snapshot.shares::numeric = 0 AND snapshot.intermediate_amount::numeric = 0
+              )`,
+          [
+            zero.observedAt,
+            zero.newestSlot,
+            zero.intermediateMint,
+            closed.id,
+            params.organizationId,
+            zero.observedAt,
+            zero.newestSlot,
+          ]
+        );
         return true;
       });
     },
@@ -1575,6 +1584,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return Boolean(row);
     },
 
+    async recordExternalDetections({ organizationId, environment, holdingDigests }) {
+      // Order overlapping batches consistently. Only the winner of a concurrent
+      // first read reports the detection, even across different API instances.
+      const inserted = await db.queryMany(
+        `INSERT INTO earn_external_position_detections
+           (organization_id, environment, holding_digest)
+         SELECT ?, ?, digest FROM unnest(?::text[]) AS holdings(digest) ORDER BY digest
+         ON CONFLICT DO NOTHING RETURNING 1`,
+        [organizationId, environment, holdingDigests]
+      );
+      return inserted.length;
+    },
+
     async recordPositionObservations(params) {
       // Lock in a stable order, then check in a fresh READ COMMITTED snapshot.
       // Only accept a balance if the last recorded read finished before this
@@ -1666,9 +1688,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,
                     CASE WHEN sdp_try_parse_timestamp(updated_at) >= ?::timestamptz THEN 1 ELSE 0 END AS recent_change_count,
-                    CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
-                         WHEN direction = 'deposit' THEN shares_out::numeric
-                         ELSE -amount_settled::numeric END AS share_delta,
                     CASE WHEN status = 'finalized' AND amount_settled::numeric IS DISTINCT FROM 0
                          THEN jsonb_build_object(
                            'kind', direction, 'at', sdp_format_timestamp(sdp_try_parse_timestamp(created_at)),
@@ -1699,13 +1718,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
                      CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
                                         sdp_try_parse_timestamp(persisted.updated_at)) >= ?::timestamptz THEN 1 ELSE 0 END,
-                     -- An operator redemption burns its shares into the
-                     -- intermediate when it lands, so a cancel hands back the
-                     -- intermediate and the shares stay gone.
-                     CASE WHEN request.status = 'fulfilled'
-                            OR (request.status = 'cancelled'
-                                AND request.mechanism = 'operator_redemption')
-                          THEN -request.shares::numeric ELSE 0 END,
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN jsonb_build_object(
                        'kind', request.status, 'id', request.id,
                        'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
@@ -1727,7 +1739,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                  AND request.environment = ?
                  AND request.position_id IN (SELECT id FROM holdings)
                UNION ALL
-               SELECT position_id, 0::numeric, 0, 0::numeric, 0, 0, 0, 0, 0, 0::numeric,
+               SELECT position_id, 0::numeric, 0, 0::numeric, 0, 0, 0, 0, 0,
                       jsonb_build_object('kind', 'balance', 'id', position_id,
                         'at', sdp_format_timestamp(observed_at), 'newestSlot', newest_slot, 'shares', shares,
                         'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
@@ -1757,7 +1769,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                            THEN 1 ELSE 0 END,
                       0,
                       CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END,
-                      0::numeric, NULL
+                      NULL
                  FROM custody_async_transactions execution
                  JOIN operation_attempts attempt
                        ON attempt.id = execution.external_id
@@ -1791,7 +1803,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                UNION ALL
                -- A matching receipt always withholds. Before the scan finds it,
                -- a prepared build only blocks inference of a balance change.
-               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, pending.matched::int, 0, 0, 0::numeric,
+               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, pending.matched::int, 0, 0,
                       jsonb_build_object('kind', 'prepared')
                  FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
            ), ledgers AS (
@@ -1806,9 +1818,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   COALESCE(SUM(unsettled_movement_count), 0) AS unsettled_movement_count,
                   COALESCE(SUM(open_withdrawal_request_count), 0)
                     AS open_withdrawal_request_count,
-                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count,
-                  CASE WHEN COUNT(share_delta) = COUNT(*)
-                       THEN SUM(share_delta)::text END AS settled_shares
+                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count
              FROM facts
             GROUP BY position_id
            ), sibling_exposure AS (
@@ -1854,7 +1864,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           sibling_events: unknown;
           shared_holding: boolean;
           prepared_owner_transaction: boolean | null;
-          settled_shares: string | null;
           finalized_deposits: string;
           unvalued_deposit_count: number;
           finalized_withdrawals: string;
@@ -1871,7 +1880,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           sharedHolding: row.shared_holding,
           siblingEvents: siblingEvents.parse(row.sibling_events),
           preparedOwnerTransaction: row.prepared_owner_transaction === true || row.sibling_prepared,
-          settledShares: row.settled_shares,
           finalizedDeposits: row.finalized_deposits,
           unvaluedDepositCount: Number(row.unvalued_deposit_count),
           finalizedWithdrawals: row.finalized_withdrawals,

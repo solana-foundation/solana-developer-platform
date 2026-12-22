@@ -23,6 +23,7 @@ import {
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
 import { earnJurisdictionRulesFor } from "@/routes/earn/handlers/jurisdictions";
+import * as moneyEvents from "@/runtime/money-path-events";
 import {
   projectEarnOperation,
   projectEarnOperations,
@@ -636,8 +637,9 @@ describe("Earn core read contracts", () => {
         });
         positions.push(position);
       }
-      readVaultPositions.mockImplementation(async (_runtime, input) =>
-        input.providerReferences.map((providerReference: string) => {
+      readVaultPositions.mockImplementation(async (_runtime, input) => {
+        observeRpcRead({ method: "getMultipleAccounts" }, { result: { context: { slot: 200 } } });
+        return input.providerReferences.map((providerReference: string) => {
           const closed = Number(providerReference.replace("paging-", "")) < closedCount;
           return {
             owner: input.owner,
@@ -649,8 +651,8 @@ describe("Earn core read contracts", () => {
             withdrawableShares: closed ? "0" : "2",
             tokenValue: closed ? "0" : "10",
           };
-        })
-      );
+        });
+      });
 
       const response = await get("positions?limit=2");
       expect(response.status).toBe(200);
@@ -823,6 +825,36 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions.mock.calls[0]?.[1].providerReferences).toEqual([]);
   });
 
+  it("counts a discovered balance once across concurrent refreshes and detail reads", async () => {
+    await seedStrategy("external-metric");
+    const log = vi.spyOn(moneyEvents, "logEvent");
+    const query = `positions?ownerAddress=${OWNER}&discover=true`;
+    try {
+      const [first, second] = await Promise.all([get(query), get(query)]);
+      expect(second.status).toBe(200);
+      const { data } = earnPositionsResponseSchema.parse(await first.json());
+      expect((await get(`positions/${data.positions[0].id}`)).status).toBe(200);
+      expect((await get(query)).status).toBe(200);
+      expect(
+        log.mock.calls.filter(
+          ([, event]) => event.event === "sdp_api_earn_external_positions_detected"
+        )
+      ).toEqual([
+        [
+          "info",
+          { event: "sdp_api_earn_external_positions_detected", environment: "sandbox", count: 1 },
+        ],
+      ]);
+      expect(
+        await getDb(env).queryMany(
+          "SELECT length(holding_digest) AS size FROM earn_external_position_detections"
+        )
+      ).toEqual([{ size: 64 }]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("keeps discovered selectors when the strategy is delisted and does not leak another project's history", async () => {
     const strategy = await seedStrategy("retained-strategy", { status: "deprecated" });
     await seedPosition({ reference: "retained-strategy", projectId: "prj_core_reads_production" });
@@ -854,6 +886,9 @@ describe("Earn core read contracts", () => {
     };
     expect(body.data.positions).toEqual([]);
     expect(body.data.discovery).toEqual({ strategyCount: 1, unavailableStrategyCount: 1 });
+    expect(await getDb(env).queryMany("SELECT 1 FROM earn_external_position_detections")).toEqual(
+      []
+    );
   });
 
   it("rejects malformed selectors, oversized selectors and conflicting embedded sources", () => {
@@ -1361,6 +1396,9 @@ describe("Earn position detail", () => {
       },
     ]);
     expect((await get(`positions/${id}`)).status).toBe(404);
+    expect(await getDb(env).queryMany("SELECT 1 FROM earn_external_position_detections")).toEqual(
+      []
+    );
     expect(await getDb(env).queryOne("SELECT COUNT(*)::int AS count FROM earn_positions")).toEqual({
       count: 0,
     });
@@ -1940,7 +1978,8 @@ describe("Earn position earnings", () => {
     const reference = "shared-intermediate";
     // Keep receipts ordered independently of the test database's clock precision.
     let minute = 0;
-    const nextTime = () => new Date(Date.UTC(2026, 10, 23, 0, minute++)).toISOString();
+    const start = Date.now() - 4 * 60_000;
+    const nextTime = () => new Date(start + minute++ * 60_000).toISOString();
     const walletId = await seedWallet();
     const db = getDb(env);
     const deposit = async (walletId: string | null, amount: string, shares: string) => {
@@ -2005,6 +2044,8 @@ describe("Earn position earnings", () => {
     const owner = await deposit(null, "4", "2");
     const snapshot = readVaultPositions.getMockImplementation();
     if (!snapshot) throw new Error("Missing position fixture");
+    // The combined balance is now saved. Each later request must follow that read.
+    clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(nextTime()));
     let residual = "125";
     readVaultPositions.mockImplementation(async (...args: Parameters<typeof snapshot>) =>
       (await snapshot(...args)).map((row: EarnVaultPositionSnapshot) => ({
@@ -2036,6 +2077,7 @@ describe("Earn position earnings", () => {
 
     // Spending the original amount is only a partial recovery because 20 units came from outside.
     await request("fulfilled", "105", residual);
+    clock.mockReturnValue(Date.parse(nextTime()));
     residual = "20";
     expect((await readPositions("?includeSummary=true")).summary?.totalsByToken[0]).toMatchObject({
       tokenValue: "30",
@@ -2045,6 +2087,7 @@ describe("Earn position earnings", () => {
     });
 
     await request("fulfilled", "20", residual);
+    clock.mockReturnValue(Date.parse(nextTime()));
     residual = "0";
     const recovered = await readPositions("?includeSummary=true");
     expect(recovered.byId(owner)).toMatchObject({ costBasis: "4", earned: "6" });
@@ -2196,6 +2239,60 @@ describe("Earn position earnings", () => {
       costBasis: "9",
       earned: "1",
       attribution: { lifetimeEarned: null },
+    });
+  });
+
+  it("records the empty boundary even when the settlement margin skips live replay", async () => {
+    const reference = "near-settlement";
+    const id = await seedSettledHistory({
+      reference,
+      deposit: "100",
+      sharesOut: "100",
+      walletId: null,
+    });
+    await getDb(env).execute(
+      "UPDATE earn_movements SET updated_at = sdp_iso_now() WHERE position_id = ?",
+      [id]
+    );
+    // Without a bank slot the cleanup must wait for another read.
+    readVaultPositions.mockResolvedValueOnce([
+      {
+        owner: OWNER,
+        providerReference: reference,
+        cluster: "devnet",
+        tokenMint: TOKEN,
+        shareMint: SHARE,
+        shares: "0",
+        withdrawableShares: "0",
+        tokenValue: "0",
+      },
+    ]);
+    expect((await readPositions("")).byId(id)).toMatchObject({ shares: "0", closedAt: null });
+    nextHolding("0", "0");
+    expect((await readPositions("")).positions).toHaveLength(0);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT shares FROM earn_position_observations WHERE position_id = ?",
+        [id]
+      )
+    ).toEqual([{ shares: "0" }]);
+    const deposit = await signDeposit({ reference, amount: "9", walletId: null });
+    expect(deposit.positionId).toBe(id);
+    await ledger().advanceVaultMovement({
+      movementId: deposit.movementId,
+      organizationId: tenant.org.id,
+      toStatus: "finalized",
+      confirmedAt: SETTLED_AT,
+      settledAt: SETTLED_AT,
+      sharesOut: "10",
+      receiptSlot: "150",
+    });
+    await backdateLedger(id);
+    nextHolding("110", "110");
+    expect((await readPositions("")).byId(id)).toMatchObject({
+      costBasis: "9",
+      earned: "1",
+      attribution: { externalShares: "100", lifetimeEarned: null },
     });
   });
 
@@ -2851,6 +2948,39 @@ describe("Earn position earnings", () => {
     expect(summarized.summary).toMatchObject({
       positionCount: 1,
       totalsByToken: [{ tokenValue: "10", costBasis: "5", earned: "5" }],
+    });
+  });
+
+  it("remembers a shared holding's unexplained outflow after a later inflow", async () => {
+    const walletId = await seedWallet();
+    const reference = "shared-outflow";
+    const custody = await seedSettledHistory({
+      reference,
+      sharesOut: "1.5",
+      deposit: "3",
+      walletId,
+    });
+    const address = await seedSettledHistory({
+      reference,
+      sharesOut: "0.5",
+      deposit: "2",
+      walletId: null,
+    });
+    nextHolding("1", "5");
+    expect((await readPositions("?includeSummary=true")).summary?.totalsByToken[0]).toMatchObject({
+      tokenValue: "5",
+      earned: null,
+    });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT shares FROM earn_position_observations WHERE position_id IN (?, ?)",
+        [custody, address]
+      )
+    ).toEqual([{ shares: "1" }]);
+    nextHolding("3", "15");
+    expect((await readPositions("?includeSummary=true")).summary?.totalsByToken[0]).toMatchObject({
+      tokenValue: "15",
+      earned: null,
     });
   });
 
