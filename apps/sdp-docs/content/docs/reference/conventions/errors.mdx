@@ -88,9 +88,10 @@ or `5xx` can follow a committed change. Check the endpoint's
 | `400`, `401`, `403`, `404`, `413` or `422` | Check the API code or [edge rejection](/docs/reference/conventions/errors#edge-rejections). Fix the cause before trying again. |
 | `422 CUSTODY_POLICY_REFUSED` | Review the wallet policy at the provider named in the message. |
 | `409 CONFLICT` | Read the current resource. For a stale `expectedUpdatedAt`, review the changes and send the new `updatedAt` with a new key. |
-| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After` and repeat the same request with the same key. |
+| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait at least the number of seconds in `Retry-After` and repeat the same request with the same key. |
 | `429` | Follow [the retry guidance](/docs/reference/conventions/rate-limits#handling-a-429), including when `Retry-After` is missing. |
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | This key is blocked until expiry. Confirm the original didn't run before starting a new request. |
 | `503 RPC_UNAVAILABLE` | For `details.reason` of `upstream_unavailable`, wait for `Retry-After`. Report `not_configured` or `cluster_mismatch` with `meta.requestId`. |
+| `503 SERVICE_UNAVAILABLE` | A transient outage can include `Retry-After`. When present, wait at least that many seconds before retrying. |
 | `503 PROVIDER_NOT_CONFIGURED` | Check provider setup for the project's environment. Include `meta.requestId` when reporting the error. |
 | Other `5xx` | For money movements, keep the same key and body. A replay can return the original error. Check the current state before starting another operation. |

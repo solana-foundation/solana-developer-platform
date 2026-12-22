@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { aiDiscoveryDocumentSchema, renderLlmsTxt } from "@sdp/api-catalog/ai-discovery";
+import { DEFAULT_SDP_SANDBOX_API_URL, DEFAULT_SDP_SANDBOX_WEB_URL } from "@sdp/types/site";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { DOCS_SKILL_NAME } from "@/lib/agent-setup";
@@ -288,24 +289,32 @@ function renderSkill(pages: Map<string, DocsPage>): string {
     "",
     "## Where to read",
     "",
+    "Match the docs and API to the user's project. The installed copy links to production by default. For another deployment, read its `/SKILL.md` and follow its links throughout.",
+    "",
+    "| Project | Docs index | OpenAPI |",
+    "| --- | --- | --- |",
+    `| Sandbox (devnet) | \`${DEFAULT_SDP_SANDBOX_WEB_URL}/docs.md\` | \`${DEFAULT_SDP_SANDBOX_API_URL}/openapi.json\` |`,
+    `| Production (mainnet) | \`${getDocsMarkdownUrl("")}\` | \`${apiOpenApiUrl}\` |`,
+    "",
     `- [Docs index](${getDocsMarkdownUrl("")}): every published page, with a line on each. Find the page for the task here.`,
     `- [llms.txt](${aiLlmsUrl}): the key pages and the API reference.`,
     `- Any docs page as Markdown: add \`.md\` to its URL, as in ${getDocsMarkdownUrl("developing-with-sdp/idempotency")}.`,
     `- [llms-full.txt](${aiLlmsFullUrl}): every page in one file.`,
     `- [OpenAPI](${apiOpenApiUrl}): every public route, field and error code. Take paths, fields and enum values from it, never from memory.`,
     "",
-    "Each SDP deployment serves these files for its own release channel, so they differ: the devnet sandbox publishes modules production doesn't yet. Read the files of the deployment the user works on, or the one whose docs you started from: its `/docs.md`, `/docs/ai/llms.txt` and its API's `/openapi.json`. A route or page they leave out is not public on that deployment: don't use it, and don't infer one from SDP's source code.",
+    "The sandbox can publish routes that production doesn't offer yet. Use only the pages and operations published by the user's deployment. Never infer them from SDP's source code.",
     "",
     "## Grounding rules",
     "",
-    `1. **The project picks the network.** A sandbox project runs on devnet and a production project on mainnet. An API key belongs to one project and reaches only its network; no request field or key format names the network. Build against a sandbox key, then go live by swapping in a production key. ${overview("Environments")}`,
+    `1. **The project picks the network.** Use the API host and key for the same environment. A key belongs to one project and its format doesn't indicate the network. To go live, check the production spec and switch both the API URL and the key. ${overview("Environments")}`,
     `2. **Keys hold explicit grants.** Every route performs one action, \`module.verb\`, and a key may call it only when it holds that action: there are no roles and no wildcards. \`manage\` and \`execute\` include the same module's \`read\`, and nothing else implies another action. A missing grant is \`403 INSUFFICIENT_PERMISSIONS\`, with \`error.details.action\` naming it. A key never administers keys, members, the organization or projects, and its wallet scope limits which custody wallets SDP signs with for it. ${skillLink(pages, "developing-with-sdp/manage-api-keys")}, ${authentication}`,
     `3. **Send an \`Idempotency-Key\` on every mutation that accepts one.** Routes that move money require it (\`400 IDEMPOTENCY_KEY_REQUIRED\`). Make one key per logical operation, store it before the first send and reuse it on every retry; a new operation gets a new key. A different request under the same key is \`422 IDEMPOTENCY_KEY_REUSED\`, and \`409 IDEMPOTENCY_KEY_IN_FLIGHT\` means wait, then retry with the same key. To learn an outcome, read the resource with \`GET\`: never resend a request to find out. ${skillLink(pages, "developing-with-sdp/idempotency")}`,
     `4. **Check who signs.** Execute uses a custody wallet. SDP or the provider submits the transaction. For an unsigned transaction, follow the endpoint's signing and submission instructions. Sign the original message before its blockhash expires. If the outcome is uncertain, check the status before preparing a replacement. ${overview("Execution model")}`,
     "",
     "## API basics",
     "",
-    `- Base URL: ${apiUrl}, the \`servers\` URL in the OpenAPI document. Send the key as \`Authorization: Bearer <key>\`; current keys start with \`sf_\`.`,
+    "- Use `servers[0].url` from the target deployment's OpenAPI document. Send the matching key as `Authorization: Bearer <key>`.",
+    "- `Idempotent-Replayed: true` marks a saved or recovered answer. When present, `Retry-After` is a delay in seconds and `X-RateLimit-Reset` is a Unix timestamp in seconds.",
     '- A success wraps its payload as `{ "data": ..., "meta": { "requestId": ... } }`, and an error is `{ "error": { "code": ..., "message": ... } }`. Branch on `error.code`, and quote `meta.requestId` when reporting a problem.',
     "- Keep the key out of code, prompts and logs: read it from an environment variable such as `SDP_API_KEY`.",
     "",

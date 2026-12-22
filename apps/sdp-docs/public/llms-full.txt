@@ -185,7 +185,13 @@ An environment belongs to the **project**, not to individual requests. Every ten
 
 A key's format doesn't name its environment; the project it belongs to does. Each host keeps its own accounts, organizations, and keys, so a sandbox key works only against `sdp-api-devnet.solana.com`.
 
-Both environments expose the same route shapes. Build and test against your sandbox project, then move to production with a production project's API key and the production API URL. [Go to mainnet](/docs/guides/go-to-mainnet) covers requesting access and setting up your production wallets and API key.
+Fetch `/openapi.json` from the API host for your project. The first server
+(`servers[0].url`) in a hosted spec is that deployment's API origin.
+The sandbox can offer routes that production doesn't support yet.
+
+Before going live, check your routes in the production spec and switch both
+the API URL and the project key. [Go to mainnet](/docs/guides/go-to-mainnet)
+covers requesting access and setting up your production wallets and API key.
 
 ## Response conventions
 
@@ -240,7 +246,7 @@ curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
-The `Bearer` prefix is optional; the header also accepts the bare key.
+The `Bearer` prefix is optional and case-insensitive. Requests with the same API key share one rate limit regardless of how you capitalize the prefix. The key itself is case-sensitive, so send it exactly as issued.
 
 Each key carries three independent controls: grants, a wallet scope, and an IP allowlist. Together they give the key exactly the access its integration needs.
 
@@ -293,7 +299,8 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 
 A key without the action a signature needs is refused with `INSUFFICIENT_PERMISSIONS` and `error.details.action`, exactly as at the route.
 
-Each key is rate limited by its tier. [Rate limits](/docs/reference/conventions/rate-limits) lists the limits.
+Each key has a general request limit. Some operations also have per-key and
+organization quotas. See [Rate limits](/docs/reference/conventions/rate-limits).
 
 See [Manage API Keys](/docs/developing-with-sdp/manage-api-keys) for creating, rotating, and revoking keys.
 
@@ -381,8 +388,9 @@ SDP checks the scope each time it signs, together with the key's grants and whet
   Otherwise SDP returns `wallet_out_of_scope` before saving the change.
 
 For a key with `execute`, the dashboard defaults to **Selected wallets**.
-Leave it empty for owner-signed transactions. Add the wallets your
-provider should sign with, or choose **All wallets** for the project.
+Leave it empty, or choose **No wallets**, for owner-signed transactions.
+Add the wallets your provider should sign with, or choose **All wallets**
+for the project.
 
 ## Recurring payments outlive the key
 
@@ -412,7 +420,7 @@ create a new schedule with an active recipient.
 2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
-   - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
+   - **Access**: **All wallets**, **Selected wallets**, or **No wallets**. **No wallets**, like an empty selection, permits no SDP wallet signing.
 
    ![Key details step of the new API key page](/images/getting-started/api-key-create.png)
 
@@ -556,6 +564,12 @@ function backoff(attempt: number, seconds = 0): Promise<void> {
 Reuse the same credential, path, query, body and key. Recipient order in
 a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 
+SDP sends `Idempotent-Replayed: true` only when it returns a saved response
+or recovers the answer from the original record. A saved signing refusal can
+replay. A `422 IDEMPOTENCY_KEY_REUSED` mismatch happens before the handler
+runs and never carries `Idempotent-Replayed`.
+For an in-flight key, `Retry-After` gives the minimum wait in whole seconds.
+
 | What happened | What to do |
 | --- | --- |
 | The response was saved | Expect the original status and body with `Idempotent-Replayed: true`. Read the resource with `GET` for its current state. |
@@ -602,9 +616,10 @@ read the current status with `GET`. A response recovered from the resource
 itself reflects its current state.
 
 - **Transfers and batches.** After a `5xx`, retry with the same key to recover
-  the record. A recorded failure such as `400 TRANSACTION_FAILED` or a signer
-  mismatch (`409`) replays the error. Only start a new payment after confirming
-  failure. Use `/retry` for failed batch recipients.
+  the record. A failed transfer can replay its recorded error code and status,
+  including `503`, with `Idempotent-Replayed: true`. A retry recovered from a
+  batch record returns the current batch. Only start a new payment after
+  confirming failure. Use `/retry` for failed batch recipients.
 - **Payment request cancellation.** After a `5xx`, retry with the same key.
 - **Other mutations.** Check the endpoint's retry rules. Some routes store
   the exact `5xx` after committing a change. A new key can repeat the change.
@@ -792,10 +807,11 @@ or `5xx` can follow a committed change. Check the endpoint's
 | `400`, `401`, `403`, `404`, `413` or `422` | Check the API code or [edge rejection](/docs/reference/conventions/errors#edge-rejections). Fix the cause before trying again. |
 | `422 CUSTODY_POLICY_REFUSED` | Review the wallet policy at the provider named in the message. |
 | `409 CONFLICT` | Read the current resource. For a stale `expectedUpdatedAt`, review the changes and send the new `updatedAt` with a new key. |
-| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After` and repeat the same request with the same key. |
+| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait at least the number of seconds in `Retry-After` and repeat the same request with the same key. |
 | `429` | Follow [the retry guidance](/docs/reference/conventions/rate-limits#handling-a-429), including when `Retry-After` is missing. |
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | This key is blocked until expiry. Confirm the original didn't run before starting a new request. |
 | `503 RPC_UNAVAILABLE` | For `details.reason` of `upstream_unavailable`, wait for `Retry-After`. Report `not_configured` or `cluster_mismatch` with `meta.requestId`. |
+| `503 SERVICE_UNAVAILABLE` | A transient outage can include `Retry-After`. When present, wait at least that many seconds before retrying. |
 | `503 PROVIDER_NOT_CONFIGURED` | Check provider setup for the project's environment. Include `meta.requestId` when reporting the error. |
 | Other `5xx` | For money movements, keep the same key and body. A replay can return the original error. Check the current state before starting another operation. |
 
@@ -835,14 +851,14 @@ Source: https://platform.solana.com/docs/reference/conventions/rate-limits
 
 > Distinguish API quotas from shared IP limits and decide when to retry a 429.
 
-Two limits can stop the same request. The edge checks traffic from your
-public IP address before the API checks your key. A key can have requests
-left when the edge starts returning `429`.
+The edge checks traffic from your public IP address before the API checks
+your key. A key can have requests left when the edge or an operation's
+own quota starts returning `429`.
 
 ## API quotas
 
-Under `/v1`, requests with an API key count against that key's tier (keys
-start on `standard`). Requests without a key count against the caller's IP
+Under `/v1`, requests with an API key count against that key's general
+limit across operations. Requests without a key count against the caller's IP
 address. Outside `/v1`, the public API counts requests by IP even if you
 send a key. Health checks and a few other public routes skip this API limit.
 
@@ -851,17 +867,44 @@ send a key. Health checks and a few other public routes skip this API limit.
 | An API key | 100 |
 | No API key, per IP address | 20 |
 
-Some operations also limit requests per key or signed-in member and per
-organization. They can return `429` before you reach the tier limit.
+Some operations also have two quotas. One applies to each actor (an API
+key or a signed-in member). The other covers all actors in the organization,
+across projects. Another key can use the last request in that shared quota.
+The general limit still applies, so requests to other endpoints can also
+leave you with fewer calls.
 
-If SDP can't read its counters, these operations return `503`. Other
-responses can omit the rate limit headers.
+This table covers Earn operations only. Each row has its own pair of quotas. Operations in the same row share both limits.
+
+| Requests per minute | Per key or member | Per organization |
+| --- | --- | --- |
+| Earn position reads (list and detail) | 30 | 120 |
+| Standalone Earn deposit eligibility checks | 30 | 120 |
+| Earn deposit preparation and deposit refresh | 60 | 240 |
+
+SDP checks the general limit first, then the actor, then the organization.
+If a check refuses the request, earlier checks still count it. If SDP can't
+read the operation's counters, it returns `503`. Other responses can omit
+the rate limit headers.
+
+## Reading the headers
+
+When available, the API sends these three integer headers together on
+successes and errors. They describe one quota. On success, SDP reports the quota
+with the fewest requests left. If two have the same number left, SDP
+reports the smaller limit. On an API quota `429`, the headers describe
+the quota that refused the request.
 
 | Header | Means |
 | --- | --- |
-| `X-RateLimit-Limit` | Requests allowed per API window |
-| `X-RateLimit-Remaining` | Requests left in this API window |
-| `X-RateLimit-Reset` | When this API window ends, in Unix seconds |
+| `X-RateLimit-Limit` | Requests allowed per window for that quota |
+| `X-RateLimit-Remaining` | Estimated requests left after this call, rounded down |
+| `X-RateLimit-Reset` | End of the current counting window, in Unix seconds |
+
+For example, if your key has 12 requests left and the organization has 2,
+the headers show the organization's limit, 2 remaining and its reset time.
+SDP counts a declining share of the previous window, so the full allowance
+may take longer to return. On a `429`, use the delay in whole seconds from
+`Retry-After` to decide when to retry.
 
 ## Shared IP limits
 
@@ -1433,7 +1476,9 @@ Source: https://platform.solana.com/docs/earn/api-overview
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-Send `Authorization: Bearer <key>` on every request. Use `earn.read` to
+Send `Authorization: Bearer <key>` on every request. The [`Bearer` prefix](/docs/developing-with-sdp/authentication) is case-insensitive. Keep the key exactly as issued.
+
+Use `earn.read` to
 read, `earn.execute` to prepare, submit or refresh, and `earn.manage` to
 cancel. Execute and Manage both include Read.
 
@@ -2957,6 +3002,19 @@ with at least two answering. With only one, the operation stays pending.
 
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
+
+## Request quotas
+
+Listing positions and reading a single position share a quota. Standalone
+deposit eligibility checks have their own. Preparing a deposit and
+refreshing it share a third quota. Preparing or refreshing a withdrawal
+doesn't use the deposit quota. All requests still count toward the general
+limit, including replays that skip preparation.
+
+Check the [per-key and organization limits](/docs/reference/conventions/rate-limits#api-quotas)
+when planning polling and refreshes. On a quota `429`, wait for
+[`Retry-After`](/docs/reference/conventions/rate-limits#handling-a-429)
+before retrying with the same key and body.
 
 ## Field errors
 
@@ -35848,7 +35906,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout minimum unless you send `slippageBps`.
 
-      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet-beta`
+      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet`
 
         The cluster the strategy runs on.
 
@@ -42867,7 +42925,12 @@ Give your coding agent these entry points. They cover the supported public surfa
 
 ## Scope
 
-Each SDP deployment publishes these resources for its own release channel, and every link here points at the deployment you're reading. The devnet sandbox can document modules production doesn't publish yet, so read the resources of the deployment you build against.
+Each deployment publishes these resources for its own release channel.
+The installed skill lists both [environments](/docs/developing-with-sdp#environments)
+and links to production by default. For a sandbox project, start with the
+[devnet skill](https://platform-devnet.solana.com/SKILL.md) and use the
+[devnet OpenAPI document](https://sdp-api-devnet.solana.com/openapi.json).
+The sandbox can document routes production doesn't publish yet.
 
 Treat the public docs as the source of truth over internal implementation details. Hidden and internal-only route families are left out of every resource on this page.
 

@@ -2,10 +2,9 @@
  * OpenAPI Spec Route
  */
 
-import { resolveSdpReleaseChannel, type SdpReleaseChannel } from "@sdp/types/release-channels";
 import { Hono } from "hono";
 import { publicRoute } from "@/middleware/require-action";
-import { createPublicOpenApiDocument, publicApiOriginOf } from "@/openapi/spec";
+import { createPublicOpenApiDocument, publicDocumentOptions } from "@/openapi/spec";
 import type { Env } from "@/types/env";
 
 export const openapi = new Hono<{ Bindings: Env }>();
@@ -22,7 +21,7 @@ export function createWeakEtag(value: string): string {
 
 type ServedDocument = { body: string; etag: string; opaqueTag: string };
 
-/** One pre-serialized document per release channel and server, built on first request. */
+/** One pre-serialized document per release channel and pair of origins. */
 const servedDocuments = new Map<string, ServedDocument>();
 
 /**
@@ -30,11 +29,12 @@ const servedDocuments = new Map<string, ServedDocument>();
  * documents a route it refuses with 403, listing this deployment as its server.
  * Both come from configuration, never the request.
  */
-function servedDocument(releaseChannel: SdpReleaseChannel, apiOrigin?: string): ServedDocument {
-  const key = `${releaseChannel} ${apiOrigin ?? ""}`;
+function servedDocument(env: Env): ServedDocument {
+  const options = publicDocumentOptions(env);
+  const key = JSON.stringify(options);
   let served = servedDocuments.get(key);
   if (!served) {
-    const body = JSON.stringify(createPublicOpenApiDocument({ releaseChannel, apiOrigin }));
+    const body = JSON.stringify(createPublicOpenApiDocument(options));
     const etag = createWeakEtag(body);
     served = { body, etag, opaqueTag: etag.replace(/^W\//, "") };
     servedDocuments.set(key, served);
@@ -61,10 +61,7 @@ function hasMatchingEtag(ifNoneMatch: string | undefined, documentOpaqueTag: str
 }
 
 openapi.get("/", publicRoute("public OpenAPI document"), (c) => {
-  const document = servedDocument(
-    resolveSdpReleaseChannel(c.env.SDP_RELEASE_CHANNEL),
-    publicApiOriginOf(c.env)
-  );
+  const document = servedDocument(c.env);
   c.header("Cache-Control", OPENAPI_CACHE_CONTROL);
   c.header("ETag", document.etag);
 

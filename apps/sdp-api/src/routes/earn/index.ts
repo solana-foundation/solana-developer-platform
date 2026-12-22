@@ -35,6 +35,7 @@ import {
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
 import { customerReferenceRoutes } from "./customer-reference";
 import { isEarnExitOrRead } from "./exits";
+import { EARN_QUOTAS } from "./quotas";
 
 export const earnRoutes = new Hono<{ Bindings: Env }>();
 const earn = new Hono<{ Bindings: Env }>();
@@ -64,7 +65,7 @@ earn.get(
   "/deposit-eligibility",
   requireAction("earn.read"),
   validateQuery(earnDepositEligibilityQuerySchema, invalidFields),
-  meteredQuota({ name: "earn-deposit-eligibility", actorMax: 30, orgMax: 120 }),
+  meteredQuota(EARN_QUOTAS.eligibility),
   getEarnDepositEligibility
 );
 earn.get(
@@ -77,7 +78,7 @@ earn.get(
         : earnPositionsQuerySchema,
     invalidFields
   ),
-  meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
+  meteredQuota(EARN_QUOTAS.positions),
   listEarnPositions
 );
 earn.get(
@@ -85,7 +86,7 @@ earn.get(
   requireAction("earn.read"),
   validateParams(earnPositionParamsSchema, invalidFields),
   validateQuery(earnPositionQuerySchema, invalidFields),
-  meteredQuota({ name: "earn-chain-read", actorMax: 30, orgMax: 120 }),
+  meteredQuota(EARN_QUOTAS.positions),
   getEarnPosition
 );
 earn.route("/customer-reference", customerReferenceRoutes);
@@ -102,7 +103,7 @@ earn.post(
     recovery: "record",
   }),
   replayFromRecord(findEarnPreparationReplay),
-  meteredQuota({ name: "earn-provider-read", actorMax: 60, orgMax: 240 }),
+  meteredQuota(EARN_QUOTAS.deposit),
   prepareEarnDeposit
 );
 // Exit preparation stays available when deposit entitlement or quota is lost.

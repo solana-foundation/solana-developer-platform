@@ -19,16 +19,6 @@ export const optionalIdempotencyHeaders = z.object({
 });
 
 /**
- * For routes where the header is the ONLY accepted idempotency source and the
- * runtime refuses a request without it (the vault and wallet money
- * movers). Marking it optional here would let a generated client omit a header
- * the API 400s on.
- */
-export const requiredIdempotencyHeaders = z.object({
-  "Idempotency-Key": idempotencyKeyHeaderSchema,
-});
-
-/**
  * How a route's `idempotent({ key, serverErrors, recovery })` step behaves
  * (ADR 0009), restated for its OpenAPI header. `spec.test.ts` checks that every
  * route's documented header matches the mode and recovery its chain declares.
@@ -47,8 +37,10 @@ export interface IdempotencyDocumentation {
    * from then on known statuses below 500 are stored: transfers and batches.
    */
   storesAnswerAfterRecord?: boolean;
-  /** Preserve the exact answer after an operation mutation commits. */
-  committedServerErrors?: "store";
+  /** The handler can return a stored 422 in addition to a pre-handler key mismatch. */
+  storesSigningRefusal?: true;
+  /** A committed operation stores its answer. A failed transfer recovers the status from its row. */
+  committedServerErrors?: "store" | "recover";
   /**
    * The route's authorize step marks a 5xx rerunnable when the custody
    * provider dedupes on the request id (`markIdempotencyRerunnable`,
@@ -77,6 +69,9 @@ function describeServerErrorRetry(mode: IdempotencyDocumentation): string {
   if (mode.committedServerErrors === "store") {
     return "Retry a `5xx` with the same key. If the error replays, check the operation with `GET`.";
   }
+  if (mode.committedServerErrors === "recover") {
+    return "Retry a `5xx` with the same key. A failed transfer can replay its recorded error status and code, including a `5xx`.";
+  }
   if (mode.rerunsWhenProviderDedupes) {
     return "After a `5xx`, check for an existing wallet before retrying unless the provider deduplicates requests.";
   }
@@ -88,20 +83,25 @@ function describeServerErrorRetry(mode: IdempotencyDocumentation): string {
     : "A `5xx` replays the original error. Check the outcome before using a new key.";
 }
 
+/** Keep the route's replay policy with its request schema, out of the published JSON. */
+export const idempotencyPolicies = z.registry<IdempotencyDocumentation>();
+
 /**
- * Request headers for a `stable` route whose chain mounts `idempotent()`
+ * Request headers for a route whose chain mounts `idempotent()`
  * (ADR 0009): required when the route moves money, optional otherwise. Routes
  * outside `stable` that keep their own key handling use
- * `optionalIdempotencyHeaders` or `requiredIdempotencyHeaders`.
+ * `optionalIdempotencyHeaders`.
  */
 export function declaredIdempotencyHeaders(declared: IdempotencyDocumentation) {
   const description = idempotencyKeyDescription(declared);
-  return z.object({
-    "Idempotency-Key":
-      declared.key === "required"
-        ? idempotencyKeyHeaderSchema.openapi({ description })
-        : idempotencyKeyHeaderSchema.optional().openapi({ description }),
-  });
+  return z
+    .object({
+      "Idempotency-Key":
+        declared.key === "required"
+          ? idempotencyKeyHeaderSchema.openapi({ description })
+          : idempotencyKeyHeaderSchema.optional().openapi({ description }),
+    })
+    .register(idempotencyPolicies, declared);
 }
 
 /** Keep route-specific recovery steps beside the status they apply to. */

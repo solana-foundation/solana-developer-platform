@@ -1,6 +1,7 @@
 import {
   DEFAULT_SDP_API_URL,
   DEFAULT_SDP_DOCS_URL,
+  resolveSdpDeploymentUrls,
   SDP_AI_GUIDE_DOCS_SLUG,
   SDP_GITHUB_REPO_URL,
   toDeploymentUrls,
@@ -86,10 +87,11 @@ function buildSiteUrls(docsUrl: string, apiUrl: string) {
  */
 export const canonicalSite = buildSiteUrls(DEFAULT_SDP_DOCS_URL, DEFAULT_SDP_API_URL);
 
-const site = buildSiteUrls(
-  process.env.NEXT_PUBLIC_SDP_DOCS_URL || DEFAULT_SDP_DOCS_URL,
-  process.env.NEXT_PUBLIC_SDP_API_URL || DEFAULT_SDP_API_URL
-);
+const deployment = resolveSdpDeploymentUrls({
+  docsUrl: process.env.NEXT_PUBLIC_SDP_DOCS_URL,
+  apiUrl: process.env.NEXT_PUBLIC_SDP_API_URL,
+});
+const site = buildSiteUrls(deployment.docsUrl, deployment.apiUrl);
 
 export const repositoryUrl = SDP_GITHUB_REPO_URL;
 export const {
