@@ -84,10 +84,10 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   and the cluster's Kora URL on both the API and operation worker. For local
   devnet, `pnpm kora:local:up` supplies `KORA_DEVNET_URL` through
   `.secrets/kora-local/api.env`. Fund the local signer with devnet SOL for
-  network fees and account rent. The harness runs the deployed image
-  (`f0377c0`) with `transfer_hook_policy = "allow_all"` for sign-only PYUSD
-  and USDG movements. The Kora live smoke test checks the deployed devnet
-  program and token allowlists.
+  network fees and account rent. The harness pins Kora v3.1.0. Sign-only
+  movements of PYUSD, USDG and Veda Test Vault shares need both
+  `transfer_hook_policy = "allow_all"` and the mint in `allowed_tokens`.
+  The Kora live smoke test checks the deployed devnet program and token lists.
 - Mainnet tests use six additional flags, all off by default. Jupiter Lend
   requires `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED`. Its funding swaps also
   require `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED`. Kamino funding swaps

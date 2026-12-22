@@ -276,7 +276,7 @@ independent of `TRANSACTION_V1_RELEASED`, which still holds every other path at 
 
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
-1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+1290 bytes full and 1205 compact. Queued actions (request, recovery, release)
 re-bind the same provider plan, so nothing is re-read, and a plan without lookup
 tables is sized before any RPC, so the retry costs no round trip. One still too
 large refuses before signing with `400` `details.reason: transaction_too_large`
