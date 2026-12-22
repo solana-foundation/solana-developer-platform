@@ -459,6 +459,37 @@ describe("OpenAPI spec", () => {
     }
   });
 
+  it("includes preparation refusal examples alongside the Earn field error schema", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    for (const [path, action, reason] of [
+      ["/v1/earn/deposit", "deposit", "insufficient_token_balance"],
+      ["/v1/earn/withdraw", "withdrawal", "withdrawal_limit_exceeded"],
+    ] as const) {
+      const response = paths[path].post?.responses["400"];
+      expect(response).toMatchObject({
+        content: {
+          "application/json": {
+            examples: {
+              balance: { value: { error: { details: { reason } } } },
+              fees: {
+                value: {
+                  error: {
+                    message: `Vault ${action} simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.`,
+                    details: {
+                      reason: "insufficient_sol",
+                      payer: "owner",
+                      simulation: '"AccountNotFound"',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    }
+  });
+
   it("documents field errors across public Earn reads, preparations and operations", () => {
     const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
     for (const [path, item] of Object.entries(paths)) {

@@ -4813,6 +4813,27 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
+  it("refuses a withdrawal above the live position before quoting a route", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      {
+        positionId,
+        amount: { kind: "token", mint: TOKEN, value: "30.000001" },
+      },
+      "oversized-token-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "withdrawal_limit_exceeded" } },
+    });
+    expect(mocks.choiceReads).not.toHaveBeenCalled();
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
   it.each([TOKEN, VAULT])("sizes a token exit from live shares for mint %s", async (mint) => {
     const positionId = await seedTokenPosition(mint);
     const response = await request(

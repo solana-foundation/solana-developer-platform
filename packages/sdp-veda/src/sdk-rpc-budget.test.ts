@@ -24,6 +24,7 @@ import { VedaVaultDirectClient } from "./client";
 import depositWithdraw from "./fixtures/devnet-deposit-withdraw.json";
 import positionRead from "./fixtures/devnet-position-read.json";
 import queuedWithdrawal from "./fixtures/devnet-queued-withdrawal.json";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
 import { resetVedaReadCaches } from "./sdk";
 
 /**
@@ -529,7 +530,19 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
   });
 
   it("quotes and builds a queued request from one read of its accounts", async () => {
-    const chain = recordedChain(QUEUED_WITHDRAWAL);
+    // FIRST_OWNER holds USDC on devnet. Without it the sponsored request creates
+    // both asset accounts, the largest plan the packet has to fit.
+    const FIRST_ASSET_ACCOUNTS = [
+      "BnS5tW63qUR2uNzNSztBijwYKKiH49Ap2S8VmTcHUduz",
+      "68aMB8WtqGrDjuDSrqxFPMfsVUSQbvf4Dwe9PQG9fQ7B",
+    ];
+    const chain = recordedChain({
+      ...QUEUED_WITHDRAWAL,
+      accounts: {
+        ...QUEUED_WITHDRAWAL.accounts,
+        ...Object.fromEntries(FIRST_ASSET_ACCOUNTS.map((account) => [account, null])),
+      },
+    });
     const client = vedaClient();
     const slots = QUEUED_WITHDRAWAL.slots;
     const settle = <T>(call: Promise<T>) => call.catch((cause: unknown) => cause);
@@ -597,7 +610,8 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     await assertFireblocksProposal(repeat, REPEAT_OWNER);
 
     // A first request also creates the holder's withdraw state; a sponsored
-    // one reads both rent minima live.
+    // one reads both rent minima live, and which token accounts are missing,
+    // in the same round.
     chain.at(slots[4]);
     const sponsored = await client.buildQueuedWithdrawalRequest(sandbox, {
       providerReference: VAULT,
@@ -607,16 +621,15 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     });
     expect(chain.take()).toEqual({
       requests: {
-        getMultipleAccounts: 1,
+        getMultipleAccounts: 2,
         getBlockTime: 1,
         getMinimumBalanceForRentExemption: 2,
       },
       rounds: 3,
-      accountLists: sorted([
-        ...QUOTE_ACCOUNTS,
-        ...ESCROW_ACCOUNTS,
-        ...HOLDER_ACCOUNTS[FIRST_OWNER],
-      ]),
+      accountLists: sorted(
+        [...QUOTE_ACCOUNTS, ...ESCROW_ACCOUNTS, ...HOLDER_ACCOUNTS[FIRST_OWNER]],
+        FIRST_ASSET_ACCOUNTS
+      ),
       unexpected: [],
     });
     expect(sponsored).toMatchObject({
@@ -696,10 +709,9 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
   // A wallet that never deposited: its share account and allowed-user record
   // were recorded absent.
   const FIRST_OWNER = "3Sr7ssBmfccHcRBd39CcB8XtErhXsWxMbfWPnN7RFY8x";
-  const FIRST_RECORDS = [
-    "EGerxys9apaYoN26kNcJ4yXkhmfFXqpW9uc44KkzwS8d",
-    "DALEdTBmSVhEcVHc46PtsWgaqmk5Tgy51exA2tHyLtgc",
-  ];
+  const FIRST_SHARE_ACCOUNT = "EGerxys9apaYoN26kNcJ4yXkhmfFXqpW9uc44KkzwS8d";
+  const FIRST_RECORDS = [FIRST_SHARE_ACCOUNT, "DALEdTBmSVhEcVHc46PtsWgaqmk5Tgy51exA2tHyLtgc"];
+  const VAULT_ASSET_ACCOUNT = "UTh7DNJcfxm8vtQFKP7jr8wm8QpmU7QwWYW1GhuK9yE";
   const QUOTE_ACCOUNTS = [VAULT, ASSET_DATA, SHARE_MINT, USDC];
   const records = (owner: typeof HOLDER_A | typeof HOLDER_B) => [
     SHARE_ACCOUNT[owner],
@@ -710,6 +722,12 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
   const EXIT = { providerReference: VAULT, owner: HOLDER_B, shares: "1", minAmountOut: "0.99" };
   const slots = DEPOSIT_WITHDRAW.slots;
   const settle = <T>(call: Promise<T>) => call.catch((cause: unknown) => cause);
+
+  /** The token accounts a plan creates: account 1 of each ATA-program instruction. */
+  const createdAccounts = (plan: EarnVaultTransactionPlan) =>
+    plan.instructions
+      .filter((ix) => ix.programAddress === ASSOCIATED_TOKEN_PROGRAM_ADDRESS)
+      .map((ix) => ix.accounts[1]?.address);
 
   /** The shared client and the vault's static facts, as a portfolio read leaves them. */
   async function warmed(chain: ReturnType<typeof recordedChain>) {
@@ -755,7 +773,7 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
     const chain = recordedChain(DEPOSIT_WITHDRAW);
     const client = vedaClient();
     const build = (input: { owner: string; rentPayer?: string }) =>
-      settle(client.buildVaultDeposit(sandbox, { ...DEPOSIT, ...input }));
+      client.buildVaultDeposit(sandbox, { ...DEPOSIT, ...input });
 
     // The compatibility verdict (its own client, ten minutes), the shared
     // client, the static facts and the mint's decimals, all filled once.
@@ -779,36 +797,38 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
     expect(digest(repeat)).toBe("14ec1fecc13e4a70c4cd51b6a6b80bb4dc3f6f3bba26bb02b43fceacc60b882c");
     await assertFireblocksProposal(repeat, HOLDER_A);
 
-    // The share account and allowed-user record whose existence a sponsored
-    // plan reports come from the same read.
+    // A sponsored build also reads whether the vault's asset account exists (the
+    // share account is already held), and creates neither here: Kora charges the sponsor rent even for a no-op create.
     chain.at(slots[2]);
     const sponsored = await build({ owner: HOLDER_A, rentPayer: HOLDER_B });
     expect(chain.take()).toEqual({
-      requests: { getMultipleAccounts: 1, getBlockTime: 1 },
-      rounds: 2,
-      accountLists: sorted([...QUOTE_ACCOUNTS, ...records(HOLDER_A)]),
+      requests: { getMultipleAccounts: 2, getBlockTime: 1 },
+      rounds: 3,
+      accountLists: sorted([...QUOTE_ACCOUNTS, ...records(HOLDER_A)], [VAULT_ASSET_ACCOUNT]),
       unexpected: [],
     });
     expect(sponsored).toMatchObject({ createsShareAccount: false });
+    expect(createdAccounts(sponsored)).toEqual([]);
     expect(digest(sponsored)).toBe(
-      "c2ca37656c1dca45d00a46f3c075214623c1036aec7a1025ba81762a3c285ca5"
+      "baa5820f56dda18493f2068e1e17c55daac84da0a93c5de1a12203d01ca27ea8"
     );
 
-    // A first deposit reads the allowed-user rent minimum live.
+    // A first deposit reads the allowed-user rent minimum in that same round.
     chain.at(slots[3]);
     const first = await build({ owner: FIRST_OWNER, rentPayer: HOLDER_B });
     expect(chain.take()).toEqual({
       requests: {
-        getMultipleAccounts: 1,
+        getMultipleAccounts: 2,
         getBlockTime: 1,
         getMinimumBalanceForRentExemption: 1,
       },
       rounds: 3,
-      accountLists: sorted([...QUOTE_ACCOUNTS, ...FIRST_RECORDS]),
+      accountLists: sorted([...QUOTE_ACCOUNTS, ...FIRST_RECORDS], [VAULT_ASSET_ACCOUNT]),
       unexpected: [],
     });
     expect(first).toMatchObject({ createsShareAccount: true });
-    expect(digest(first)).toBe("d9ff7029917261067ed0c37302a96e86397e29ea2fd4f6cc57d4243637acfcab");
+    expect(createdAccounts(first)).toEqual([FIRST_SHARE_ACCOUNT]);
+    expect(digest(first)).toBe("54068d2437e132c10cfcb5b1b9e213a2c2c504ea51b1c196207da49a600cab4e");
 
     chain.at(slots[4]);
     const unsponsored = await build({ owner: FIRST_OWNER });
@@ -857,17 +877,16 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
     await assertFireblocksProposal(exit, HOLDER_B);
 
     chain.at(slots[3]);
-    const sponsored = await settle(
-      client.buildVaultWithdrawal(sandbox, { ...EXIT, rentPayer: HOLDER_A })
-    );
+    const sponsored = await client.buildVaultWithdrawal(sandbox, { ...EXIT, rentPayer: HOLDER_A });
     expect(chain.take()).toEqual({
-      requests: { getMultipleAccounts: 1, getBlockTime: 1 },
-      rounds: 2,
-      accountLists: sorted(exitAccounts),
+      requests: { getMultipleAccounts: 2, getBlockTime: 1 },
+      rounds: 3,
+      accountLists: sorted(exitAccounts, ["D22QtxH1V1nZpyPoi4ct3Ji12C1VkG1bM3rxyuttDa1r"]),
       unexpected: [],
     });
+    expect(createdAccounts(sponsored)).toEqual([]);
     expect(digest(sponsored)).toBe(
-      "1bf88a9e6eff2353394599a00c3f1d246b7aaf57c676c252be1190833acfee38"
+      "c65713ffbdb7acf18b411d4093b9d84c47e29dc60727b11f0f122181e07dde78"
     );
 
     // The SDK's balance check refuses from the same live holding.
@@ -880,7 +899,7 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
       unexpected: [],
     });
     expect(refused).toMatchObject({
-      code: "INVALID_AMOUNT",
+      code: "WITHDRAWAL_LIMIT_EXCEEDED",
       message: expect.stringContaining("Insufficient share balance"),
     });
   });

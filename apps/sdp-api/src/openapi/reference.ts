@@ -13,6 +13,7 @@ import {
   type ApiSchema,
   type ApiSchemaType,
   type ApiVariant,
+  apiResponseExamplesSchema,
 } from "@sdp/api-catalog/reference";
 import { ACTIONS, type Action, isApiKeyGrantableAction } from "@sdp/types/actions";
 import type {
@@ -531,21 +532,32 @@ function toApiResponses(
       if (contentTypes.length === 0) {
         return { ...metadata, body: { kind: "empty" } };
       }
-      const schema = response.content?.["application/json"]?.schema;
+      const media = response.content?.["application/json"];
+      const schema = media?.schema;
       if (contentTypes.length !== 1 || schema === undefined) {
         throw new Error(`${where} ${status}: the API reference renders only JSON responses`);
       }
       const resolved = dereferenceSchema(schema, document);
-      const example = /^[45]/.test(status)
-        ? errorExample(
-            resolved,
-            status,
-            action,
-            takesIdempotencyKey,
-            document,
-            `${where} ${status}`
-          )
-        : jsonValueSchema.parse(sampleFromSchema(resolved, document));
+      const sample = (source: SchemaObject) =>
+        /^[45]/.test(status)
+          ? errorExample(
+              source,
+              status,
+              action,
+              takesIdempotencyKey,
+              document,
+              `${where} ${status}`
+            )
+          : jsonValueSchema.parse(sampleFromSchema(source, document));
+      const example = sample(resolved);
+      const examples =
+        media?.examples === undefined ? undefined : apiResponseExamplesSchema.parse(media.examples);
+      // Named error examples must satisfy the same status and code checks as the schema example.
+      if (examples) {
+        for (const entry of Object.values(examples)) {
+          entry.value = sample({ ...resolved, example: entry.value });
+        }
+      }
       const body = toApiSchema(resolved, document, `${where} ${status}`);
       return {
         ...metadata,
@@ -553,6 +565,7 @@ function toApiResponses(
           kind: "json",
           schema: envelopeCodes(resolved, document) === null ? body : withoutErrorCodes(body),
           example,
+          ...(examples && { examples }),
         },
       };
     })
