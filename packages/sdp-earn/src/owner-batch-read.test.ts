@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -189,6 +190,54 @@ describe("readOwnerHoldings", () => {
     await delay(10);
 
     assert.equal(requests.length, 1);
+  });
+
+  it("runs each request's fetch and reads inside one scope call of its own", async () => {
+    const holdings = [holding("a", 60), holding("b", 60), holding("c", 60)];
+    const { steps } = recorder(holdings, (accounts) => (accounts.includes("a-0") ? 20 : 1));
+    const scopes = new AsyncLocalStorage<number>();
+    let opened = 0;
+    const seen: Array<[string, number | undefined]> = [];
+
+    const results = await readOwnerHoldings({
+      ...steps,
+      scope: (request) => {
+        opened += 1;
+        return scopes.run(opened, request);
+      },
+      fetch: (accounts) => {
+        seen.push([`fetch ${accounts[0]}`, scopes.getStore()]);
+        return steps.fetch(accounts);
+      },
+      read: (held, batch) => {
+        seen.push([`read ${held.name}`, scopes.getStore()]);
+        return steps.read(held, batch);
+      },
+    });
+
+    assert.deepEqual(values(results), ["a", "b", "c"]);
+    assert.equal(opened, 3);
+    assert.deepEqual(
+      new Map(seen),
+      new Map([
+        ["fetch a-0", 1],
+        ["fetch b-0", 2],
+        ["fetch c-0", 3],
+        ["read a", 1],
+        ["read b", 2],
+        ["read c", 3],
+      ])
+    );
+  });
+
+  it("rejects with a scope's error instead of returning holdings it never read", async () => {
+    const { steps } = recorder([holding("a", 1)]);
+    const broken = new Error("scope failed");
+
+    await assert.rejects(
+      readOwnerHoldings({ ...steps, scope: () => Promise.reject(broken) }),
+      broken
+    );
   });
 });
 

@@ -12,6 +12,7 @@ import {
   createVedaRpc,
   VEDA_BLOCK_TIME_TTL_MS,
   VEDA_SHARED_READ_JOIN_WINDOW_MS,
+  withOwnVedaOperationReads,
   withVedaOperationReads,
   withVedaReadDeduplication,
   withVedaRpcTimeout,
@@ -469,6 +470,23 @@ describe("withVedaOperationReads", () => {
     });
 
     expect(sent).toHaveLength(1);
+  });
+
+  it("keeps an own operation's answers apart from its siblings and the operation around it", async () => {
+    const { sent, transport } = fakeTransport();
+    const read = withVedaReadDeduplication(transport);
+
+    await withVedaOperationReads(async () => {
+      await hold(read, sent, [A, B], 9n, ["a9", "b9"]);
+      await withOwnVedaOperationReads(async () => {
+        await hold(read, sent, [A, B], 10n, ["a10", "b10"]);
+        await expect(read(accounts([B]))).resolves.toEqual(answer(10n, ["b10"]));
+      });
+      await withOwnVedaOperationReads(() => hold(read, sent, [B], 12n, ["b12"]));
+      await expect(read(accounts([A]))).resolves.toEqual(answer(9n, ["a9"]));
+    });
+
+    expect(sent).toHaveLength(3);
   });
 
   it("rejects a held read for a caller that already gave up", async () => {
