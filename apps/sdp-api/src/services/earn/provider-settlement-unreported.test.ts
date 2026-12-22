@@ -47,6 +47,9 @@ const rpc = installClusterRpcResponder();
 /** Connect's answer per source hash. A hash without one is a 404, as for another tenant's order. */
 const orders = new Map<string, { status: number; body: Record<string, string | null> }>();
 const orderReads: string[] = [];
+/** Statuses for the next logins, in order. A login without one succeeds. */
+const failedLogins: number[] = [];
+let logins = 0;
 const receipts = new Map<string, JsonRpcResult>();
 
 beforeEach(async () => {
@@ -54,6 +57,8 @@ beforeEach(async () => {
   orders.clear();
   receipts.clear();
   orderReads.length = 0;
+  failedLogins.length = 0;
+  logins = 0;
   enableCorroboratingTestRpc();
   rpc.respond("getTransaction", ({ params }) => ({
     result: receipts.get(String(params[0])) ?? null,
@@ -62,8 +67,13 @@ beforeEach(async () => {
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin !== CONNECT) return solana(input, init);
-    if (url.pathname === "/o/token/")
-      return Response.json({ access_token: "test-only", expires_in: 300 });
+    if (url.pathname === "/o/token/") {
+      logins += 1;
+      return Response.json(
+        { access_token: "test-only", expires_in: 300 },
+        { status: failedLogins.shift() ?? 200 }
+      );
+    }
     orderReads.push(`${init?.method} ${url.pathname}`);
     const answer = orders.get(url.pathname.replace("/api/orders/hash/", ""));
     return Response.json(answer?.body ?? { message: "No matching order" }, {
@@ -375,6 +385,37 @@ describe("an order the provider does not report", () => {
   });
 
   it.each([
+    { login: "first", order: null, reads: 0 },
+    { login: "replacement", order: { status: 401, body: {} }, reads: 1 },
+  ])(
+    "keeps an overdue order on minute checks while the $login login answers 404",
+    async ({ order: answer, reads }) => {
+      const order = await openOrder("deposit");
+      if (answer !== null) orders.set(SOURCE, answer);
+      // A cached token would skip the login under test.
+      const failNextLogin = () => {
+        resetWisdomTreeTokenCache();
+        failedLogins.push(...(answer === null ? [404] : [200, 404]));
+      };
+      failNextLogin();
+      await expect(order.pollAfter("25 hours")).rejects.toThrow(
+        "Earn provider settlement reconciliation failed"
+      );
+      expect(orderReads).toHaveLength(reads);
+      expect(await order.report()).toBe("expected");
+      expect(await order.read()).toMatchObject(OPEN);
+
+      const before = logins;
+      failNextLogin();
+      await expect(order.pollWithLastCheck("61 seconds")).rejects.toThrow(
+        "Earn provider settlement reconciliation failed"
+      );
+      expect(logins).toBeGreaterThan(before);
+      expect(await order.report()).toBe("expected");
+    }
+  );
+
+  it.each([
     { answer: "a refused read", reply: { status: 403, body: {} } },
     {
       answer: "an order in progress",
@@ -395,10 +436,13 @@ describe("an order the provider does not report", () => {
     expect(orderReads).toHaveLength(1);
   });
 
-  it("keeps the mark through a provider outage", async () => {
+  it.each(["a provider outage", "a failed login"])("keeps the mark through %s", async (failure) => {
     const order = await openOrder("deposit");
     await order.pollAfter("25 hours");
-    orders.set(SOURCE, { status: 500, body: {} });
+    if (failure === "a failed login") {
+      resetWisdomTreeTokenCache();
+      failedLogins.push(404);
+    } else orders.set(SOURCE, { status: 500, body: {} });
     await expect(order.pollWithLastCheck("61 minutes")).rejects.toThrow(
       "Earn provider settlement reconciliation failed"
     );

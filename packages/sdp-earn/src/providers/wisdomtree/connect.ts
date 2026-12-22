@@ -12,7 +12,13 @@ import {
   SdpEarnError,
   type SdpEarnErrorCode,
 } from "#/errors";
-import { classifyProviderStatus, providerFetch, providerFetchJson } from "#/fetch";
+import {
+  classifyProviderStatus,
+  type ProviderResponse,
+  providerFetch,
+  providerFetchJson,
+  readProviderJson,
+} from "#/fetch";
 import type { EarnRuntimeContext } from "#/types";
 import {
   wisdomTreeModeratorSchema,
@@ -218,11 +224,15 @@ async function getWisdomTreeAccessToken(
   return { token, baseUrl: config.baseUrl, cacheKey };
 }
 
-async function connectGetJson<TResponse>(
+/**
+ * One authenticated GET and its own answer, whatever the status. A failed login
+ * throws instead, so its status never reads as this request's.
+ */
+async function connectGet(
   ctx: EarnRuntimeContext,
   path: string,
   params?: Record<string, string>
-): Promise<TResponse> {
+): Promise<ProviderResponse> {
   let access = await getWisdomTreeAccessToken(ctx);
   // Connect's docs are emphatic about canonical trailing-slash routes; every
   // path constant in this module already carries the shape its spec states.
@@ -230,51 +240,45 @@ async function connectGetJson<TResponse>(
   for (const [key, value] of Object.entries(params ?? {})) {
     url.searchParams.set(key, value);
   }
-  const request = (token: string) =>
-    providerFetchJson<TResponse>(WISDOMTREE_PROVIDER, url.toString(), {
+  const request = () =>
+    providerFetch(WISDOMTREE_PROVIDER, url.toString(), {
       method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${access.token}` },
       timeoutMs: WISDOMTREE_REQUEST_TIMEOUT_MS,
     });
-  try {
-    return await request(access.token);
-  } catch (error) {
-    if (!(error instanceof SdpEarnError) || error.details?.providerStatus !== 401) {
-      throw error;
-    }
-    // A token may be revoked before its advertised expiry. Forget it, perform
-    // one fresh grant, and retry exactly once; a second 401 is the final error.
-    tokenCache.delete(access.cacheKey);
-    access = await getWisdomTreeAccessToken(ctx);
-    return request(access.token);
-  }
+  const answer = await request();
+  if (answer.response.status !== 401) return answer;
+  // A token may be revoked before its advertised expiry. Forget it, perform
+  // one fresh grant, and retry exactly once; a second 401 is the final answer.
+  tokenCache.delete(access.cacheKey);
+  access = await getWisdomTreeAccessToken(ctx);
+  return request();
+}
+
+async function connectGetJson<TResponse>(
+  ctx: EarnRuntimeContext,
+  path: string,
+  params?: Record<string, string>
+): Promise<TResponse> {
+  return readProviderJson(WISDOMTREE_PROVIDER, await connectGet(ctx, path, params));
 }
 
 /**
  * Read the OAuth-accessible order for one recorded source transaction.
  * Missing or inaccessible orders stay pending; observation never creates or
  * updates an order, fetches missing hashes, or rechecks money-in eligibility.
+ * Only the lookup's own 403 or 404 makes an order `not_visible`.
  */
 export async function getWisdomTreeOrderByHash(
   ctx: EarnRuntimeContext,
   sourceSignature: string
 ): Promise<WisdomTreeOrderLookup> {
-  let response: unknown;
-  try {
-    response = await connectGetJson<unknown>(
-      ctx,
-      `/api/orders/hash/${encodeURIComponent(sourceSignature)}`
-    );
-  } catch (error) {
-    if (
-      error instanceof SdpEarnError &&
-      (error.details?.providerStatus === 403 || error.details?.providerStatus === 404)
-    ) {
-      return { visibility: "not_visible", httpStatus: error.details.providerStatus };
-    }
-    throw error;
-  }
-  const parsed = wisdomTreeOrderDetailsSchema.safeParse(response);
+  const answer = await connectGet(ctx, `/api/orders/hash/${encodeURIComponent(sourceSignature)}`);
+  const { status } = answer.response;
+  if (status === 403 || status === 404) return { visibility: "not_visible", httpStatus: status };
+  const parsed = wisdomTreeOrderDetailsSchema.safeParse(
+    readProviderJson<unknown>(WISDOMTREE_PROVIDER, answer)
+  );
   if (!parsed.success) {
     throw providerUnavailable("WisdomTree returned a malformed order response");
   }

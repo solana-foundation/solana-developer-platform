@@ -76,10 +76,10 @@ automatic hash population stalls.
 Never settle an order from a Solana credit alone. A share mint or payout names
 no source payment, so an equal purchase made outside SDP looks the same. The
 [onboarding guide](../../docs/architecture/wisdomtree-onboarding.md#orders-connect-doesnt-show)
-has the decision and its evidence. `settlement.ts` reports a 403 or 404 as a
-`not_visible` observation. When a 404 outlasts source finality by a day, the
-shared reconciler marks the order unreported and checks it hourly. A 403 never
-does that.
+has the decision and its evidence. `settlement.ts` reports a 403 or 404 from the
+order lookup as a `not_visible` observation; a failed login throws instead. When
+a 404 outlasts source finality by a day, the shared reconciler marks the order
+unreported and checks it hourly. A 403 never does that.
 
 The candidate names the owner's fund or USDC ATA and the Token-2022 or SPL
 Token program. Its reported output (`token_amount` for Purchase, `net_value`

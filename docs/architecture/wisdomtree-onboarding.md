@@ -97,9 +97,9 @@ order unreported:
 - [Worker health](../ops/earn-worker-health.md) counts it in
   `provider_unreported`, not as an overdue delivery.
 
-The mark settles nothing. Any other answer clears it, and once Connect shows
-the order, its status decides as usual. A 403 never sets the mark, because
-that is SDP's own access failing.
+The mark settles nothing. Any other answer about the order clears it, and once
+Connect shows the order, its status decides as usual. A 403 or a failed login
+never sets the mark, because that is SDP's own access failing.
 
 **Before launch:**
 

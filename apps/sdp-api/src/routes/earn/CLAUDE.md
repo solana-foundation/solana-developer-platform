@@ -434,7 +434,8 @@ other answer. While `unreported`, its wait reason says so, its checks drop from
 every minute to hourly, and health counts it in `provider_unreported` instead of
 delivery lag. The status never decides settlement. Two answers stay `expected`,
 and so overdue: a 403, which is SDP's own access failing, and Plume's 404, which
-only means Plume hasn't indexed the transaction yet.
+only means Plume hasn't indexed the transaction yet. A failed login or an outage
+answers nothing about the order, so the status stays as it was.
 
 ## Replacement boundary
 

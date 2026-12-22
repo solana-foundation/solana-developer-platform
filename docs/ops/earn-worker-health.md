@@ -42,6 +42,6 @@ whether the assets were delivered, so alert on a positive count and ask the
 provider. These orders are checked hourly instead of every minute, and
 `provider_poll` still reports a late check.
 
-Only a WisdomTree 404 does this today. A 403 is SDP's own access failing, and a
-Plume 404 means Plume hasn't indexed the transaction yet, so both stay in
-`provider_delivery`.
+Only a 404 from WisdomTree's order lookup does this today. A 403 or a failed
+login is SDP's own access failing, and a Plume 404 means Plume hasn't indexed
+the transaction yet, so those orders stay in `provider_delivery`.

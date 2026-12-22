@@ -112,6 +112,24 @@ describe("WisdomTree order lookup", () => {
     });
   }
 
+  for (const status of [403, 404]) {
+    const refused = { status, body: { error: "Login refused" } };
+    const revoked = { status: 401, body: { error: "Token revoked" } };
+    for (const { login, sent } of [
+      { login: "first", sent: [refused] },
+      { login: "replacement", sent: [ok(token), revoked, refused] },
+    ]) {
+      it(`fails on a ${status} from the ${login} login instead of calling the order missing`, async () => {
+        const fetchMock = replies(...sent);
+        await assert.rejects(
+          getWisdomTreeOrderByHash(production, "source-signature"),
+          (cause) => cause instanceof SdpEarnError && cause.message === "Login refused"
+        );
+        assert.equal(fetchMock.mock.callCount(), sent.length);
+      });
+    }
+  }
+
   it("preserves pending null hashes, optional fields and unfamiliar statuses", async () => {
     const { order_type: _type, token_amount: _amount, ...pending } = order;
     const reply = {
