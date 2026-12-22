@@ -113,6 +113,7 @@ const RESERVE = "Reserve1111111111111111111111111111111111111";
 const STRANGER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 function WalletFilter({ emptyLabel }: { emptyLabel?: (text: string) => string | undefined }) {
+  const [status, setStatus] = useState<string>();
   const [wallet, setWallet] = useState<string>();
   return (
     <EnglishUiI18nProvider>
@@ -120,7 +121,22 @@ function WalletFilter({ emptyLabel }: { emptyLabel?: (text: string) => string | 
         label="Filter"
         searchPlaceholder="Filter by…"
         sections={[
-          { id: "status", label: "Status", content: null },
+          {
+            id: "status",
+            label: "Status",
+            value: status,
+            content: (
+              <FilterMenuOptions
+                anyLabel="Any status"
+                onChange={setStatus}
+                options={[
+                  { value: "open", label: "Open" },
+                  { value: "closed", label: "Closed" },
+                ]}
+                value={status}
+              />
+            ),
+          },
           {
             id: "wallet",
             label: "Wallet",
@@ -218,6 +234,26 @@ describe("Filter section with its own search", () => {
     expect(screen.getByText("Look elsewhere")).toBeTruthy();
   });
 
+  it("announces the only match, and when there is none, from one live region", async () => {
+    const { field, user } = await openWallets();
+    const region = document.querySelector('[aria-live="polite"]');
+    const unseen = () => region?.classList.contains("sr-only");
+    expect(region?.textContent).toBe("");
+    await user.keyboard("res");
+    expect(region?.textContent).toBe("Reserve is the only match. Press Enter to select it.");
+    // The highlight already says so on screen.
+    expect(unseen()).toBe(true);
+    await user.keyboard("t");
+    expect(region?.textContent).toBe("No matches for your search.");
+    expect(unseen()).toBe(false);
+    await user.clear(field);
+    await user.keyboard("1111");
+    expect(optionNames()).toHaveLength(2);
+    expect(region?.textContent).toBe("");
+    // A region mounted with its words in it is not announced, so it has to be the same one.
+    expect(document.querySelector('[aria-live="polite"]')).toBe(region);
+  });
+
   it("keeps the field's focus while the pointer crosses the choices", async () => {
     const { field, user } = await openWallets();
     await user.keyboard("t");
@@ -236,6 +272,9 @@ describe("Filter section with its own search", () => {
     const { field, user } = await openWallets();
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement?.textContent?.trim()).toBe("Any");
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(field);
+    // Its submenu holds nothing above it.
     await user.keyboard("{ArrowUp}");
     expect(document.activeElement).toBe(field);
 
@@ -267,5 +306,20 @@ describe("Filter section with its own search", () => {
     expect(document.activeElement).not.toBe(field);
     await user.type(field, "reserve{Enter}");
     expect(screen.getByText("wallet-2")).toBeTruthy();
+  });
+
+  it("goes up from the field to the section above it at phone width", async () => {
+    setViewport(390);
+    const user = userEvent.setup();
+    render(<WalletFilter />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const field = screen.getByRole("textbox", { name: "Name or address" });
+    await user.type(field, "res{ArrowUp}");
+    expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: "Closed" }));
+    await user.keyboard("{ArrowUp}{Enter}");
+    await user.click(await screen.findByRole("button", { name: /^Filter\s*1$/ }));
+    expect(screen.getByRole("menuitemradio", { name: "Open" }).getAttribute("aria-checked")).toBe(
+      "true"
+    );
   });
 });

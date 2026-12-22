@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu";
 import { useUiTranslations } from "./i18n";
+import { searchOptions } from "./option-search";
 
 export interface FilterMenuSection {
   id: string;
@@ -57,8 +58,18 @@ function useCompactMenu() {
   return useSyncExternalStore(subscribeToCompactViewport, getCompactViewport, () => false);
 }
 
+const MENU_ITEM = '[role^="menuitem"]';
+
 function firstMenuItem(container: Element | null | undefined) {
-  return container?.querySelector<HTMLElement>('[role^="menuitem"]');
+  return container?.querySelector<HTMLElement>(MENU_ITEM);
+}
+
+/** The last item above an element in its menu: at phone width, the section before's. */
+function menuItemAbove(element: Element) {
+  const items = element.closest('[role="menu"]')?.querySelectorAll<HTMLElement>(MENU_ITEM) ?? [];
+  return [...items]
+    .filter((item) => element.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_PRECEDING)
+    .at(-1);
 }
 
 /** A menu's search field: the menu's own search over its sections, or one section's. */
@@ -235,23 +246,8 @@ export interface FilterMenuSearchOption extends FilterMenuOption {
   keywords?: string;
 }
 
-/**
- * The options the text typed leaves, and the caller's own for a value typed whole when no option
- * left already carries it.
- */
-function matchOptions(
-  options: readonly FilterMenuSearchOption[],
-  text: string,
-  queryOption: ((text: string) => FilterMenuSearchOption | null) | undefined
-): readonly FilterMenuSearchOption[] {
-  const needle = text.toLowerCase();
-  const matches = options.filter(({ label, detail, keywords }) =>
-    [label, detail, keywords].some((field) => field?.toLowerCase().includes(needle))
-  );
-  const typed = queryOption?.(text) ?? null;
-  return typed === null || matches.some(({ value }) => value === typed.value)
-    ? matches
-    : [...matches, typed];
+function filterSearchText({ label, detail, keywords }: FilterMenuSearchOption): string {
+  return [label, detail, keywords].join(" ");
 }
 
 /** The pointer never moves focus here: a menu item would take it from the field mid-word. */
@@ -263,7 +259,8 @@ function keepFocus(event: PointerEvent) {
  * A {@link FilterMenuOptions} with a search field of its own, for a list too long to scan or
  * whose values are pasted: a wallet by its name or its whole address. The field takes focus as
  * its submenu opens, the arrows move between it and the list, and Enter picks the only match,
- * which is highlighted.
+ * which is highlighted and announced. In the phone's one panel the up arrow goes on to the
+ * section above.
  */
 export function FilterMenuSearchOptions({
   value,
@@ -293,8 +290,8 @@ export function FilterMenuSearchOptions({
   const rows: readonly FilterMenuSearchOption[] =
     text === ""
       ? [{ value: "", label: anyLabel }, ...options]
-      : matchOptions(options, text, queryOption);
-  const onlyMatch = text !== "" && rows.length === 1;
+      : searchOptions(options, text, filterSearchText, queryOption);
+  const onlyMatch = text !== "" && rows.length === 1 ? rows[0] : undefined;
 
   // A frame later, once the menu's focus trap has let the submenu in. In the phone's one panel
   // it would raise the keyboard over a list nobody asked to search.
@@ -321,6 +318,11 @@ export function FilterMenuSearchOptions({
           if (event.key === "ArrowDown") {
             event.preventDefault();
             firstMenuItem(list.current)?.focus();
+          }
+          const above = event.key === "ArrowUp" ? menuItemAbove(event.currentTarget) : undefined;
+          if (above) {
+            event.preventDefault();
+            above.focus();
           }
           if (event.key === "Enter") {
             event.preventDefault();
@@ -362,11 +364,18 @@ export function FilterMenuSearchOptions({
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>
-      {rows.length === 0 ? (
-        <p className="px-2.5 py-2 text-body text-tertiary">
-          {emptyLabel?.(text) ?? t("Shared.SharedComponents.noSearchMatches")}
-        </p>
-      ) : null}
+      {/* Always mounted, so a screen reader hears it change as the text narrows the list. */}
+      <p
+        aria-live="polite"
+        className={rows.length === 0 ? "px-2.5 py-2 text-body text-tertiary" : "sr-only"}
+      >
+        {rows.length === 0
+          ? (emptyLabel?.(text) ?? t("Shared.SharedComponents.noSearchMatches"))
+          : null}
+        {onlyMatch
+          ? t("Shared.SharedComponents.onlySearchMatch", { option: onlyMatch.label })
+          : null}
+      </p>
     </div>
   );
 }
