@@ -16,6 +16,7 @@ const EARN_ROUTE_ACTIONS = {
   "GET /positions": "earn.read",
   "GET /positions/:positionId": "earn.read",
   "PUT /customer-reference": "earn.manage",
+  "GET /customers": "earn.read",
   "POST /deposit": "earn.execute",
   "POST /withdraw": "earn.execute",
   "GET /onboarding/wisdomtree/forms/:entityType": "earn.read",
@@ -25,6 +26,8 @@ const EARN_ROUTE_ACTIONS = {
   "POST /onboarding/wisdomtree/:counterpartyId/documents": "earn.execute",
   "POST /onboarding/wisdomtree/:counterpartyId/wallets": "earn.execute",
 } as const satisfies Record<string, Action>;
+
+const DASHBOARD_ONLY_ROUTES = ["PUT /customer-reference", "GET /customers"];
 
 const EARN_ACTIONS = actionsInModule("earn");
 
@@ -193,7 +196,7 @@ describe("action conformance: each route needs exactly its declared action", () 
     }
   );
   it.each(
-    ROUTES.filter((route) => route !== "PUT /customer-reference").map((route) => ({ route }))
+    ROUTES.filter((route) => !DASHBOARD_ONLY_ROUTES.includes(route)).map((route) => ({ route }))
   )(
     "$route accepts its declared action alone (the table is exact, not merely sufficient)",
     async ({ route }) => {
@@ -219,6 +222,19 @@ describe("action conformance: each route needs exactly its declared action", () 
       env
     );
     expect(res.status).toBe(403);
+  });
+  it("refuses API keys on the dashboard customer list with earn.read, before reading the query", async () => {
+    const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
+    assert(raw);
+    const res = await app.request(
+      "/v1/earn/customers?pageSize=0",
+      { headers: { Authorization: `Bearer ${raw}` } },
+      env
+    );
+    expect(res.status).toBe(403);
+    expect(errorBodySchema.parse(await res.json()).error.message).toBe(
+      "Dashboard session required"
+    );
   });
   it("an earn.read-only key cannot reach any money route", async () => {
     const raw = rawKeyBySet.get(grantSetId(["earn.read"]));

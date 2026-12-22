@@ -1,6 +1,13 @@
 import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
+import type {
+  EarnCustomerRouteStatus,
+  EarnMovementDirection,
+  EarnVaultDirectMovementStatus,
+} from "@sdp/types/earn";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   address,
   blockhash,
@@ -8,6 +15,7 @@ import {
   getBase64EncodedWireTransaction,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
+import type { OperationScope } from "@/db/repositories/operations.repository";
 import { type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -124,4 +132,168 @@ export async function seedEarnApiKey(
     .bind(tenant.user.id, `Earn authz ${key.id}`, key.id)
     .run();
   return { ...material, grants: key.grants };
+}
+
+export interface EarnCustomerInstrument {
+  provider: EarnProviderId;
+  vaultAddress: string;
+  tokenMint: string;
+  shareMint: string;
+}
+
+export const EARN_CUSTOMER_VAULT = {
+  provider: "veda",
+  vaultAddress: "customer-vault",
+  tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+  shareMint: VEDA_DEVNET_USDC_SHARE_MINT,
+} as const satisfies EarnCustomerInstrument;
+
+interface EarnCustomerMovementSeed {
+  direction: EarnMovementDirection;
+  status: Extract<EarnVaultDirectMovementStatus, "submitted" | "finalized">;
+  amount: string;
+  payout: string | null;
+}
+
+export async function seedEarnCustomerMovement(
+  env: Env,
+  positionId: string,
+  movement: EarnCustomerMovementSeed
+): Promise<void> {
+  const id = `earn_movement_${crypto.randomUUID()}`;
+  const settled = movement.status === "finalized";
+  const settledAt = settled ? "created_at" : "NULL";
+  await getDb(env).execute(
+    `INSERT INTO earn_movements
+       (id, organization_id, project_id, environment, provider, execution_model, direction,
+        position_id, status, confirmed_at, settled_at, denomination, amount_requested,
+        amount_settled, token_amount_settled, shares_out, owner_address, vault_address, signature,
+        signed_transaction, last_valid_block_height, request_id, idempotency_fingerprint,
+        created_at, updated_at)
+     SELECT ?, organization_id, project_id, environment, provider, kind, ?, id, ?,
+            ${settledAt}, ${settledAt}, ${movement.direction === "deposit" ? "token_mint" : "share_mint"},
+            ?, ?, ?, ?, owner_address, vault_address, ?, 'AQ==', 100, ?, ?, created_at, created_at
+       FROM earn_positions WHERE id = ?`,
+    [
+      id,
+      movement.direction,
+      movement.status,
+      movement.amount,
+      settled ? movement.amount : null,
+      movement.payout,
+      settled && movement.direction === "deposit" ? movement.amount : null,
+      `signature_${id}`,
+      `request_${id}`,
+      `fingerprint_${id}`,
+      positionId,
+    ]
+  );
+}
+
+interface EarnCustomerPositionSeed {
+  instrument: EarnCustomerInstrument;
+  createdAt: string;
+  closedAt: string | null;
+  deposit: Pick<EarnCustomerMovementSeed, "status" | "amount">;
+}
+
+export async function seedEarnCustomerPosition(
+  env: Env,
+  scope: OperationScope,
+  ownerAddress: string,
+  overrides?: Partial<EarnCustomerPositionSeed>
+): Promise<string> {
+  const input: EarnCustomerPositionSeed = {
+    instrument: EARN_CUSTOMER_VAULT,
+    createdAt: "2026-02-01T00:00:00.000Z",
+    closedAt: null,
+    deposit: { status: "finalized", amount: "4" },
+    ...overrides,
+  };
+  const id = `earn_position_${crypto.randomUUID()}`;
+  const { provider, vaultAddress, tokenMint, shareMint } = input.instrument;
+  await getDb(env).execute(
+    `INSERT INTO earn_positions
+       (id, organization_id, project_id, environment, provider, kind, owner_address, vault_address,
+        token_mint, share_mint, label, activated_at, created_at, closed_at)
+     VALUES (?, ?, ?, ?, ?, 'vault_direct', ?, ?, ?, ?, 'Customer holding', ?, ?, ?)`,
+    [
+      id,
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+      provider,
+      ownerAddress,
+      vaultAddress,
+      tokenMint,
+      shareMint,
+      input.createdAt,
+      input.createdAt,
+      input.closedAt,
+    ]
+  );
+  await seedEarnCustomerMovement(env, id, {
+    direction: "deposit",
+    payout: null,
+    ...input.deposit,
+  });
+  return id;
+}
+
+interface EarnCustomerWatchSeed {
+  instrument: EarnCustomerInstrument;
+  preparedAt: string;
+  status: EarnCustomerRouteStatus;
+  observedHolding: boolean;
+}
+
+export async function seedEarnCustomerWatch(
+  env: Env,
+  scope: OperationScope,
+  ownerAddress: string,
+  overrides?: Partial<EarnCustomerWatchSeed>
+): Promise<void> {
+  const input: EarnCustomerWatchSeed = {
+    instrument: EARN_CUSTOMER_VAULT,
+    preparedAt: "2026-02-01T00:00:00.000Z",
+    status: "active",
+    observedHolding: true,
+    ...overrides,
+  };
+  const { provider, vaultAddress, tokenMint, shareMint } = input.instrument;
+  await getDb(env).execute(
+    `INSERT INTO earn_customer_routes
+       (build_id, organization_id, project_id, environment, owner_address, strategy_id, provider,
+        vault_address, token_mint, share_mint, last_valid_block_height, status, prepared_at,
+        observed_holding)
+     VALUES (?, ?, ?, ?, ?, 'uncatalogued_strategy', ?, ?, ?, ?, 100, ?, ?, ?)`,
+    [
+      `earn_build_${crypto.randomUUID()}`,
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+      ownerAddress,
+      provider,
+      vaultAddress,
+      tokenMint,
+      shareMint,
+      input.status,
+      input.preparedAt,
+      input.observedHolding,
+    ]
+  );
+}
+
+export async function seedEarnCustomerReference(
+  env: Env,
+  scope: OperationScope,
+  ownerAddress: string,
+  reference: string
+): Promise<void> {
+  await getDb(env).execute(
+    `INSERT INTO earn_customer_references
+       (organization_id, project_id, environment, owner_address, external_id)
+     VALUES (?, ?, ?, ?, ?)`,
+    [scope.organizationId, scope.projectId, scope.environment, ownerAddress, reference]
+  );
 }

@@ -3,6 +3,7 @@ import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
 import type { EarnDiscoveryResponse, EarnPositionsResponse } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
@@ -26,6 +27,7 @@ import {
   projectEarnOperation,
   projectEarnOperations,
 } from "@/services/earn/strategy-operations.service";
+import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -35,9 +37,11 @@ import {
   type EarnTestApiKey,
   seedEarnApiKey,
   seedEarnAuthzTenant,
+  seedEarnCustomerPosition,
 } from "@/test/helpers/earn";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import {
@@ -73,8 +77,8 @@ vi.mock("@sdp/types/earn-shelf", async (original) => {
 const rpc = installClusterRpcStub();
 
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
-const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const SHARE = "So11111111111111111111111111111111111111112";
+const TOKEN = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const SHARE = SOL_MINT;
 let tenant: EarnAuthzTenant;
 let key: EarnTestApiKey;
 
@@ -2052,6 +2056,44 @@ describe("Earn position earnings", () => {
       owner: OWNER,
       providerReferences: ["deposited-vault"],
     });
+  });
+
+  it("totals each Customers view by what its wallets hold live, without the ledger history", async () => {
+    await seedSettledHistory({ reference: "held-vault", deposit: "4", walletId: null });
+    await seedEarnCustomerPosition(env, scope(), TEST_SOLANA_ADDRESSES.wallet1, {
+      instrument: {
+        provider: "veda",
+        vaultAddress: "emptied-vault",
+        tokenMint: TOKEN,
+        shareMint: SHARE,
+      },
+      deposit: { status: "finalized", amount: "3" },
+    });
+    const answer = required(readVaultPositions.getMockImplementation());
+    readVaultPositions.mockImplementation(async (...args: Parameters<typeof answer>) => {
+      const snapshots: EarnVaultPositionSnapshot[] = await answer(...args);
+      return snapshots.map((snapshot) =>
+        snapshot.providerReference === "emptied-vault"
+          ? { ...snapshot, shares: "0", withdrawableShares: "0", tokenValue: "0" }
+          : snapshot
+      );
+    });
+    const response = await getAsDashboard(
+      "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true"
+    );
+    expect(response.status).toBe(200);
+    const { summary } = (await response.json()).data;
+    expect(summary.customerTotals).toMatchObject({
+      active: {
+        walletCount: 1,
+        deposits: [{ tokenMint: TOKEN, value: "4" }],
+        earned: [{ tokenMint: TOKEN, value: "6" }],
+        strategies: [{ providerReference: "held-vault", walletCount: 1 }],
+      },
+      closed: { walletCount: 1, deposits: [{ tokenMint: TOKEN, value: "3" }] },
+      all: { walletCount: 2, deposits: [{ tokenMint: TOKEN, value: "7" }] },
+    });
+    expect(summary).not.toHaveProperty("customerHistory");
   });
 
   it("leaves every summary total null while cost basis coverage is unknown", async () => {
