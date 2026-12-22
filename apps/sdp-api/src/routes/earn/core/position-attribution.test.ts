@@ -48,7 +48,7 @@ function request(
   shares: string,
   intermediateAmount: string | null,
   amount: string | null = null
-): PositionAccountingEvent {
+): Extract<PositionAccountingEvent, { closedAt: string | null }> {
   return {
     kind,
     before: null,
@@ -63,6 +63,25 @@ function request(
 }
 
 describe("Earn proportional accounting", () => {
+  it("orders legacy UTC receipts and explicit offsets by instant", () => {
+    const events = [
+      { ...withdraw("5", "6", 1), at: "2026-11-30T20:01:00-04:00" },
+      { ...deposit("10", "9"), at: "2026-12-01 00:00:00" },
+    ];
+    expect(replayPosition(events, live("5", "5"))).toMatchObject({
+      period: { startedAt: time(0), deposits: "9", payouts: "6" },
+      attribution: { lifetimeEarned: "2" },
+    });
+  });
+
+  it.each([null, "invalid"])("withholds estimates for an invalid ledger time (%s)", (at) => {
+    expect(replayPosition([{ ...deposit("10", "9"), at }], live("10", "9"))).toBeNull();
+    const queued = request("cancelled", 2, "10", "9");
+    expect(
+      replayPosition([deposit("10", "9"), { ...queued, closedAt: at }], live("0", "9", "9"))
+    ).toBeNull();
+  });
+
   it("prices a mixed position per withdrawal, including deposits between burns", () => {
     const events = [
       deposit("100", "100"),
@@ -161,6 +180,88 @@ describe("Earn proportional accounting", () => {
       period: { known: true, deposits: "9", payouts: "0", startedAt: time(5) },
       attribution: { sdpTokenValue: "10", externalTokenValue: "100", lifetimeEarned: null },
     });
+  });
+
+  it("orders receipts by slot across an intervening queue close", () => {
+    const events = [
+      deposit("100", "100"),
+      { ...request("fulfilled", 2, "40", null, "45"), before: "100", slot: "51" },
+      { ...deposit("10", "9", 3), before: "0", slot: "53" },
+      { ...withdraw("60", "62", 5), before: "60", slot: "52" },
+    ];
+    expect(replayPosition(events, live("10", "10"))).toMatchObject({
+      period: { deposits: "9", payouts: "0", startedAt: time(3) },
+      attribution: { lifetimeEarned: "8" },
+    });
+  });
+
+  it("places a delayed receipt after an earlier bank even when its intent predates that bank", () => {
+    const events = [{ ...deposit("10", "9", 1), before: "0", slot: "51" }, balance("0", 2)];
+    expect(replayPosition(events, live("10", "10"))).toMatchObject({
+      period: { known: true, deposits: "9" },
+      attribution: { sdpShares: "10", lifetimeEarned: "1" },
+    });
+  });
+
+  it("does not pull a later deposit ahead of an observed zero using the newest bank", () => {
+    const events = [
+      deposit("10", "10"),
+      balance("0", 4),
+      { ...deposit("5", "4", 5), before: "0", slot: "4" },
+    ];
+    expect(replayPosition(events, live("5", "5"))).toMatchObject({
+      period: { known: true, startedAt: time(5), deposits: "4" },
+      attribution: { sdpTokenValue: "5", lifetimeEarned: null },
+    });
+  });
+
+  it("never closes a displaced request before its reservation", () => {
+    const events = [
+      { ...request("fulfilled", 1, "10", null, "11"), before: "10", slot: "52" },
+      { ...deposit("10", "9", 4), before: "0", slot: "51" },
+    ];
+    expect(replayPosition(events, live("0", "0"))).toMatchObject({
+      period: { payouts: "11", known: true },
+      attribution: { lifetimeEarned: "2" },
+    });
+  });
+
+  it("recovers after a queued burn with no pre-balance exceeds known inventory", () => {
+    const history = [deposit("10", "9"), request("fulfilled", 2, "20", null, "22")];
+    expect(replayPosition(history, live("1", "1"))?.period.known).toBe(false);
+    expect(
+      replayPosition([...history, balance("0", 5), deposit("2", "3", 6)], live("2", "4"))
+    ).toMatchObject({
+      period: { startedAt: time(6), deposits: "3", payouts: "0", known: true },
+      attribution: { sdpTokenValue: "4", lifetimeEarned: null },
+    });
+  });
+
+  it("can record a zero and restart after a same-slot history could not be ordered", () => {
+    const history = [
+      { ...deposit("10", "10"), slot: "2" },
+      { ...withdraw("5", "5", 2), slot: "2" },
+    ];
+    expect(replayPosition(history, live("0", "0"))).toMatchObject({
+      period: { known: false },
+      observation: { shares: "0", intermediateAmount: "0" },
+    });
+    const reopen = deposit("5", "4", 6);
+    expect(replayPosition([...history, balance("0", 4, "1"), reopen], live("5", "5"))).toBeNull();
+    expect(replayPosition([...history, balance("0", 4), reopen], live("5", "5"))).toMatchObject({
+      period: { known: true, deposits: "4", startedAt: time(6) },
+      attribution: { lifetimeEarned: null, sdpTokenValue: "5" },
+    });
+  });
+
+  it("does not use an empty wallet as a reset while shares are still reserved", () => {
+    const events = [
+      deposit("10", "10"),
+      { ...request("cancelled", 2, "20", null), before: "10" },
+      balance("0", 3),
+      deposit("5", "4", 5),
+    ];
+    expect(replayPosition(events, live("5", "5"))).toBeNull();
   });
 
   it("combines two proportional exits in one slot without losing later earnings", () => {

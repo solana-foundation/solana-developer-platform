@@ -31,7 +31,7 @@ CREATE TABLE earn_request_balances (
     organization_id TEXT NOT NULL,
     environment TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
-    receipt_slot TEXT CHECK (receipt_slot ~ '^[0-9]+$'),
+    receipt_slot BIGINT CHECK (receipt_slot >= 0),
     units_before TEXT CHECK (units_before ~ '^[0-9]+([.][0-9]+)?$'),
     CHECK (units_before IS NOT NULL OR receipt_slot IS NOT NULL),
     FOREIGN KEY (request_id, organization_id, environment)

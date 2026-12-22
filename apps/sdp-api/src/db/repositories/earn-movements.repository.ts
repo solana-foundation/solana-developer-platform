@@ -690,7 +690,7 @@ export interface PositionObservation {
 
 /** Queue units leave at request time, even if payment arrives days later. */
 const accountingEvent = z.object({
-  at: z.string(),
+  at: z.string().nullable(),
   id: z.string(),
   shares: z.string(),
 });
@@ -709,7 +709,7 @@ const positionAccountingEvents = z.array(
       kind: z.enum(EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES),
       intermediateMint: z.string().nullable(),
       intermediateAmount: z.string().nullable(),
-      closedAt: z.string(),
+      closedAt: z.string().nullable(),
     }),
     accountingEvent.extend({
       kind: z.literal("balance"),
@@ -719,12 +719,15 @@ const positionAccountingEvents = z.array(
     }),
   ])
 );
+const siblingRedemptions = z.array(positionAccountingEvents);
 export type PositionAccountingEvent = z.infer<typeof positionAccountingEvents>[number];
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
   events: PositionAccountingEvent[];
   sharedHolding: boolean;
+  /** Zero-share siblings can retain part of a cancelled operator redemption. */
+  siblingRedemptions: PositionAccountingEvent[][];
   preparedOwnerTransaction: boolean;
   /** Net delivered shares, unknown when a finalized movement lacks units. */
   settledShares: string | null;
@@ -1365,7 +1368,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       AND inventory.status = 'active'
                    WHERE queued.position_id = earn_positions.id
                      AND (queued.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                       OR inventory.receipt_slot::numeric > bank.oldest_slot)
+                       OR inventory.receipt_slot > bank.oldest_slot)
                 )
               RETURNING id`
           )
@@ -1578,7 +1581,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           `WITH requested AS (
              SELECT unnest(?::text[]) AS id
            ), siblings AS (
-             -- Even a detail read must check the other claim on this wallet.
+             -- Even a closed sibling can be waiting for a new deposit
+             -- or hold intermediate units. Check its ledger on detail reads too.
              SELECT p.id, other.id AS sibling_id
                FROM earn_positions p
                JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
@@ -1592,7 +1596,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
                       AND other.project_id = wallet.project_id))
               WHERE p.id IN (SELECT id FROM requested)
-                AND p.organization_id = ? AND p.environment = ? AND other.closed_at IS NULL
+                AND p.organization_id = ? AND p.environment = ?
            ), holdings AS (
              SELECT id FROM requested UNION SELECT sibling_id FROM siblings
            ), facts AS (
@@ -1663,7 +1667,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                        'kind', request.status, 'id', request.id,
                        'at', sdp_format_timestamp(sdp_try_parse_timestamp(request.created_at)),
                        'closedAt', sdp_format_timestamp(sdp_try_parse_timestamp(COALESCE(request.fulfilled_at, request.cancelled_at))),
-                       'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot,
+                       'shares', request.shares, 'before', inventory.units_before, 'slot', inventory.receipt_slot::text,
                        'amount', COALESCE(persisted.token_amount_settled, request.assets_paid),
                        'intermediateMint', request.intermediate_mint,
                        'intermediateAmount', request.intermediate_amount
@@ -1685,7 +1689,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                         'at', sdp_format_timestamp(observed_at), 'newestSlot', newest_slot, 'shares', shares,
                         'intermediateMint', intermediate_mint, 'intermediateAmount', intermediate_amount)
                  FROM earn_position_observations
-                WHERE status = 'active' AND organization_id = ? AND environment = ? AND position_id = ANY(?::text[])
+                WHERE status = 'active' AND organization_id = ? AND environment = ?
+                  AND position_id IN (SELECT id FROM holdings)
                UNION ALL
                -- An execution the custody provider owns is a movement in
                -- flight: while it is open the provider may still settle it,
@@ -1750,6 +1755,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            SELECT position_id,
                   jsonb_agg(event) FILTER (WHERE event ->> 'kind' <> 'prepared') AS events,
                   bool_or(event ->> 'kind' = 'prepared') AS prepared_owner_transaction,
+                  bool_or(event ->> 'kind' = 'cancelled' AND share_delta < 0
+                          AND event ->> 'intermediateMint' IS NOT NULL) AS returned_intermediate,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
                   COALESCE(SUM(unvalued_deposit_count), 0) AS unvalued_deposit_count,
                   COALESCE(SUM(finalized_withdrawals), 0)::text AS finalized_withdrawals,
@@ -1763,18 +1770,22 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                        THEN SUM(share_delta)::text END AS settled_shares
              FROM facts
             GROUP BY position_id
-           )
-           SELECT ledger.*,
-                  EXISTS (
-                    -- A failed first deposit and a fully exited claim have no
-                    -- units left. Missing receipts and open exits remain unsafe.
-                    SELECT 1 FROM siblings
-                      JOIN ledgers peer ON peer.position_id = siblings.sibling_id
-                     WHERE siblings.id = ledger.position_id
-                       AND (peer.settled_shares IS NULL OR peer.settled_shares::numeric > 0
+           ), sibling_exposure AS (
+             SELECT siblings.id,
+                    bool_or(peer.settled_shares IS NULL OR peer.settled_shares::numeric > 0
                          OR peer.unsettled_movement_count > 0 OR peer.open_withdrawal_request_count > 0)
-                  ) AS shared_holding
+                      AS shared_holding,
+                    -- Recovery can spend outside units too. Replay just these
+                    -- candidates with their own balances, even for a detail read.
+                    jsonb_agg(peer.events) FILTER (WHERE peer.returned_intermediate
+                      AND peer.settled_shares::numeric <= 0) AS redemptions
+               FROM siblings JOIN ledgers peer ON peer.position_id = siblings.sibling_id
+              GROUP BY siblings.id
+           )
+           SELECT ledger.*, COALESCE(sibling.shared_holding, false) AS shared_holding,
+                  COALESCE(sibling.redemptions, '[]'::jsonb) AS sibling_redemptions
              FROM ledgers ledger
+             LEFT JOIN sibling_exposure sibling ON sibling.id = ledger.position_id
             WHERE ledger.position_id IN (SELECT id FROM requested)`
         )
         .bind(
@@ -1789,7 +1800,6 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.environment,
           params.organizationId,
           params.environment,
-          params.positionIds,
           params.changedSince,
           params.organizationId,
           params.environment,
@@ -1801,6 +1811,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .all<{
           position_id: string;
           events: unknown;
+          sibling_redemptions: unknown;
           shared_holding: boolean;
           prepared_owner_transaction: boolean | null;
           settled_shares: string | null;
@@ -1818,6 +1829,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         totals.set(row.position_id, {
           events: positionAccountingEvents.parse(row.events ?? []),
           sharedHolding: row.shared_holding,
+          siblingRedemptions: siblingRedemptions.parse(row.sibling_redemptions),
           preparedOwnerTransaction: row.prepared_owner_transaction === true,
           settledShares: row.settled_shares,
           finalizedDeposits: row.finalized_deposits,

@@ -5,6 +5,7 @@ import {
 } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { type EarnPositionAttribution, LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import type {
   EarnMovementsRepository,
@@ -15,7 +16,7 @@ import type {
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
-import { replayPosition } from "./position-attribution";
+import { hasIntermediateExposure, replayPosition } from "./position-attribution";
 
 /**
  * A holding's settled principal as two unsigned ledger sums in its deposit
@@ -24,6 +25,7 @@ import { replayPosition } from "./position-attribution";
  * unsigned inputs and either figure can be negative.
  */
 export interface EarnSettledPrincipal {
+  periodStartedAt?: string;
   attribution?: EarnPositionAttribution;
   deposits: string;
   payouts: string;
@@ -74,7 +76,7 @@ export function settledPrincipal(
   return {
     tokenDecimals: token.decimals,
     events: totals.events,
-    sharedHolding: totals.sharedHolding,
+    sharedHolding: totals.sharedHolding || totals.siblingRedemptions.some(hasIntermediateExposure),
     preparedOwnerTransaction: totals.preparedOwnerTransaction,
     changedNearLiveRead: totals.recentChangeCount > 0,
   };
@@ -104,6 +106,7 @@ export function replayHolding(
     observation,
     principal: period.known
       ? {
+          periodStartedAt: period.startedAt ?? undefined,
           deposits: period.deposits,
           payouts: period.payouts,
           changedNearLiveRead,
@@ -169,41 +172,56 @@ export function earnedFigures(
   };
 }
 
+export interface PositionLedgerRead {
+  totals: ReadonlyMap<string, PositionLedgerTotals>;
+  principals: ReadonlyMap<string, EarnPositionPrincipal | null>;
+  batch: Parameters<EarnMovementsRepository["recordPositionObservations"]>[0];
+}
+
 /**
  * One ledger read for the holdings a read returns, with an entry for each.
  * Call it after the live read, with the time that read began. SDP records
  * its sends before broadcast. A wallet broadcast can affect the balance
  * before its receipt is observed. A settlement near the read withholds
  * `earned`. Pending owner receipts withhold both figures. Holdings with
- * unknown acquisition history skip the query and map to null.
+ * unknown acquisition history map to null. Customer history also requests
+ * lifetime totals for tracked positions that are no longer open.
  */
-export async function reconcileSettledPrincipals(
-  repository: Pick<
-    EarnMovementsRepository,
-    "aggregatePositionLedgers" | "recordPositionObservations"
-  >,
+export async function readSettledPrincipals(
+  repository: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
   scope: { organizationId: string; environment: SdpEnvironment },
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known" | "token_mint">[],
   liveReadStartedAt: number,
-  live: ReadonlyMap<string, HydratedVaultPositionValue>
-): Promise<ReadonlyMap<string, EarnPositionPrincipal | null>> {
-  const tracked = rows.filter((row) => row.cost_basis_known !== false);
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  historyIds?: readonly string[]
+): Promise<PositionLedgerRead> {
+  const positionIds = new Set(historyIds);
+  for (const row of rows) {
+    if (row.cost_basis_known !== false) positionIds.add(row.id);
+  }
   // A movement created while the query runs must sort after this balance.
   const observedAt = new Date(Date.now()).toISOString();
   const totals = await repository.aggregatePositionLedgers({
     ...scope,
-    positionIds: [...new Set(tracked.map((row) => row.id))],
+    positionIds: [...positionIds],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
   });
-  return reconcilePositionPrincipals(
-    repository,
-    scope,
+  const { principals, observations } = reconcilePositionPrincipals(
     rows,
     liveReadStartedAt,
     live,
-    totals,
-    observedAt
+    totals
   );
+  return {
+    totals,
+    principals,
+    batch: {
+      ...scope,
+      readStartedAt: new Date(liveReadStartedAt).toISOString(),
+      observedAt,
+      observations,
+    },
+  };
 }
 
 /** A later HTTP response can come from a bank behind a prior read or a finalized receipt. */
@@ -215,40 +233,40 @@ function staleBalance(
   return events.some((event) => {
     if (event.kind === "balance") {
       return (
-        Date.parse(event.at) >= startedAt || !live.slots || live.slots.oldest < event.newestSlot
+        !event.at ||
+        !(parseStoredTimestamp(event.at) < startedAt) ||
+        !live.slots ||
+        live.slots.oldest < event.newestSlot
       );
     }
     return event.slot != null && (!live.slots || BigInt(live.slots.oldest) < BigInt(event.slot));
   });
 }
 
-/** Reuse the same aggregate when customer history also needs gross lifetime movements. */
-export async function reconcilePositionPrincipals(
-  repository: Pick<EarnMovementsRepository, "recordPositionObservations">,
-  scope: { organizationId: string; environment: SdpEnvironment },
+/** Replay live positions without writing. The route decides when to persist the evidence. */
+function reconcilePositionPrincipals(
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known" | "token_mint">[],
   liveReadStartedAt: number,
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
-  totals: ReadonlyMap<string, PositionLedgerTotals>,
-  observedAt: string
+  totals: ReadonlyMap<string, PositionLedgerTotals>
 ) {
-  const result = new Map<string, EarnPositionPrincipal | null>();
+  const principals = new Map<string, EarnPositionPrincipal | null>();
   const observations: (PositionObservation & { oldestSlot: number; newestSlot: number })[] = [];
   for (const row of rows) {
     const claim =
       row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id), row.token_mint);
     const value = live.get(row.id);
     if (!claim || (value && staleBalance(claim.events, value, liveReadStartedAt))) {
-      result.set(row.id, null);
+      principals.set(row.id, null);
       continue;
     }
     const { principal, observation } = replayHolding([claim], value);
     // An unversioned difference cannot establish the order of transfers.
     if (observation && !value?.slots) {
-      result.set(row.id, null);
+      principals.set(row.id, null);
       continue;
     }
-    result.set(row.id, { claim, principal });
+    principals.set(row.id, { claim, principal });
     if (observation && value?.slots) {
       observations.push({
         positionId: row.id,
@@ -258,20 +276,7 @@ export async function reconcilePositionPrincipals(
       });
     }
   }
-  if (observations.length) {
-    const recorded = await repository.recordPositionObservations({
-      ...scope,
-      readStartedAt: new Date(liveReadStartedAt).toISOString(),
-      observedAt,
-      observations,
-    });
-    // A concurrent writer won the position lock with an overlapping read.
-    // This snapshot cannot establish ownership relative to that observation.
-    for (const { positionId } of observations) {
-      if (!recorded.has(positionId)) result.set(positionId, null);
-    }
-  }
-  return result;
+  return { principals, observations };
 }
 
 /** Reuse the result of reconciling an individual position against its live balance. */

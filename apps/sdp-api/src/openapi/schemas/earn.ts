@@ -175,7 +175,7 @@ export const earnStrategiesResponse = successResponseSchema(
   })
 );
 
-const earnLiveDecimalAmountSchema = z
+export const earnLiveDecimalAmountSchema = z
   .string()
   .max(128)
   .regex(/^\d+(\.\d+)?$/)

@@ -80,8 +80,8 @@ export const EARN_POSITION_EXAMPLE = {
   costBasisKnown: true,
   costBasis: "100",
   earned: "0.37",
+  periodStartedAt: "2026-11-20T15:00:41.000Z",
   attribution: {
-    periodStartedAt: "2026-11-20T15:00:41.000Z",
     sdpShares: "98.41",
     externalShares: "0",
     sdpIntermediateAmount: "0",

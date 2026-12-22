@@ -1,8 +1,4 @@
-import {
-  type CustomerLedger,
-  type EarnCorePositionSummary,
-  LIVE_READ_LEDGER_MARGIN_MS,
-} from "@sdp/types/earn-core";
+import type { CustomerLedger, EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { DatabaseExecutor } from "@/db/client";
 import { listCustomerHistory } from "@/db/repositories/earn-customer-routes.repository";
 import type {
@@ -11,9 +7,10 @@ import type {
 } from "@/db/repositories/earn-movements.repository";
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
+import { recordPositionObservations } from "./position-hydration";
 import {
   positionPrincipalOf,
-  reconcilePositionPrincipals,
+  readSettledPrincipals,
   replayHolding,
   settledPrincipal,
 } from "./position-ledger";
@@ -28,30 +25,17 @@ export async function customerHistory(
   liveReadStartedAt: number
 ) {
   const rows = await listCustomerHistory(db, scope);
-  const observedAt = new Date(Date.now()).toISOString();
-  const totals = await repo.aggregatePositionLedgers({
-    ...scope,
-    positionIds: [
-      ...new Set(
-        [
-          ...current.filter((row) => row.cost_basis_known !== false),
-          ...rows.filter((row) => row.tracked),
-        ].map((row) => row.id)
-      ),
-    ],
-    changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
-  });
-  const principals = await reconcilePositionPrincipals(
+  const ledgerRead = await readSettledPrincipals(
     repo,
     scope,
     current,
     liveReadStartedAt,
     live,
-    totals,
-    observedAt
+    rows.filter((row) => row.tracked).map((row) => row.id)
   );
+  const principals = await recordPositionObservations(repo, ledgerRead);
   const positions: CustomerLedger[] = rows.map((row) => {
-    const ledger = row.tracked ? totals.get(row.id) : undefined;
+    const ledger = row.tracked ? ledgerRead.totals.get(row.id) : undefined;
     const value = live.get(row.id);
     const closed = row.closed_at !== null && value === undefined;
     // The dashboard shows cumulative yield across re-entries. Only a

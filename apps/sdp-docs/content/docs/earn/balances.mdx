@@ -123,7 +123,8 @@ through `/submit`. All values use the deposit token.
 - `costBasis` is the amount deposited through SDP in this period minus the SDP
   share of settled payouts. It can be negative.
 - `earned` is `attribution.sdpTokenValue` minus `costBasis`.
-- `attribution.periodStartedAt` marks the first deposit in this period. A full
+- `periodStartedAt` marks the first deposit in this period. SDP returns it
+  when the ledger establishes the date, even before it can value the holding. A full
   exit followed by another deposit starts a new period under the same position
   ID. `createdAt` stays the same. `attribution.lifetimeEarned` includes earlier
   periods when their history is available.
@@ -165,7 +166,11 @@ Both `costBasis` and `earned` are `null` in these cases.
 `earned` is also `null` while the live value is unavailable and for 30 seconds
 after settlement. SDP omits `attribution` when it can't establish ownership
 or value the position. A balance from an older slot can't replace a newer
-observation. Read the position again to get a fresh estimate.
+observation.
+
+If SDP can't save a balance change, you still get the live balance. The
+affected position has `null` for `costBasis` and `earned`, and SDP omits
+`attribution`. Read the position again for a fresh estimate.
 
 If shares leave the wallet without a known payout, SDP can't calculate
 earnings for that period. After a full exit, the next SDP deposit starts a
@@ -185,6 +190,10 @@ A summary counts the wallet's balance in each strategy once. If two positions
 share a holding, SDP compares their combined shares with that balance. For
 example, positions with 3 and 2 shares can explain a balance of 5 together.
 The summary can show earnings even when neither position can on its own.
+
+If a cancelled withdrawal returns intermediate tokens, the summary keeps
+counting the deposits behind them even when that position has no shares
+left. A partial redemption leaves the remaining tokens in the calculation.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.

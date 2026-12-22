@@ -95,7 +95,6 @@ export type EarnPositionSource = { walletId: string } | { ownerAddress: string }
 
 /** Proportional accounting for the tracked strategy and owner. */
 export interface EarnPositionAttribution {
-  periodStartedAt: string;
   sdpShares: string;
   externalShares: string;
   sdpIntermediateAmount: string;
@@ -125,6 +124,8 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
    * that just settled may be missing from the live value.
    */
   earned: string | null;
+  /** First deposit of the current period, independent of live valuation. */
+  periodStartedAt?: string;
   /** Absent while ownership or valuation cannot be reconciled. */
   attribution?: EarnPositionAttribution;
   /** Slot floor for refreshing the funding balance alongside this holding. */

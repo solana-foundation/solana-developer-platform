@@ -5,6 +5,7 @@ import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
+  earnLiveDecimalAmountSchema,
   earnStrategiesResponse,
   earnWalletPositionSchema,
   earnWalletPositionSummaryResponse,
@@ -110,15 +111,18 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   createdAt: positionCreatedAt,
   closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
+  periodStartedAt: utcTimestampSchema.optional().openapi({
+    description:
+      "First SDP deposit in the current earnings period. Present when the ledger establishes the period, even while a recent settlement or missing live value prevents attribution.",
+  }),
   attribution: z
     .object({
-      periodStartedAt: utcTimestampSchema,
-      sdpShares: z.string(),
-      externalShares: z.string(),
-      sdpIntermediateAmount: z.string(),
-      externalIntermediateAmount: z.string(),
-      sdpTokenValue: z.string(),
-      externalTokenValue: z.string(),
+      sdpShares: earnLiveDecimalAmountSchema,
+      externalShares: earnLiveDecimalAmountSchema,
+      sdpIntermediateAmount: earnLiveDecimalAmountSchema,
+      externalIntermediateAmount: earnLiveDecimalAmountSchema,
+      sdpTokenValue: earnLiveDecimalAmountSchema,
+      externalTokenValue: earnLiveDecimalAmountSchema,
       lifetimeEarned: signedDecimalAmount.nullable(),
     })
     .optional()
@@ -132,7 +136,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized SDP deposits minus the proportional share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a balance that SDP cannot reconcile. If shares leave without a known payout, the next deposit after a full exit starts a new period with its own cost basis.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals or unreconciled balances. If SDP cannot save a balance change, it returns the live balance, omits `attribution` and sets `costBasis` and `earned` to null. A new deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
@@ -154,9 +158,9 @@ export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
 const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
-  sdpTokenValue: z.string().optional().openapi({
+  sdpTokenValue: earnLiveDecimalAmountSchema.optional().openapi({
     description:
-      "Live value attributed to SDP deposits. Omitted when any included holding is unresolved. tokenValue still includes outside units.",
+      "Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted when any included holding is unresolved. tokenValue still includes outside units.",
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:

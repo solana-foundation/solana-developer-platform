@@ -2956,6 +2956,34 @@ describe("Earn queued withdrawal repository", () => {
     });
   });
 
+  it("records late creation evidence without reopening a settled request", async () => {
+    const { request } = await createRequest();
+    const identity = { withdrawalRequestId: request.id, organizationId: ORG };
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "pending",
+      creationTimestamp: "1800000000",
+    });
+    await repository.advanceRequest({
+      ...identity,
+      toStatus: "cancelled",
+      closingSignature: `cancel-${request.id}`,
+      cancelledAt: "2026-09-18T01:00:00.000Z",
+    });
+    for (const evidence of [
+      { receiptSlot: "9007199254740993" },
+      { unitsBefore: "100" },
+      { unitsBefore: "80" },
+    ]) {
+      expect(
+        await repository.advanceRequest({ ...identity, toStatus: "pending", ...evidence })
+      ).toBeNull();
+    }
+    expect((await positionLedgers([POSITION])).get(POSITION)?.events).toContainEqual(
+      expect.objectContaining({ kind: "cancelled", before: "100", slot: "9007199254740993" })
+    );
+  });
+
   it("keeps an operator redemption's burned shares out of the share ledger after a cancel", async () => {
     const ledger = await fundCustodyPosition("100");
     const deposit = await getDb(env)

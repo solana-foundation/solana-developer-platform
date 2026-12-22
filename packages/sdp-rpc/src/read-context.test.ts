@@ -47,6 +47,24 @@ describe("confirmed balance read contexts", () => {
     assert.equal(incomplete.slots, undefined);
   });
 
+  it("captures a program bank without a minimum and restores the requested array", async () => {
+    const config = { commitment: "finalized", filters: [{ dataSize: 165 }] };
+    const program = { ...request, method: "getProgramAccounts", params: ["program", config] };
+    const accounts = [{ pubkey: "account" }];
+    const send = withRpcReadContextFetch(async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        ...program,
+        params: ["program", { ...config, withContext: true }],
+      });
+      return Response.json({ result: { context: { slot: 102 }, value: accounts } });
+    });
+    const batch = await captureRpcReadSlots(async () => {
+      const response = await send("https://rpc.example", { body: JSON.stringify(program) });
+      return response.json();
+    });
+    assert.deepEqual(batch, { value: { result: accounts }, slots: { oldest: 102, newest: 102 } });
+  });
+
   it("captures slots inside a minimum-slot scope without weakening its guard", async () => {
     const read = (slot: number) =>
       captureRpcReadSlots(() =>

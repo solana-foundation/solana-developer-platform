@@ -78,12 +78,13 @@ import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
   projectEarnCorePosition,
+  recordPositionObservations,
 } from "./position-hydration";
 import {
   type EarnPositionPrincipal,
   holdingPrincipal,
   positionPrincipalOf,
-  reconcileSettledPrincipals,
+  readSettledPrincipals,
   settledPrincipalOf,
 } from "./position-ledger";
 import {
@@ -526,21 +527,28 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const readLedgers = () =>
-    query.includeCustomerRoutes && query.includeOwnerAddresses
-      ? customerHistory(
-          getDb(c.env),
-          repo,
-          { ...scope, projectId },
-          hydratedRows,
-          live,
-          liveReadStartedAt
-        )
-      : // A zero balance can close a row on any page. Retain its evidence even
-        // when the caller requested neither that row nor a summary.
-        reconcileSettledPrincipals(repo, scope, hydratedRows, liveReadStartedAt, live).then(
-          (principals) => ({ principals, history: undefined })
-        );
+  const readLedgers = async () => {
+    if (query.includeCustomerRoutes && query.includeOwnerAddresses) {
+      return customerHistory(
+        getDb(c.env),
+        repo,
+        { ...scope, projectId },
+        hydratedRows,
+        live,
+        liveReadStartedAt
+      );
+    }
+    // A zero balance can close a row on any page. Retain its evidence even
+    // when the caller requested neither that row nor a summary.
+    const ledgerRead = await readSettledPrincipals(
+      repo,
+      scope,
+      hydratedRows,
+      liveReadStartedAt,
+      live
+    );
+    return { principals: await recordPositionObservations(repo, ledgerRead), history: undefined };
+  };
   const [{ principals, history }, strategies] = await Promise.all([
     // After every live read, so each movement those reads reflect has a ledger row.
     readLedgers(),

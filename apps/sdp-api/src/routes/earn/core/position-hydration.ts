@@ -4,6 +4,7 @@ import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnMovementsRepository,
+  type EarnMovementsRepository,
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth } from "@/lib/auth";
@@ -17,7 +18,40 @@ import {
   type VaultPositionHydrationOptions,
 } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
-import { type EarnSettledPrincipal, earnedFigures } from "./position-ledger";
+import { getLogger } from "@/runtime/logger";
+import {
+  type EarnSettledPrincipal,
+  earnedFigures,
+  type PositionLedgerRead,
+} from "./position-ledger";
+
+/**
+ * Keep live balances available if the separate observation transaction rolls
+ * back. Only positions whose accounting needed the missing evidence lose
+ * their estimates, just as when another reader won the position lock.
+ */
+export async function recordPositionObservations(
+  repository: Pick<EarnMovementsRepository, "recordPositionObservations">,
+  { principals, batch }: PositionLedgerRead
+) {
+  if (batch.observations.length === 0) return principals;
+  let recorded: ReadonlySet<string>;
+  try {
+    recorded = await repository.recordPositionObservations(batch);
+  } catch {
+    // Database errors can contain the failing row. Keep wallet data out of logs.
+    getLogger().warn(
+      { environment: batch.environment, observationCount: batch.observations.length },
+      "Earn position observations could not be saved. Withholding affected earnings."
+    );
+    recorded = new Set();
+  }
+  const confirmed = new Map(principals);
+  for (const { positionId } of batch.observations) {
+    if (!recorded.has(positionId)) confirmed.set(positionId, null);
+  }
+  return confirmed;
+}
 
 /** List and detail resolve the same identities before one batched provider read. */
 export async function hydrateEarnPositionRows(
@@ -128,7 +162,7 @@ export function earnStrategyIdsByInstrument(
 
 /**
  * Every position surface preserves the same source, units and unknown values.
- * `principal` is the holding's own settled ledger from `reconcileSettledPrincipals`,
+ * `principal` is the holding's own settled ledger from `readSettledPrincipals`,
  * null when unknown.
  */
 export function projectEarnCorePosition(
@@ -160,6 +194,7 @@ export function projectEarnCorePosition(
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
+    periodStartedAt: principal?.periodStartedAt,
     attribution: principal?.attribution,
     closedAt: holding.closedAt,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,

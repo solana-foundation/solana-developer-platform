@@ -383,12 +383,12 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
-  it("dates earnings from the current deposit period after a full exit", () => {
+  it("keeps the current deposit date while valuation is unavailable after a full exit", () => {
     const periodStartedAt = "2026-12-01T10:00:00.000Z";
     const result = strategyRecordHoldings(
       strategy(),
       reads({
-        positions: [position({ attribution: { periodStartedAt } })],
+        positions: [position({ periodStartedAt, earned: null })],
       })
     );
     expect(result).toMatchObject({ position: { wallets: [{ since: periodStartedAt }] } });

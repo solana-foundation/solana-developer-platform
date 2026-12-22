@@ -1809,21 +1809,31 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.toStatus
           )
           .first<Record<string, unknown>>();
-        if (!row) return null;
-        const request = mapRequest(row);
+        // A concurrent indexer can advance the request before the finalized
+        // receipt arrives. Save that evidence even if the status race was lost.
         if (input.unitsBefore !== undefined || input.receiptSlot !== undefined) {
           await tx.execute(
-            `INSERT INTO earn_request_balances (request_id, organization_id, environment, units_before, receipt_slot)
-             VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+            `INSERT INTO earn_request_balances AS stored
+               (request_id, organization_id, environment, units_before, receipt_slot)
+             SELECT id, organization_id, environment, ?, ?
+               FROM earn_vault_withdrawal_requests
+              WHERE id = ? AND organization_id = ?
+             ON CONFLICT (request_id) DO UPDATE
+                SET units_before = COALESCE(stored.units_before, EXCLUDED.units_before),
+                    receipt_slot = COALESCE(stored.receipt_slot, EXCLUDED.receipt_slot)
+              WHERE stored.status = 'active'
+                AND ((stored.units_before IS NULL AND EXCLUDED.units_before IS NOT NULL)
+                  OR (stored.receipt_slot IS NULL AND EXCLUDED.receipt_slot IS NOT NULL))`,
             [
-              request.id,
-              request.organization_id,
-              request.environment,
               input.unitsBefore ?? null,
               input.receiptSlot ?? null,
+              input.withdrawalRequestId,
+              input.organizationId,
             ]
           );
         }
+        if (!row) return null;
+        const request = mapRequest(row);
         if (input.toStatus === "fulfilled") {
           // The payout belongs in the ONE authoritative ledger
           // (earn_movements), not only in this table's projection: every

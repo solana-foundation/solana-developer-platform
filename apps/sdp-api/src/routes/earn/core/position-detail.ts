@@ -33,8 +33,9 @@ import {
   earnStrategyIdsByInstrument,
   hydrateEarnPositionRows,
   projectEarnCorePosition,
+  recordPositionObservations,
 } from "./position-hydration";
-import { positionPrincipalOf, reconcileSettledPrincipals } from "./position-ledger";
+import { positionPrincipalOf, readSettledPrincipals } from "./position-ledger";
 import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
@@ -161,8 +162,8 @@ export async function readEarnPosition(
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
   // The ledger reads after the live read, as the list's does.
-  const [principals, current] = await Promise.all([
-    reconcileSettledPrincipals(
+  const [ledgerRead, current] = await Promise.all([
+    readSettledPrincipals(
       repository,
       { organizationId: row.organization_id, environment: row.environment },
       [row],
@@ -171,6 +172,7 @@ export async function readEarnPosition(
     ),
     readPersistedClosure(repository, row, holding, closedPositionIds.has(row.id)),
   ]);
+  const principals = await recordPositionObservations(repository, ledgerRead);
   const position = projectEarnCorePosition(row, current, value, {
     discovered,
     feeSponsored: isEarnPositionFeeSponsored(

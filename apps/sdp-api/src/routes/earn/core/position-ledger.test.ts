@@ -5,7 +5,7 @@ import {
   combineSettledPrincipals,
   earnedFigures,
   holdingPrincipal,
-  reconcileSettledPrincipals,
+  readSettledPrincipals,
   replayHolding,
   settledPrincipal,
   settledPrincipalOf,
@@ -33,6 +33,7 @@ const settled: PositionLedgerTotals = {
   ],
   preparedOwnerTransaction: false,
   sharedHolding: false,
+  siblingRedemptions: [],
   settledShares: "2",
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
@@ -125,15 +126,13 @@ describe("Earn position ledger", () => {
   it("dates the live balance before a concurrent exit can pass the ledger query", async () => {
     const start = Date.parse("2026-12-04T12:00:00.000Z");
     const clock = vi.spyOn(Date, "now").mockReturnValue(start + 1);
-    const record = vi.fn(async () => new Set(["tracked"]));
     try {
-      await reconcileSettledPrincipals(
+      const { batch } = await readSettledPrincipals(
         {
           aggregatePositionLedgers: async () => {
             clock.mockReturnValue(start + 3);
             return new Map([["tracked", settled]]);
           },
-          recordPositionObservations: record,
         },
         { organizationId: "org", environment: "sandbox" },
         [{ id: "tracked", token_mint: mint, cost_basis_known: true }],
@@ -150,9 +149,8 @@ describe("Earn position ledger", () => {
           ],
         ])
       );
-      expect(record).toHaveBeenCalledWith(
-        expect.objectContaining({ observedAt: new Date(start + 1).toISOString() })
-      );
+      expect(batch.observedAt).toBe(new Date(start + 1).toISOString());
+      expect(batch.observations).toMatchObject([{ positionId: "tracked", shares: "3" }]);
     } finally {
       clock.mockRestore();
     }
@@ -192,12 +190,25 @@ describe("Earn position ledger", () => {
     expect(combineSettledPrincipals([principal("3", "0", false), null])).toBeNull();
   });
 
+  it("propagates failures of the required ledger read", async () => {
+    const failure = new Error("Ledger unavailable");
+    await expect(
+      readSettledPrincipals(
+        { aggregatePositionLedgers: vi.fn().mockRejectedValue(failure) },
+        { organizationId: "org", environment: "sandbox" },
+        [{ id: "tracked", token_mint: mint, cost_basis_known: true }],
+        Date.now(),
+        new Map()
+      )
+    ).rejects.toBe(failure);
+  });
+
   it("reads the ledger once, only for holdings with known history", async () => {
     const aggregatePositionLedgers = vi.fn(async () => new Map([["tracked", settled]]));
     const startedAt = Date.parse("2026-12-04T12:00:00.000Z");
     // Imported and discovered holdings both carry token_mint: mint, cost_basis_known: false.
-    const principals = await reconcileSettledPrincipals(
-      { aggregatePositionLedgers, recordPositionObservations: vi.fn() },
+    const { principals, batch } = await readSettledPrincipals(
+      { aggregatePositionLedgers },
       { organizationId: "org", environment: "sandbox" },
       [
         { id: "tracked", token_mint: mint, cost_basis_known: true },
@@ -208,6 +219,7 @@ describe("Earn position ledger", () => {
       startedAt,
       new Map()
     );
+    expect(batch.observations).toEqual([]);
     expect(aggregatePositionLedgers).toHaveBeenCalledTimes(1);
     expect(aggregatePositionLedgers).toHaveBeenCalledWith({
       organizationId: "org",
@@ -219,7 +231,10 @@ describe("Earn position ledger", () => {
       new Map([
         [
           "tracked",
-          { claim: settledPrincipal(settled, mint), principal: principal("4", "1.5", false) },
+          {
+            claim: settledPrincipal(settled, mint),
+            principal: { ...principal("4", "1.5", false), periodStartedAt: settled.events[0].at },
+          },
         ],
         ["unread", null],
         ["imported", null],
