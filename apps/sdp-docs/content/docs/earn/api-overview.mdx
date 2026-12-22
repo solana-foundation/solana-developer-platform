@@ -176,7 +176,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `prepared` | Waiting for a route choice, signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
 | `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
-| `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
+| `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
@@ -192,7 +192,9 @@ Check the final outcome before acting.
 | --- | --- |
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
 | `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
-| `failed` | Check `error`. Only prepare another operation with a new key after confirming the first didn't execute. |
+| `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
+| `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
+| `failed` with `TRANSACTION_FAILED` | Check the transaction and resolve the failure before retrying. An execution error keeps this code even after the blockhash expires. |
 | `failed` with `CUSTODY_EXECUTION_REFUSED` | Review found no effect on the position. Don't retry automatically. |
 | `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |

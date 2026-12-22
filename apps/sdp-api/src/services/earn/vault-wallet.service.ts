@@ -36,6 +36,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { AppError, badRequest, internalError } from "@/lib/errors";
+import { invalidField } from "@/lib/field-errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
@@ -1130,7 +1131,7 @@ export async function verifySignedWalletTransaction(
 ): Promise<VerifiedSignedWalletTransaction> {
   const { signedBytes, decoded } = decodeMatchingTransaction(built, signedTransactionBase64);
   const error = await walletSignatureError(built, decoded);
-  if (error) throw badRequest(error);
+  if (error) throw invalidField("signedTransaction", "invalid_value", error);
 
   return {
     bytes: signedBytes,
@@ -1149,14 +1150,20 @@ function decodeMatchingTransaction(
     signedBytes = Uint8Array.from(Buffer.from(signedTransactionBase64, "base64"));
     decoded = getTransactionDecoder().decode(signedBytes);
   } catch {
-    throw badRequest("signedTransaction is not a decodable Solana transaction");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_format",
+      "signedTransaction is not a decodable Solana transaction"
+    );
   }
 
   const unsigned = getTransactionDecoder().decode(
     Uint8Array.from(Buffer.from(built.unsigned_transaction, "base64"))
   );
   if (!bytesEqual(decoded.messageBytes, unsigned.messageBytes)) {
-    throw badRequest(
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
       "signedTransaction does not match the built transaction; sign the exact bytes SDP returned"
     );
   }
@@ -1185,12 +1192,20 @@ export async function verifySponsoredOwnerTransaction(
     decoded.signatures[address(built.fee_payer)] !== null ||
     !bytesEqual(signedBytes, getTransactionEncoder().encode(decoded))
   )
-    throw badRequest("Return the original transaction with the SDP fee-payer signature empty");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "Return the original transaction with the SDP fee-payer signature empty"
+    );
   if (
     !signature ||
     !(await verifySignature(await getPublicKeyFromAddress(owner), signature, decoded.messageBytes))
   )
-    throw badRequest("signedTransaction requires a valid owner signature");
+    throw invalidField(
+      "signedTransaction",
+      "invalid_value",
+      "signedTransaction requires a valid owner signature"
+    );
   return Buffer.from(signedBytes).toString("base64");
 }
 

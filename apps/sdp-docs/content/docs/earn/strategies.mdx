@@ -31,7 +31,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
 most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+lists every allowed value. For `depositMint`, use the token's base58 Solana
+mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
 
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but

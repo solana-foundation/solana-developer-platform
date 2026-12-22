@@ -210,6 +210,44 @@ with at least two answering. With only one, the operation stays pending.
 Once SDP proves the transaction never ran, it releases the redemption
 address and you can prepare again.
 
+## Field errors
+
+When an Earn or operation request returns `400 BAD_REQUEST` with `error.details.errors`, use each `path` to find the input and `reason` to decide how to fix it.
+Nested fields use dots. A path of `$` refers to the whole request.
+Show the `message` to the caller. Its wording can change. See [Errors](/docs/reference/conventions/errors) for the shared response format.
+
+```json
+{
+  "error": {
+    "code": "BAD_REQUEST",
+    "message": "Invalid ownerAddress. Use a base58 Solana address",
+    "details": {
+      "errors": [
+        {
+          "path": "ownerAddress",
+          "reason": "invalid_address",
+          "message": "Use a base58 Solana address"
+        }
+      ]
+    }
+  },
+  "meta": { "requestId": "req_..." }
+}
+```
+
+| Reason | What to check |
+| --- | --- |
+| `invalid_address` | The base58 address must decode to 32 bytes. |
+| `invalid_signing_address` | Choose a wallet that can sign. Funding a program-derived address won't let it sign. |
+| `invalid_type`, `invalid_format`, `invalid_value` | Check the field's type, format and allowed values, including combinations with other fields. |
+| `too_small`, `too_big`, `too_precise`, `out_of_range` | Check length, range and token precision. |
+| `unrecognized_key` | Remove the unknown field. |
+
+For `signedTransaction`, check that the base64 string decodes to a Solana
+transaction. Sign the exact message in `nextAction.transaction`. Include the
+owner's signature and any partner fee payer's signature. For sponsored fees,
+leave SDP's signature slot empty.
+
 ## Retries and idempotency
 
 Generate a new `Idempotency-Key` for each distinct `POST`. Save it with the body
@@ -252,6 +290,26 @@ SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Losing access stops new
 steps. Keep tracking any transaction that might already have gone through.
 
+### Transaction expiry
+
+SDP can accept a signed transaction after its blockhash expires because
+the wallet may have sent it while it was valid. A `202` from `/submit`
+means SDP accepted it for tracking. Keep polling the same operation while
+`nextAction.type` is `wait`. A timeout, a missing receipt or a blockhash
+error on a later broadcast doesn't prove the transaction never ran.
+
+When `status` is `failed` and `nextAction` is `null`, check `error.code`
+in the operation detail or list.
+
+| Code | What to do |
+| --- | --- |
+| `TRANSACTION_EXPIRED` | The transaction expired without landing. Prepare a new operation with a new `Idempotency-Key`, review the terms and sign the new transaction. |
+| `TRANSACTION_FAILED` | Check the error message and transaction history. A transaction that landed and failed on chain keeps this code even if confirmation arrived late. Resolve the cause before retrying. |
+
+If you never submitted or sent the transaction, you can prepare again once
+the network passes its `lastValidBlockHeight`. If you broadcast a different
+transaction yourself, check that signature separately before retrying.
+
 ### Signing failures
 
 | Error | What to do |
@@ -261,11 +319,6 @@ steps. Keep tracking any transaction that might already have gone through.
 
 A fee payer lookup failure, sponsor authentication error or uncertain
 response leaves the reservation and recovery process in place.
-
-A timeout, an expired blockhash, an unknown provider response or missing RPC
-history doesn't prove a submitted transaction never ran. Keep tracking until
-SDP knows. A transaction you never submitted or sent can't land once the
-network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
 For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired

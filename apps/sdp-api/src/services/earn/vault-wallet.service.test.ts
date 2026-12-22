@@ -346,6 +346,14 @@ async function signBuiltTransaction(
   return Buffer.from(getTransactionEncoder().encode(signed)).toString("base64");
 }
 
+const invalidSignedTransaction = {
+  statusCode: 400,
+  code: "BAD_REQUEST",
+  details: {
+    errors: [{ path: "signedTransaction", reason: "invalid_value", message: expect.any(String) }],
+  },
+};
+
 function submitPrepared(
   built: WalletBuiltTransaction,
   signedTransaction: string,
@@ -1596,7 +1604,7 @@ describe("prepared strategy deposit submission", () => {
 
     await expect(
       submitPrepared(built, await signBuiltTransaction(other), crypto.randomUUID())
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject(invalidSignedTransaction);
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
@@ -1604,7 +1612,7 @@ describe("prepared strategy deposit submission", () => {
     const built = await buildDepositRow(depositInput());
     await expect(
       submitPrepared(built, built.unsigned_transaction, crypto.randomUUID())
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject(invalidSignedTransaction);
   });
 
   it("rejects a forged owner signature", async () => {
@@ -1622,9 +1630,9 @@ describe("prepared strategy deposit submission", () => {
     } as any;
     const bytes = Buffer.from(getTransactionEncoder().encode(forged)).toString("base64");
 
-    await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
+    await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject(
+      invalidSignedTransaction
+    );
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
@@ -2120,7 +2128,7 @@ describe("separate fee payer", () => {
     const ownerOnly = await signBuiltTransaction(built);
 
     await expect(submitPrepared(built, ownerOnly, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+      ...invalidSignedTransaction,
       message: expect.stringContaining("fee-payer signature"),
     });
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
@@ -2143,7 +2151,7 @@ describe("separate fee payer", () => {
     const bytes = Buffer.from(getTransactionEncoder().encode(forged)).toString("base64");
 
     await expect(submitPrepared(built, bytes, crypto.randomUUID())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+      ...invalidSignedTransaction,
       message: expect.stringContaining("invalid fee-payer signature"),
     });
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();

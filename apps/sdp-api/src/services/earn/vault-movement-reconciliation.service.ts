@@ -22,6 +22,7 @@ import {
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_TERMINAL_MOVEMENT_STATUSES, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { EarnTransactionFailureCode } from "@sdp/types/operations";
 import {
   EARN_PROVIDER_DEPOSIT_SETTLEMENT,
   earnProviderDepositSettlement,
@@ -641,7 +642,7 @@ async function reconcileFinalizedMovement(
       { movementId: movement.id, signature: movement.signature, raw: verdict.raw },
       "earn movement failed on chain"
     );
-    await failMovement(ledger, movement, verdict.message);
+    await failMovement(ledger, movement, "TRANSACTION_FAILED", verdict.message);
     return "failed";
   }
   if (isKnownProviderOrderSettlement(env, movement)) {
@@ -779,7 +780,12 @@ async function reconcileExpiredMovement(
   // that holds it reaches this function as the observed status instead; one that cannot answer or
   // answers alone leaves the row for a later tick.
   if (chain.unsentVerdict !== "expired") return "unchanged";
-  await failMovement(ledger, movement, "Transaction blockhash expired before confirmation");
+  await failMovement(
+    ledger,
+    movement,
+    "TRANSACTION_EXPIRED",
+    "Transaction blockhash expired before confirmation"
+  );
   return "failed";
 }
 
@@ -863,9 +869,10 @@ async function markSubmitted(
 async function failMovement(
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  reason: string
+  failureCode: EarnTransactionFailureCode,
+  failureReason: string
 ): Promise<void> {
-  await advanceTransaction(ledger, movement, { toStatus: "failed", failureReason: reason });
+  await advanceTransaction(ledger, movement, { toStatus: "failed", failureCode, failureReason });
 }
 
 async function advanceTransaction(
@@ -873,6 +880,7 @@ async function advanceTransaction(
   movement: EarnMovementRow,
   change: {
     toStatus: string;
+    failureCode?: EarnTransactionFailureCode;
     failureReason?: string;
     confirmedAt?: string;
     settledAt?: string;

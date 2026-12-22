@@ -152,9 +152,11 @@ is signed. If you set `feePayer`, retry without it. For a position held by a
 custody wallet whose provider signs v1 transactions, SDP builds one v1
 transaction instead when the withdrawal fits v1.
 
-If the fee payer is a program the transaction invokes, preparation returns
-`400 BAD_REQUEST`. For a separate `feePayer`, use a signing wallet or
-omit the field to let the position owner pay.
+An external owner and any separate `feePayer` must be signing wallets.
+If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address` on `positionId`, check who owns the position.
+For an invalid `feePayer`, use a signing wallet or omit the field to let
+the position owner pay.
 
 ## Take another route
 
@@ -260,6 +262,13 @@ poll the [operation](/docs/earn/api-overview#operation):
   payout. A recovery returns shares or releases held tokens instead. A `null`
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
+
+A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
+expired without landing. This differs from `expired_cancelable`, where shares
+remain in escrow. A cancellation that ran and failed on chain returns
+`TRANSACTION_FAILED` even when the request stays open.
+[Check the operation](/docs/earn/integration-details#transaction-expiry)
+before retrying.
 
 After submission you can't refresh. While `canCancel` is true, you can
 [request cancellation](/docs/earn/integration-details#cancellation) before

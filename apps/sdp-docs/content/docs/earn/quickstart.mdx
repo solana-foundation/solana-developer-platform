@@ -174,8 +174,9 @@ Keep polling while `nextAction.type` is `wait`. If another action appears,
 follow [its instructions](/docs/earn/integration-details#next-actions).
 
 - `completed` means SDP verified the deposit. Read `result.positionId`.
-- For `failed`, read `error`. [Check the outcome](/docs/earn/api-overview#operation)
-  before preparing a replacement with a new key.
+- For `failed`, check `error.code`. If it's `TRANSACTION_EXPIRED`, [prepare again
+  with a new key](/docs/earn/integration-details#transaction-expiry). For other
+  errors, [check the outcome](/docs/earn/api-overview#operation) before retrying.
 - `cancelled` means nothing was deposited.
 
 ## Next steps

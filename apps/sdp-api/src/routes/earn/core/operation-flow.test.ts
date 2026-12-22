@@ -23,7 +23,11 @@ import {
   operationsPageSchema,
   operationTermsSchema,
 } from "@sdp/types/operations";
-import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import {
+  CONFIG_PROGRAM_ADDRESS,
+  MEMO_PROGRAM_ADDRESS,
+  STAKE_PROGRAM_ADDRESS,
+} from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
   SOL_MINT,
@@ -41,11 +45,14 @@ import {
   generateKeyPair,
   getAddressFromPublicKey,
   getBase58Decoder,
+  getProgramDerivedAddress,
   getSignatureFromTransaction,
+  getSolanaErrorFromJsonRpcError,
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
   pipe,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
@@ -82,6 +89,7 @@ import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
 import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
+import { encodeDiscoveredEarnPositionLocator } from "@/routes/earn/core/discovered-position";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import * as moneyPathEvents from "@/runtime/money-path-events";
@@ -107,11 +115,13 @@ import type {
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
 import * as intentExecution from "@/services/earn/vault-intent-execution.service";
+import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type {
   WalletDepositBuildInput,
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
@@ -885,6 +895,113 @@ describe("Earn customer balances", () => {
     clusterRpc.answer("getTransaction", receipt);
     return { operation, entry, receipt, landed };
   }
+
+  describe.each(["kamino", "veda"] as const)("late signed %s deposits", (provider) => {
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+    const sweep = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileEarnVaultMovements(env)
+        )
+      );
+
+    async function read(id: string) {
+      const detail = await readOperation(await request(`operations/${id}`));
+      const list = await request(`operations?ownerAddress=${owner}&operationIds=${id}`);
+      const page = z.object({ data: operationsPageSchema }).parse(await list.json());
+      expect(page.data.operations).toEqual([detail]);
+      return detail;
+    }
+
+    async function submitLate() {
+      if (provider === "veda") {
+        await seedDepositStrategy("sandbox", provider);
+        vi.mocked(admission.assertVaultDepositAdmissible).mockResolvedValue(provider);
+      }
+      const { operation, entry, receipt, landed } = await externalDeposit(false);
+      await getDb(env).execute(
+        `UPDATE operations SET terms = jsonb_set(terms, '{expiresAt}', '"2020-01-01T00:00:00.000Z"') WHERE id = ?`,
+        [operation.id]
+      );
+      // The wallet may already have sent these exact bytes. The original height limit is 100.
+      vi.mocked(intentExecution.readConfirmedBlockHeight).mockResolvedValue(101n);
+      mocks.broadcast.mockRejectedValueOnce(
+        getSolanaErrorFromJsonRpcError({
+          code: SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+          message: "Transaction simulation failed",
+          data: { err: "BlockhashNotFound", logs: [] },
+        })
+      );
+      const accepted = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation, landed.signed),
+        "late-submit"
+      );
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      await advance();
+      clusterRpc.answer("getSignatureStatuses", { context: { slot: 150 }, value: [null] });
+      vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
+      await sweep();
+      expect(await read(operation.id)).toMatchObject({
+        status: "submitted",
+        nextAction: { type: "wait" },
+        error: null,
+        result: { signature: entry.signature },
+      });
+      return { id: operation.id, receipt };
+    }
+
+    it("reports proven expiry on detail and list before and after the operation worker", async () => {
+      const { id } = await submitLate();
+      vi.mocked(solanaRpc.getTransactionWithReceipt).mockResolvedValueOnce(null);
+      await sweep();
+      const expired = await read(id);
+      expect(expired).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_EXPIRED" },
+        result: { settledAmount: null, settlementOutcome: null },
+      });
+      await getDb(env).execute("UPDATE operations SET next_check_at = now() WHERE id = ?", [id]);
+      await advance();
+      expect(
+        await getDb(env).queryOne("SELECT status, error FROM operations WHERE id = ?", [id])
+      ).toEqual({ status: "failed", error: expired.error });
+      expect(await read(id)).toMatchObject({ status: "failed", error: expired.error });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("settles a wallet broadcast when its receipt appears after the first miss", async () => {
+      const { id } = await submitLate();
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "completed",
+        error: null,
+        result: { settlementOutcome: "delivered" },
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("preserves a finalized execution error after the first miss", async () => {
+      const { id, receipt } = await submitLate();
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: { ...receipt.meta, err: { InstructionError: [0, { Custom: 6001 }] } },
+      });
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_FAILED" },
+      });
+    });
+  });
 
   it("shares one signature lookup across two preparations in the same observer batch", async () => {
     await externalDeposit(false);
@@ -2361,6 +2478,196 @@ describe("Earn customer balances", () => {
   });
 });
 
+async function expectField(response: Response, path: string, reason: string) {
+  expect(response.status, await response.clone().text()).toBe(400);
+  const { error } = await response.json();
+  expect(error).toMatchObject({
+    code: "BAD_REQUEST",
+    details: { errors: [{ path, reason, message: expect.any(String) }] },
+  });
+  expect(error.message).not.toMatch(/\n|send SOL/i);
+}
+
+describe("Earn request validation", () => {
+  async function expectNoPreparation() {
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+    expect(
+      await getDb(env).queryOne(
+        `SELECT (SELECT count(*)::int FROM operations) AS operations,
+              (SELECT count(*)::int FROM earn_wallet_transactions) AS builds,
+              (SELECT count(*)::int FROM idempotency_keys) AS claims`
+      )
+    ).toEqual({ operations: 0, builds: 0, claims: 0 });
+  }
+
+  it.each(["0".repeat(44), "1".repeat(33)])(
+    "rejects malformed base58 or a wrong decoded size in both owner filters (%#)",
+    async (value) => {
+      for (const path of ["earn/positions", "operations"]) {
+        await expectField(
+          await request(`${path}?ownerAddress=${value}`),
+          "ownerAddress",
+          "invalid_address"
+        );
+      }
+    }
+  );
+
+  it("rejects repeated owner filters instead of silently taking the first address", async () => {
+    for (const path of ["earn/positions", "operations"]) {
+      await expectField(
+        await request(`${path}?ownerAddress=${owner}&ownerAddress=invalid`),
+        "ownerAddress",
+        "invalid_type"
+      );
+    }
+  });
+
+  it("returns empty lists for a valid off-curve owner but refuses it as a signer", async () => {
+    const [pda] = await getProgramDerivedAddress({
+      programAddress: MEMO_PROGRAM_ADDRESS,
+      seeds: ["earn"],
+    });
+    for (const [path, key] of [
+      ["earn/positions", "positions"],
+      ["operations", "operations"],
+    ] as const) {
+      const response = await request(`${path}?ownerAddress=${pda}`);
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await response.json()).toMatchObject({ data: { [key]: [], nextCursor: null } });
+    }
+
+    const source = { ownerAddress: pda };
+    for (const fees of [{ feePayer: owner }, { sponsorFees: true }]) {
+      const body = { ...depositBody("10"), source, ...fees };
+      await expectField(
+        await request("earn/deposit", "POST", body, "pda-owner"),
+        "source.ownerAddress",
+        "invalid_signing_address"
+      );
+    }
+    const positionId = encodeDiscoveredEarnPositionLocator({ strategyId, source });
+    await expectField(
+      await request("earn/withdraw", "POST", { positionId, amount: { kind: "all" } }, "pda-exit"),
+      "positionId",
+      "invalid_signing_address"
+    );
+    await expectField(
+      await request("earn/deposit", "POST", { ...depositBody("10"), feePayer: pda }, "pda-payer"),
+      "feePayer",
+      "invalid_signing_address"
+    );
+    await expectNoPreparation();
+  });
+
+  it.each([
+    ["0".repeat(44), "invalid_address"],
+    ["1".repeat(32), "invalid_signing_address"],
+    [CONFIG_PROGRAM_ADDRESS, "invalid_signing_address"],
+    [STAKE_PROGRAM_ADDRESS, "invalid_signing_address"],
+    [TOKEN, "invalid_signing_address"],
+  ])(
+    "rejects unusable deposit sources before building or recording anything (%#)",
+    async (ownerAddress, reason) => {
+      const body = { ...depositBody("10"), source: { ownerAddress } };
+      await expectField(
+        await request("earn/deposit", "POST", body, "bad-source"),
+        "source.ownerAddress",
+        reason
+      );
+      await expectNoPreparation();
+    }
+  );
+
+  it("keeps a real signer's fee shortfall distinct from invalid signing addresses", async () => {
+    const failure = describeVaultSimulationError("InsufficientFundsForFee", {
+      kind: "wallet-pays",
+    });
+    mocks.build.mockRejectedValueOnce(
+      new AppError("BAD_REQUEST", failure.message, { simulation: failure.raw })
+    );
+    const response = await request("earn/deposit", "POST", depositBody("10"), "short-sol");
+    expect(response.status).toBe(400);
+    expect(mocks.build).toHaveBeenCalledOnce();
+    const { error } = await response.json();
+    expect(error.message).toContain("enough SOL");
+    expect(error.details).toEqual({ simulation: failure.raw });
+  });
+
+  it.each(["ownerAddress", "walletId"])("locates a wrong type in source.%s", async (field) => {
+    const body = { ...depositBody("10"), source: { [field]: 123 } };
+    await expectField(
+      await request("earn/deposit", "POST", body, "invalid-source-type"),
+      `source.${field}`,
+      "invalid_type"
+    );
+    await expectNoPreparation();
+  });
+
+  it("reports all invalid inputs without making callers parse the summary", async () => {
+    const response = await request("earn/discovery?page=0&pageSize=101");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {
+        message: expect.not.stringContaining("\n"),
+        details: {
+          errors: [
+            { path: "page", reason: "too_small" },
+            { path: "pageSize", reason: "too_big" },
+          ],
+        },
+      },
+    });
+  });
+
+  it("explains malformed amounts without returning the validation pattern", async () => {
+    const response = await request("earn/deposit", "POST", depositBody("1e6"), "bad-amount");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {
+        message: "Invalid amount.value. Use a decimal amount such as 10.5",
+        details: { errors: [{ path: "amount.value", reason: "invalid_format" }] },
+      },
+    });
+  });
+
+  it("uses the same field errors for discovery, positions, operations and nested amounts", async () => {
+    await expectField(await request("earn/discovery?minApy=2&maxApy=1"), "minApy", "invalid_value");
+    await expectField(
+      await request("earn/discovery?depositMint=invalid"),
+      "depositMint",
+      "invalid_address"
+    );
+    await expectField(await request("earn/positions?discover=true"), "discover", "invalid_value");
+    await expectField(await request("operations?limit=101"), "limit", "too_big");
+    await expectField(
+      await request("operations?unexpected=true"),
+      "unexpected",
+      "unrecognized_key"
+    );
+    await expectField(
+      await request("earn/deposit", "POST", depositBody("0"), "zero"),
+      "amount.value",
+      "invalid_value"
+    );
+    await expectField(
+      await request(
+        "earn/withdraw",
+        "POST",
+        {
+          positionId: "position",
+          amount: { kind: "shares", value: "0" },
+        },
+        "zero-shares"
+      ),
+      "amount.value",
+      "invalid_value"
+    );
+    await expectNoPreparation();
+  });
+});
+
 async function seedOwnerPosition() {
   mocks.withdrawalEnabled = true;
   const positionId = generateEarnPositionId();
@@ -2528,9 +2835,14 @@ describe("embedded Earn sponsorship", () => {
       (await transaction("different", undefined, payer)).signed,
       Buffer.from(getTransactionEncoder().encode(complete)).toString("base64"),
     ];
+    await expectField(
+      await submit("AQID", "undecodable-sponsored"),
+      "signedTransaction",
+      "invalid_format"
+    );
     for (const [index, bytes] of invalid.entries()) {
       const refused = await submit(bytes, `invalid-sponsored-${index}`);
-      expect(refused.status, await refused.clone().text()).toBe(400);
+      await expectField(refused, "signedTransaction", "invalid_value");
     }
     expect(signAsFeePayer).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
@@ -2614,6 +2926,11 @@ describe("embedded Earn sponsorship", () => {
         `unsupported-${index}`
       );
       expect(response.status, await response.clone().text()).toBe(400);
+      if ("feePayer" in extra || "source" in extra) {
+        expect(await response.json()).toMatchObject({
+          error: { details: { errors: [{ path: "sponsorFees", reason: "invalid_value" }] } },
+        });
+      }
     }
     expect(mocks.build).not.toHaveBeenCalled();
   });
