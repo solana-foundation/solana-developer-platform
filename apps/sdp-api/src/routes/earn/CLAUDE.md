@@ -482,8 +482,12 @@ Two or more owners of one provider at the same minimum slot hydrate in one
 (`supportsVaultOwnerBatchRead`); otherwise each owner is read on its own, as is
 every `discoverAll` read. The batched read counts each owner's associated share
 account plus staked shares, so shares in another token account of that mint
-appear only in a single-owner read. Holdings it reports as failed stay
-unavailable. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
+appear only in a single-owner read. An empty answer from it is therefore never
+attached: that owner is read again on its own, at the same minimum slot, and
+only that read can close a position or retire a watch. One extra single-owner
+read per empty holding. The customer-route cron skips the confirmation for a
+watch that an empty balance cannot close yet (`skipEmptyConfirmationFor`).
+Holdings it reports as failed stay unavailable. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
 reads on a strategy's largest holders and prints their request counts; the
 provider guide's "Add a multi-owner position read" has the recipe.
 

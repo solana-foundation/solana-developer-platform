@@ -145,6 +145,7 @@ export interface VaultPositionHydrationOptions {
   /** Read provider-owned holdings once; absence never synthesizes a zero balance. */
   discoverAll?: boolean;
   discoveryObservations?: { completedScopes: Set<string>; rejectedPositionIds: Set<string> };
+  skipEmptyConfirmationFor?: ReadonlySet<string>;
 }
 
 /** Internal read coverage, never an owner claim or an authorization token. */
@@ -397,17 +398,37 @@ function ownersHydrationJob(
             ? read()
             : withMinimumRpcSlot(minimumSlot, read, options.commitment)
       );
+      const unconfirmedEmpty = new Map<string, HydratableVaultPosition[]>();
       for (const snapshot of snapshots) {
         const trustedByReference = trustedByOwner.get(snapshot.owner);
-        if (trustedByReference) {
-          attachSnapshot(hydration, provider, snapshot.owner, trustedByReference, snapshot, slots);
+        if (!trustedByReference) {
+          getLogger().warn(
+            { provider, providerReference: snapshot.providerReference, ownerMismatch: true },
+            "vault position: ignored live snapshot with mismatched identity"
+          );
           continue;
         }
-        getLogger().warn(
-          { provider, providerReference: snapshot.providerReference, ownerMismatch: true },
-          "vault position: ignored live snapshot with mismatched identity"
-        );
+        const positions = trustedByReference.get(snapshot.providerReference);
+        if (
+          positions &&
+          isEarnVaultHoldingEmpty(snapshot) &&
+          positions.some(({ id }) => !options.skipEmptyConfirmationFor?.has(id))
+        ) {
+          const unconfirmed = unconfirmedEmpty.get(snapshot.owner);
+          if (unconfirmed) unconfirmed.push(...positions);
+          else unconfirmedEmpty.set(snapshot.owner, [...positions]);
+          continue;
+        }
+        attachSnapshot(hydration, provider, snapshot.owner, trustedByReference, snapshot, slots);
       }
+      const confirmations = [...unconfirmedEmpty].map(([owner, positions]) =>
+        ownerHydrationJob(hydration, provider, client, { owner, minimumSlot, positions })
+      );
+      const confirmed = await mapSettledWithConcurrency(confirmations, 8, (job) => job.hydrate());
+      confirmed.forEach((result, index) => {
+        const job = confirmations[index];
+        if (job && result.status === "rejected") logHydrationFailure(options, job, result.reason);
+      });
       if (failures.length > 0) {
         throw new PartialEarnVaultPositionReadError(
           snapshots,
