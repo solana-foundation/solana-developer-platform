@@ -47,7 +47,7 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: EARN_GROUPS.customers,
     summary: "List customer wallets",
     description:
-      "Dashboard only. Requires earn.read for this project. Pages the project's customer wallets, newest holding first, with each wallet's open holdings read live and its ledger history. Closed wallets and wallets with no open holding are read from SDP records only.",
+      "Dashboard only. Requires earn.read for this project. Pages the project's customer wallets, newest holding first, with each wallet's open holdings read live and its ledger history. Closed wallets are read from SDP records only.",
     security: [{ clerkBearerAuth: [] }],
     request: { query: earnCustomersQuerySchema },
     responses: {
