@@ -38,6 +38,14 @@ const exited = (ownerAddress: string) => open(ownerAddress, { closedAt: CLOSED_A
 const watch = (ownerAddress: string, overrides?: Parameters<typeof seedEarnCustomerWatch>[3]) =>
   seedEarnCustomerWatch(env, scope, ownerAddress, overrides);
 
+const submitWithdrawal = (positionId: string) =>
+  seedEarnCustomerMovement(env, positionId, {
+    direction: "withdrawal",
+    status: "submitted",
+    amount: "4",
+    payout: null,
+  });
+
 async function openWithdrawalRequest(positionId: string) {
   await getDb(env).execute(
     `INSERT INTO earn_vault_withdrawal_requests
@@ -76,13 +84,7 @@ describe("listEarnCustomerPage", () => {
     { way: "an active watch", seed: () => watch(ALICE) },
     {
       way: "an unsettled movement on an exited position",
-      seed: async () =>
-        seedEarnCustomerMovement(env, await exited(ALICE), {
-          direction: "withdrawal",
-          status: "submitted",
-          amount: "4",
-          payout: null,
-        }),
+      seed: async () => submitWithdrawal(await exited(ALICE)),
     },
     {
       way: "an open withdrawal request on an exited position",
@@ -119,14 +121,21 @@ describe("listEarnCustomerPage", () => {
     expect(await owners({ ownerAddress: BOB })).toEqual({ total: 1, owners: [BOB] });
   });
 
-  it("filters by a strategy's open holdings and past records, counting only the matches", async () => {
+  it("filters active wallets by a strategy's open or pending records, other views by any record", async () => {
     await open(ALICE, { deposit: { status: "submitted", amount: "4" } });
     await exited(BOB);
-    await open(CAROL, { instrument: OTHER_VAULT });
-    await open(DAVE, { instrument: { ...EARN_CUSTOMER_VAULT, provider: "kamino" } });
+    await exited(CAROL);
+    await submitWithdrawal(await open(CAROL, { instrument: OTHER_VAULT }));
+    await submitWithdrawal(await exited(DAVE));
+    await open(ERIN, { instrument: { ...EARN_CUSTOMER_VAULT, provider: "kamino" } });
     const strategy = { provider: "veda", providerReference: "customer-vault" };
-    expect(await owners({ strategy })).toEqual({ total: 2, owners: [ALICE, BOB] });
-    expect(await owners({ strategy, page: 2, pageSize: 1 })).toEqual({ total: 2, owners: [BOB] });
+    expect(await owners({ strategy, view: "active" })).toEqual({ total: 2, owners: [ALICE, DAVE] });
+    expect(await owners({ strategy, view: "closed" })).toEqual({ total: 1, owners: [BOB] });
+    expect(await owners({ strategy, view: "all" })).toEqual({
+      total: 4,
+      owners: [ALICE, BOB, CAROL, DAVE],
+    });
+    expect(await owners({ strategy, page: 2, pageSize: 1 })).toEqual({ total: 4, owners: [BOB] });
   });
 
   it.each([
