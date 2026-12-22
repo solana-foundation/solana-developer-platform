@@ -177,6 +177,8 @@ function reading(label: string): string | null {
 const listSkeleton = () => document.querySelector('[data-earn-loading="customer-wallets"]');
 const walletTable = () => within(screen.getByRole("table", { name: "By wallet" }));
 const findWalletTable = async () => within(await screen.findByRole("table", { name: "By wallet" }));
+const findWallet = (address: string) =>
+  waitFor(() => walletTable().getByRole("button", { name: address }));
 
 function walletCells(table: Awaited<ReturnType<typeof findWalletTable>>) {
   return table
@@ -391,7 +393,7 @@ describe("Customers readings and strategies", () => {
     ]);
   });
 
-  it("reads an open strategy's first wallets once, each with what it holds there", async () => {
+  it("reads an open strategy's first wallets once, and polls only the totals faster", async () => {
     startFakeClock();
     renderCustomers({
       summary: testCustomersSummary([{ ...core, walletCount: 7 }]),
@@ -423,8 +425,11 @@ describe("Customers readings and strategies", () => {
       "/dashboard/prj_test_sandbox/markets/earn/strategy_core"
     );
 
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(listReads().length).toBeGreaterThan(1);
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(summaryReads()).toHaveLength(2);
+    expect(listReads()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(44_000));
+    expect(listReads()).toHaveLength(2);
     expect(previewReads()).toEqual([
       {
         view: "active",
@@ -511,7 +516,7 @@ describe("Customers by wallet", () => {
     );
   });
 
-  it("moves to the last page when a poll leaves the page it was on past the end", async () => {
+  it("moves to the last page when a poll shrinks the list, and forward again once it grows", async () => {
     startFakeClock();
     let total = 59;
     renderCustomers({
@@ -525,13 +530,21 @@ describe("Customers by wallet", () => {
     await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
     await nextPage();
     expect(await screen.findByText("Page 3 of 3")).toBeTruthy();
-    expect(await walletTable().findByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(await findWallet(CUSTOMER_ADDRESS)).toBeTruthy();
 
     total = 50;
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(await screen.findByText("Page 2 of 2")).toBeTruthy();
     expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
     await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
+
+    total = 59;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(await screen.findByText("Page 2 of 3")).toBeTruthy();
+    await nextPage();
+    await expectLastListRead({ view: "active", page: "3", pageSize: "25" });
+    expect(await findWallet(CUSTOMER_ADDRESS)).toBeTruthy();
+    expect(screen.getByText("Page 3 of 3")).toBeTruthy();
   });
 
   it("offers neither pages nor a page size while one page holds every wallet", async () => {
@@ -545,27 +558,44 @@ describe("Customers by wallet", () => {
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   });
 
-  it("holds the last rows until a new filter's read lands", async () => {
-    const first = Promise.withResolvers<Response>();
-    const filtered = Promise.withResolvers<Response>();
+  it("shows only the rows its view, strategy and search name, keeping the last between pages", async () => {
+    let read = Promise.withResolvers<EarnCustomer>();
     renderCustomers({
-      summary: testCustomersSummary([core, plus]),
-      customers: ({ providerReference }) =>
-        providerReference === "plus" ? filtered.promise : first.promise,
+      summary: testCustomersSummary([core, plus], {
+        closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
+      }),
+      customers: async () => listed([await read.promise], { total: 26 }),
     });
+    const lands = async (customer: EarnCustomer) => {
+      read.resolve(customer);
+      expect(await findWallet(customer.ownerAddress)).toBeTruthy();
+      expect(listSkeleton()).toBeNull();
+      read = Promise.withResolvers();
+    };
+    const loads = async (reads: number) => {
+      await waitFor(() => expect(listReads()).toHaveLength(reads));
+      expect(required(listSkeleton()).closest('[aria-busy="true"]')).not.toBeNull();
+      expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
+    };
 
     await screen.findByRole("searchbox");
-    expect(listSkeleton()).not.toBeNull();
-    first.resolve(listed([holdsCore]));
-    await findWalletTable();
-    expect(listSkeleton()).toBeNull();
-
-    await filterByStrategy("Plus USDC");
+    await loads(1);
+    await lands(holdsCore);
+    await nextPage();
     await waitFor(() => expect(listReads()).toHaveLength(2));
     expect(walletTable().getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
-    filtered.resolve(listed([holdsPlus]));
-    expect(await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
-    expect(walletTable().queryByRole("button", { name: CUSTOMER_ADDRESS })).toBeNull();
+    expect(listSkeleton()).toBeNull();
+    await lands(holdsPlus);
+
+    await filterByStrategy("Plus USDC");
+    await loads(3);
+    await lands(holdsCore);
+    searchFor("Tide");
+    await loads(4);
+    await lands(holdsPlus);
+    fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+    await loads(5);
+    await lands(holdsCore);
   });
 
   it("says a new filter's read failed instead of showing the last rows, and retries it", async () => {
@@ -591,21 +621,28 @@ describe("Customers by wallet", () => {
     ).toBeTruthy();
   });
 
-  it("says when no wallet matches and clears only the search from there, at once", async () => {
+  it("says when no wallet matches once that search is read, and clears only the search", async () => {
+    const other = Promise.withResolvers<Response>();
     renderCustomers({
       summary: testCustomersSummary([core, plus]),
       customers: ({ search, providerReference }) => {
+        if (search === "other") return other.promise;
         if (search !== undefined) return listed([]);
         return listed(providerReference === "plus" ? [holdsPlus] : [holdsCore]);
       },
     });
     await findWalletTable();
     await filterByStrategy("Plus USDC");
-    await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS });
+    await findWallet(OTHER_CUSTOMER_ADDRESS);
 
     searchFor("nope");
     expect(await screen.findByText("Nothing matches")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
+    searchFor("other");
+    await waitFor(() => expect(listSkeleton()).not.toBeNull());
+    expect(screen.queryByText("Nothing matches")).toBeNull();
+    other.resolve(listed([]));
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
     expect(searchBox()).toHaveProperty("value", "");
     expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
@@ -632,7 +669,7 @@ describe("Customers by wallet", () => {
     expect(walletTable().getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
     expect(searches()).toEqual(["a"]);
 
-    expect(await walletTable().findByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
+    expect(await findWallet(OTHER_CUSTOMER_ADDRESS)).toBeTruthy();
     expect(searches()).toEqual(["a", "b"]);
   });
 
@@ -679,8 +716,7 @@ describe("Customers by wallet", () => {
     searchFor("Target");
     await waitFor(() => expect(listReads().at(-1)?.search).toBe("Target"));
     await nextPage();
-    const secondPage = async () =>
-      (await findWalletTable()).findByRole("button", { name: OTHER_CUSTOMER_ADDRESS });
+    const secondPage = () => findWallet(OTHER_CUSTOMER_ADDRESS);
 
     fireEvent.click(await secondPage());
     expect(window.location.search).toBe(`${search}&customer=${OTHER_CUSTOMER_ADDRESS}`);
@@ -888,6 +924,8 @@ function renderCustomer(customer: () => EarnCustomer[]) {
   });
 }
 
+const findCustomerAddress = () => screen.findByRole("link", { name: CUSTOMER_ADDRESS });
+
 function customerOperations(): Operation[] {
   const source = { ownerAddress: CUSTOMER_ADDRESS };
   return ["3", "1.999998", "2", "3"].map((value, i): Operation => {
@@ -950,15 +988,35 @@ describe("Customer detail", () => {
     );
   });
 
-  it("says a wallet the read does not return could not load, and still lists its operations", async () => {
+  it.each([
+    { totals: "are still loading", summary: () => new Promise<Response>(() => {}) },
+    { totals: "failed", summary: () => dashboardErrorResponse(500, "read failed") },
+  ])("names the wallet, then what it held, while the totals $totals", async ({ summary }) => {
+    const wallet = Promise.withResolvers<Response>();
+    renderCustomers({
+      summary,
+      customers: () => wallet.promise,
+      search: `?tab=customers&customer=${CUSTOMER_ADDRESS}`,
+    });
+
+    expect(await findCustomerAddress()).toBeTruthy();
+    expect(screen.queryByText("Veda · Closed")).toBeNull();
+    wallet.resolve(listed([exitedCustomer]));
+    expect(await screen.findByText("Veda · Closed")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names a wallet the read does not return without a failure, and lists its operations", async () => {
     vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
       operations: [testEarnOperation({ status: "failed" })],
       nextCursor: null,
     });
     renderCustomer(() => []);
 
-    expect(await screen.findByText("Couldn’t load Earn")).toBeTruthy();
     expect(await screen.findByText("deposit-1")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    expect(await findCustomerAddress()).toBeTruthy();
+    expect(screen.queryByText("Couldn’t load Earn")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add reference" })).toBeNull();
   });
 
