@@ -168,9 +168,9 @@ describe("VedaVaultDirectClient capabilities", () => {
     expect(supportsVaultQueuedWithdraw(client)).toBe(true);
   });
 
-  it("still catalogues — the execution client is a superset, not a replacement", () => {
+  it("catalogues both DeFi and RWA strategies through the execution client", () => {
     expect(client.provider).toBe("veda");
-    expect(client.declaredSupport.sourceKinds).toEqual(["defi"]);
+    expect(client.declaredSupport.sourceKinds).toEqual(["defi", "rwa"]);
     expect(client.declaredSupport.depositTokens).toEqual(["USDC", "OUSD"]);
     expect(typeof client.listStrategies).toBe("function");
   });
