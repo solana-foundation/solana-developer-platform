@@ -816,12 +816,13 @@ async function buildSelectedWithdrawalAction(
     return buildRecoveryAction(c, resolved, position, selected, terms);
   const provider = findEarnProviderId(position.provider);
   if (selected.kind === "queued") {
-    if (selected.terms === undefined) throw internalError("Queued withdrawal terms are missing");
+    if (selected.queued === undefined) throw internalError("Queued withdrawal terms are missing");
     const signing = await strategySigning(c, resolved, "earn.queued_withdraw_request", provider);
     const built = await prepareQueuedStrategyWithdrawal(c.env, {
       actor: context,
       position: queuedPosition,
-      terms: selected.terms,
+      terms: selected.queued.terms,
+      scale: selected.queued.scale,
       ...signing,
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });

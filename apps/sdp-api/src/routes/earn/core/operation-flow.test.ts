@@ -233,6 +233,8 @@ function routeRow(id: EarnWithdrawalRouteId) {
   return route;
 }
 
+const QUEUED_SCALE = { shareDecimals: 9, assetDecimals: 6 };
+
 /** An open exit as the real planner reports it, named and settled by the route table. */
 function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): PlannedWithdrawalExit {
   const route = routeRow(id);
@@ -252,7 +254,7 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
   };
   const choice: PreparedStrategyWithdrawalChoice =
     kind === "queued"
-      ? { id, kind, terms, option, minimumRemainingShares: "1" }
+      ? { id, kind, queued: { terms, scale: QUEUED_SCALE }, option, minimumRemainingShares: "1" }
       : { id, kind, option, providerFee: "0.001" };
   return { route, outcome: { status: "open", choice } };
 }
@@ -4640,7 +4642,10 @@ describe("Earn core operation HTTP flow", () => {
         options: [{ id: "solver_queue" }, { id: "direct" }],
       },
     });
-    expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
+    expect(mocks.queuedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ scale: QUEUED_SCALE })
+    );
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
 
     const unknown = await request(

@@ -1,8 +1,6 @@
 import { notImplemented } from "@sdp/earn/errors";
 import type {
-  EarnVaultParRedemptionQuote,
   EarnVaultParRedemptionRequestPlan,
-  EarnVaultQueuedWithdrawalQuote,
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawalRequestPlan,
   EarnVaultTransactionPlan,
@@ -168,14 +166,9 @@ export function assertQueuePlan(
   }
 }
 
-interface NormalizedAsyncWithdrawalQuote {
-  shares: string;
+export interface AsyncWithdrawalQuoteScale {
   shareDecimals: number;
-  assets: string;
   assetDecimals: number;
-  blockingIssues: EarnVaultQueuedWithdrawalQuote["blockingIssues"];
-  intermediateMint: string | null;
-  intermediateAmount: string | null;
 }
 
 interface NormalizedAsyncWithdrawalPlan extends EarnVaultTransactionPlan {
@@ -244,15 +237,7 @@ function requestFingerprint(input: {
   });
 }
 
-function throwBlockingQuote(quote: {
-  blockingIssues: readonly { code: string; message: string }[];
-}): void {
-  const issue = quote.blockingIssues[0];
-  if (issue)
-    throw badRequest(`Asynchronous withdrawal is not currently available: ${issue.message}`);
-}
-
-async function quoteAndBuildRequest(
+async function buildRequest(
   env: Env,
   input: {
     position: QueuedWithdrawalPosition;
@@ -260,13 +245,11 @@ async function quoteAndBuildRequest(
     rentPayer?: string;
   }
 ): Promise<{
-  quote: NormalizedAsyncWithdrawalQuote;
   plan: NormalizedAsyncWithdrawalPlan;
   mechanism: EarnVaultWithdrawalMechanism;
 }> {
   const deadline = createVaultDeadline();
   const runtime = earnRuntime(env);
-  let quote: NormalizedAsyncWithdrawalQuote;
   let built: NormalizedAsyncWithdrawalPlan;
   const mechanism = asyncMechanism(input.terms);
   try {
@@ -274,11 +257,6 @@ async function quoteAndBuildRequest(
       const client = resolveVaultParRedemptionClient(env, input.position.provider, deadline);
       if (!client) throw notImplemented(input.position.provider, "par redemptions");
       const source = parSource(input.terms);
-      const parQuote: EarnVaultParRedemptionQuote = await client.quoteParRedemption(runtime, {
-        providerReference: input.position.vaultAddress,
-        ...source,
-      });
-      throwBlockingQuote(parQuote);
       const parPlan: EarnVaultParRedemptionRequestPlan = await client.buildParRedemptionRequest(
         runtime,
         {
@@ -311,15 +289,6 @@ async function quoteAndBuildRequest(
           "Par-redemption builder changed the position asset identity or the requested amount"
         );
       }
-      quote = {
-        shares: parQuote.shares,
-        shareDecimals: parQuote.shareDecimals,
-        assets: parQuote.assets,
-        assetDecimals: parQuote.assetDecimals,
-        blockingIssues: parQuote.blockingIssues,
-        intermediateMint: parQuote.intermediateMint,
-        intermediateAmount: parQuote.intermediateAmount,
-      };
       built = {
         ...parPlan,
         expectedRequest: {
@@ -335,13 +304,6 @@ async function quoteAndBuildRequest(
     } else {
       const client = resolveVaultQueuedWithdrawClient(env, input.position.provider, deadline);
       if (!client) throw notImplemented(input.position.provider, "queued vault withdrawals");
-      const queueQuote = await client.quoteQueuedWithdrawal(runtime, {
-        providerReference: input.position.vaultAddress,
-        shares: input.terms.shares,
-        discountBps: input.terms.discountBps,
-        deadlineSeconds: input.terms.deadlineSeconds,
-      });
-      throwBlockingQuote(queueQuote);
       const queuePlan = await client.buildQueuedWithdrawalRequest(runtime, {
         providerReference: input.position.vaultAddress,
         owner: input.position.ownerAddress,
@@ -351,15 +313,6 @@ async function quoteAndBuildRequest(
         ...(input.rentPayer === undefined ? {} : { rentPayer: input.rentPayer }),
       });
       assertQueuePlan(queuePlan, input.position, input.terms);
-      quote = {
-        shares: queueQuote.shares,
-        shareDecimals: queueQuote.shareDecimals,
-        assets: queueQuote.assets,
-        assetDecimals: queueQuote.assetDecimals,
-        blockingIssues: queueQuote.blockingIssues,
-        intermediateMint: null,
-        intermediateAmount: null,
-      };
       built = {
         ...queuePlan,
         expectedRequest: {
@@ -382,7 +335,7 @@ async function quoteAndBuildRequest(
       `Asynchronous withdrawal builder returned a ${built.cluster} plan for the configured ${cluster} cluster`
     );
   }
-  return { quote, plan: built, mechanism };
+  return { plan: built, mechanism };
 }
 
 async function broadcastQueuedAction(
@@ -501,6 +454,7 @@ export async function buildWalletQueuedWithdrawalRequest(
     actor: QueuedWithdrawalActor;
     position: QueuedWithdrawalPosition;
     terms: AsyncWithdrawalTermsInput;
+    scale: AsyncWithdrawalQuoteScale;
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
@@ -511,7 +465,7 @@ export async function buildWalletQueuedWithdrawalRequest(
 ): Promise<WalletQueuedWithdrawalBuiltTransaction> {
   const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
   const feePayer = queuedActionFeePayer(input, input.position.ownerAddress);
-  const { quote, plan, mechanism } = await quoteAndBuildRequest(env, {
+  const { plan, mechanism } = await buildRequest(env, {
     position: input.position,
     terms: input.terms,
     rentPayer: feePayer,
@@ -543,8 +497,8 @@ export async function buildWalletQueuedWithdrawalRequest(
     request_address: plan.requestAddress,
     shares: plan.expectedRequest.shares,
     quoted_assets: plan.expectedRequest.assets,
-    share_decimals: quote.shareDecimals,
-    asset_decimals: quote.assetDecimals,
+    share_decimals: input.scale.shareDecimals,
+    asset_decimals: input.scale.assetDecimals,
     intermediate_mint: plan.expectedRequest.intermediateMint,
     intermediate_amount: plan.expectedRequest.intermediateAmount,
     discount_bps: plan.expectedRequest.discountBps,
