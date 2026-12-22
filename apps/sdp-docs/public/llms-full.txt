@@ -2460,7 +2460,9 @@ poll the [operation](/docs/earn/api-overview#operation):
 
 A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
 expired without landing. This differs from `expired_cancelable`, where shares
-remain in escrow. [Check the operation](/docs/earn/integration-details#transaction-expiry)
+remain in escrow. A cancellation that ran and failed on chain returns
+`TRANSACTION_FAILED` even when the request stays open.
+[Check the operation](/docs/earn/integration-details#transaction-expiry)
 before retrying.
 
 After submission you can't refresh. While `canCancel` is true, you can
@@ -38499,7 +38501,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Filters apply before pagination. An operation may have advanced since it matched the filter. For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
+- **`200`** Filters apply before pagination. An operation may have advanced since it matched the filter. For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
 
   - **`data`** · `object` · required
 
@@ -39233,7 +39235,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
+- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
 
   - **`data`** · `object` · required
 

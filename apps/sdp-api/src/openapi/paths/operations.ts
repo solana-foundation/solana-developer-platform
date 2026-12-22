@@ -39,7 +39,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       ),
   });
   const transactionFailure =
-    "For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`. See [retry guidance](/docs/earn/integration-details#transaction-expiry).";
+    "For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).";
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,

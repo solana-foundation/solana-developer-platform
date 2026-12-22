@@ -215,6 +215,13 @@ function fakeLedger(current: EarnVaultWithdrawalRequestRow) {
   } as unknown as EarnVaultWithdrawalRequestsRepository;
 }
 
+function cancellationHistory(receipt: ReturnType<typeof historicalTransaction> | null) {
+  return {
+    getTransaction: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue(receipt) }),
+    getSignaturesForAddress: vi.fn(),
+  };
+}
+
 const emptyRpc = {
   getTransaction: vi.fn(),
   getSignaturesForAddress: vi.fn(),
@@ -734,46 +741,56 @@ describe("queued withdrawal reconciliation", () => {
     );
   });
 
-  it("makes an expired unknown cancellation retryable only after proving the PDA is live", async () => {
-    const current = request({ status: "cancelling", nonce: "7" });
-    const ledger = fakeLedger(current);
-    provider.client = {
-      readQueuedWithdrawalRequest: vi.fn().mockResolvedValue({
-        requestAddress: REQUEST_ADDRESS,
-        status: "expiredCancelable",
-        request: {
+  it.each([
+    { receipt: null, code: "TRANSACTION_EXPIRED" },
+    {
+      receipt: historicalTransaction(1_700_000_000, "AccountNotFound"),
+      code: "TRANSACTION_FAILED",
+    },
+  ])(
+    "classifies an unknown cancellation as $code when the queue is still live",
+    async ({ receipt, code }) => {
+      const rpc = cancellationHistory(receipt);
+      const current = request({ status: "cancelling", nonce: "7" });
+      const ledger = fakeLedger(current);
+      provider.client = {
+        readQueuedWithdrawalRequest: vi.fn().mockResolvedValue({
           requestAddress: REQUEST_ADDRESS,
-          providerReference: VAULT,
-          owner: OWNER,
-          nonce: "7",
-          assetMint: TOKEN_MINT,
-          shares: "10",
-          assets: "9.9",
-          creationTimestamp: "1700000000",
-          maturityTimestamp: "1700000060",
-          deadlineTimestamp: "1700000120",
           status: "expiredCancelable",
-        },
-      }),
-    };
+          request: {
+            requestAddress: REQUEST_ADDRESS,
+            providerReference: VAULT,
+            owner: OWNER,
+            nonce: "7",
+            assetMint: TOKEN_MINT,
+            shares: "10",
+            assets: "9.9",
+            creationTimestamp: "1700000000",
+            maturityTimestamp: "1700000060",
+            deadlineTimestamp: "1700000120",
+            status: "expiredCancelable",
+          },
+        }),
+      };
 
-    await expect(
-      reconcileAction(env, ledger, action({ action: "cancel" }), null, {
-        rpc: emptyRpc as never,
-        currentHeight: 2n,
-      })
-    ).resolves.toBe("failed");
-    expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        actionId: "earn_vault_withdrawal_action_test",
-        failureCode: "TRANSACTION_EXPIRED",
-        nonce: "7",
-        quotedAssets: "9.9",
-      })
-    );
-    expect(ledger.advanceAction).not.toHaveBeenCalled();
-    expect(ledger.advanceRequest).not.toHaveBeenCalled();
-  });
+      await expect(
+        reconcileAction(env, ledger, action({ action: "cancel" }), null, { rpc, currentHeight: 2n })
+      ).resolves.toBe("failed");
+      expect(rpc.getTransaction).toHaveBeenCalledExactlyOnceWith(
+        action().signature,
+        expect.objectContaining({ commitment: "finalized" })
+      );
+      expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actionId: "earn_vault_withdrawal_action_test",
+          failureCode: code,
+          ...(receipt ? { failureReason: "AccountNotFound" } : { nonce: "7", quotedAssets: "9.9" }),
+        })
+      );
+      expect(ledger.advanceAction).not.toHaveBeenCalled();
+      expect(ledger.advanceRequest).not.toHaveBeenCalled();
+    }
+  );
 
   describe.each(["solver_queue", "operator_redemption"] as const)(
     "expired %s creates",
@@ -1038,7 +1055,7 @@ describe("queued withdrawal reconciliation", () => {
 
     await expect(
       reconcileAction(env, ledger, action({ action: "cancel", status: "submitted" }), null, {
-        rpc: emptyRpc as never,
+        rpc: cancellationHistory(null),
         currentHeight: 2n,
       })
     ).resolves.toBe("failed");
@@ -1240,37 +1257,85 @@ describe("queued withdrawal reconciliation", () => {
     expect(projection).not.toHaveProperty("quotedAssets");
   });
 
-  it("makes an expired unknown par cancellation retryable when its PDA remains live", async () => {
-    const current = parRequest({ status: "cancelling" });
-    const ledger = fakeLedger(current);
+  function liveParCancellation() {
+    const identity = {
+      requestAddress: PAR_REQUEST_ADDRESS,
+      owner: OWNER,
+      intermediateMint: INTERMEDIATE_MINT,
+      intermediateAmount: "10.25",
+    };
     parProvider.client = {
       readParRedemptionRequest: vi.fn().mockResolvedValue({
         requestAddress: PAR_REQUEST_ADDRESS,
         status: "pending",
-        request: {
-          requestAddress: PAR_REQUEST_ADDRESS,
-          providerReference: VAULT,
-          owner: OWNER,
-          intermediateMint: INTERMEDIATE_MINT,
-          intermediateAmount: "10.25",
-        },
+        request: { ...identity, providerReference: VAULT },
       }),
+      decodeParRedemptionLifecycleEvents: vi
+        .fn()
+        .mockResolvedValue([
+          { ...identity, kind: "redemptionCancelled", occurredAt: "1700000001" },
+        ]),
     };
+    return fakeLedger(parRequest({ status: "cancelling" }));
+  }
 
+  it("projects a finalized cancellation from the same receipt when the provider still shows it open", async () => {
+    const ledger = liveParCancellation();
+    const rpc = cancellationHistory(historicalTransaction());
+    const cancel = action({ action: "cancel", status: "submitted" });
     await expect(
-      reconcileAction(env, ledger, action({ action: "cancel", status: "submitted" }), null, {
-        rpc: emptyRpc as never,
-        currentHeight: 2n,
+      reconcileAction(env, ledger, cancel, null, { rpc, currentHeight: 2n })
+    ).resolves.toBe("advanced");
+    expect(rpc.getTransaction).toHaveBeenCalledTimes(1);
+    expect(ledger.advanceRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "cancelled",
+        closingSignature: cancel.signature,
       })
-    ).resolves.toBe("failed");
-    expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith({
-      actionId: "earn_vault_withdrawal_action_test",
-      organizationId: "org_test",
-      failureCode: "TRANSACTION_EXPIRED",
-      failureReason: "Cancellation blockhash expired while the par redemption remained open",
-      lastIndexError: null,
-    });
+    );
+    expect(ledger.advanceAction).toHaveBeenCalledWith(
+      expect.objectContaining({ toStatus: "finalized" })
+    );
+    expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      receipt: null,
+      code: "TRANSACTION_EXPIRED",
+      reason: "Cancellation blockhash expired while the par redemption remained open",
+    },
+    {
+      receipt: historicalTransaction(1_700_000_000, "AccountNotFound"),
+      code: "TRANSACTION_FAILED",
+      reason: "AccountNotFound",
+    },
+  ])(
+    "classifies an unknown par cancellation as $code when its PDA remains live",
+    async ({ receipt, code, reason }) => {
+      const rpc = cancellationHistory(receipt);
+      const ledger = liveParCancellation();
+
+      await expect(
+        reconcileAction(env, ledger, action({ action: "cancel", status: "submitted" }), null, {
+          rpc,
+          currentHeight: 2n,
+        })
+      ).resolves.toBe("failed");
+      expect(rpc.getTransaction).toHaveBeenCalledExactlyOnceWith(
+        action().signature,
+        expect.objectContaining({ commitment: "finalized" })
+      );
+      expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actionId: "earn_vault_withdrawal_action_test",
+          organizationId: "org_test",
+          failureCode: code,
+          failureReason: reason,
+        })
+      );
+    }
+  );
 
   it("bounds reusable par-request history at creation and records operator fulfillment", async () => {
     const current = parRequest({ status: "pending" });

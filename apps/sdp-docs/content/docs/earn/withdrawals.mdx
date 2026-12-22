@@ -260,7 +260,9 @@ poll the [operation](/docs/earn/api-overview#operation):
 
 A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
 expired without landing. This differs from `expired_cancelable`, where shares
-remain in escrow. [Check the operation](/docs/earn/integration-details#transaction-expiry)
+remain in escrow. A cancellation that ran and failed on chain returns
+`TRANSACTION_FAILED` even when the request stays open.
+[Check the operation](/docs/earn/integration-details#transaction-expiry)
 before retrying.
 
 After submission you can't refresh. While `canCancel` is true, you can
