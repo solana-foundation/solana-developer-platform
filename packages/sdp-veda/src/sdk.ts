@@ -581,12 +581,12 @@ async function sponsorMissingAtaCreates(
   held?: Address
 ): Promise<readonly Instruction[]> {
   const created = createdAtaAddresses(instructions);
-  const [known, read] = await Promise.all(
+  const reads = await Promise.all(
     [created.filter((ata) => ata === held), created.filter((ata) => ata !== held)].map((atas) =>
       initializedAccounts(shared.rpc, shared.commitment, atas)
     )
   );
-  const existing = new Set([...(known ?? []), ...(read ?? [])]);
+  const existing = new Set(reads.flatMap((found) => [...found]));
   return chargeAtaCreationRentTo(withoutExistingAtaCreates(instructions, existing), sponsor);
 }
 
