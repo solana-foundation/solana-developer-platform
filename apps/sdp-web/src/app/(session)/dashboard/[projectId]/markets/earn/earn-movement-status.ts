@@ -150,7 +150,7 @@ export function isCancellingExit(operation: EarnMovementProgress): boolean {
   );
 }
 
-/** Where a withdrawal its provider holds stands, as the strategy record and Activity say. */
+/** Where a withdrawal its provider holds stands, as the record, Activity and Strategies say. */
 export type ProviderRequestState =
   /** Its payment window ended unpaid (`expired_cancelable`), so it is there to cancel. */
   | "ready"

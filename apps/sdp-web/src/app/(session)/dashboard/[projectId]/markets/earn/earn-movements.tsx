@@ -78,11 +78,10 @@ import {
   isEarnMovement,
   movementSettlement,
   movementTokenAmount,
-  requestPastWaiting,
   returnedShares,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
-import { cancellationUnderWay } from "./earn-pending-exit";
+import { earnInFlightReasonKey } from "./earn-pending-exit";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnCancelledNote } from "./earn-withdrawal-route-copy";
@@ -131,12 +130,8 @@ function movementReason(
 ): string | undefined {
   if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
-    const request = requestPastWaiting(operation);
-    // Its word says it: Withdrawal expired.
-    if (request === "ready") return undefined;
-    if (request === "checking") return t("DashboardMarkets.strategyRecord.requestChecking");
-    const { status } = cancellationUnderWay(operation, operations) ?? operation;
-    return t(`DashboardEarn.core.status.${status}` as const);
+    const reason = earnInFlightReasonKey(operation, operations);
+    return reason && t(reason);
   }
   if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
   const settlement = movementSettlement(operation);

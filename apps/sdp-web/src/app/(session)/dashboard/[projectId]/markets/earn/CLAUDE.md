@@ -57,7 +57,9 @@ as the deposit picker for the project's own shelf. A strategy takes its
 deposit mint and can accept funding swaps on mainnet if deposits settle
 atomically. The total appears after discovery. A position's status is its
 newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
-as a word and its reason, or how much a pending withdrawal has pending. While a
+as a word and its reason, or how much a pending withdrawal has pending. The
+reason comes from `earnInFlightReasonKey`, which Activity reads too, so while SDP
+checks how a request closed both say Checking outcome. While a
 withdrawal is under way its exit reads Withdraw more, and one that can be
 cancelled reads Cancel alone, since the record it opens has the other verbs (see
 Pending withdrawals). SDP names a deposit's position only once it lands, so a
@@ -284,8 +286,9 @@ previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the withdrawals the strategy's provider holds, or
 held, for the project's custody wallets (`strategyRecordRequests`), each in the
-state the API last recorded (`providerRequestState`, which Activity reads too:
-`result.withdrawalRequest.status`, never a deadline against the clock):
+state the API last recorded (`providerRequestState`, which Activity and
+Strategies read too: `result.withdrawalRequest.status`, never a deadline against
+the clock):
 Withdrawal expired (`expired_cancelable`, with `sharesRecoverableAfter`),
 Withdrawal pending (from `paymentCanStartAt`), Checking outcome
 (`closed_or_unknown`, or an end its withdrawal has not reached, neither of which
