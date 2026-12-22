@@ -17,6 +17,7 @@ import type { MovementId } from "@sdp/types/movements";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
+  type OperationStatus,
   type OperationWithdrawalRequest,
   operationResponseSchema,
   operationSchema,
@@ -1094,19 +1095,21 @@ describe("Earn customer balances", () => {
   it("commits an owner transaction's fee together with its settlement", async () => {
     const { operation } = await externalDeposit(false);
     const write = networkFees.insertNetworkFee;
-    const committedStatus: unknown[] = [];
+    const committedStatus: (OperationStatus | undefined)[] = [];
     vi.spyOn(networkFees, "insertNetworkFee").mockImplementation(async (tx, fee) => {
       const written = await write(tx, fee);
       // Another connection sees only what has committed, so a crash here loses neither.
-      committedStatus.push(
-        await getDb(env).queryOne("SELECT status FROM operations WHERE id = ?", [operation.id])
+      const committed = await getDb(env).queryOne<{ status: OperationStatus }>(
+        "SELECT status FROM operations WHERE id = ?",
+        [operation.id]
       );
+      committedStatus.push(committed?.status);
       return written;
     });
 
     await observe();
 
-    expect(committedStatus).toEqual([{ status: "prepared" }]);
+    expect(committedStatus).toEqual(["prepared"]);
     expect(await recordedFees()).toMatchObject([{ operation_id: operation.id, lamports: 5_000 }]);
   });
 
