@@ -25,10 +25,10 @@ async function chainWith(deployments: readonly PlumeVaultDeployment[]) {
   vi.spyOn(rpcFactory, "createClusterRpc").mockReturnValue(f.rpc);
   return f;
 }
-function priceVaults(unavailable: readonly PlumeVaultDeployment[] = []) {
+function priceVaults(unavailable: readonly PlumeVaultDeployment[] = [], nBndPrice = 2) {
   return vi.spyOn(plumeApi, "plumeRequest").mockImplementation(async (path, schema) => {
     if (unavailable.some((vault) => path === pricePath(vault))) throw priceUnavailable;
-    return schema.parse({ price: path === pricePath(nBnd) ? 2 : 1.25 });
+    return schema.parse({ price: path === pricePath(nBnd) ? nBndPrice : 1.25 });
   });
 }
 const readForOwners = (holdings: readonly EarnVaultOwnerHolding[]) =>
@@ -147,6 +147,36 @@ describe("Plume multi-owner position read", () => {
       });
     }
   );
+
+  it("fails only the holdings of a vault whose price gives no computable value", async () => {
+    const f = await chainWith([nOpal, nBnd]);
+    priceVaults([], 1e39);
+    await f.setHolding(holderB, nBnd.shareMint, 1_000_000n);
+    const outOfRange = { message: "Amount is out of range" };
+
+    const read = await readForOwners([
+      holding(holderA, nBnd),
+      holding(holderA, nOpal),
+      holding(holderB, nBnd),
+    ]);
+
+    expect(read.snapshots).toEqual([
+      {
+        providerReference: nOpal.shareMint,
+        owner: holderA,
+        cluster: nOpal.cluster,
+        shares: "10",
+        withdrawableShares: "10",
+        tokenMint: usdc,
+        shareMint: nOpal.shareMint,
+        tokenValue: "12.5",
+      },
+    ]);
+    expect(read.failures).toMatchObject([
+      { owner: holderA, providerReference: nBnd.shareMint, cause: outOfRange },
+      { owner: holderB, providerReference: nBnd.shareMint, cause: outOfRange },
+    ]);
+  });
 
   it("fails only the holding whose reference is not an approved vault, without reading it", async () => {
     const f = await chainWith([nOpal]);
