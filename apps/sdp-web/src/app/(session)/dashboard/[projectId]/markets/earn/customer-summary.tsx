@@ -123,7 +123,7 @@ export function useCustomerStats(figures: ReturnType<typeof customerFigures>): E
       label: t("DashboardMarkets.customers.earned"),
       value: figures.earned.display,
       hint: figures.earned.exact
-        ? t("DashboardMarkets.overview.earnedCaption", { amount: figures.earned.exact })
+        ? t("DashboardMarkets.customers.earnedCaption", { amount: figures.earned.exact })
         : t("DashboardMarkets.customers.earningsHint"),
     },
   ];

@@ -26,7 +26,7 @@ import { earnVaultHoldingValue } from "./earn-vault-holding";
  * behind its earnings (`costBasis`, `earned`), each null while the ledger can't state it.
  */
 export type EarnCustodyPosition = EarnVaultPosition &
-  Pick<EarnCorePosition, "costBasis" | "costBasisKnown" | "earned">;
+  Pick<EarnCorePosition, "costBasis" | "costBasisKnown" | "earned" | "attribution">;
 
 /** Strategy discovery and live positions shared by every Earn product. */
 async function requestJson<T>(path: string): Promise<{ status: number; body: T | undefined }> {

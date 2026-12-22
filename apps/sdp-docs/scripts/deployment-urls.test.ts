@@ -1,11 +1,46 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_SDP_API_URL, DEFAULT_SDP_DOCS_URL, toDeploymentUrls } from "@sdp/types/site";
+import {
+  DEFAULT_SDP_API_URL,
+  DEFAULT_SDP_DOCS_URL,
+  resolveSdpDeploymentUrls,
+  toDeploymentUrls,
+} from "@sdp/types/site";
 
 const devnet = {
   docsUrl: "https://platform-devnet.solana.com/docs",
   apiUrl: "https://sdp-api-devnet.solana.com",
 };
+
+describe("devnet discovery", () => {
+  it("pairs the sandbox docs with the sandbox API and preserves explicit overrides", () => {
+    assert.deepEqual(resolveSdpDeploymentUrls({ docsUrl: devnet.docsUrl }), devnet);
+    const preview = { docsUrl: "https://preview.example/docs", apiUrl: devnet.apiUrl };
+    assert.deepEqual(resolveSdpDeploymentUrls(preview), preview);
+  });
+
+  it("serves sandbox links even when only the API URL is configured", async () => {
+    process.env.NEXT_PUBLIC_SDP_API_URL = devnet.apiUrl;
+    delete process.env.NEXT_PUBLIC_SDP_DOCS_URL;
+    const { GET } = await import("@/app/docs/api/skill/route");
+    const response = await GET();
+    assert.equal(response.status, 200);
+    const skill = await response.text();
+    // The table names both hosts in inline code. Every navigable link stays on devnet.
+    const links = [...skill.matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map(([, url]) => url);
+    assert.ok(links.includes(`${devnet.docsUrl}.md`));
+    assert.ok(links.includes(`${devnet.docsUrl}/ai/llms.txt`));
+    assert.ok(links.includes(`${devnet.apiUrl}/openapi.json`));
+    assert.ok(
+      links.every(
+        (url) => url.startsWith(devnet.docsUrl) || url === `${devnet.apiUrl}/openapi.json`
+      )
+    );
+    assert.ok(
+      skill.includes("| Production (mainnet-beta) | `https://platform.solana.com/docs.md`")
+    );
+  });
+});
 
 describe("toDeploymentUrls", () => {
   it("leaves production's text as it is", () => {

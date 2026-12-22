@@ -368,38 +368,34 @@ describe("DvpCreateWorkspace", () => {
   // PRO-1951. An issued token can carry a transfer hook. Picking one says so at
   // the field, and Continue stays disabled, instead of a 400 at the very end.
   it("refuses a transfer-hook token at the field, before any amount is typed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            mint: {
-              decimals: 6,
-              name: "Test Bond",
-              symbol: "TBOND",
-              tokenProgram: SPL_TOKEN_PROGRAMS["token-2022"],
-              eligible: false,
-              blockedBy: "TransferHook",
-            },
-          },
-        }),
-      })
-    );
     renderForm();
-
     fillPartyA();
     fillPartyB(PARTY_B);
-    fillAssetMint();
-    fillCashMint();
-    fillAmounts();
 
+    // Only the asset has a hook. Let the cash mint use the eligible response.
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        data: {
+          mint: {
+            decimals: 6,
+            name: "Test Bond",
+            symbol: "TBOND",
+            tokenProgram: SPL_TOKEN_PROGRAMS["token-2022"],
+            eligible: false,
+            blockedBy: "TransferHook",
+          },
+        },
+      })
+    );
+    fillAssetMint();
     expect(
       await screen.findByText(
         "This token runs a transfer hook, which SDP can't settle, cancel or reclaim yet. Pick another token."
       )
     ).toBeTruthy();
+
+    fillCashMint();
+    fillAmounts();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /continue/i }).hasAttribute("disabled")).toBe(true)
     );

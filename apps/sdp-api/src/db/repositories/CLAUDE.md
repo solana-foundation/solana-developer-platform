@@ -228,7 +228,7 @@ Things that will bite:
   Open and unknown requests reserve their amounts separately, never a second time
   through retained backing.
 - **A missing network fee is unknown, never zero.**
-  `operation_attempt_network_fees` (0324) holds what a landed transaction paid
+  `operation_attempt_network_fees` (0328) holds what a landed transaction paid
   the network and who paid it: one row per attempt, first write wins, and only
   when the receipt's fee payer is the one the attempt's own build names. A null
   `landed_at` means no read had the block time yet, and only a later read fills
@@ -240,7 +240,7 @@ Things that will bite:
   transaction instead. It is reporting only: a failed write logs
   `sdp_api_earn_network_fee_write_failed`, settlement carries on, and nothing
   that moves money reads the table. Known gaps: anything that landed before
-  0324, an owner's own broadcast or a custody execution that failed on chain, a
+  0328, an owner's own broadcast or a custody execution that failed on chain, a
   custody execution another account paid for, and a queued cancel proven by its
   closing event instead of its receipt.
 - **Ids are heterogeneous by design.** History keeps the ids the projection
