@@ -8,6 +8,7 @@ import {
   EARN_MOVEMENT_TRANSITIONS,
   EARN_TERMINAL_MOVEMENT_STATUSES,
 } from "@sdp/types/earn";
+import type { EarnProviderReportStatus } from "@sdp/types/earn-provider-orders";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -226,6 +227,11 @@ describe("Unified earn movement ledger (postgres)", () => {
       );
     }
 
+    const report = (status: EarnProviderReportStatus) => ({
+      status,
+      changedAt: new Date().toISOString(),
+    });
+
     /** A deposit whose source transaction is final and whose provider delivery is not. */
     async function openOrder() {
       const { movement } = await ledger.createSignedVaultDepositIntent(
@@ -301,43 +307,44 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBeNull();
     });
 
-    it("marks and clears an unreported order once, only in its own scope", async () => {
+    it("changes an open order's report status once, only in its own scope", async () => {
       const order = await openOrder();
       await getDb(env).execute(
         `UPDATE earn_movements SET provider_data = '{"kept":"yes"}'::jsonb WHERE id = ?`,
         [order.movementId]
       );
-      const unreported = { observedAt: "2026-12-22T00:00:00.000Z" };
       const elsewhere = [
         { ...order, organizationId: ORG_OTHER },
         { ...order, projectId: "other-project" },
         { ...order, environment: "production" as const },
       ];
-      for (const other of elsewhere)
-        expect(await ledger.markProviderOrderUnreported({ ...other, unreported })).toBeNull();
-      expect(await ledger.markProviderOrderUnreported({ ...order, unreported })).toMatchObject({
-        status: "confirmed",
-        settled_at: null,
-        provider_data: { kept: "yes", providerOrderUnreported: unreported },
-      });
-      expect(await ledger.markProviderOrderUnreported({ ...order, unreported })).toBeNull();
-      for (const other of elsewhere)
-        expect(await ledger.clearProviderOrderUnreported(other)).toBeNull();
-      expect((await ledger.clearProviderOrderUnreported(order))?.provider_data).toEqual({
-        kept: "yes",
-      });
-      expect(await ledger.clearProviderOrderUnreported(order)).toBeNull();
+      // An order starts as expected, so recording that is no change.
+      expect(
+        await ledger.transitionProviderReport({ ...order, report: report("expected") })
+      ).toBeNull();
+      for (const status of ["unreported", "expected"] as const) {
+        const change = { report: report(status) };
+        for (const other of elsewhere)
+          expect(await ledger.transitionProviderReport({ ...other, ...change })).toBeNull();
+        const changed = await ledger.transitionProviderReport({ ...order, ...change });
+        expect(changed).toMatchObject({ status: "confirmed", settled_at: null });
+        expect(changed?.provider_data).toEqual({ kept: "yes", providerReport: change.report });
+        expect(await ledger.transitionProviderReport({ ...order, ...change })).toBeNull();
+      }
     });
 
     it("leaves a held order to its hold", async () => {
       const order = await openOrder();
-      const observedAt = new Date().toISOString();
       await ledger.holdProviderOrderMovement({
         ...order,
-        hold: { reason: "identity_mismatch", message: "Contradictory receipt", observedAt },
+        hold: {
+          reason: "identity_mismatch",
+          message: "Contradictory receipt",
+          observedAt: new Date().toISOString(),
+        },
       });
       expect(
-        await ledger.markProviderOrderUnreported({ ...order, unreported: { observedAt } })
+        await ledger.transitionProviderReport({ ...order, report: report("unreported") })
       ).toBeNull();
     });
 
@@ -349,13 +356,11 @@ describe("Unified earn movement ledger (postgres)", () => {
       };
       expect(await claimedAfter("30 seconds")).toBe(0);
       expect(await claimedAfter("61 seconds")).toBe(1);
-      await ledger.markProviderOrderUnreported({
-        ...order,
-        unreported: { observedAt: new Date().toISOString() },
-      });
+      await ledger.transitionProviderReport({ ...order, report: report("unreported") });
       expect(await claimedAfter("55 minutes")).toBe(0);
       expect(await claimedAfter("61 minutes")).toBe(1);
-      await ledger.clearProviderOrderUnreported(order);
+      await ledger.transitionProviderReport({ ...order, report: report("expected") });
+      expect(await claimedAfter("30 seconds")).toBe(0);
       expect(await claimedAfter("61 seconds")).toBe(1);
     });
 

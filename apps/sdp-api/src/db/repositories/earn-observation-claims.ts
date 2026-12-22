@@ -6,6 +6,11 @@ import {
   EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_UNPROJECTED_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
+import {
+  EARN_INITIAL_PROVIDER_REPORT_STATUS,
+  EARN_PROVIDER_REPORT_STATUSES,
+  type EarnProviderReportStatus,
+} from "@sdp/types/earn-provider-orders";
 import type { DatabaseClient } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-redemption-release.repository";
@@ -19,10 +24,18 @@ export const EARN_RECOVERY_LEASE_SECONDS = 60;
 export const EARN_FAST_OBSERVATION_LEASE_SECONDS = 10;
 /** Shared transport failures retry without retiring otherwise healthy rows. */
 export const EARN_OBSERVATION_RETRY_MS = 5_000;
-/** Wait between checks of an open provider order: hourly once it is marked unreported. */
-export const EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL = `CASE
-              WHEN provider_data -> 'providerOrderUnreported' IS NULL THEN interval '1 minute'
-              ELSE interval '1 hour' END`;
+/** An open provider order's report status, as `providerReportStatusFromData` reads it. */
+export const EARN_PROVIDER_REPORT_STATUS_SQL = `COALESCE(provider_data #>> '{providerReport,status}', '${EARN_INITIAL_PROVIDER_REPORT_STATUS}')`;
+
+const providerOrderCheckIntervals = {
+  expected: "1 minute",
+  unreported: "1 hour",
+} as const satisfies Record<EarnProviderReportStatus, string>;
+/** Wait between checks of an open provider order. */
+export const EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL = `CASE ${EARN_PROVIDER_REPORT_STATUS_SQL}
+  ${EARN_PROVIDER_REPORT_STATUSES.map(
+    (status) => `WHEN '${status}' THEN interval '${providerOrderCheckIntervals[status]}'`
+  ).join("\n  ")} END`;
 
 const tables = {
   movement: "earn_movements",

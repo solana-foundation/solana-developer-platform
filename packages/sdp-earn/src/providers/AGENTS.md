@@ -282,10 +282,13 @@ A pending or recovery-required response must not invent delivery.
 A conflicting identity or finalized amount creates a durable settlement hold;
 automatic provider reads stop until the evidence is investigated. Unknown
 statuses and inaccessible orders remain pending with structured diagnostics.
-Report an order the provider doesn't show as a `not_visible` observation with
-its HTTP status. A 404 that lasts a day past source finality marks the order
-unreported: it stays open, its operation says so, and checks drop from every
-minute to hourly. A 403 never does.
+If the provider can hide an order from SDP for good, such as another tenant's,
+report it as a `not_visible` observation with its HTTP status. A 404 that lasts
+a day past source finality makes the order `unreported`: it stays open, its
+operation says so, and checks drop from every minute to hourly. A 403 never
+does. If a 404 only means the provider hasn't indexed the transaction yet, as on
+Plume, return `processing` instead, so an order that is a day old counts as an
+overdue delivery.
 Registry tests refuse to put a deployed provider-order integration on the shelf without this
 observation capability. Keep an unfinished integration off the shelf and undeployed.
 

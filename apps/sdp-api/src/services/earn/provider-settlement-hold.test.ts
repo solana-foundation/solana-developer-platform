@@ -1,5 +1,6 @@
 import {
-  providerOrderUnreportedFromData,
+  EARN_PROVIDER_REPORT_STATUSES,
+  providerReportStatusFromData,
   providerSettlementHoldFromData,
 } from "@sdp/types/earn-provider-orders";
 import { describe, expect, it } from "vitest";
@@ -24,18 +25,22 @@ describe("persisted provider settlement holds", () => {
   });
 });
 
-describe("persisted unreported marks", () => {
-  it("distinguishes an absent mark from a valid mark", () => {
-    expect(providerOrderUnreportedFromData({})).toBeNull();
-    const unreported = { observedAt: "2026-12-22T00:00:00.000Z" };
-    expect(providerOrderUnreportedFromData({ providerOrderUnreported: unreported })).toEqual(
-      unreported
-    );
+describe("persisted provider report status", () => {
+  const changedAt = "2026-12-22T00:00:00.000Z";
+  it("starts every order as expected, then reads the recorded status", () => {
+    expect(providerReportStatusFromData({})).toBe("expected");
+    for (const status of EARN_PROVIDER_REPORT_STATUSES)
+      expect(providerReportStatusFromData({ providerReport: { status, changedAt } })).toBe(status);
   });
-  it.each([null, {}, { observedAt: "bad" }, { observedAt: "2026-12-22T00:00:00.000Z", by: "x" }])(
-    "rejects malformed present mark %j",
-    (mark) => {
-      expect(() => providerOrderUnreportedFromData({ providerOrderUnreported: mark })).toThrow();
-    }
-  );
+  it.each([
+    null,
+    {},
+    { changedAt },
+    { status: "unreported" },
+    { status: "future_status", changedAt },
+    { status: "unreported", changedAt: "bad" },
+    { status: "unreported", changedAt, by: "x" },
+  ])("rejects malformed present report %j", (providerReport) => {
+    expect(() => providerReportStatusFromData({ providerReport })).toThrow();
+  });
 });

@@ -2,7 +2,7 @@ import { resetWisdomTreeTokenCache } from "@sdp/earn/providers/wisdomtree/connec
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { EarnMovementDirection } from "@sdp/types/earn";
-import { providerOrderUnreportedFromData } from "@sdp/types/earn-provider-orders";
+import { providerReportStatusFromData } from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { getBase58Decoder } from "@solana/kit";
@@ -190,7 +190,7 @@ async function openOrder(direction: EarnMovementDirection, source = SOURCE) {
   };
   return {
     read,
-    mark: async () => providerOrderUnreportedFromData((await read()).provider_data),
+    report: async () => providerReportStatusFromData((await read()).provider_data),
     /** Poll once with the source final for `age`, and the last check long enough ago to be due. */
     pollAfter: async (age: string) => {
       await setTime("chain_finalized_at", age);
@@ -306,7 +306,6 @@ const OPEN = {
   shares_out: null,
   token_amount_settled: null,
 };
-const MARK = { observedAt: expect.any(String) };
 
 describe("an order the provider does not report", () => {
   // Each order is for 100; `delivered` is what its own delivery credits.
@@ -350,15 +349,15 @@ describe("an order the provider does not report", () => {
 
       await order.pollAfter("1 hour");
       expect(await order.read()).toMatchObject(OPEN);
-      expect(await order.mark()).toBeNull();
+      expect(await order.report()).toBe("expected");
       await order.pollAfter("25 hours");
       expect(await order.read()).toMatchObject(OPEN);
-      expect(await order.mark()).toEqual(MARK);
+      expect(await order.report()).toBe("unreported");
       expect(solanaReads()).toEqual([]);
 
       orders.set(SOURCE, reported(direction, SOURCE, DELIVERY));
       await order.pollAfter("26 hours");
-      expect(await order.mark()).toBeNull();
+      expect(await order.report()).toBe("expected");
       expect(solanaReads()).toEqual([DELIVERY, DELIVERY, SOURCE, SOURCE]);
       expect(await order.read()).toMatchObject(
         delivered === 100
@@ -388,7 +387,7 @@ describe("an order the provider does not report", () => {
     expect(await first.read()).toMatchObject({ status: "finalized", shares_out: "100" });
     await second.pollAfter("25 hours");
     expect(await second.read()).toMatchObject(OPEN);
-    expect(await second.mark()).toEqual(MARK);
+    expect(await second.report()).toBe("unreported");
 
     orders.set(SECOND_SOURCE, reported("deposit", SECOND_SOURCE, DELIVERY));
     await expect(second.pollAfter("26 hours")).rejects.toThrow(
@@ -414,12 +413,12 @@ describe("an order the provider does not report", () => {
         );
       const order = await openOrder(direction);
       await order.pollAfter("23 hours 58 minutes");
-      expect(await order.mark()).toBeNull();
+      expect(await order.report()).toBe("expected");
       expect(marksLogged()).toEqual([]);
 
       await order.pollAfter("24 hours 1 minute");
       const marked = await order.read();
-      expect(await order.mark()).toEqual(MARK);
+      expect(await order.report()).toBe("unreported");
       expect(marksLogged()).toHaveLength(1);
 
       orderReads.length = 0;
@@ -442,7 +441,7 @@ describe("an order the provider does not report", () => {
     orders.set(SOURCE, { status: 403, body: { message: "Not allowed for this user" } });
     await order.pollAfter("25 hours");
     expect(orderReads).toEqual([`GET /api/orders/hash/${SOURCE}`]);
-    expect(await order.mark()).toBeNull();
+    expect(await order.report()).toBe("expected");
     expect(await order.read()).toMatchObject(OPEN);
   });
 
@@ -456,11 +455,11 @@ describe("an order the provider does not report", () => {
   ])("drops the mark on $answer and goes back to checking every minute", async ({ reply }) => {
     const order = await openOrder("deposit");
     await order.pollAfter("25 hours");
-    expect(await order.mark()).toEqual(MARK);
+    expect(await order.report()).toBe("unreported");
 
     orders.set(SOURCE, reply);
     await order.pollWithLastCheck("61 minutes");
-    expect(await order.mark()).toBeNull();
+    expect(await order.report()).toBe("expected");
     expect(await order.read()).toMatchObject(OPEN);
     orderReads.length = 0;
     await order.pollWithLastCheck("61 seconds");
@@ -474,7 +473,7 @@ describe("an order the provider does not report", () => {
     await expect(order.pollWithLastCheck("61 minutes")).rejects.toThrow(
       "Earn provider settlement reconciliation failed"
     );
-    expect(await order.mark()).toEqual(MARK);
+    expect(await order.report()).toBe("unreported");
     expect(await order.read()).toMatchObject(OPEN);
   });
 });

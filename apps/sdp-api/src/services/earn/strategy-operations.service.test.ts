@@ -2582,8 +2582,8 @@ describe("projected errors and statuses", () => {
       chain_finalized_at: "2026-12-20T00:00:00.000Z",
     };
     const observedAt = "2026-12-21T00:00:00.000Z";
-    const providerOrderUnreported = { observedAt };
-    mocks.movement.mockResolvedValue({ ...settling, provider_data: { providerOrderUnreported } });
+    const providerReport = { status: "unreported", changedAt: observedAt };
+    mocks.movement.mockResolvedValue({ ...settling, provider_data: { providerReport } });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       status: "settling",
       nextAction: { type: "wait", reason: "Waiting for the provider to report this order" },
@@ -2593,13 +2593,20 @@ describe("projected errors and statuses", () => {
     mocks.movement.mockResolvedValue({
       ...settling,
       provider_data: {
-        providerOrderUnreported,
+        providerReport,
         providerSettlementHold: { reason: "identity_mismatch", message: "Conflict", observedAt },
       },
     });
     expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
       nextAction: { type: "wait", reason: "Provider settlement requires investigation" },
       error: { code: "PROVIDER_SETTLEMENT_MISMATCH" },
+    });
+    mocks.movement.mockResolvedValue({
+      ...settling,
+      provider_data: { providerReport: { ...providerReport, status: "expected" } },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      nextAction: { type: "wait", reason: "Waiting for provider settlement" },
     });
   });
 

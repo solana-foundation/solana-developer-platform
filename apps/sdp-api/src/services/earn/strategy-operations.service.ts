@@ -3,7 +3,8 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import {
-  providerOrderUnreportedFromData,
+  type EarnProviderReportStatus,
+  providerReportStatusFromData,
   providerSettlementHoldFromData,
 } from "@sdp/types/earn-provider-orders";
 import type {
@@ -91,12 +92,16 @@ export function isTerminalOperation(operation: Operation): boolean {
 
 const CONFIRMATION = "Waiting for transaction confirmation";
 const SETTLEMENT = "Waiting for provider settlement";
-const PROVIDER_REPORT = "Waiting for the provider to report this order";
+/** What an open provider order waits for, by its report status. */
+const PROVIDER_WAITS = {
+  expected: SETTLEMENT,
+  unreported: "Waiting for the provider to report this order",
+} as const satisfies Record<EarnProviderReportStatus, string>;
 
 /** What submitted work's evidence reports, and what a caller waits for until it is final. */
 interface ObservedProgress {
   status: OperationStatus;
-  waitingFor: typeof CONFIRMATION | typeof SETTLEMENT | typeof PROVIDER_REPORT | null;
+  waitingFor: typeof CONFIRMATION | (typeof PROVIDER_WAITS)[EarnProviderReportStatus] | null;
 }
 
 /** What a provider withdrawal request's lifecycle says about its operation. */
@@ -144,10 +149,7 @@ function movementProgress(movement: EarnMovementRow): ObservedProgress {
         return { status: "submitted", waitingFor: CONFIRMATION };
       return {
         status: "settling",
-        waitingFor:
-          providerOrderUnreportedFromData(movement.provider_data) === null
-            ? SETTLEMENT
-            : PROVIDER_REPORT,
+        waitingFor: PROVIDER_WAITS[providerReportStatusFromData(movement.provider_data)],
       };
     case "processing":
     case "pending_approval":

@@ -11,10 +11,11 @@ import {
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
 import {
-  type EarnProviderOrderUnreported,
+  EARN_PROVIDER_REPORT_TRANSITIONS,
+  type EarnProviderReport,
   type EarnProviderSettlement,
   type EarnProviderSettlementHold,
-  earnProviderOrderUnreportedSchema,
+  earnProviderReportSchema,
   earnProviderSettlementHoldSchema,
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
@@ -33,6 +34,7 @@ import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repo
 import {
   claimSelectedEarnObservations,
   EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
+  EARN_PROVIDER_REPORT_STATUS_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
@@ -545,8 +547,8 @@ export interface EarnMovementsRepository {
   advanceVaultMovement(input: AdvanceVaultMovementInput): Promise<EarnMovementRow | null>;
   /**
    * Claim open provider orders due another check: a minute after the last one,
-   * or an hour once the order is marked unreported. An unreadable last check
-   * holds that row and lets the others proceed.
+   * or an hour while the order is `unreported`. An unreadable last check holds
+   * that row and lets the others proceed.
    */
   claimProviderOrderMovements(input: {
     environment: SdpEnvironment;
@@ -558,14 +560,13 @@ export interface EarnMovementsRepository {
     input: ProviderOrderKey & { hold: EarnProviderSettlementHold }
   ): Promise<EarnMovementRow | null>;
   /**
-   * Mark an open order the provider has not reported. It stays open and settles
-   * as before. Null when it settled, was held or already carries the mark.
+   * Move an open order's report status from a source its table allows. The order
+   * stays open and settles as before. Null when it settled, was held or already
+   * has the status.
    */
-  markProviderOrderUnreported(
-    input: ProviderOrderKey & { unreported: EarnProviderOrderUnreported }
+  transitionProviderReport(
+    input: ProviderOrderKey & { report: EarnProviderReport }
   ): Promise<EarnMovementRow | null>;
-  /** Drop the unreported mark. Null when the order is no longer open or carries none. */
-  clearProviderOrderUnreported(input: ProviderOrderKey): Promise<EarnMovementRow | null>;
   /**
    * Record irreversible Solana finality for a provider-order leg without
    * claiming that the provider has economically settled it. Guarded to a
@@ -699,8 +700,8 @@ export interface PositionLedgerTotals {
   openWithdrawalRequestCount: number;
   /**
    * Movements and requests that changed at or after `changedSince`. Financial
-   * transitions bump `updated_at`, as do a provider order's hold and unreported
-   * mark, which change what its operation says; scheduling and polling writes
+   * transitions bump `updated_at`, as do a provider order's hold and report
+   * status, which change what its operation says; scheduling and polling writes
    * leave it alone.
    */
   recentChangeCount: number;
@@ -2276,35 +2277,23 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return row ? mapMovementRow(row) : null;
     },
 
-    async markProviderOrderUnreported(input) {
-      const unreported = earnProviderOrderUnreportedSchema.parse(input.unreported);
+    async transitionProviderReport(input) {
+      const report = earnProviderReportSchema.parse(input.report);
       const row = await db
         .prepare(`UPDATE earn_movements
-        SET provider_data=jsonb_set(provider_data, '{providerOrderUnreported}', ?::jsonb),
+        SET provider_data=jsonb_set(provider_data, '{providerReport}', ?::jsonb),
             updated_at=sdp_iso_now()
         WHERE ${OPEN_PROVIDER_ORDER_SQL}
-          AND provider_data -> 'providerOrderUnreported' IS NULL
+          AND ${EARN_PROVIDER_REPORT_STATUS_SQL}=ANY(?::text[])
         RETURNING *`)
         .bind(
-          JSON.stringify(unreported),
+          JSON.stringify(report),
           input.movementId,
           input.organizationId,
           input.projectId,
-          input.environment
+          input.environment,
+          [...EARN_PROVIDER_REPORT_TRANSITIONS[report.status]]
         )
-        .first<Record<string, unknown>>();
-      return row ? mapMovementRow(row) : null;
-    },
-
-    async clearProviderOrderUnreported(input) {
-      const row = await db
-        .prepare(`UPDATE earn_movements
-        SET provider_data=provider_data - 'providerOrderUnreported',
-            updated_at=sdp_iso_now()
-        WHERE ${OPEN_PROVIDER_ORDER_SQL}
-          AND provider_data -> 'providerOrderUnreported' IS NOT NULL
-        RETURNING *`)
-        .bind(input.movementId, input.organizationId, input.projectId, input.environment)
         .first<Record<string, unknown>>();
       return row ? mapMovementRow(row) : null;
     },

@@ -405,11 +405,14 @@ metadata with no owner credit is a conflict, while omitted token metadata or
 owner fields remains unknown. Health counts held movements separately from
 provider polling and delivery lag.
 
-An order the provider still answers 404 for a day after source finality is
-marked `providerOrderUnreported`. Its wait reason says so, its checks drop from
-every minute to hourly, and health counts it in `provider_unreported` instead
-of delivery lag. The mark never decides settlement, and any other answer clears
-it. A 403 never sets it, because SDP's own access failing must stay overdue.
+An open order's report status is `expected` or `unreported`
+(`EARN_PROVIDER_REPORT_STATUSES`). It turns `unreported` when the provider still
+reports it `not_visible` with a 404 a day after source finality, and back on any
+other answer. While `unreported`, its wait reason says so, its checks drop from
+every minute to hourly, and health counts it in `provider_unreported` instead of
+delivery lag. The status never decides settlement. Two answers stay `expected`,
+and so overdue: a 403, which is SDP's own access failing, and Plume's 404, which
+only means Plume hasn't indexed the transaction yet.
 
 ## Replacement boundary
 
@@ -480,7 +483,7 @@ settled share units with the live balance after the settlement window. Group
 claims on the same holding before comparing summary balances. A change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
 withholds `earned` only: the balance may predate it. Financial transitions move
-`updated_at`, as do a provider order's hold and unreported mark; polling never
+`updated_at`, as do a provider order's hold and report status; polling never
 does, so it never flaps `earned`. A position uses only its own ledger. The summary combines every claim it collapses into one physical
 holding, and its totals are null while `costBasisCoverage` is `unknown`.
 

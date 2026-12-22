@@ -2959,9 +2959,10 @@ describe("Earn durable recovery health", () => {
     expect(await unreportedCount("sandbox")).toBe(0);
     expect((await health()).provider_poll).toBeGreaterThan(1_700);
 
-    await ledger.markProviderOrderUnreported({
+    const changedAt = new Date().toISOString();
+    await ledger.transitionProviderReport({
       ...order,
-      unreported: { observedAt: new Date().toISOString() },
+      report: { status: "unreported", changedAt },
     });
     expect(await unreportedCount("sandbox")).toBe(1);
     expect(await unreportedCount("production")).toBe(0);
@@ -2976,7 +2977,7 @@ describe("Earn durable recovery health", () => {
     );
     expect((await health()).provider_poll).toBeGreaterThan(3_590);
 
-    await ledger.clearProviderOrderUnreported(order);
+    await ledger.transitionProviderReport({ ...order, report: { status: "expected", changedAt } });
     expect(await unreportedCount("sandbox")).toBe(0);
     expect((await health()).provider_delivery).toBeGreaterThan(86_300);
   });

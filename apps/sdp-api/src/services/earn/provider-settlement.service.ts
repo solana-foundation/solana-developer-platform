@@ -11,7 +11,7 @@ import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import {
   type EarnProviderSettlement,
   type EarnProviderSettlementObservation,
-  providerOrderUnreportedFromData,
+  providerReportStatusFromData,
 } from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
@@ -215,7 +215,7 @@ async function reconcileProviderOrder(
       },
       "Earn provider order is not ready for settlement"
     );
-  await trackUnreportedOrder(ledger, movement, candidate.observation);
+  await recordProviderReport(ledger, movement, candidate.observation);
   if (candidate.phase === "recovery_required")
     getLogger().warn(
       {
@@ -267,35 +267,27 @@ async function reconcileProviderOrder(
 }
 
 /**
- * Mark an order the provider has not reported a day after its source transaction finalized,
- * and drop the mark on any other answer. Only a 404 counts: a 403 is SDP's own access
- * failing, which has to stay overdue. The mark decides nothing about settlement.
+ * An order is `unreported` while its provider still answers 404 a day after the source
+ * transaction finalized, and `expected` on any other answer. A 403 is SDP's own access
+ * failing, which has to stay overdue. The status decides nothing about settlement.
  */
-async function trackUnreportedOrder(
+async function recordProviderReport(
   ledger: EarnMovementsRepository,
   movement: EarnMovementRow,
   observation: EarnProviderSettlementObservation | undefined
 ): Promise<void> {
+  const missing = observation?.reason === "not_visible" && observation.httpStatus === 404;
+  const status = missing && isDeliveryOverdue(movement) ? "unreported" : "expected";
+  if (status === providerReportStatusFromData(movement.provider_data)) return;
   const { environment } = currentClusterScope();
-  const unreported = observation?.reason === "not_visible" && observation.httpStatus === 404;
-  const marked = providerOrderUnreportedFromData(movement.provider_data) !== null;
-  if (unreported === marked) return;
-  const order = {
+  const recorded = await ledger.transitionProviderReport({
     movementId: movement.id,
     organizationId: movement.organization_id,
     projectId: movement.project_id,
     environment,
-  };
-  if (!unreported) {
-    await ledger.clearProviderOrderUnreported(order);
-    return;
-  }
-  if (!isDeliveryOverdue(movement)) return;
-  const recorded = await ledger.markProviderOrderUnreported({
-    ...order,
-    unreported: { observedAt: new Date().toISOString() },
+    report: { status, changedAt: new Date().toISOString() },
   });
-  if (recorded !== null)
+  if (recorded !== null && status === "unreported")
     getLogger().warn(
       {
         movementId: movement.id,

@@ -9,6 +9,7 @@ import { sqlLiteralList } from "@/db/postgres-utils";
 import {
   EARN_OBSERVATION_PREDICATES,
   EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
+  EARN_PROVIDER_REPORT_STATUS_SQL,
 } from "./earn-observation-claims";
 import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-redemption-release.repository";
 
@@ -98,7 +99,7 @@ export async function readEarnRecoveryHealth(
       WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NULL
-        AND provider_data -> 'providerOrderUnreported' IS NULL
+        AND ${EARN_PROVIDER_REPORT_STATUS_SQL} = 'expected'
       UNION ALL
       SELECT 'queued_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM earn_vault_withdrawal_requests request
@@ -148,7 +149,7 @@ export async function readEarnRecoveryHealth(
       FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NULL
-        AND provider_data -> 'providerOrderUnreported' IS NOT NULL`,
+        AND ${EARN_PROVIDER_REPORT_STATUS_SQL} = 'unreported'`,
     Array.from({ length: 11 }, () => environment)
   );
   return rows.map((row) => ({

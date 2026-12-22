@@ -34,10 +34,14 @@ they never reopen automatic reconciliation. Mutable issuer reports remain
 retryable; finalized chain contradictions require investigation. Telemetry still
 uses one database round trip and no RPC calls per environment per minute.
 
-An order its provider still answers 404 for a day after source finality is
-unreported. It moves from `provider_delivery` to `provider_unreported`, with
-the same persistent `held_count`, and logs `earn_provider_order_unreported`
-when it is marked. SDP can't tell whether the assets were delivered, so alert
-on a positive count and ask the provider. These orders are checked hourly
-instead of every minute, and `provider_poll` still reports a late check. A 403
-is SDP's own access failing, so it stays in `provider_delivery`.
+If the provider still answers that it has no such order (404) a day after source
+finality, the order becomes `unreported`. It logs
+`earn_provider_order_unreported` and moves from `provider_delivery` to
+`provider_unreported`, with the same persistent `held_count`. SDP can't tell
+whether the assets were delivered, so alert on a positive count and ask the
+provider. These orders are checked hourly instead of every minute, and
+`provider_poll` still reports a late check.
+
+Only a WisdomTree 404 does this today. A 403 is SDP's own access failing, and a
+Plume 404 means Plume hasn't indexed the transaction yet, so both stay in
+`provider_delivery`.
