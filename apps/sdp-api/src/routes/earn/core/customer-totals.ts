@@ -9,7 +9,7 @@ import type {
 } from "@sdp/types/earn-core";
 import { internalError } from "@/lib/errors";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
-import type { EarnPositionHolding } from "@/routes/earn/position-summary";
+import { compareWireStrings, type EarnPositionHolding } from "@/routes/earn/position-summary";
 
 type LiveHolding = Pick<
   EarnPositionHolding,
@@ -33,7 +33,7 @@ function sumByMint(amounts: readonly { tokenMint: string; value: string | null }
     const value = sumSignedDecimalAmounts(known);
     if (value === undefined) throw internalError("Earn customer amount is not a decimal");
     return { tokenMint, value };
-  });
+  }).sort((left, right) => compareWireStrings(left.tokenMint, right.tokenMint));
 }
 
 function viewOwners(

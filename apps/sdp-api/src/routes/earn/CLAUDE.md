@@ -470,7 +470,7 @@ watch no such position claims) or a pending ledger on a tracked history
 position (`pendingLedgerPositionsSql`, the facts `aggregatePositionLedgers`
 sums); `closed` while it is only in `listCustomerHistory`. Reuse the exported
 SQL fragments; never copy a predicate. Wallets sort by their newest holding,
-then address, and `total` counts the same filtered set. Only the page's open
+open or exited, then address, and `total` counts the same filtered set. Only the page's open
 holdings are read live, through `hydrateEarnPositionRows` as the summary reads
 them; membership never depends on that read. A holding the read proves empty
 is left out, one it could not read stays without values, and a closed page or
