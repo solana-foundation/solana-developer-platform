@@ -2,7 +2,7 @@
 import type { Operation } from "@sdp/types/operations";
 import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { SWRConfig, useSWRConfig } from "swr";
+import { SWRConfig, unstable_serialize, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import {
@@ -229,7 +229,7 @@ it("polls all active work and only one recent history page", async () => {
   expect(transport.mock.calls.every(([path]) => !String(path).includes("cursor="))).toBe(true);
 });
 
-it("ends a withdrawal in the same read as the cancellation that took it back", async () => {
+it("ends a withdrawal in the same read, and the same draw, as the cancellation that took it back", async () => {
   vi.useFakeTimers();
   const withdrawal = testPendingWithdrawal();
   const cancellation = testCancellation(withdrawal, { createdAt: "2026-11-14T00:00:00Z" });
@@ -242,6 +242,19 @@ it("ends a withdrawal in the same read as the cancellation that took it back", a
     return page(remote.filter(({ id }) => query.get("operationIds")?.split(",").includes(id)));
   });
   const cache = new Map();
+  // React draws once the tick that wrote is over, so this is what a page could show.
+  const drawn = new Set<string>();
+  const write = cache.set.bind(cache);
+  const toastKey = unstable_serialize(earnQueryKeys.operation(cancellation.id));
+  cache.set = (key, value) => {
+    queueMicrotask(() => {
+      const listed = cache
+        .get(earnQueryKeys.operations())
+        ?.data?.operations.find(({ id }: Operation) => id === withdrawal.id);
+      drawn.add(`${cache.get(toastKey)?.data?.status} ${listed?.status}`);
+    });
+    return write(key, value);
+  };
   const { result } = renderHook(
     () => ({
       feed: useEarnOperations(),
@@ -261,7 +274,9 @@ it("ends a withdrawal in the same read as the cancellation that took it back", a
     { ...cancellation, status: "completed", nextAction: null },
     { ...withdrawal, status: "cancelled", nextAction: null, canCancel: false },
   ];
+  drawn.clear();
   await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect([...drawn]).toEqual(["completed cancelled"]);
   expect(result.current.toast.operation?.status).toBe("completed");
   expect(statuses()).toEqual(["cancel-withdrawal-1 completed", "withdrawal-1 cancelled"]);
   expect(reads).toEqual(["cancel-withdrawal-1,withdrawal-1"]);

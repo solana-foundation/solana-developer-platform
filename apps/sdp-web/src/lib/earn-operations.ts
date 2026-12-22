@@ -228,21 +228,23 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
       const feed = cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
       return readOperations(withWithdrawalsTakenBack(ids, feed?.operations));
     },
+    // Written in one tick, so one draw shows it all: a toast reads its operation and a list reads
+    // the feed, and neither may show an ending before the other.
     publish: async (operations) => {
-      await Promise.all(
-        operations.map((operation) =>
+      await Promise.all([
+        ...operations.map((operation) =>
           mutate<Operation>(
             earnQueryKeys.operation(operation.id),
             (current) => preferredObservation(current, operation),
             { revalidate: false }
           )
-        )
-      );
-      await mutate<EarnOperationsFeed>(
-        earnQueryKeys.operations(),
-        (current) => (current ? observeInEarnFeed(current, operations) : current),
-        { revalidate: false }
-      );
+        ),
+        mutate<EarnOperationsFeed>(
+          earnQueryKeys.operations(),
+          (current) => (current ? observeInEarnFeed(current, operations) : current),
+          { revalidate: false }
+        ),
+      ]);
     },
     reportProgress: async (progress) => {
       await mutate<EarnObservationProgress>(earnQueryKeys.operationProgress(), progress, {

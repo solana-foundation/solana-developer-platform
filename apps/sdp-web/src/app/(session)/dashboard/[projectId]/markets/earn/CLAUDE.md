@@ -146,7 +146,8 @@ checks a provider:
   pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set
   as the cancellation is submitted), so nothing here works it out or overrides
   `canCancel`. The shared observer reads the two together
-  (`withWithdrawalsTakenBack`), so both change in one answer.
+  (`withWithdrawalsTakenBack`) and writes what it read in one tick, so both
+  change in one draw.
 - **There is one Cancel.** `canCancelWithdrawal` (the API's `canCancel` on a
   pending withdrawal) decides it everywhere, and `EarnCancelSection` is the only
   place it happens. The section opens where Deposit and Withdraw do, calls
