@@ -5,6 +5,7 @@ import { ArrowUpRightIcon } from "lucide-react";
 import { redirect } from "next/navigation";
 import { loadMainnetAccess } from "@/app/(session)/dashboard/[projectId]/settings/mainnet-access-load";
 import { MainnetAccessSection } from "@/app/(session)/dashboard/[projectId]/settings/mainnet-access-section";
+import { AccountActions } from "@/components/account-actions";
 import { SdpProductLockup } from "@/components/auth-page-shell";
 import { externalLinkProps } from "@/components/homepage/homepage-links";
 import { betaLabel, sandboxOnBeta } from "@/flags";
@@ -13,7 +14,6 @@ import { getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { requestMemberRole } from "@/lib/sdp-api";
 import { getSdpAuth } from "@/lib/sdp-auth";
-import { MainnetAccessAccountActions } from "./mainnet-access-account-actions";
 
 /**
  * Where an organization waits on a deployment that serves mainnet only until SDP turns mainnet
@@ -46,7 +46,7 @@ export default async function MainnetAccessPage() {
           productName={t("Shared.authShell.productName")}
           betaLabel={beta ? t("Shared.authShell.beta") : null}
         />
-        <MainnetAccessAccountActions />
+        <AccountActions />
       </div>
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 pt-12">
         <div className="flex flex-col gap-3">

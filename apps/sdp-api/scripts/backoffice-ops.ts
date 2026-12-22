@@ -7,6 +7,7 @@
  *   backoffice-ops mainnet-access reset --organization-id <id> --operator <who> --reason <why> --ticket <HOO-…>
  *   backoffice-ops mainnet-access set-country --organization-id <id> --country <CC> --operator … --reason … --ticket …
  *   backoffice-ops payment-request-expiry <check|backfill>
+ *   backoffice-ops terms-notice check
  *   backoffice-ops earn-strategy <pause|resume> --environment <env> --scope <strategy id or provider> [flags]
  */
 import { closeDatabasePools } from "@/db/client";

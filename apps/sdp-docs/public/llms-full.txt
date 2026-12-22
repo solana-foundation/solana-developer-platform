@@ -2814,6 +2814,10 @@ for devnet deposits and withdrawals in a Next.js app.
 - Check the [strategy's availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
   Mainnet has a [$10 million minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size),
   which Veda vaults skip.
+- Before a customer first uses Earn, show a clear notice that links the
+  [Terms of Use](https://platform.solana.com/terms) and
+  [Privacy Policy](https://solana.com/privacy-policy), and have them accept both.
+  The Terms of Use require this and suggest wording.
 - Check investor eligibility with the issuer. SDP checks the organization's
   declared jurisdiction separately.
 - Confirm any [project limits](/docs/earn/deposits#project-limits) by funding

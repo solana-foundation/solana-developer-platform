@@ -56,13 +56,19 @@ case "${ACTION}" in
     fi
     args=(payment-request-expiry "${ACTION#payment-expiry-}")
     ;;
+  terms-notice-check)
+    if [[ -n "${ORGANIZATION_ID}${COUNTRY}${REASON}${TICKET}${release_sha}" ]]; then
+      echo 'Leave the other fields blank for the terms notice.' >&2; exit 1
+    fi
+    args=(terms-notice check)
+    ;;
   *) echo 'Invalid action.' >&2; exit 1 ;;
 esac
 
 joined="$(IFS='|'; echo "${args[*]}")"
 echo "args=${joined}" >> "${GITHUB_OUTPUT}"
 gated=false
-if [[ "${TARGET}" == "prod" && "${ACTION}" != "status" ]]; then gated=true; fi
+if [[ "${TARGET}" == "prod" && "${ACTION}" != "status" && "${ACTION}" != "terms-notice-check" ]]; then gated=true; fi
 echo "gated=${gated}" >> "${GITHUB_OUTPUT}"
 echo "release_sha=${release_sha}" >> "${GITHUB_OUTPUT}"
 printf 'Target: %s\n\n    backoffice-ops %s\n' "${TARGET}" "${args[*]}" >> "${GITHUB_STEP_SUMMARY}"

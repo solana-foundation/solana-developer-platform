@@ -149,6 +149,17 @@
     "bodyUnavailableNoSandbox": "Mainnet requests aren't open yet.",
     "trySandbox": "Try the sandbox"
   },
+  "termsAcceptance": {
+    "title": "Accept the Terms of Use",
+    "body": "Read and accept the current terms for {organization} to continue to the dashboard.",
+    "accept": "Accept and continue",
+    "failed": "Couldn't record your acceptance: {error}",
+    "askAdminTitle": "An Admin needs to accept the Terms of Use",
+    "askAdminBody": "Ask an Admin of {organization} to sign in and accept the current terms. You can use the dashboard after that. API keys keep working.",
+    "readTerms": "Read the terms",
+    "checkAgain": "Check again",
+    "openingOrganization": "Opening your organization"
+  },
   "mainnetAccess": {
     "title": "Mainnet",
     "description": "An admin can request mainnet access for {organization}. SDP reviews the request before enabling access.",
