@@ -160,7 +160,9 @@ signs it without changing it, and so does the `feePayer` if you set one. Send th
 signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
-broadcasts it.
+broadcasts it. If you submit late, a `202` still means SDP accepted the
+transaction for tracking. [Check for expiry](/docs/earn/integration-details#transaction-expiry)
+on the operation before preparing another deposit.
 
 For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.

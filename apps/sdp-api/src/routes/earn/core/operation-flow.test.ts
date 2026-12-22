@@ -42,10 +42,12 @@ import {
   getAddressFromPublicKey,
   getBase58Decoder,
   getSignatureFromTransaction,
+  getSolanaErrorFromJsonRpcError,
   getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
   pipe,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
@@ -111,6 +113,7 @@ import type {
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
@@ -877,6 +880,113 @@ describe("Earn customer balances", () => {
     clusterRpc.answer("getTransaction", receipt);
     return { operation, entry, receipt, landed };
   }
+
+  describe.each(["kamino", "veda"] as const)("late signed %s deposits", (provider) => {
+    const advance = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+    const sweep = () =>
+      runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileEarnVaultMovements(env)
+        )
+      );
+
+    async function read(id: string) {
+      const detail = await readOperation(await request(`operations/${id}`));
+      const list = await request(`operations?ownerAddress=${owner}&operationIds=${id}`);
+      const page = z.object({ data: operationsPageSchema }).parse(await list.json());
+      expect(page.data.operations).toEqual([detail]);
+      return detail;
+    }
+
+    async function submitLate() {
+      if (provider === "veda") {
+        await seedDepositStrategy("sandbox", provider);
+        vi.mocked(admission.assertVaultDepositAdmissible).mockResolvedValue(provider);
+      }
+      const { operation, entry, receipt, landed } = await externalDeposit(false);
+      await getDb(env).execute(
+        `UPDATE operations SET terms = jsonb_set(terms, '{expiresAt}', '"2020-01-01T00:00:00.000Z"') WHERE id = ?`,
+        [operation.id]
+      );
+      // The wallet may already have sent these exact bytes. The original height limit is 100.
+      vi.mocked(intentExecution.readConfirmedBlockHeight).mockResolvedValue(101n);
+      mocks.broadcast.mockRejectedValueOnce(
+        getSolanaErrorFromJsonRpcError({
+          code: SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+          message: "Transaction simulation failed",
+          data: { err: "BlockhashNotFound", logs: [] },
+        })
+      );
+      const accepted = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation, landed.signed),
+        "late-submit"
+      );
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+      await advance();
+      clusterRpc.answer("getSignatureStatuses", { context: { slot: 150 }, value: [null] });
+      vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockResolvedValueOnce(null);
+      await sweep();
+      expect(await read(operation.id)).toMatchObject({
+        status: "submitted",
+        nextAction: { type: "wait" },
+        error: null,
+        result: { signature: entry.signature },
+      });
+      return { id: operation.id, receipt };
+    }
+
+    it("reports proven expiry on detail and list before and after the operation worker", async () => {
+      const { id } = await submitLate();
+      vi.mocked(solanaRpc.getTransactionWithReceipt).mockResolvedValueOnce(null);
+      await sweep();
+      const expired = await read(id);
+      expect(expired).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_EXPIRED" },
+        result: { settledAmount: null, settlementOutcome: null },
+      });
+      await getDb(env).execute("UPDATE operations SET next_check_at = now() WHERE id = ?", [id]);
+      await advance();
+      expect(
+        await getDb(env).queryOne("SELECT status, error FROM operations WHERE id = ?", [id])
+      ).toEqual({ status: "failed", error: expired.error });
+      expect(await read(id)).toMatchObject({ status: "failed", error: expired.error });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("settles a wallet broadcast when its receipt appears after the first miss", async () => {
+      const { id } = await submitLate();
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "completed",
+        error: null,
+        result: { settlementOutcome: "delivered" },
+      });
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
+    });
+
+    it("preserves a finalized execution error after the first miss", async () => {
+      const { id, receipt } = await submitLate();
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        meta: { ...receipt.meta, err: { InstructionError: [0, { Custom: 6001 }] } },
+      });
+      await sweep();
+      expect(await read(id)).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "TRANSACTION_FAILED" },
+      });
+    });
+  });
 
   it("shares one signature lookup across two preparations in the same observer batch", async () => {
     await externalDeposit(false);

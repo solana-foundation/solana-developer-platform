@@ -28,6 +28,13 @@ export function operationFeatures(header: string | null | undefined): OperationF
   return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
 }
 
+/** The reconciliation verdict recorded with a failed Earn transaction. */
+export const earnTransactionFailureCodeSchema = z.enum([
+  "TRANSACTION_EXPIRED",
+  "TRANSACTION_FAILED",
+]);
+export type EarnTransactionFailureCode = z.infer<typeof earnTransactionFailureCodeSchema>;
+
 /** Lifecycle states included in movement history. */
 export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
