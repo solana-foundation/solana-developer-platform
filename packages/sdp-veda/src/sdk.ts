@@ -50,7 +50,7 @@ import {
   createdAtaAddressForMint,
   withoutExistingAtaCreates,
 } from "./rent";
-import { createVedaReadRpc, createVedaRpc } from "./rpc";
+import { createVedaReadRpc, createVedaRpc, withOwnVedaOperationReads } from "./rpc";
 import type {
   VedaDepositInput,
   VedaDepositQuote,
@@ -1787,42 +1787,20 @@ export async function readVedaPositionsForOwners(
 ): Promise<Array<PromiseSettledResult<VedaPosition>>> {
   assertActive();
   const shared = sharedClient(runtime, config);
-  const vaultReads = new Map<string, PromiseSettledResult<OwnerVault>>();
-  await Promise.all(
-    [...new Set(holdings.map((holding) => holding.vault))].map(async (reference) => {
-      try {
-        const vault = address(reference);
-        const unreadable = (cause: unknown) => vaultUnreadable(vault, config.cluster, cause);
-        const operation = await openVaultOperation(runtime, config, vault, unreadable);
-        const quoteAccounts = await vaultQuoteAccounts(
-          config,
-          operation.facts,
-          vault,
-          operation.assetMint
-        ).catch((cause: unknown) => {
-          throw unreadable(cause);
-        });
-        vaultReads.set(reference, {
-          status: "fulfilled",
-          value: { vault, operation, quoteAccounts },
-        });
-      } catch (reason) {
-        vaultReads.set(reference, { status: "rejected", reason });
-      }
-    })
-  );
-  assertActive();
+  const opened = new Map<string, Promise<OwnerVault>>();
+  const openVault = (reference: string): Promise<OwnerVault> => {
+    const known = opened.get(reference);
+    if (known) return known;
+    const vault = openOwnerVault(runtime, config, reference);
+    opened.set(reference, vault);
+    return vault;
+  };
 
   return readOwnerHoldings({
     holdings,
     assertActive,
     derive: async (holding): Promise<OwnerHoldingRead> => {
-      const vaultRead = vaultReads.get(holding.vault);
-      if (vaultRead === undefined) {
-        throw vaultUnreadable(holding.vault, config.cluster, undefined);
-      }
-      if (vaultRead.status === "rejected") throw vaultRead.reason;
-      const { vault, operation, quoteAccounts } = vaultRead.value;
+      const { vault, operation, quoteAccounts } = await openVault(holding.vault);
       const owner = address(holding.owner);
       return {
         operation,
@@ -1838,7 +1816,29 @@ export async function readVedaPositionsForOwners(
       heldVedaPosition(runtime, config, operation, input, (cause) =>
         vaultUnreadable(input.vault, config.cluster, cause)
       ),
+    scope: withOwnVedaOperationReads,
   });
+}
+
+async function openOwnerVault(
+  runtime: VedaRuntime,
+  config: VedaClusterConfig,
+  reference: string
+): Promise<OwnerVault> {
+  const vault = address(reference);
+  const unreadable = (cause: unknown) => vaultUnreadable(vault, config.cluster, cause);
+  const operation = await openVaultOperation(runtime, config, vault, unreadable);
+  try {
+    const quoteAccounts = await vaultQuoteAccounts(
+      config,
+      operation.facts,
+      vault,
+      operation.assetMint
+    );
+    return { vault, operation, quoteAccounts };
+  } catch (cause) {
+    throw unreadable(cause);
+  }
 }
 
 async function heldVedaPosition(

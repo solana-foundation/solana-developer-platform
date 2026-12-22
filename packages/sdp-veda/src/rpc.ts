@@ -177,6 +177,10 @@ export function withVedaOperationReads<T>(operation: () => Promise<T>): Promise<
   return operationReads.getStore() ? operation() : operationReads.run([], operation);
 }
 
+export function withOwnVedaOperationReads<T>(operation: () => Promise<T>): Promise<T> {
+  return operationReads.run([], operation);
+}
+
 /** What an operation may hold or serve of a `getMultipleAccounts` request. */
 interface AccountsRead {
   addresses: readonly string[];
