@@ -195,7 +195,8 @@ function registerApiKeyAuth(registry: OpenAPIRegistry) {
     type: "http",
     scheme: "bearer",
     bearerFormat: "API Key",
-    description: "Use Authorization: Bearer sf_<key id>_<secret><checksum>.",
+    description:
+      "Use Authorization: Bearer sf_<key id>_<secret><checksum>. The Bearer scheme is case-insensitive. The API key is case-sensitive.",
   });
 }
 
@@ -204,7 +205,8 @@ function registerInternalSecuritySchemes(registry: OpenAPIRegistry) {
     type: "http",
     scheme: "bearer",
     bearerFormat: "JWT",
-    description: "Clerk JWT bearer token for dashboard authentication.",
+    description:
+      "Clerk JWT for dashboard authentication. The Bearer scheme is case-insensitive. The token is case-sensitive.",
   });
 
   registry.registerComponent("securitySchemes", "adminKey", {

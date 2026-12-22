@@ -240,7 +240,7 @@ curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
-The `Bearer` prefix is optional; the header also accepts the bare key.
+The `Bearer` prefix is optional and case-insensitive. Requests with the same API key share one rate limit regardless of how you capitalize the prefix. The key itself is case-sensitive, so send it exactly as issued.
 
 Each key carries three independent controls: grants, a wallet scope, and an IP allowlist. Together they give the key exactly the access its integration needs.
 
@@ -1431,7 +1431,9 @@ Source: https://platform.solana.com/docs/earn/api-overview
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-Send `Authorization: Bearer <key>` on every request. Use `earn.read` to
+Send `Authorization: Bearer <key>` on every request. The [`Bearer` prefix](/docs/developing-with-sdp/authentication) is case-insensitive. Keep the key exactly as issued.
+
+Use `earn.read` to
 read, `earn.execute` to prepare, submit or refresh, and `earn.manage` to
 cancel. Execute and Manage both include Read.
 

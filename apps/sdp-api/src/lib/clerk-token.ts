@@ -109,19 +109,6 @@ export async function warmClerkSigningKeys(env: Env): Promise<void> {
   await getSigningKeys(resolveClerkConfig(env).jwksUrl).keys.reload();
 }
 
-export function extractBearerToken(c: Context<{ Bindings: Env }>): string | null {
-  const authHeader = c.req.header("Authorization");
-  if (!authHeader) {
-    return null;
-  }
-
-  if (!authHeader.startsWith("Bearer ")) {
-    return null;
-  }
-
-  return authHeader.slice(7);
-}
-
 /**
  * A Clerk custom claim is only trusted when it actually looks like an address.
  * An invalid shortcode is not substituted by Clerk — it arrives verbatim, e.g.

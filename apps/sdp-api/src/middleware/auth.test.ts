@@ -56,20 +56,16 @@ describe("Auth Middleware", () => {
   });
 
   describe("key extraction", () => {
-    it("accepts Bearer token format", async () => {
+    it.each(["Bearer", "bearer", "BEARER", "bEaReR"])("accepts the %s scheme", async (scheme) => {
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await app.request(
         INTEGRATIONS_ROUTE,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
+        { headers: { Authorization: `${scheme} ${TEST_API_KEY.raw}` } },
         env
       );
 
-      expect(res.status).not.toBe(401);
+      expect(res.status).toBe(200);
     });
 
     it("accepts raw key format", async () => {
@@ -85,7 +81,7 @@ describe("Auth Middleware", () => {
         env
       );
 
-      expect(res.status).not.toBe(401);
+      expect(res.status).toBe(200);
     });
 
     it("rejects requests without Authorization header", async () => {
@@ -96,18 +92,20 @@ describe("Auth Middleware", () => {
       expect(body.error.code).toBe("UNAUTHORIZED");
     });
 
-    it("rejects invalid Authorization header format", async () => {
+    it.each([
+      ["unsupported scheme", `Basic ${TEST_API_KEY.raw}`],
+      ["missing token", "bEaReR"],
+      ["missing separator", `bearer${TEST_API_KEY.raw}`],
+    ])("rejects a header with %s", async (_, authorization) => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       const res = await app.request(
         INTEGRATIONS_ROUTE,
-        {
-          headers: {
-            Authorization: "Basic invalid",
-          },
-        },
+        { headers: { Authorization: authorization } },
         env
       );
 
       expect(res.status).toBe(401);
+      expect(errorBodySchema.parse(await res.json()).error.code).toBe("UNAUTHORIZED");
     });
   });
 
@@ -117,7 +115,7 @@ describe("Auth Middleware", () => {
 
       const res = await app.request(
         INTEGRATIONS_ROUTE,
-        { headers: { Authorization: "Bearer sk_test_abcdefghijklmnopqrstuvwxyz123456" } },
+        { headers: { Authorization: "bearer sk_test_abcdefghijklmnopqrstuvwxyz123456" } },
         env
       );
 
@@ -316,6 +314,15 @@ describe("Auth Middleware", () => {
         code: "INVALID_API_KEY",
         message: "Invalid API key format",
       });
+    });
+
+    it("rejects a change in the case of the secret even with a valid checksum", async () => {
+      const res = await requestWith(
+        formatSfApiKey({ keyId: TEST_API_KEY.publicId, secret: TEST_API_KEY.secret.toUpperCase() })
+      );
+
+      expect(res.status).toBe(401);
+      expect(errorBodySchema.parse(await res.json()).error.code).toBe("INVALID_API_KEY");
     });
 
     it("refuses a key's secret presented under another key ID", async () => {
