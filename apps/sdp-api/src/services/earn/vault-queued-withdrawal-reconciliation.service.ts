@@ -6,6 +6,7 @@ import type {
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawProvider,
 } from "@sdp/earn/types";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
@@ -1582,7 +1583,11 @@ export async function currentRedemptionCycle(
       observation.blockTime === null ||
       observation.logs.includes("Log truncated")
     )
-      throw new Error("Redemption history has no complete finalized creation evidence yet");
+      throw new RpcUnavailableError(
+        "upstream_unavailable",
+        "Redemption history has no complete finalized creation evidence yet",
+        { cluster: currentClusterScope().cluster }
+      );
     const events = await parLifecycleEvents(env, client, request, observation);
     const event = events
       .filter((candidate) => candidate.requestAddress === request.request_address)

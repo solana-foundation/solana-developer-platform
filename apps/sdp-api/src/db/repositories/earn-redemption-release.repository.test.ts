@@ -429,11 +429,12 @@ describe("current redemption release storage", () => {
 
       expect(await lease()).toMatchObject({ lease_token: "release_2", occupied: false });
       await expect(
-        queues().findCurrentRedemptionRequest({
+        queues().findOpenRedemptionRequest({
           ...scope,
           positionId: position(scope),
           ownerAddress: OWNER,
           custodyWalletId: null,
+          creationSignature: "request_signature_historical_A",
         })
       ).resolves.toBeNull();
       await expect(
@@ -682,6 +683,30 @@ describe("current redemption release storage", () => {
       const since = (offsetMs: number) => totals(new Date(Date.now() + offsetMs).toISOString());
       expect((await since(-60_000))?.recentChangeCount).toBe(1);
       expect((await since(60_000))?.recentChangeCount).toBe(0);
+    });
+
+    it.each([
+      // As text, the offset-free form sorts before any `T` form of the same day.
+      ["2026-12-01 12:00:00", 1],
+      ["2026-12-01T12:00:00Z", 1],
+      ["2026-12-01T13:30:00+02:00", 0],
+      ["not a time", 0],
+    ])("compares a release at %s as an instant", async (finalizedAt, recentChangeCount) => {
+      await pendingRequest();
+      await release("request_signature_historical_A");
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET updated_at = '2026-01-01 00:00:00' WHERE id = 'historical_A'"
+      );
+      // Finality is written once, so the legacy form is written in its place.
+      await getDb(env).execute(
+        "UPDATE earn_wallet_withdrawal_request_transactions SET release_finalized_at = ? WHERE id = 'release_1'",
+        [finalizedAt]
+      );
+      await expect(totals("2026-12-01T11:59:00.000Z")).resolves.toMatchObject({
+        recentChangeCount,
+        // An unreadable time proves no return, so the redemption still counts as open.
+        openWithdrawalRequestCount: finalizedAt === "not a time" ? 1 : 0,
+      });
     });
 
     it("keeps withholding a redemption the release only covers, since its payout was never seen", async () => {

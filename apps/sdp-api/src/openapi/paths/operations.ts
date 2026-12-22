@@ -119,7 +119,9 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         };
         errors[503].description = "SDP couldn't verify eligibility or prepare the new terms.";
       } else {
-        errors[409].description = `${conflict} \`operation_not_cancellable\` means there's nothing to cancel right now. Read the operation again and check \`canCancel\`.`;
+        errors[403].description =
+          "Once a provider holds the withdrawal, cancelling takes `earn.execute` too.";
+        errors[409].description = `${conflict} \`operation_not_cancellable\` means there's nothing to cancel right now, or the provider refused. Read the operation again and check \`canCancel\`.`;
       }
     }
     const descriptions = {
@@ -145,6 +147,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",
+          ...(action === "cancel" && { recovery: "record" }),
         }),
         params: operationIdParamsSchema,
         body: {

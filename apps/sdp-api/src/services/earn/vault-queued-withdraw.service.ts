@@ -12,6 +12,10 @@ import { compareDecimalAmounts } from "@sdp/solana/amount";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { CustodyFinalizedContext } from "@sdp/types/custody-async-transactions";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnVaultWithdrawalMechanism,
+} from "@sdp/types/earn";
 import { address, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -19,8 +23,6 @@ import type { ClaimDiscoveredStrategyPositionInput } from "@/db/repositories/ear
 import {
   type CreateSignedQueuedWithdrawalRequestInput,
   createPostgresEarnVaultWithdrawalRequestsRepository,
-  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
-  type EarnVaultWithdrawalMechanism,
   type EarnVaultWithdrawalRequestActionRow,
   type EarnVaultWithdrawalRequestRow,
   type EarnVaultWithdrawalRequestsRepository,
@@ -64,6 +66,7 @@ import {
   findClosingParEventInHistoryPage,
 } from "./vault-queued-withdrawal-reconciliation.service";
 import {
+  isVaultProviderRefusal,
   rethrowVaultProviderFailure,
   withdrawalNotCancellable,
   withdrawalTooLargeRefusal,
@@ -570,16 +573,12 @@ async function proveExpiredEscrow(
 ): Promise<ProvenWithdrawalCancel> {
   const client = resolveVaultQueuedWithdrawClient(env, request.provider, createVaultDeadline());
   if (client === null) throw notImplemented(request.provider, "queued withdrawal cancellation");
-  const runtime = earnRuntime(env);
-  const target = {
+  const { request: live, ...plan } = await client.buildQueuedWithdrawalCancel(earnRuntime(env), {
     providerReference: request.vault_address,
-    requestAddress: request.request_address,
-  };
-  assertExpiredStrategyEscrow(request, await client.readQueuedWithdrawalRequest(runtime, target));
-  const plan = await client.buildQueuedWithdrawalCancel(runtime, {
-    ...target,
     owner: request.owner_address,
+    requestAddress: request.request_address,
   });
+  assertExpiredStrategyEscrow(request, live);
   if (
     plan.accepted?.shares === undefined ||
     compareDecimalAmounts(plan.accepted.shares, request.shares) !== 0
@@ -616,7 +615,7 @@ async function provePendingRedemption(
     cycle.mint !== request.intermediate_mint ||
     cycle.signature !== request.creation_signature
   )
-    throw conflict("The pending redemption changed. Review the current request again.");
+    throw withdrawalNotCancellable();
   return {
     plan,
     evidence: {
@@ -654,7 +653,10 @@ export async function buildWalletQueuedWithdrawalCancel(
   if (request.status !== EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism])
     throw withdrawalNotCancellable();
   const prove = request.mechanism === "solver_queue" ? proveExpiredEscrow : provePendingRedemption;
-  const { plan, evidence } = await prove(env, request).catch(rethrowVaultProviderFailure);
+  const { plan, evidence } = await prove(env, request).catch((cause) => {
+    if (isVaultProviderRefusal(cause)) throw withdrawalNotCancellable(cause.message);
+    return rethrowVaultProviderFailure(cause);
+  });
   const { environment, cluster } = currentClusterScope();
   if (
     plan.cluster !== cluster ||

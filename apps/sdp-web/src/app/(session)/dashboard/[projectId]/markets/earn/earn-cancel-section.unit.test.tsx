@@ -7,6 +7,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { formatDateTime } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -120,16 +121,22 @@ describe("Earn cancel section", () => {
     const preparation = Promise.withResolvers<Operation>();
     mocks.cancel.mockReturnValue(preparation.promise);
     renderCancel(withdrawal);
-    // Nothing to fill in: the whole section is drawn, waiting only on the fee.
+    // Nothing to fill in: the whole section is drawn, waiting only on SDP's figures.
     expect(screen.getByRole("region", { name: "Cancel withdrawal" })).toBeDefined();
     expect(
       screen.getByText(
         "Nothing is paid out. The shares go back to this position, and you can withdraw again."
       )
     ).toBeDefined();
+    // What comes back is SDP's to say, so its row holds a place until then.
     expect(rows()).toMatchObject({
       Amount: "100.00 USDC",
-      "You get back": "95.00 shares",
+      Requested: formatDateTime(
+        "en",
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        withdrawal.createdAt
+      ),
+      "You get back": "\u00a0",
       Wallet: "Treasury",
     });
     expect(cancelButton().getAttribute("aria-busy")).toBe("true");
@@ -138,6 +145,7 @@ describe("Earn cancel section", () => {
     expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("withdrawal-1", expect.any(String));
 
     await act(async () => preparation.resolve(prepared(withdrawal)));
+    expect(rows()["You get back"]).toBe("95.00 shares");
     expect(rows()["Solana network fee"]).toContain("0.000005 SOL");
     expect(mocks.onPendingChange).toHaveBeenLastCalledWith(false);
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -177,10 +185,11 @@ describe("Earn cancel section", () => {
 
   it("says why SDP refused, and tries again under the same key", async () => {
     const user = userEvent.setup();
-    const withdrawal = testPendingWithdrawal();
+    const withdrawal = testUnpaidWithdrawal();
     mocks.cancel.mockRejectedValueOnce(new Error("The request is already closed."));
-    renderCancel(withdrawal, "hastra");
+    renderCancel(withdrawal);
     expect(await screen.findByText("The request is already closed.")).toBeDefined();
+    expect(rows()).not.toHaveProperty("You get back");
     expect(screen.queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
     expect(closeButton().matches(":disabled, [aria-disabled=true]")).toBe(false);
     mocks.cancel.mockResolvedValueOnce(prepared(withdrawal));

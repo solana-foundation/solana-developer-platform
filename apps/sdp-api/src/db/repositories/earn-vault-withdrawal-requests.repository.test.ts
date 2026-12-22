@@ -454,6 +454,8 @@ describe("Earn queued withdrawal repository", () => {
     );
     for (const table of [
       "earn_wallet_withdrawal_request_transactions",
+      "operation_attempts",
+      "operations",
       "earn_vault_withdrawal_request_actions",
       "earn_movements",
       "earn_vault_withdrawal_requests",
@@ -1894,6 +1896,50 @@ describe("Earn queued withdrawal repository", () => {
         failureCode: "TRANSACTION_EXPIRED",
         failureReason: "blockhash expired",
       });
+      await expect(requestedAt()).resolves.toBeNull();
+    });
+
+    it("counts a cancellation from its submission until its operation ends", async () => {
+      const { request, input } = await recoveryBuild();
+      const db = getDb(env);
+      const requestedAt = async () =>
+        (
+          await repository.getById({
+            organizationId: ORG,
+            environment: "sandbox",
+            withdrawalRequestId: request.id,
+          })
+        )?.cancel_requested_at;
+      const scope = [ORG, PROJECT];
+      const buildRef = JSON.stringify({
+        kind: "earn.queued_transaction",
+        id: input.walletTransactionId,
+      });
+      await db.execute(
+        `INSERT INTO operations (id, organization_id, project_id, environment, kind, status, intent,
+           source, principal, action_principal, request_key, fingerprint, action_id, terms, build_ref)
+         VALUES ('operation_cancel', ?, ?, 'sandbox', 'earn.withdraw', 'prepared',
+           '{"kind":"earn.withdraw"}', '{}', '{}', '{}', 'key', 'fingerprint', 'action', '{}',
+           ?::jsonb)`,
+        [...scope, buildRef]
+      );
+      await expect(requestedAt()).resolves.toBeNull();
+
+      const submittedAt = "2026-12-22T12:00:00.000Z";
+      await db.execute(
+        `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment,
+           action_id, action_version, principal, build_ref, execution_requested_at)
+         VALUES ('attempt_cancel', 'operation_cancel', ?, ?, 'sandbox', 'action', 1, '{}', ?::jsonb,
+           ?)`,
+        [...scope, buildRef, submittedAt]
+      );
+      await db.execute(
+        "UPDATE operations SET status = 'queued', next_check_at = now() WHERE id = 'operation_cancel'"
+      );
+      await expect(requestedAt()).resolves.toBe(submittedAt);
+
+      // Its signer refused, so the withdrawal can be cancelled again.
+      await db.execute("UPDATE operations SET status = 'failed' WHERE id = 'operation_cancel'");
       await expect(requestedAt()).resolves.toBeNull();
     });
 

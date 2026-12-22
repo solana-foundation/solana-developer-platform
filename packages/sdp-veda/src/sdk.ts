@@ -49,6 +49,7 @@ import type {
   VedaPosition,
   VedaPositionInput,
   VedaQueuedWithdrawalCancelInput,
+  VedaQueuedWithdrawalCancelPlan,
   VedaQueuedWithdrawalQuote,
   VedaQueuedWithdrawalQuoteInput,
   VedaQueuedWithdrawalRequest,
@@ -1417,15 +1418,15 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
   runtime: VedaRuntime,
   config: VedaClusterConfig,
   input: VedaQueuedWithdrawalCancelInput
-): Promise<VedaInstructionPlan> {
+): Promise<VedaQueuedWithdrawalCancelPlan> {
   const shared = sharedClient(runtime, config);
   const vaultClient = shared.veda.vault(input.vault);
-  let facts: VaultShareFacts;
-  try {
-    facts = await cachedShareFacts(runtime, config, vaultClient, input.vault);
-  } catch (cause) {
-    throw vaultUnreadable(input.vault, config.cluster, cause);
-  }
+  const { facts, assetMint, assetDecimals } = await requestScales(
+    runtime,
+    config,
+    vaultClient,
+    input.vault
+  );
 
   let lookup: Kit7;
   try {
@@ -1452,7 +1453,6 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
     );
   }
 
-  const assetMint = await cachedAssetMint(runtime, config, vaultClient, input.vault);
   if (String(lookup.request.asset) !== assetMint) {
     throw new SdpVedaError(
       "UNSUPPORTED_VAULT",
@@ -1460,6 +1460,12 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
         `not SDP's ${assetMint}.`
     );
   }
+  const request = queuedRequestView(
+    lookup.request,
+    input.vault,
+    shareMintDecimals(facts.shareDecimals, input.vault),
+    assetDecimals
+  );
 
   let sdkPlan: { instructions: readonly Kit7[] };
   try {
@@ -1482,27 +1488,22 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
     );
   }
 
-  return assertPlanTargetsCluster(
-    {
-      cluster: config.cluster,
-      instructions: [...sdkPlan.instructions],
-      lookupTables: [],
-      assetIdentity: {
-        depositTokenMint: assetMint,
-        shareMint: facts.shareMint,
-      },
-      accepted: {
-        shares: formatAtomic(
-          BigInt(lookup.request.shares),
-          shareMintDecimals(facts.shareDecimals, input.vault)
-        ),
-      },
+  const built: VedaQueuedWithdrawalCancelPlan = {
+    cluster: config.cluster,
+    instructions: [...sdkPlan.instructions],
+    lookupTables: [],
+    assetIdentity: {
+      depositTokenMint: assetMint,
+      shareMint: facts.shareMint,
     },
-    config
-  );
+    accepted: { shares: request.shares },
+    request,
+  };
+  assertPlanTargetsCluster(built, config);
+  return built;
 }
 
-/** The asset SDP fronts and its decimals, for decimalizing durable request reads. */
+/** The asset SDP fronts and its decimals, for decimalizing request reads. */
 async function requestScales(
   runtime: VedaRuntime,
   config: VedaClusterConfig,

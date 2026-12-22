@@ -25,9 +25,11 @@ import {
   earnStrategyRateValue,
   earnStrategyReferenceKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
-import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
-  awaitsPayoutAmount,
+  type EarnVaultTotal,
+  totalEarnVaultHoldings,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import {
   type HoldingsAllocationPosition,
   hasPendingExit,
   holdingsEarnedPending,
@@ -460,6 +462,22 @@ function signedSum(values: readonly (string | null)[]): string | undefined {
   return sumSignedDecimalAmounts(values);
 }
 
+/** A total as the record states it. */
+function totalFigure(total: EarnVaultTotal): RecordFigure<string> {
+  switch (total.kind) {
+    case "known":
+      return figure(total.value);
+    case "awaitsPayout":
+      return SETTLING;
+    case "unread":
+      return UNREAD;
+    default: {
+      const exhaustive: never = total;
+      throw new Error(`Unhandled holdings total: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 /**
  * Each wallet's part of the open positions given, largest first, in one order while they refresh.
  *
@@ -479,26 +497,23 @@ function recordWallets(
     if (group) group.push(position);
     else byWallet.set(position.custodyWalletId, [position]);
   }
-  const wallets = [...byWallet].map(([walletId, held]) => {
-    const values = held.map(earnVaultHoldingValue);
-    const total = values.every((amount) => amount !== undefined)
-      ? sumDecimalStrings(values)
-      : undefined;
-    return { walletId, held, total };
-  });
-  const largestFirst = sortByOptionalDecimal(wallets, ({ total }) => total, "descending");
-  return largestFirst.map(({ walletId, held, total }) => {
-    let value: RecordFigure<string> = total === undefined ? UNREAD : figure(total);
-    if (refreshing) value = PENDING;
-    else if (held.every(awaitsPayoutAmount)) value = SETTLING;
-    return {
-      walletId,
-      value,
-      earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
-      since: earliestDate(held.map((position) => position.createdAt)),
-      incoming: incoming.get(walletId) ?? [],
-    };
-  });
+  const wallets = [...byWallet].map(([walletId, held]) => ({
+    walletId,
+    held,
+    total: totalEarnVaultHoldings(held),
+  }));
+  const largestFirst = sortByOptionalDecimal(
+    wallets,
+    ({ total }) => (total.kind === "known" ? total.value : undefined),
+    "descending"
+  );
+  return largestFirst.map(({ walletId, held, total }) => ({
+    walletId,
+    value: refreshing ? PENDING : totalFigure(total),
+    earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
+    since: earliestDate(held.map((position) => position.createdAt)),
+    incoming: incoming.get(walletId) ?? [],
+  }));
 }
 
 type StrategySummaryRead = Pick<

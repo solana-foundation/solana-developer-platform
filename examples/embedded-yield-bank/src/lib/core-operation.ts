@@ -60,8 +60,6 @@ export const coreOperationSchema = z.looseObject({
         expiresAt: z.string().nullable(),
       }),
       z.object({ type: z.literal("submit") }),
-      // Retired. Only a withdrawal prepared before SDP dropped it still holds it.
-      z.object({ type: z.literal("select_option") }),
       z.object({ type: z.literal("refresh") }),
       z.object({
         type: z.literal("sign_in_provider"),
@@ -118,10 +116,9 @@ export type EarnOperation = z.infer<typeof coreOperationSchema>;
 
 /**
  * The option a prepared withdrawal takes: the one `terms.selectedOptionId` names, else the only
- * option of one prepared before that field. A retired `select_option` takes none.
+ * option of one prepared before that field.
  */
 export function preparedRoute(operation: EarnOperation) {
-  if (operation.nextAction?.type === "select_option") return null;
   const { options, selectedOptionId } = operation.terms;
   if (selectedOptionId !== undefined)
     return options.find((option) => option.id === selectedOptionId) ?? null;

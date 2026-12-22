@@ -334,8 +334,7 @@ function EarnOperationActions({
   const pendingExit = isPendingExit(operation);
   // Only work that hasn't reached its provider stops from here. Taking back what the provider
   // holds is a transaction of its own, reviewed on the strategy's page.
-  const cancelsHere =
-    operation.canCancel && !pendingExit && movementRecoveryRoute(operation) === undefined;
+  const cancelsHere = operation.canCancel && !pendingExit;
   if (operation.status !== "prepared" && !cancelsHere && operation.nextAction?.type !== "submit") {
     // Accepted work with nothing left to decide: the dialog can close while it carries on.
     return onDone ? (
@@ -373,9 +372,14 @@ function EarnOperationActionButtons({
     operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
-      {operation.canCancel && movementRecoveryRoute(operation) === undefined ? (
+      {operation.canCancel ? (
         <Button variant="secondary" loading={busy} onClick={() => void onAction("cancel")}>
-          {t("DashboardEarn.core.cancel")}
+          {t(
+            // Stopping a cancellation leaves its withdrawal as it was.
+            movementRecoveryRoute(operation) === undefined
+              ? "DashboardEarn.core.cancel"
+              : "DashboardEarn.core.keepWithdrawal"
+          )}
         </Button>
       ) : null}
       {canRefresh ? (
@@ -726,17 +730,23 @@ export function EarnOperationCosts({
   );
 }
 
+/** A figure's place while SDP prepares it, drawn over a blank line of its text to take its room. */
+export function EarnFigurePending() {
+  return (
+    <div className="relative">
+      {"\u00a0"}
+      <SkeletonBlock className="absolute inset-y-0.5 right-0 w-24" />
+    </div>
+  );
+}
+
 /** The cost rows' place while SDP prepares, so the terms land without moving the page. */
 export function EarnOperationCostsPending() {
   const t = useTranslations();
   return (
     <>
       <DetailRow fit="figure" label={t("DashboardEarn.core.networkFee")}>
-        {/* Drawn over a blank line of its text, so the fee takes the same room. */}
-        <div className="relative">
-          {"\u00a0"}
-          <SkeletonBlock className="absolute inset-y-[3px] right-0 w-24" />
-        </div>
+        <EarnFigurePending />
         <span aria-hidden="true" className="block text-meta">
           {"\u00a0"}
         </span>

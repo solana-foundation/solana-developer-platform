@@ -175,6 +175,25 @@ export function testCancellation(
   });
 }
 
+/**
+ * A withdrawal's cancellation, and the withdrawal as SDP answers it from the cancellation's
+ * submission: marked, and not cancellable again.
+ *
+ * @param withdrawal - The withdrawal being taken back.
+ * @param changes - The fields a test sets on the cancellation.
+ * @returns Both, newest first, as the operations feed lists them.
+ */
+export function testWithdrawalBeingCancelled(
+  withdrawal: Operation,
+  changes: Partial<Operation> = {}
+): [Operation, Operation] {
+  const cancellation = testCancellation(withdrawal, changes);
+  return [
+    cancellation,
+    { ...withdrawal, canCancel: false, cancelRequestedAt: cancellation.createdAt },
+  ];
+}
+
 /** A settled feed read, with the supplied operation or read-state overrides. */
 export function testEarnOperationsFeed(
   overrides: Partial<ReturnType<typeof useEarnOperations>> = {}

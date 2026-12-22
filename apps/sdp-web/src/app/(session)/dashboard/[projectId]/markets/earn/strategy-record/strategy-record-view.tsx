@@ -946,6 +946,7 @@ function RecordActionSection({
     return (
       <LazyEarnCancelSection
         {...shared}
+        operations={operations ?? []}
         position={section.position}
         withdrawal={section.withdrawal}
       />

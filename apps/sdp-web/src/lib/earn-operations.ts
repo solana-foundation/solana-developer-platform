@@ -1,12 +1,9 @@
 "use client";
 
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
-import { useEffect, useEffectEvent, useMemo, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import {
-  markCancellationsUnderWay,
-  withWithdrawalsTakenBack,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
+import { withWithdrawalsTakenBack } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import {
   earnQueryKeys,
   isEarnFilteredMovementKey,
@@ -194,6 +191,28 @@ export async function walkActiveOperations(
   throw new Error("Earn operation pagination exceeded its safety limit");
 }
 
+/** The most operations one read can name. */
+const OPERATIONS_PER_READ = 100;
+
+/** Reads the operations named, in as many requests as they take. */
+async function readOperations(ids: readonly string[]): Promise<Operation[]> {
+  const signal = AbortSignal.timeout(10_000);
+  const batches = Array.from({ length: Math.ceil(ids.length / OPERATIONS_PER_READ) }, (_, index) =>
+    ids.slice(index * OPERATIONS_PER_READ, (index + 1) * OPERATIONS_PER_READ)
+  );
+  const pages = await Promise.all(
+    batches.map((batch) =>
+      earnDashboardClient.operations(
+        { operationIds: batch.join(","), limit: OPERATIONS_PER_READ },
+        signal
+      )
+    )
+  );
+  if (pages.some(({ nextCursor }) => nextCursor !== null))
+    throw new Error("Incomplete operation observation");
+  return pages.flatMap(({ operations }) => operations);
+}
+
 const operationObservers = new WeakMap<
   ReturnType<typeof useSWRConfig>["cache"],
   EarnOperationObserver
@@ -204,16 +223,10 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   if (existing) return existing;
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
-    read: async (ids) => {
+    read: (ids) => {
       // SAFETY: only the feed writes this key, always with an EarnOperationsFeed.
       const feed = cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
-      const operationIds = withWithdrawalsTakenBack(ids, feed?.operations).slice(0, 100);
-      const page = await earnDashboardClient.operations(
-        { operationIds: operationIds.join(","), limit: 100 },
-        AbortSignal.timeout(10_000)
-      );
-      if (page.nextCursor !== null) throw new Error("Incomplete operation observation");
-      return page.operations;
+      return readOperations(withWithdrawalsTakenBack(ids, feed?.operations));
     },
     publish: async (operations) => {
       await Promise.all(
@@ -365,9 +378,8 @@ export function useEarnOperations() {
     }
     if (!outrun()) await updatePaging((current) => ({ ...current, stage: next }));
   }
-  const operations = useMemo(() => data && markCancellationsUnderWay(data.operations), [data]);
   return {
-    operations,
+    operations: data?.operations,
     activeIds: data?.activeIds,
     /** What the feed watched end, kept after it lets those rows go (`EarnOperationsFeed`). */
     ended: data?.ended,

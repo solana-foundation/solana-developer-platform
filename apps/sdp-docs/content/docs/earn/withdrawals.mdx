@@ -311,8 +311,8 @@ holding, never a payout.
 | `operator_redemption` | Until the operator pays. | The wYLDS it was redeeming, not PRIME. Find it in the position's `parIntermediate` and redeem it again with `amount.kind: "intermediate"` after a few minutes. |
 | `solver_queue` | After `sharesRecoverableAfter`, if no solver paid. | The escrowed shares. |
 
-You can't cancel a `provider_order`, because the provider already has the
-shares.
+SDP can't cancel a `provider_order`. Keep polling until the provider settles
+it.
 
 1. Call `POST /v1/operations/{operationId}/cancel` on the withdrawal with a new
    `Idempotency-Key`. It takes both `earn.manage` and `earn.execute`. Send `{}`,

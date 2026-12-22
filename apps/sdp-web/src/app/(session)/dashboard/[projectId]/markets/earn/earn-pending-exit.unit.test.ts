@@ -12,7 +12,6 @@ import {
   cancellationUnderWay,
   earnExitsUnderWay,
   isReadAheadOfFeed,
-  markCancellationsUnderWay,
   pendingExitAmount,
   withPendingExit,
   withWithdrawalsTakenBack,
@@ -78,26 +77,6 @@ describe("cancellationUnderWay", () => {
     expect(cancellationUnderWay(second, feed)).toBe(cancellation);
     expect(cancellationUnderWay(first, feed)).toBeUndefined();
   });
-
-  it("marks only the withdrawal being taken back, as SDP will on its next read", () => {
-    const withdrawal = testPendingWithdrawal();
-    const deposit = testEarnOperation();
-    const cancellation = testCancellation(withdrawal, { createdAt: "2026-11-14T00:00:00Z" });
-    const [first, marked, last] = markCancellationsUnderWay([cancellation, withdrawal, deposit]);
-    expect(marked).toEqual({
-      ...withdrawal,
-      canCancel: false,
-      cancelRequestedAt: "2026-11-14T00:00:00Z",
-    });
-    expect(first).toBe(cancellation);
-    expect(last).toBe(deposit);
-
-    // SDP's own record of it stands, and a cancellation that failed marks nothing.
-    const recorded = { ...withdrawal, canCancel: false, cancelRequestedAt: "2026-11-14T00:00:02Z" };
-    expect(markCancellationsUnderWay([cancellation, recorded])[1]).toBe(recorded);
-    const failed = { ...cancellation, status: "failed" as const };
-    expect(markCancellationsUnderWay([failed, withdrawal])[1]).toBe(withdrawal);
-  });
 });
 
 describe("withWithdrawalsTakenBack", () => {
@@ -148,12 +127,11 @@ describe("earnExitsUnderWay", () => {
     expect(pending([redemption])).toEqual({ "position-1": { tokenValue: "100" } });
   });
 
-  it("states no amount its provider hasn't set, and never drops one it has", () => {
+  it("states no amount for a position while its provider has yet to set any of them", () => {
     const ordered = testPendingWithdrawal({ id: "ordered" }, "provider_order");
     expect(pending([ordered])).toEqual({ "position-1": {} });
-    expect(pending([ordered, testPendingWithdrawal()])).toEqual({
-      "position-1": { tokenValue: "100" },
-    });
+    // Counting only the amount that is set would leave the other out without a word.
+    expect(pending([ordered, testPendingWithdrawal()])).toEqual({ "position-1": {} });
   });
 
   it("counts a withdrawal while it is being cancelled, and none paid, ended or unsent", () => {

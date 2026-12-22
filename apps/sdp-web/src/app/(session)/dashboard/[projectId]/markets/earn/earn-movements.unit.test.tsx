@@ -930,12 +930,12 @@ describe("View in Earn links", () => {
   });
 
   it("spends a link to a preparation, which Activity never lists", () => {
-    window.history.replaceState(null, "", "/?tab=movements&transaction=route-choice");
+    window.history.replaceState(null, "", "/?tab=movements&transaction=under-review");
     feed.operations = [
-      withdrawal("route-choice", "prepared", { nextAction: { type: "select_option" } }),
+      withdrawal("under-review", "prepared", { nextAction: { type: "submit" } }),
       withdrawal("other", "completed"),
     ];
-    feed.activeIds = ["route-choice"];
+    feed.activeIds = ["under-review"];
     renderActivity();
 
     expect(rowIds()).toEqual(["other"]);

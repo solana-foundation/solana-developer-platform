@@ -203,15 +203,25 @@ describe("strategyRecordHoldings", () => {
   });
 
   it("counts a pending withdrawal, and waits for the payout where its provider sets the amount", () => {
-    const held = (tokenValue?: string) =>
+    const held = (tokenValue: string | undefined, inWallet = "0") =>
       strategyRecordHoldings(
         strategy(),
         reads({
-          positions: [position({ shares: "0", tokenValue: "0", pendingExit: { tokenValue } })],
+          positions: [
+            position({ shares: inWallet, tokenValue: inWallet, pendingExit: { tokenValue } }),
+          ],
         })
       );
     expect(held("100")).toMatchObject({ position: { value: { kind: "value", value: "100" } } });
-    expect(held()).toMatchObject({ position: { value: { kind: "settling" } } });
+    // What its wallet still has would understate it, for the strategy and for that wallet.
+    for (const inWallet of ["0", "20"]) {
+      expect(held(undefined, inWallet)).toMatchObject({
+        position: {
+          value: { kind: "settling" },
+          wallets: [{ walletId: "wallet-1", value: { kind: "settling" } }],
+        },
+      });
+    }
   });
 
   it("states no ledger figure without a position whose every share is with its provider", () => {

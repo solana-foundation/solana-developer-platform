@@ -2551,8 +2551,8 @@ holding, never a payout.
 | `operator_redemption` | Until the operator pays. | The wYLDS it was redeeming, not PRIME. Find it in the position's `parIntermediate` and redeem it again with `amount.kind: "intermediate"` after a few minutes. |
 | `solver_queue` | After `sharesRecoverableAfter`, if no solver paid. | The escrowed shares. |
 
-You can't cancel a `provider_order`, because the provider already has the
-shares.
+SDP can't cancel a `provider_order`. Keep polling until the provider settles
+it.
 
 1. Call `POST /v1/operations/{operationId}/cancel` on the withdrawal with a new
    `Idempotency-Key`. It takes both `earn.manage` and `earn.execute`. Send `{}`,
@@ -2795,11 +2795,10 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Sign the unchanged `transaction` with the owner's wallet and any `feePayer`. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | Retired. Only a withdrawal prepared before `/cancel` handled recoveries can return it. Send an `id` from `terms.options` as `optionId` to `/refresh` and review the new terms. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. [Review the transaction](#review-a-custody-transaction). Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
 | `sign_in_provider` | Follow `instructions` or `handoffUrl` to approve with your provider before `expiresAt` if supplied. Keep polling. Don't submit again. |
-| `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
+| `refresh` | Call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
 
 For an unknown action, stop automation and review the operation. Don't
@@ -2848,9 +2847,9 @@ the provider can add instructions and set fees. Check the final request at
 the provider and follow the [approval deadline](#async-custody-execution).
 
 The summary contains no signing bytes. It's absent for owner signing,
-route selection, older preparations and wallets outside the API key's
-scope. Project history can still show the operation. If your policy
-requires a review and details are missing, stop before submitting.
+older preparations and wallets outside the API key's scope. Project
+history can still show the operation. If your policy requires a review
+and details are missing, stop before submitting.
 
 ## Async custody execution
 
@@ -2873,10 +2872,13 @@ provider can add instructions and set a priority fee, so `terms.fees` is
 ### Cancellation
 
 With `earn.manage`, send `{}` to `POST /v1/operations/{operationId}/cancel`
-with an `Idempotency-Key` while `canCancel` is true. That's before dispatch,
-during approval, and again while a provider holds a
-[pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). You
-can't cancel while dispatch is uncertain or execution is underway.
+with an `Idempotency-Key` while `canCancel` is true. That's before dispatch
+and during approval. You can't cancel while dispatch is uncertain or execution
+is underway.
+
+Once a provider holds a withdrawal, cancelling it also needs `earn.execute` and
+returns `202` with a new operation to review and submit. See [Cancel a pending
+withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal).
 
 During approval, a request clears the prompt. **Wait for `status:
 "cancelled"`.**
@@ -2943,7 +2945,7 @@ For `409 CONFLICT`, check `details.reason`.
 | `wallet_transaction_outcome_unknown` | The owner has a transaction that could still land. Check its status. |
 | `stale_operation_action` | Read the latest action and review it again. |
 | `operation_in_progress` | Keep polling or retry shortly. |
-| `operation_not_cancellable` | There's nothing to cancel right now. Read the operation again and check `canCancel`. |
+| `operation_not_cancellable` | There's nothing to cancel right now, or the provider refused. Read the operation again and check `canCancel`. |
 | `deposit_ineligible` | Wait for [wallet eligibility](#provider-eligibility) to change before refreshing. |
 
 ## Request quotas
@@ -37235,10 +37237,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`type`** · `string` · required · always `submit`
 
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
-
         - **type: "refresh"**
 
           - **`type`** · `string` · required · always `refresh`
@@ -38153,10 +38151,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`type`** · `string` · required · always `submit`
 
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
-
         - **type: "refresh"**
 
           - **`type`** · `string` · required · always `refresh`
@@ -39057,10 +39051,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`type`** · `string` · required · always `submit`
 
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
-
         - **type: "refresh"**
 
           - **`type`** · `string` · required · always `refresh`
@@ -39885,10 +39875,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`type`** · `string` · required · always `submit`
 
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
-
         - **type: "refresh"**
 
           - **`type`** · `string` · required · always `refresh`
@@ -40655,10 +40641,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **type: "submit"**
 
           - **`type`** · `string` · required · always `submit`
-
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
 
         - **type: "refresh"**
 
@@ -41440,10 +41422,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`type`** · `string` · required · always `submit`
 
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
-
         - **type: "refresh"**
 
           - **`type`** · `string` · required · always `refresh`
@@ -42077,7 +42055,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. Interrupted requests recover from the original record. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -42244,10 +42222,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         - **type: "submit"**
 
           - **`type`** · `string` · required · always `submit`
-
-        - **type: "select_option"**
-
-          - **`type`** · `string` · required · always `select_option`
 
         - **type: "refresh"**
 
@@ -42647,7 +42621,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       Request identifier for tracing.
 
-- **`403`** Forbidden. Requires the `earn.manage` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
+- **`403`** Forbidden. Requires the `earn.manage` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`. Once a provider holds the withdrawal, cancelling takes `earn.execute` too.
 
   Same fields as `401`.
 
@@ -42655,7 +42629,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
   Same fields as `401`.
 
-- **`409`** Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). `operation_not_cancellable` means there's nothing to cancel right now. Read the operation again and check `canCancel`.
+- **`409`** Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). `operation_not_cancellable` means there's nothing to cancel right now, or the provider refused. Read the operation again and check `canCancel`.
 
   Same fields as `401`.
 

@@ -130,7 +130,6 @@ export function earnSubmissionToast(
         break;
       case "submit":
       case "refresh":
-      case "select_option":
         break;
       default: {
         const exhaustive: never = next;

@@ -269,7 +269,12 @@ const storedSignActionExpirySchema = z.looseObject({
   expiresAt: storedOperationExpirySchema,
 });
 
+// Earlier revisions left a withdrawal waiting on a route choice. It holds no transaction and never
+// expires, and one row that won't parse fails its project's whole list.
+const retiredRouteChoiceSchema = z.looseObject({ type: z.literal("select_option") });
+
 const storedOperationNextActionSchema = z.preprocess((value) => {
+  if (retiredRouteChoiceSchema.safeParse(value).success) return { type: "refresh" };
   const action = storedSignActionExpirySchema.safeParse(value);
   return action.success ? action.data : value;
 }, operationNextActionSchema);
@@ -508,9 +513,8 @@ function parseRecord(value: unknown): OperationRecord {
         row.resource_ref === null &&
         !row.has_submitted &&
         (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
-        (("walletId" in row.source && row.next_action?.type === "submit") ||
-          (row.next_action?.type === "select_option" &&
-            row.build_ref?.kind === "earn.withdrawal_options"))),
+        "walletId" in row.source &&
+        row.next_action?.type === "submit"),
     error: row.error,
     result: null,
     cancelRequestedAt: row.cancel_requested_at,
@@ -1274,7 +1278,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       );
     },
 
-    /** Unexposed choices and server-held unsigned builds cannot broadcast independently. */
+    /** Server-held unsigned builds cannot broadcast independently. */
     async cancelUndispatched(scope: OperationScope, id: string): Promise<Operation | null> {
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
@@ -1289,10 +1293,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           sameJson(attempt.resourceRef, row.operation.resourceRef);
         const localUnsigned =
           row.actionPurpose === "execute" &&
-          ("walletId" in row.source ||
-            (row.operation.nextAction?.type === "select_option" &&
-              row.operation.buildRef?.kind === "earn.withdrawal_options" &&
-              attempt === null)) &&
+          "walletId" in row.source &&
           row.operation.resourceRef === null &&
           (attempt === null ||
             (attempt.signedTransaction === null && attempt.dispatchStartedAt === null));

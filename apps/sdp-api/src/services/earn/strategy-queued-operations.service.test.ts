@@ -1,14 +1,15 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
-  cancelledStrategyRequestId,
   planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
+  reviewedCancelRequestId,
   type StrategyWithdrawalSelection,
   selectStrategyWithdrawal,
 } from "./strategy-queued-operations.service";
@@ -471,13 +472,42 @@ describe("shared strategy withdrawal routes", () => {
 describe("the request a reviewed cancellation takes back", () => {
   let tenant: EarnAuthzTenant;
   const owner = "11111111111111111111111111111111";
-  const redemption = { id: "release_current_redemption", mechanism: "release_current_redemption" };
+  const build = (id: string) => ({ kind: "earn.queued_transaction", id });
+  /** The stored build a cancellation's review shows. */
+  const seedCancelBuild = (
+    id: string,
+    names: { withdrawalRequestId: string } | { releaseCreationSignature: string }
+  ) =>
+    createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
+      id,
+      organizationId: tenant.org.id,
+      projectId: tenant.project.id,
+      environment: "sandbox",
+      provider: "hastra",
+      positionId: position.id,
+      action: "cancel",
+      operationOnly: true,
+      mechanism: "withdrawalRequestId" in names ? "solver_queue" : "operator_redemption",
+      ownerAddress: owner,
+      vaultAddress: position.vaultAddress,
+      tokenMint: position.tokenMint,
+      shareMint: position.shareMint,
+      requestAddress: "owner_request",
+      unsignedTransaction: "AQ==",
+      lastValidBlockHeight: "1000",
+      ...("releaseCreationSignature" in names && {
+        shareDecimals: 6,
+        assetDecimals: 6,
+        intermediateMint: "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih",
+      }),
+      ...names,
+    });
   const resolveRequest = (
-    option: Parameters<typeof cancelledStrategyRequestId>[2],
+    reviewed: Parameters<typeof reviewedCancelRequestId>[2],
     from: { projectId?: string; ownerAddress?: string; custodyWalletId?: string } = {}
   ) =>
     runInClusterScope({ projectId: tenant.project.id, environment: "sandbox" }, () =>
-      cancelledStrategyRequestId(
+      reviewedCancelRequestId(
         env,
         {
           actor: {
@@ -491,7 +521,7 @@ describe("the request a reviewed cancellation takes back", () => {
             custodyWalletId: from.custodyWalletId,
           },
         },
-        option
+        reviewed
       )
     );
   async function seedPendingRequest(id: string) {
@@ -547,34 +577,38 @@ describe("the request a reviewed cancellation takes back", () => {
     );
   });
 
-  it("is the one an escrow option names", async () => {
-    await expect(
-      resolveRequest({
-        id: "recover_expired_escrow:request",
-        mechanism: "recover_expired_escrow",
-      })
-    ).resolves.toBe("request");
+  const refused = { code: "CONFLICT", details: { reason: "operation_not_cancellable" } };
+
+  it("is the queued request its build names", async () => {
+    await seedPendingRequest("escrowed");
+    await seedCancelBuild("build", { withdrawalRequestId: "escrowed" });
+    await expect(resolveRequest(build("build"))).resolves.toBe("escrowed");
   });
 
-  it("is the owner's open redemption, never one that already ended", async () => {
+  it("is the redemption its build was reviewed against, never a newer one", async () => {
     await seedPendingRequest("redemption_a");
-    await expect(resolveRequest(redemption)).resolves.toBe("redemption_a");
+    await seedCancelBuild("build_a", { releaseCreationSignature: "redemption_a_signature" });
+    await expect(resolveRequest(build("build_a"))).resolves.toBe("redemption_a");
     await complete("redemption_a");
-    await expect(resolveRequest(redemption)).rejects.toMatchObject({
-      code: "CONFLICT",
-      details: { reason: "operation_not_cancellable" },
-    });
     await seedPendingRequest("redemption_b");
-    await expect(resolveRequest(redemption)).resolves.toBe("redemption_b");
+    await expect(resolveRequest(build("build_a"))).rejects.toMatchObject(refused);
   });
+
+  it.each([null, { kind: "earn.strategy_transaction", id: "build" }])(
+    "is none for a review that cancels nothing: %j",
+    async (reviewed) => {
+      await expect(resolveRequest(reviewed)).rejects.toMatchObject(refused);
+    }
+  );
 
   it.each([
-    { projectId: "prj_cancel_target_production" },
-    { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
-    { custodyWalletId: "another_wallet" },
-  ])("is never another source's redemption: %j", async (from) => {
+    [{ projectId: "prj_cancel_target_production" }, "NOT_FOUND"],
+    [{ custodyWalletId: "another_wallet" }, "NOT_FOUND"],
+    [{ ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" }, "CONFLICT"],
+  ])("is never another source's redemption: %j", async (from, code) => {
     await seedPendingRequest("redemption_a");
-    await expect(resolveRequest(redemption, from)).rejects.toMatchObject({ code: "CONFLICT" });
+    await seedCancelBuild("build_a", { releaseCreationSignature: "redemption_a_signature" });
+    await expect(resolveRequest(build("build_a"), from)).rejects.toMatchObject({ code });
   });
 });
 

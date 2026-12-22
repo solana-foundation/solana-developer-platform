@@ -643,6 +643,11 @@ export interface EarnVaultQueuedWithdrawalRequest {
   status: Exclude<EarnVaultQueuedWithdrawalRequestStatus, "closedOrUnknown">;
 }
 
+/** A queue cancellation and the live request it takes back, both from one read. */
+export interface EarnVaultQueuedWithdrawalCancelPlan extends EarnVaultTransactionPlan {
+  request: EarnVaultQueuedWithdrawalRequest;
+}
+
 export type EarnVaultQueuedWithdrawalRequestLookup =
   | {
       requestAddress: string;
@@ -1097,7 +1102,7 @@ export interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider
   buildQueuedWithdrawalCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalCancelInput
-  ): Promise<EarnVaultTransactionPlan>;
+  ): Promise<EarnVaultQueuedWithdrawalCancelPlan>;
   readQueuedWithdrawalRequests(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalRequestsInput

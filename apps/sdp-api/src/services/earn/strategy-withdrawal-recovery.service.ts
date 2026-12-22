@@ -1,7 +1,6 @@
-import type { EarnVaultQueuedWithdrawalRequestLookup } from "@sdp/earn/types";
+import type { EarnVaultQueuedWithdrawalRequest } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
-import { isLiveVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { conflict } from "@/lib/errors";
 import type {
@@ -34,20 +33,10 @@ export function assertWithdrawalCancelSource(
 /** Expiry alone is insufficient: the same live request cycle must retain its shares. */
 export function assertExpiredStrategyEscrow(
   request: EarnVaultWithdrawalRequestRow,
-  lookup: EarnVaultQueuedWithdrawalRequestLookup
+  live: EarnVaultQueuedWithdrawalRequest
 ): void {
   if (
-    !isLiveVaultWithdrawalRequestStatus(request.status) ||
-    request.nonce === null ||
-    request.creation_timestamp === null ||
-    request.deadline_timestamp === null ||
-    lookup.status !== "expiredCancelable" ||
-    lookup.request.status !== "expiredCancelable"
-  )
-    throw withdrawalNotCancellable();
-  const live = lookup.request;
-  if (
-    lookup.requestAddress !== request.request_address ||
+    live.status !== "expiredCancelable" ||
     live.requestAddress !== request.request_address ||
     live.providerReference !== request.vault_address ||
     live.owner !== request.owner_address ||
@@ -61,5 +50,5 @@ export function assertExpiredStrategyEscrow(
     compareDecimalAmounts(live.shares, "0") <= 0 ||
     BigInt(live.deadlineTimestamp) >= BigInt(Math.floor(Date.now() / 1000))
   )
-    throw conflict("Live escrow identity or deadline differs from the recorded withdrawal");
+    throw withdrawalNotCancellable();
 }

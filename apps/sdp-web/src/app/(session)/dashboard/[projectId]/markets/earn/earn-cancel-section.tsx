@@ -6,10 +6,16 @@ import { Callout } from "@sdp/ui/callout";
 import { DetailRow } from "@sdp/ui/detail-list";
 import { type Ref, useEffect, useEffectEvent } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { EarnActionSection } from "./earn-action-section";
 import { formatReviewAmount } from "./earn-format";
 import { sendOperationAction } from "./earn-operation-keys";
-import { EarnOperationCosts, EarnOperationCostsPending } from "./earn-operation-review";
+import {
+  EarnFigurePending,
+  EarnOperationCosts,
+  EarnOperationCostsPending,
+} from "./earn-operation-review";
 import { canCancelWithdrawal, pendingExitAmount } from "./earn-pending-exit";
 import {
   EarnSectionActions,
@@ -27,8 +33,8 @@ import { useEarnSubmissionHandoff } from "./use-earn-submission-handoff";
  * the submission moves anything, and a toast follows it from there.
  *
  * @param props.withdrawal - The pending withdrawal to take back (`canCancelWithdrawal`).
- * @param props.operations - The shared feed. The section closes once that can't be cancelled there
- *   any more, as when its provider pays it first.
+ * @param props.operations - The shared feed. The section closes once the withdrawal can't be
+ *   cancelled there any more, as when its provider pays it first.
  * @param props.position - The position it leaves, which keeps the money.
  * @param props.strategy - The strategy's name, provider and share mint.
  * @param props.walletName - Names a custody wallet.
@@ -51,7 +57,7 @@ export function EarnCancelSection({
   onPendingChange,
 }: {
   withdrawal: Operation;
-  operations: readonly Operation[] | undefined;
+  operations: readonly Operation[];
   position: EarnVaultPosition;
   strategy: EarnWithdrawStrategy;
   walletName: (walletId: string) => string;
@@ -63,6 +69,7 @@ export function EarnCancelSection({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const section = useEarnSectionOperation(onUpdated, onPendingChange);
   const prepare = () => section.start(() => sendOperationAction(withdrawal, "cancel"));
   useAutoPrepare(prepare);
@@ -72,9 +79,9 @@ export function EarnCancelSection({
     { strategy: strategy.name, provider: strategy.provider, wallet },
     onClose
   );
-  const cancellable =
-    operations?.some((listed) => listed.id === withdrawal.id && canCancelWithdrawal(listed)) ??
-    true;
+  const cancellable = operations.some(
+    (listed) => listed.id === withdrawal.id && canCancelWithdrawal(listed)
+  );
   const over = !cancellable && !section.pending && !section.submitted;
   const close = useEffectEvent(onClose);
   useEffect(() => {
@@ -83,60 +90,79 @@ export function EarnCancelSection({
   const { operation, failure } = section;
   const title = t("DashboardEarn.core.cancelWithdrawal");
   const pending = pendingExitAmount(withdrawal);
-  const quoted = operation && preparedWithdrawalOption(operation)?.amount;
-  // A redemption gives back its own token, at an amount no one can state ahead.
-  const back = cancelsRedemption(withdrawal) ? null : (quoted ?? withdrawal.terms.inputAmount);
   return (
-    <form
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (section.step === "details" && !section.pending) void prepare();
-      }}
-    >
-      <EarnActionSection
-        actions={
-          <EarnSectionActions
-            autoPrepares
-            closeLabel={t("DashboardEarn.core.close")}
-            onClose={onClose}
-            section={section}
-            submitLabel={title}
-          />
-        }
-        fields={
-          <p className="text-body text-pretty text-secondary">{earnCancelNote(withdrawal, t)}</p>
-        }
-        framed={framed}
-        headingRef={headingRef}
-        kind="cancel"
-        slot={
-          <>
-            {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
-            <EarnSectionStatus section={section} />
-          </>
-        }
-        summary={
-          <>
-            {pending ? (
-              <DetailRow fit="figure" label={t("DashboardEarn.core.amount")}>
-                {formatReviewAmount(pending, strategy.shareMint, locale, t)}
-              </DetailRow>
-            ) : null}
-            {back ? (
-              <DetailRow fit="figure" label={t("DashboardEarn.core.youGetBack")}>
-                {formatReviewAmount(back, strategy.shareMint, locale, t)}
-              </DetailRow>
-            ) : null}
-            <DetailRow fit="wrap" label={t("DashboardMarkets.treasury.custodyWallet")}>
-              {wallet}
+    <EarnActionSection
+      actions={
+        <EarnSectionActions
+          closeLabel={t("DashboardEarn.core.close")}
+          onClose={onClose}
+          onRetry={() => void prepare()}
+          section={section}
+          submitLabel={title}
+        />
+      }
+      fields={
+        <p className="text-body text-pretty text-secondary">{earnCancelNote(withdrawal, t)}</p>
+      }
+      framed={framed}
+      headingRef={headingRef}
+      kind="cancel"
+      slot={
+        <>
+          {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
+          <EarnSectionStatus section={section} />
+        </>
+      }
+      summary={
+        <>
+          {pending ? (
+            <DetailRow fit="figure" label={t("DashboardEarn.core.amount")}>
+              {formatReviewAmount(pending, strategy.shareMint, locale, t)}
             </DetailRow>
-            {operation ? <EarnOperationCosts operation={operation} position={position} /> : null}
-            {operation || failure ? null : <EarnOperationCostsPending />}
-          </>
-        }
-        title={title}
-      />
-    </form>
+          ) : null}
+          <DetailRow fit="figure" label={t("DashboardEarn.core.requestedAt")}>
+            {formatDateTime(locale, timeZone, withdrawal.createdAt)}
+          </DetailRow>
+          {failure ? null : (
+            <EarnCancelReturn
+              cancellation={operation}
+              shareMint={strategy.shareMint}
+              withdrawal={withdrawal}
+            />
+          )}
+          <DetailRow fit="wrap" label={t("DashboardMarkets.treasury.custodyWallet")}>
+            {wallet}
+          </DetailRow>
+          {operation ? <EarnOperationCosts operation={operation} position={position} /> : null}
+          {operation || failure ? null : <EarnOperationCostsPending />}
+        </>
+      }
+      title={title}
+    />
+  );
+}
+
+/**
+ * The shares a queued withdrawal's cancellation gives back, as SDP quotes them: the row holds its
+ * place until then. A redemption gives back its own token, at an amount no one can state ahead.
+ */
+function EarnCancelReturn({
+  cancellation,
+  shareMint,
+  withdrawal,
+}: {
+  cancellation: Operation | undefined;
+  shareMint: string | undefined;
+  withdrawal: Operation;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (cancelsRedemption(withdrawal)) return null;
+  const quoted = cancellation && preparedWithdrawalOption(cancellation)?.amount;
+  if (cancellation && !quoted) return null;
+  return (
+    <DetailRow fit="figure" label={t("DashboardEarn.core.youGetBack")}>
+      {quoted ? formatReviewAmount(quoted, shareMint, locale, t) : <EarnFigurePending />}
+    </DetailRow>
   );
 }

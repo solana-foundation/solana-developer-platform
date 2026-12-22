@@ -14,8 +14,9 @@ import {
   type EarnWithdrawalRoute,
   earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
+  escrowRecoveryOptionId,
 } from "@sdp/types/earn-withdrawal-routes";
-import type { OperationOption } from "@sdp/types/operations";
+import type { OperationOption, OperationReference } from "@sdp/types/operations";
 import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import {
@@ -551,7 +552,7 @@ export async function prepareQueuedStrategyCancel(
     return {
       ...prepared(row),
       description: `Cancel the expired withdrawal of ${request.shares} shares. The shares return to the wallet and nothing is paid out.`,
-      option: routeOption(route, `${route.id}:${request.id}`, {
+      option: routeOption(route, escrowRecoveryOptionId(request.id), {
         estimatedSeconds: null,
         amount: shares,
         minimum: shares,
@@ -569,24 +570,37 @@ export async function prepareQueuedStrategyCancel(
   };
 }
 
-/** The request a reviewed cancellation takes back, so refreshing it cancels the same one. */
-export async function cancelledStrategyRequestId(
+/**
+ * The request a reviewed cancellation takes back, read from the build under review, so refreshing
+ * it can only ever cancel that same one.
+ */
+export async function reviewedCancelRequestId(
   env: Env,
   { actor, position }: Pick<QueuedStrategyPreparation, "actor" | "position">,
-  option: WithdrawalRouteRequest
+  reviewed: OperationReference | null
 ): Promise<string> {
-  const [, requestId] = option.id.split(":");
-  if (requestId !== undefined) return requestId;
-  // A redemption's option names no request: an owner holds one open at a time.
+  const { organizationId, projectId } = actor;
+  const custodyWalletId = position.custodyWalletId ?? null;
+  if (reviewed?.kind !== "earn.queued_transaction") throw withdrawalNotCancellable();
+  const build = await requirePreparedQueuedStrategyTransaction(
+    env,
+    { organizationId, projectId, custodyWalletId },
+    reviewed.id
+  );
+  if (build.withdrawal_request_id !== null) return build.withdrawal_request_id;
+  // A redemption's build names the live one by its creation. The wallet can have a newer one
+  // pending by now, and nobody reviewed that.
+  if (!build.release_creation_signature) throw withdrawalNotCancellable();
   const request = await createPostgresEarnVaultWithdrawalRequestsRepository(
     getDb(env)
-  ).findCurrentRedemptionRequest({
-    organizationId: actor.organizationId,
-    projectId: actor.projectId,
+  ).findOpenRedemptionRequest({
+    organizationId,
+    projectId,
     environment: currentClusterScope().environment,
     positionId: position.id,
     ownerAddress: position.ownerAddress,
-    custodyWalletId: position.custodyWalletId ?? null,
+    custodyWalletId,
+    creationSignature: build.release_creation_signature,
   });
   if (request === null) throw withdrawalNotCancellable();
   return request.id;

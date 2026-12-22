@@ -131,27 +131,31 @@ checks a provider:
 - **It still counts.** The shares left the wallet and nothing is paid, so its
   amount joins the position as `pendingExit` and keeps it open, in Active
   positions and In strategies alike. A provider that sets the amount when it
-  pays leaves `tokenValue` absent: the row says so, and a position with nothing
-  else left (`awaitsPayoutAmount`) never reads zero. Net principal and earnings
-  wait for it (`hasPendingExit`), since the API's totals leave out a position
-  whose every share is there, and est. APY weighs only what still earns.
+  pays leaves `tokenValue` absent. The position's row then keeps what its wallet
+  has left and says so (a dash, never zero, once nothing is), while every total
+  (`totalEarnVaultHoldings`) is unknown and gives that reason: a total that left
+  it out would be short without saying so. Net principal and earnings wait for
+  it (`hasPendingExit`), since the API's totals leave out a position whose every
+  share is there, and est. APY weighs only what still earns.
 - **Positions and the feed agree before either shows.** First paint waits for
   both (`listingUnread`). A read keeps the feed answer it began under, and one
   that catches a withdrawal the feed has yet to report keeps the position's last
   copy (`isReadAheadOfFeed`), so money never drops out or counts twice.
 - **One withdrawal is one row.** The operation that cancels it is never a
   movement of its own (`isEarnMovement`): the withdrawal reads Withdrawal
-  pending, Cancelling, then Cancelled. `markCancellationsUnderWay` marks it in
-  the shared feed as soon as the feed holds its cancellation, so every list
-  agrees at once.
+  pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set
+  as the cancellation is submitted), so nothing here works it out or overrides
+  `canCancel`. The shared observer reads the two together
+  (`withWithdrawalsTakenBack`), so both change in one answer.
 - **There is one Cancel.** `canCancelWithdrawal` (the API's `canCancel` on a
   pending withdrawal) decides it everywhere, and `EarnCancelSection` is the only
   place it happens. The section opens where Deposit and Withdraw do, calls
-  `POST /v1/operations/{id}/cancel` as it opens, says what comes back
-  (`earnCancelNote`), and moves nothing until its own press. Everything else
-  links to it (`earnCancelHref`), and a position no shelf lists opens it under
-  the table. A closed position's withdrawal can still be cancelled. Never add a
-  second way to cancel or offer a recovery in the withdraw form.
+  `POST /v1/operations/{id}/cancel` as it opens, says when the withdrawal was
+  requested and what comes back (`earnCancelNote`, and the shares only as SDP
+  quotes them), and moves nothing until its own press. Everything else links to
+  it (`earnCancelHref`), and a position no shelf lists opens it under the table.
+  A closed position's withdrawal can still be cancelled. Never add a second way
+  to cancel or offer a recovery in the withdraw form.
 
 ## Markets overview
 
@@ -212,8 +216,8 @@ nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
 and Questions. A missing fact reads Not published or Could not read, never 0
 or a dash. Est. earnings and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
-(`settlingStrategyKeys`), and so does the value of a position that
-`awaitsPayoutAmount`. While a targeted read withholds the summary, Deposited
+(`settlingStrategyKeys`), and so does a value that includes a pending amount its
+provider has yet to set. While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Est. earnings says Updating until the next full read.
@@ -447,9 +451,7 @@ the live position read.
 Timestamp-only updates must not trigger another balance read.
 
 Render `nextAction` explicitly: `submit`, `sign_transaction`,
-`sign_in_provider`, `wait` or `refresh` (`select_option` is retired and parses
-only for rows stored before `/cancel` took it over). A withdrawal arrives on the
-API's
+`sign_in_provider`, `wait` or `refresh`. A withdrawal arrives on the API's
 route; `earn-withdrawal-routes.tsx` shows it as the review's Route row, copy
 keyed by route id (`core.routes`, `core.routeNotes`), never the API's English
 label. A queue's card and Route row add its `discountBps` and
@@ -519,14 +521,16 @@ Persist retry keys before sending (`earn-operation-keys.ts`, which stores each
 request with its key and refuses to send one the browser can't keep). A lost
 response retries the same request and exact signed bytes. Wire amounts stay
 fixed across an ambiguous retry, Max's included; live quotes and balances cannot
-change the retained request. Do not prepare another transaction because an RPC read
-is missing or a signature expired. After an accepted submit, refresh stays
+change the retained request. Do not prepare another transaction because an RPC
+read is missing or a signature expired. After an accepted submit, refresh stays
 unavailable. Show Cancel only with `canCancel: true` and management authority.
 In the review it discards a preparation or, for async custody, requests
-best-effort cancellation before dispatch or during pending approval. When
-`cancelRequestedAt` is set, remove the approval prompt and keep polling the same
-operation until it ends: it can still settle. Once a provider holds the
-withdrawal, the review links to its Cancel section (see Pending withdrawals).
+best-effort cancellation before dispatch or during pending approval. On an
+operation that is itself a cancellation it reads Keep withdrawal, which is what
+stopping one does. When `cancelRequestedAt` is set, remove the approval prompt
+and keep polling the same operation until it ends: it can still settle. Once a
+provider holds the withdrawal, the review links to its Cancel section (see
+Pending withdrawals).
 
 The API deploys first and omits hidden quote details for dashboard sessions.
 The proxy also strips them so older tabs stay readable when the API starts

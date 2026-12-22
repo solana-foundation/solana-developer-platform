@@ -82,7 +82,11 @@ function holdingsPortfolioApy(
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
 ): string | undefined {
-  if (allocation.deployedValue === undefined || positionsError || strategiesError) return undefined;
+  // What a withdrawal has pending earns no rate, so a total waiting only on its payout holds nothing
+  // up here.
+  const counted =
+    allocation.deployedValue !== undefined || allocation.deployedAbsence === "awaitsPayout";
+  if (!counted || positionsError || strategiesError) return undefined;
   return estimatedHoldingsApy({
     positions: onShelfPositions(positions, allocation.offShelfPositionIds),
     strategies,

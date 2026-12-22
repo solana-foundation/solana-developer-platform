@@ -159,11 +159,11 @@ current wallet grants. When it lands it ends `settlementOutcome="recovered"` and
 the withdrawal ends `cancelled`. The withdrawal's accepted transaction is never
 reopened, and `/v1/earn/withdraw` never offers a cancellation.
 
-| Withdrawal          | Can be cancelled                             |
-| ------------------- | -------------------------------------------- |
-| Operator redemption | While it is pending                          |
-| Solver queue        | Once its window has passed without a fill    |
-| Provider order      | Never, because the provider holds the shares |
+| Withdrawal          | Can be cancelled                          |
+| ------------------- | ----------------------------------------- |
+| Operator redemption | While it is pending                       |
+| Solver queue        | Once its window has passed without a fill |
+| Provider order      | Never: SDP builds no cancellation for one |
 
 ### Return expired solver escrow
 
@@ -191,12 +191,13 @@ creation needs fresh consent, even at the same amount. The instruction targets a
 reusable address. A customer holding signed bytes can submit them independently,
 and the account can change after SDP's last check.
 
-The request the operation names locates the provider account, and refreshing the
-review finds the position's one known pending redemption again. The canonical
-cancellation build has `mechanism="operator_redemption"`,
-`withdrawal_request_id=NULL` and `operation_only=true`. It belongs to the new
-operation attempt, not the historical request. No financial request/action row
-is created. Acceptance freezes earlier matching Hastra requests' financial
+The request the operation names locates the provider account. Refreshing the
+review rebuilds it for that redemption alone, and answers `409` once it has
+closed, whatever the address holds by then. The canonical cancellation build has
+`mechanism="operator_redemption"`, `withdrawal_request_id=NULL` and
+`operation_only=true`. It belongs to the new operation attempt, not the
+historical request. No financial request/action row is created. Acceptance
+freezes earlier matching Hastra requests' financial
 reconciliation while the outcome is uncertain. Finalized release retains that
 freeze permanently, so a replacement with the same amount cannot become a
 fictional payout for an earlier request. A definitive no-effect failure lifts

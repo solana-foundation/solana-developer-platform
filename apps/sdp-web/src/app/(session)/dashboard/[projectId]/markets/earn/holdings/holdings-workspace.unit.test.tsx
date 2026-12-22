@@ -46,6 +46,7 @@ import {
   testCancellation,
   testPendingWithdrawal,
   testUnpaidWithdrawal,
+  testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
 import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
 
@@ -2077,7 +2078,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
 
     // Cancelling it answers it, so the row leaves as the cancellation is submitted.
-    await publishFeed([testCancellation(unpaid), unpaid]);
+    await publishFeed(testWithdrawalBeingCancelled(unpaid));
     expect(screen.queryByRole("heading", { name: NEEDS_ACTION_HEADING })).toBeNull();
     expect(tabCounts.get("strategies")).toBeNull();
   });
@@ -2162,10 +2163,26 @@ describe("EarnHoldingsWorkspace", () => {
     expect(liveBalance()).toBe("—");
     expect(liveStatus()).toBe("Withdrawal pendingAmount set when it's paid");
     expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+    // Nor does the total leave it out: it is unknown, and says why.
+    expect(summaryFigure()).toBe("—");
+    expect(screen.getByLabelText("A pending withdrawal's amount isn't known yet")).toBeTruthy();
     // The strategy's own row says the same, not that a read failed.
     const listed = devnetStrategyRow("Steakhouse USDC")?.textContent;
     expect(listed).toContain("Amount set when it's paid");
     expect(listed).not.toContain("Live value unavailable");
+  });
+
+  it("keeps what is left in the wallet on the row of a withdrawal with no amount yet", async () => {
+    renderWorkspace();
+    await publishFeed([
+      leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
+    ]);
+    // The status beside it says there is more to come, which a total has no room to.
+    expect(liveBalance()).toBe("125.25 USDC");
+    expect(liveStatus()).toBe("Withdrawal pendingAmount set when it's paid");
+    expect(summaryFigure()).toBe("—");
+    // What is still invested earns its rate either way.
+    expect(within(section("In strategies")).getByText("6.2%")).toBeTruthy();
   });
 
   it("cancels a pending withdrawal from its strategy's page, which has its other verbs", async () => {
@@ -2186,8 +2203,7 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("reads a withdrawal being cancelled as one row, with what the cancellation waits on", async () => {
     renderWorkspace();
-    const exit = liveExit();
-    await publishFeed([testCancellation(exit, { status: "awaiting_signature" }), exit]);
+    await publishFeed(testWithdrawalBeingCancelled(liveExit(), { status: "awaiting_signature" }));
     expect(liveStatus()).toBe("CancellingWaiting for a signature");
     expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
     // The money is still the position's while it comes back.
@@ -2282,10 +2298,10 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it("opens a linked preparation's review, which Activity never lists, and spends the link", async () => {
-    renderLinkedActivity("route-choice", [
-      liveExit({ id: "route-choice", status: "prepared", nextAction: { type: "select_option" } }),
+    renderLinkedActivity("under-review", [
+      liveExit({ id: "under-review", status: "prepared", nextAction: { type: "submit" } }),
     ]);
-    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review route-choice"));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review under-review"));
     expect(window.location.search).toBe("?tab=movements");
   });
 
@@ -2298,7 +2314,7 @@ describe("EarnHoldingsWorkspace", () => {
   it("reviews the cancellation in place of a withdrawal being cancelled", async () => {
     renderWorkspace("movements");
     const exit = liveExit();
-    await publishFeed([testCancellation(exit, { status: "awaiting_signature" }), exit]);
+    await publishFeed(testWithdrawalBeingCancelled(exit, { status: "awaiting_signature" }));
     act(() => coreFeed?.onReview(exit));
     await waitFor(() =>
       expect(screen.getByRole("dialog").textContent).toBe("Review cancel-live-exit")

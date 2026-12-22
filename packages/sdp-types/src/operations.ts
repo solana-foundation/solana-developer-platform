@@ -492,14 +492,11 @@ export const operationTermsSchema = z.strictObject({
 
 /**
  * The option a prepared withdrawal's transaction takes: the one `terms.selectedOptionId`
- * names, or for an operation prepared before that field, its only option. A stored
- * `select_option` holds none.
+ * names, or for an operation prepared before that field, its only option.
  */
-export function preparedWithdrawalOption(
-  operation: Pick<Operation, "nextAction" | "terms">
-): OperationOption | null {
-  const { nextAction, terms } = operation;
-  if (nextAction?.type === "select_option") return null;
+export function preparedWithdrawalOption({
+  terms,
+}: Pick<Operation, "terms">): OperationOption | null {
   if (terms.selectedOptionId !== undefined)
     return terms.options.find((option) => option.id === terms.selectedOptionId) ?? null;
   const [only, ...others] = terms.options;
@@ -522,12 +519,6 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     .strictObject({ type: z.literal("submit") })
     .describe(
       "For a custody wallet, review terms.transactionSummary and the quoted amounts before calling /submit with actionId and version. Omit signedTransaction and follow any provider approval instructions."
-    ),
-  z
-    .strictObject({ type: z.literal("select_option") })
-    // Rows prepared before `/cancel` took over recoveries can still hold it.
-    .describe(
-      "Retired. Only withdrawals prepared before /cancel handled recoveries can still return it. Send an id from terms.options as optionId to /refresh with actionId and version."
     ),
   z
     .strictObject({ type: z.literal("refresh") })
@@ -735,6 +726,7 @@ export type OperationNextAction = z.infer<typeof operationNextActionSchema>;
 export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
 export type RefreshOperation = z.infer<typeof refreshOperationSchema>;
+export type CancelOperation = z.infer<typeof cancelOperationSchema>;
 export type OperationResponse = z.infer<typeof operationResponseSchema>;
 
 /** Whether an operation names a payout swap: a withdrawal paid out in another stablecoin. */

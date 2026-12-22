@@ -169,6 +169,7 @@
       "summaryDeployed": "Deployed",
       "summaryDeployedUnavailable": "A position value could not be read",
       "summaryDeployedUnreconciled": "A wallet holds vault shares with no matching position",
+      "summaryDeployedAwaitsPayout": "A pending withdrawal's amount isn't known yet",
       "summaryRemaining": "Remaining",
       "summaryRemainingCaption": "Still in custody wallets",
       "summaryEmptyFloat": "No stablecoin balances to allocate yet",
@@ -1319,6 +1320,7 @@
       "refreshFailed": "Status could not be refreshed. Showing the last known state.",
       "cancel": "Cancel",
       "cancelWithdrawal": "Cancel withdrawal",
+      "keepWithdrawal": "Keep withdrawal",
       "cancelNotes": {
         "operator_redemption": "No USDC is paid. The money stays in this position as wYLDS, not PRIME, and you can redeem it again in a few minutes.",
         "solver_queue": "Nothing is paid out. The shares go back to this position, and you can withdraw again."
@@ -1365,6 +1367,7 @@
       "delivered": "Delivered",
       "returned": "Returned",
       "requested": "Requested amount",
+      "requestedAt": "Requested",
       "stepInput": "Transaction input",
       "allHoldings": "All holdings",
       "expired": "These terms have expired. Refresh them before approving execution.",

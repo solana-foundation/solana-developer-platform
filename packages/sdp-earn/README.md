@@ -75,15 +75,15 @@ outcomes resume their original attempt instead of creating another transaction.
 
 Queued exits stay under the same operation. Request acceptance or share escrow
 is not a payout. Provider and chain observations establish delivery without a
-separate claim endpoint. Only `canCancel=true` permits preparation cancellation,
-and the route still checks `earn.manage`. The capability is false after any
-submit acceptance or while an exposed owner transaction outcome is unknown.
-Pending signing and queued exits remain tracking-only after submit: neither
-refresh nor cancellation can change an accepted operation. A definitive signing
-rejection or proven nonexecution ends it as `failed`; only then may a new
-deposit or withdrawal request use a new idempotency key. Unknown outcomes never
-permit replacement. Internal provider cleanup for permission loss or expiry is
-not an API cancellation feature.
+separate claim endpoint. Only `canCancel=true` permits a cancellation, and the
+route still checks `earn.manage`, plus `earn.execute` once a provider holds the
+withdrawal. The capability is false while an exposed owner transaction outcome
+is unknown. After submit it is true only while a custody approval can still be
+dropped or a provider holds a withdrawal it can give back; refresh never changes
+an accepted operation. A definitive signing rejection or proven nonexecution
+ends it as `failed`; only then may a new deposit or withdrawal request use a new
+idempotency key. Unknown outcomes never permit replacement. Internal provider
+cleanup for permission loss or expiry is not an API cancellation feature.
 
 The 53 former catalogue, program, product and transaction HTTP operations are
 removed. Earn is prelaunch, so no historical-action adoption or compatibility

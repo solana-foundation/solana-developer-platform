@@ -1,5 +1,6 @@
 import {
   type EarnWithdrawalExitRouteId,
+  earnWithdrawalReturns,
   earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import {
@@ -66,8 +67,8 @@ export function earnWithdrawalRouteCopy(
  */
 export function cancelsRedemption(operation: Operation): boolean {
   const option = preparedWithdrawalOption(operation);
-  const route = option === null ? undefined : earnWithdrawalRouteOf(option)?.id;
-  return route === "operator_redemption" || route === "release_current_redemption";
+  const route = option && earnWithdrawalRouteOf(option);
+  return route !== null && earnWithdrawalReturns(route) === "intermediate";
 }
 
 /**

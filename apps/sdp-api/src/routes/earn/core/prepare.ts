@@ -19,7 +19,9 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type OperationIntent,
   type OperationOption,
+  type OperationReference,
   type OperationTerms,
+  preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
 import {
@@ -81,12 +83,12 @@ import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
-  cancelledStrategyRequestId,
   type PreparedQueuedStrategyTransaction,
   type PreparedStrategyWithdrawalChoice,
   planStrategyWithdrawal,
   prepareQueuedStrategyCancel,
   prepareQueuedStrategyWithdrawal,
+  reviewedCancelRequestId,
   selectStrategyWithdrawal,
   type WithdrawalRouteRequest,
 } from "@/services/earn/strategy-queued-operations.service";
@@ -697,6 +699,11 @@ export function payoutSwapInput(terms: OperationTerms, tokenMint: string): strin
   return atoms > 0n ? formatDecimalAmount(atoms, decimals) : null;
 }
 
+/** Whether an option takes a withdrawal back, which only `/cancel` starts. */
+function isCancellation(option: WithdrawalRouteRequest | null | undefined): boolean {
+  return option != null && earnWithdrawalRouteOf(option)?.purpose === "recovery";
+}
+
 /**
  * Take back a withdrawal the provider still holds. The request itself decides what comes back,
  * so no balance is read and no exit is quoted.
@@ -704,7 +711,7 @@ export function payoutSwapInput(terms: OperationTerms, tokenMint: string): strin
 async function prepareCancelAction(
   c: AppContext,
   resolved: AuthorizedEarnWithdrawal,
-  request: { id: string } | { option: WithdrawalRouteRequest }
+  request: { id: string } | { reviewed: OperationReference | null }
 ): Promise<PreparedOperationAction> {
   const { source } = resolved;
   const target = {
@@ -712,7 +719,7 @@ async function prepareCancelAction(
     position: withdrawalAdapterPosition(requireWithdrawalPosition(resolved.position), source),
   };
   const requestId =
-    "id" in request ? request.id : await cancelledStrategyRequestId(c.env, target, request.option);
+    "id" in request ? request.id : await reviewedCancelRequestId(c.env, target, request.reviewed);
   const signing = await strategySigning(
     c,
     resolved,
@@ -742,9 +749,6 @@ async function prepareWithdrawalAction(
   resolved: AuthorizedEarnWithdrawal,
   wanted?: WithdrawalRouteRequest
 ): Promise<PreparedOperationAction> {
-  // Refreshing a cancellation prepares it again; only `/cancel` starts one.
-  if (wanted !== undefined && earnWithdrawalRouteOf(wanted)?.purpose === "recovery")
-    return prepareCancelAction(c, resolved, { option: wanted });
   const { intent, source } = resolved;
   const position = requireWithdrawalPosition(resolved.position);
   const payout = resolvePayoutSwapRequest(intent, position, isEarnPayoutSwapConfigured(c.env));
@@ -900,17 +904,20 @@ async function buildSelectedWithdrawalAction(
   return preparedTransactionAction(source, built, terms, signing.fee, "earn.strategy_transaction");
 }
 
-/** Refresh's dispatcher; never signs or broadcasts. */
+/** Refresh's dispatcher over the build it replaces; never signs or broadcasts. */
 export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
+  reviewed: OperationReference | null,
   wanted?: WithdrawalRouteRequest
 ): Promise<PreparedOperationAction> {
   switch (resolved.kind) {
     case "earn.deposit":
       return prepareDepositAction(c, resolved);
     case "earn.withdraw":
-      return prepareWithdrawalAction(c, resolved, wanted);
+      return isCancellation(wanted)
+        ? prepareCancelAction(c, resolved, { reviewed })
+        : prepareWithdrawalAction(c, resolved, wanted);
     default:
       return assertNever(resolved);
   }
@@ -922,23 +929,28 @@ function earnOperationAnswer(
   actor: EarnOperationActor,
   record: OperationRecord
 ): RecordAnswer {
+  // `/cancel` answers 200 only with the operation it was asked about, so a new one stays 202.
+  const status = isCancellation(preparedWithdrawalOption(record.operation)) ? 202 : 200;
   return {
     fingerprint: record.fingerprint,
     respond: async () =>
-      operationSuccess(c, {
-        operation: await projectEarnOperation(c.env, actor, record.operation),
-      }),
+      operationSuccess(
+        c,
+        { operation: await projectEarnOperation(c.env, actor, record.operation) },
+        status
+      ),
   };
 }
 
 async function findEarnOperationAnswer(
   c: AppContext,
-  { actor, intent }: AuthorizedEarnPreparation,
+  actor: EarnOperationActor,
+  kind: OperationIntent["kind"],
   recordKey: string
 ): Promise<RecordAnswer | null> {
   const record = await createOperationsService(c.env).repository.findByRequest(
     actor,
-    intent.kind,
+    kind,
     recordKey
   );
   return record === null ? null : earnOperationAnswer(c, actor, record);
@@ -946,10 +958,18 @@ async function findEarnOperationAnswer(
 
 export function findEarnPreparationReplay(
   c: AppContext,
-  input: MovementStepInput<AuthorizedEarnPreparation>,
+  { authorized }: MovementStepInput<AuthorizedEarnPreparation>,
   recordKey: string
 ): Promise<RecordAnswer | null> {
-  return findEarnOperationAnswer(c, input.authorized, recordKey);
+  return findEarnOperationAnswer(c, authorized.actor, authorized.kind, recordKey);
+}
+
+/** A cancellation is a withdrawal operation of its own, found by the key that asked for it. */
+export function findEarnCancelReplay(
+  c: AppContext,
+  recordKey: string
+): Promise<RecordAnswer | null> {
+  return findEarnOperationAnswer(c, earnOperationActor(c), "earn.withdraw", recordKey);
 }
 
 interface EarnIdempotencyClaim {
@@ -1004,13 +1024,13 @@ export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
       resolved.externalId
     ))
   ) {
-    const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
+    const answer = await findEarnOperationAnswer(c, resolved.actor, resolved.kind, claim.recordKey);
     if (answer !== null) return answerFromRecord(c, answer);
     throw conflict("This wallet already has a different externalId");
   }
   if (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent)) {
     // A same-key row may have landed after the replay step looked.
-    const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
+    const answer = await findEarnOperationAnswer(c, resolved.actor, resolved.kind, claim.recordKey);
     if (answer !== null) return answerFromRecord(c, answer);
     throw partnerDepositLimitExceeded();
   }

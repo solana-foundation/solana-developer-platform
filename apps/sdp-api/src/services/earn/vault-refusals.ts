@@ -100,12 +100,12 @@ function isVaultProviderUnavailable(error: unknown): boolean {
 
 /**
  * The one answer when a withdrawal can't be taken back right now: it was paid or closed, its
- * window hasn't passed, or another cancellation has it.
+ * window hasn't passed, another cancellation has it, or its provider refused (in `message`).
  */
-export function withdrawalNotCancellable(): AppError {
-  return conflict("This withdrawal can't be cancelled now. SDP keeps tracking its outcome.", {
-    reason: "operation_not_cancellable",
-  });
+export function withdrawalNotCancellable(
+  message = "This withdrawal can't be cancelled now. SDP keeps tracking its outcome."
+): AppError {
+  return conflict(message, { reason: "operation_not_cancellable" });
 }
 
 /**

@@ -346,10 +346,15 @@ its row in the docs' routes table
 (`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
 stored intent's `route` parses as any id, so a revision still serving reads
 operations that name the new route; refreshing one prepared on it answers 400
-until a revision that implements the route serves. A route that gives back held
-assets instead of paying out is a `recovery`: only cancelling the withdrawal it
-takes back prepares it. Its builder throws `WITHDRAWAL_REQUEST_NOT_FOUND` once
-that request is closed, so a cancel that loses to the payout answers 409.
+until a revision that implements the route serves.
+
+A route that gives back held assets instead of paying out is a `recovery`: only
+cancelling the withdrawal it takes back prepares it. Its row names the exit it
+`takesBack` and what it `returns`, and that exit's cancellable status goes in
+`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS` (`packages/sdp-types/src/earn.ts`).
+Its builder reads the request once and hands it back with the plan, so nothing
+reads it twice, and throws `WITHDRAWAL_REQUEST_NOT_FOUND` once the request is
+closed, so a cancel that loses to the payout answers 409.
 
 ## Signing and async execution
 

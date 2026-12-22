@@ -26,7 +26,7 @@ import {
   withPendingExit,
 } from "./earn-pending-exit";
 import { earnQueryKeys } from "./earn-query-key";
-import { earnVaultHoldingValue } from "./earn-vault-holding";
+import { earnVaultWalletValue } from "./earn-vault-holding";
 
 /**
  * A custody holding as the positions read returns it: the vault position with the ledger figures
@@ -522,7 +522,7 @@ async function readTargetedVaultPositions(
       };
       if (
         !isVerifiedClosedPosition(position) &&
-        (position.shares === undefined || earnVaultHoldingValue(position) === undefined)
+        (position.shares === undefined || earnVaultWalletValue(position) === undefined)
       )
         throw new Error("Position balance is unavailable after the operation");
       positions.push(position);
@@ -557,7 +557,7 @@ export function appendVaultPositionsRead(
   if (reads[reads.length - 1] === read) return reads;
   const missing = new Set(
     read.positions
-      .filter((position) => earnVaultHoldingValue(position) === undefined)
+      .filter((position) => earnVaultWalletValue(position) === undefined)
       .map(({ id }) => id)
   );
   const retained: EarnVaultPositionsRead[] = [];
@@ -565,7 +565,7 @@ export function appendVaultPositionsRead(
     const previous = reads[index];
     if (!previous) continue;
     const positions = previous.positions.filter((position) => {
-      if (!missing.has(position.id) || earnVaultHoldingValue(position) === undefined) return false;
+      if (!missing.has(position.id) || earnVaultWalletValue(position) === undefined) return false;
       missing.delete(position.id);
       return true;
     });

@@ -52,13 +52,14 @@ export const FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `EXISTS (
 )`;
 
 /**
- * When a finalized release gave back exactly this request's intermediate, else null. A release
- * covers every earlier request at its reused address, but it cancelled only the one whose creation
- * signature the owner consented to. SDP never learned how an older one ended, so a reader of
- * balances or earnings must not count that one as returned.
+ * When a finalized release gave back exactly this request's intermediate, as an instant, else
+ * null. A release covers every earlier request at its reused address, but it cancelled only the
+ * one whose creation signature the owner consented to. SDP never learned how an older one ended,
+ * so a reader of balances or earnings must not count that one as returned. An unreadable time
+ * reads null too, which keeps the request counted as open.
  */
 export const CURRENT_REDEMPTION_RELEASED_AT_SQL = `(
-  SELECT MAX(release.release_finalized_at)
+  SELECT MAX(sdp_try_parse_timestamp(release.release_finalized_at))
   FROM earn_wallet_withdrawal_request_transactions release
   WHERE ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
     AND release.release_finalized_at IS NOT NULL
@@ -378,7 +379,9 @@ export function createCurrentRedemptionReleaseRepository(
            AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND release.release_finalized_at IS NOT NULL
          -- Its own cancellation first, so a later release of another request never replaces it.
-         ORDER BY cancels_request DESC, release.release_finalized_at DESC, release.id DESC LIMIT 1`,
+         ORDER BY cancels_request DESC,
+           sdp_try_parse_timestamp(release.release_finalized_at) DESC NULLS LAST,
+           release.id DESC LIMIT 1`,
         [input.withdrawalRequestId, ...values(input)]
       );
       return row === null

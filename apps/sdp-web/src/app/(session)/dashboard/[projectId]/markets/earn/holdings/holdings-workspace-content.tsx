@@ -538,7 +538,14 @@ function HoldingsExitSection({
     },
   };
   if (exit.source === "cancel") {
-    return <LazyEarnCancelSection {...shared} position={position} withdrawal={exit.withdrawal} />;
+    return (
+      <LazyEarnCancelSection
+        {...shared}
+        operations={operations ?? []}
+        position={position}
+        withdrawal={exit.withdrawal}
+      />
+    );
   }
   return (
     <LazyEarnWithdrawSection

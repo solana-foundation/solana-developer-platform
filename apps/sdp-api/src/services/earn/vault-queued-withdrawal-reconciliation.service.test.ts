@@ -278,7 +278,10 @@ describe("queued withdrawal reconciliation", () => {
     clusterRpc.respond("getTransaction", () => ({
       result: { ...latest, meta: { ...latest.meta, logMessages: ["Log truncated"] } },
     }));
-    await expect(read()).rejects.toThrow("complete finalized creation evidence");
+    await expect(read()).rejects.toMatchObject({
+      code: "RPC_UNAVAILABLE",
+      message: expect.stringContaining("complete finalized creation evidence"),
+    });
   });
 
   describe.each([true, false])("late par submissions with own lease held: %s", (leaseHeld) => {

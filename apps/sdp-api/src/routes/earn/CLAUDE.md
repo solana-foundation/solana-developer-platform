@@ -163,8 +163,8 @@ admission follows replay. A replay cannot skip fresh credential and wallet
 binding checks. Wallet bindings come from authentication, not an independent
 route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row via `replayFromRecord`, before quota, with `projectEarnOperation`'s
-view (the row can trail its movement). Any other same-key answer goes through
-`answerFromRecord`.
+view (the row can trail its movement). That includes a `/cancel` that prepared a
+second operation. Any other same-key answer goes through `answerFromRecord`.
 
 The operations service checks the configured project deposit limit after
 replay and before building an owner-address deposit. Its admission hook
@@ -301,7 +301,7 @@ unreadable route stops with its 503. A swap Jupiter won't route is a refusal
 prepared option and `terms.options` lists it first, then the other open exits;
 `intent.route` keeps what the request named. A recovery is never among them:
 only `/cancel` on the withdrawal it takes back prepares one. `select_option` is
-retired and parses only for rows stored before that. A build whose simulation
+retired: the row parser reads a stored one as `refresh`. A build whose simulation
 runs a token account short throws `WithdrawalTokenShortfall` in its balance
 words. Preparation answers `details.reason: withdrawal_route_unavailable` with
 `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`) only for an
@@ -381,12 +381,15 @@ after submit.
 holds the withdrawal (`resourceRef` names an `earn.withdrawal_request`),
 `canCancel` comes from that row: its status is the one its mechanism can be
 cancelled from (`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS`) and no cancellation
-is under way (`cancelRequestedAt`). `/cancel` then answers `202` with a second
-operation (`prepareEarnWithdrawalCancel`), reviewed, signed and tracked like any
-other; the withdrawal ends `cancelled` when that one lands. A provider order has
-no such row, so it can never be cancelled. A new cancellable mechanism adds its
-status there and its branch in `prepareQueuedStrategyCancel`, never a route or a
-flag.
+is under way (`cancelRequestedAt`, set from the moment one is submitted).
+`/cancel` then answers `202` with a second operation
+(`prepareEarnWithdrawalCancel`), reviewed, signed and tracked like any other; the
+withdrawal ends `cancelled` when that one lands. Every refusal is one `409`,
+`operation_not_cancellable` (`withdrawalNotCancellable`), a provider's own
+included. A provider order has no such row, so `/cancel` refuses it. A new
+cancellable mechanism adds its status there, its recovery row to
+`EARN_WITHDRAWAL_ROUTES` and its branch in `prepareQueuedStrategyCancel`, never a
+route or a flag.
 
 Permission/expiry cleanup remains an internal worker safety mechanism.
 Observation-only attempts never regain broadcast authority. Signed bytes such
@@ -537,8 +540,9 @@ escrow distinct from payout and unknown amounts unknown.
 The observer may skip optional holding closure; a detail read that closes an
 empty holding must return its persisted closure in that same response.
 
-Cancelling a queued request proves only the escrow it names: one live read,
-which build admission reuses before provider validation and simulation. Never
+Cancelling a queued request proves only the escrow it names, from the live
+request the provider's cancel build reads and hands back: two RPC requests per
+review or refresh with a warm pool, where reading it separately took four. Never
 scan other requests, persist that evidence or accept it from a caller; every
 later preparation or refresh reads fresh provider state.
 Route reads degrade independently, but when no route survives, an unreadable
@@ -550,9 +554,10 @@ Returning shares is `settlementOutcome: recovered` on the cancellation, never a
 delivered payout. A cancellation keeps the position's source grants.
 
 Cancelling a Hastra redemption prepares `release_current_redemption` for the
-request its operation names. Refreshing that review finds the position's one
-known pending redemption again. Bind consent to the live amount, creation time
-and authenticated creation signature. Recheck before signing or broadcasting.
+request its operation names. Refreshing that review only rebuilds it for the same
+redemption: once that one is closed the refresh is refused, whatever the address
+holds by then. Bind consent to the live amount, creation time and authenticated
+creation signature. Recheck before signing or broadcasting.
 The provider instruction targets the reusable address, so an external broadcast
 can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its

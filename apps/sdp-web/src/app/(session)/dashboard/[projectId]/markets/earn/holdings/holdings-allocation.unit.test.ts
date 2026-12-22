@@ -683,12 +683,22 @@ describe("a withdrawal pending with its provider", () => {
       count: 1,
       awaitsPayout: true,
     });
-    // What is still held can be stated beside it.
+    // Nor does a total state only what is still held beside it.
     const positions = [leaving(), openPosition({ tokenValue: "20" })];
     expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
       count: 2,
-      value: "20",
+      awaitsPayout: true,
     });
+    expect(summarize({ wallets: [wallet([])], positions })).toMatchObject({
+      deployedValue: undefined,
+      deployedAbsence: "awaitsPayout",
+    });
+  });
+
+  it("names a balance no one could read ahead of a payout it also waits for", () => {
+    const positions = [leaving(), openPosition({ tokenValue: undefined })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({ count: 2 });
+    expect(summarize({ wallets: [wallet([])], positions }).deployedAbsence).toBe("unreadable");
   });
 
   it("leaves est. APY to what still earns, whether or not its own strategy states a rate", () => {

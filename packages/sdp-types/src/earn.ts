@@ -824,6 +824,18 @@ export const EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES = [
 export type EarnVaultWithdrawalRequestStatus =
   (typeof EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)[number];
 
+/** Who settles a delayed withdrawal, as `earn_vault_withdrawal_requests.mechanism` stores it. */
+export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
+
+/**
+ * The one status each provider's request can be cancelled from: an operator redemption for as
+ * long as it is open, a solver's queued request only once its payment window has passed.
+ */
+export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
+  operator_redemption: "pending",
+  solver_queue: "expired_cancelable",
+} as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
+
 /** Requests that never change again: paid, cancelled, or never landed. */
 export const EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES = [
   "fulfilled",

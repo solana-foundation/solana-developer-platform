@@ -933,23 +933,7 @@ describe("Earn operation review", () => {
     cleanup();
     render(
       <EarnOperationReview
-        operation={operation({
-          nextAction: { type: "select_option" },
-          terms: {
-            expiresAt: null,
-            estimate: null,
-            minimum: null,
-            fees: null,
-            options: [
-              {
-                id: "direct",
-                label: "Direct withdrawal",
-                settlement: "instant",
-                estimatedSeconds: null,
-              },
-            ],
-          },
-        })}
+        operation={operation({ nextAction: { type: "refresh" } })}
         onDone={onDone}
         canAct
       />
@@ -1135,6 +1119,20 @@ describe("Earn movement review dialog", () => {
     reviewOf(testCancellation(testPendingWithdrawal()));
     expect(screen.getByText("operator_redemption")).toBeDefined();
     expect(screen.queryByText("youGetBack")).toBeNull();
+  });
+
+  it.each<[string, Partial<Operation>]>([
+    ["nothing is sent", { status: "prepared", nextAction: { type: "submit" } }],
+    ["its approval is pending", { status: "awaiting_signature" }],
+  ])("stops a cancellation while %s, which keeps the withdrawal", async (_, changes) => {
+    const cancellation = testCancellation(testPendingWithdrawal(), { ...changes, canCancel: true });
+    mocks.cancel.mockResolvedValue({ ...cancellation, status: "cancelled", nextAction: null });
+    reviewOf(cancellation);
+    // "Cancel" beside a cancellation could mean either of the two.
+    expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    const keep = screen.getByRole("button", { name: "keepWithdrawal" });
+    await act(async () => fireEvent.click(keep));
+    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("cancel-withdrawal-1", expect.any(String));
   });
 
   it("says where the shares are when a finished cancellation states no amount", () => {

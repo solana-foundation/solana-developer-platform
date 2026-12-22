@@ -12,6 +12,7 @@ import type {
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultQueuedWithdrawalCancelInput,
+  EarnVaultQueuedWithdrawalCancelPlan,
   EarnVaultQueuedWithdrawalLifecycleEvent,
   EarnVaultQueuedWithdrawalLifecycleInput,
   EarnVaultQueuedWithdrawalQuote,
@@ -511,7 +512,7 @@ export class VedaVaultDirectClient
   async buildQueuedWithdrawalCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalCancelInput
-  ): Promise<EarnVaultTransactionPlan> {
+  ): Promise<EarnVaultQueuedWithdrawalCancelPlan> {
     const plan = await this.withRuntime(
       ctx,
       "Building the queued vault withdrawal cancellation",
@@ -522,7 +523,10 @@ export class VedaVaultDirectClient
           request: address(input.requestAddress),
         })
     );
-    return toEarnVaultTransactionPlan(plan);
+    return {
+      ...toEarnVaultTransactionPlan(plan),
+      request: toEarnQueuedWithdrawalRequest(plan.request),
+    };
   }
 
   async readQueuedWithdrawalRequests(

@@ -30,7 +30,7 @@ import {
   type DatabaseExecutor,
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
-import { conflict } from "@/lib/errors";
+import { conflict, internalError } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
@@ -979,13 +979,12 @@ export function fulfilledQueueQuantity(request: {
  * How a fulfilled request's payout movement names it at the provider, shared by
  * the writer and the read-side projection: by the signature that opened it. The
  * ledger takes a reference once, and an operator redemption reuses one request
- * address per owner.
+ * address per owner, so the address never stands in.
  */
-export function fulfilledQueueReference(request: {
-  creation_signature: string | null;
-  request_address: string;
-}): string {
-  return request.creation_signature ?? request.request_address;
+export function fulfilledQueueReference(creationSignature: string | null): string {
+  if (creationSignature === null)
+    throw internalError("Fulfilled withdrawal request has no creation signature");
+  return creationSignature;
 }
 
 function queuedRequestIdFromMovementId(movementId: string): string | null {
@@ -1035,10 +1034,9 @@ function mapFulfilledQueueMovement(row: Record<string, unknown>): EarnMovementRo
     // has not observed a truthful source address.
     source_address: null,
     destination_address: String(row.owner_address),
-    provider_reference: fulfilledQueueReference({
-      creation_signature: row.creation_signature == null ? null : String(row.creation_signature),
-      request_address: String(row.request_address),
-    }),
+    provider_reference: fulfilledQueueReference(
+      row.creation_signature == null ? null : String(row.creation_signature)
+    ),
     signature: String(row.closing_signature),
     signed_transaction: null,
     last_valid_block_height: null,
@@ -1542,7 +1540,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      -- Requests the filter below drops count through the
                      -- updated_at their fulfilment movement copies. A release
                      -- leaves updated_at alone, so its own time counts too.
-                     CASE WHEN GREATEST(request.updated_at, released.finalized_at) >= ?
+                     CASE WHEN GREATEST(sdp_try_parse_timestamp(request.updated_at),
+                                        released.finalized_at) >= ?::timestamptz
                           THEN 1 ELSE 0 END,
                      -- An operator redemption burns its shares into the
                      -- intermediate when it lands, so a cancel or a release

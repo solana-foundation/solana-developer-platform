@@ -1,9 +1,11 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import { requestIdOfOption } from "@sdp/types/earn-withdrawal-routes";
 import {
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
   isTerminalOperationStatus,
   type Operation,
+  preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 import {
@@ -21,7 +23,7 @@ import {
  * nothing is paid yet, so the position still counts it.
  */
 export interface EarnPendingExit {
-  /** In the strategy's deposit token. Absent while the provider sets the amount when it pays. */
+  /** In the strategy's deposit token. Absent while any amount waits for its provider to pay it. */
   readonly tokenValue?: string;
 }
 
@@ -64,27 +66,11 @@ export function cancellationUnderWay(
     if (!isCancellationInFlight(operation)) return false;
     // A queued request's cancellation names it. A redemption's takes back the one its position
     // has open.
-    const requestId = operation.terms.selectedOptionId?.split(":", 2)[1];
-    return requestId === undefined
-      ? earnWithdrawalPositionIds(operation).some((id) => positionIds.includes(id))
+    const option = preparedWithdrawalOption(operation);
+    const requestId = option && requestIdOfOption(option.id);
+    return requestId === null
+      ? positionIds.some((id) => isWithdrawalPosition(operation, id))
       : requestId === withdrawal.resourceRef?.id;
-  });
-}
-
-/**
- * The feed with each withdrawal a cancellation is taking back marked as SDP marks it once it
- * records the cancellation. Every list then reads Cancelling, and offers no second Cancel, from
- * the moment one is submitted.
- *
- * @param operations - The feed's operations.
- * @returns The same operations, those withdrawals marked.
- */
-export function markCancellationsUnderWay(operations: readonly Operation[]): Operation[] {
-  return operations.map((operation) => {
-    const cancellation = cancellationUnderWay(operation, operations);
-    return cancellation === undefined || isCancellingExit(operation)
-      ? operation
-      : { ...operation, canCancel: false, cancelRequestedAt: cancellation.createdAt };
   });
 }
 
@@ -100,11 +86,12 @@ export function withWithdrawalsTakenBack(
   ids: readonly string[],
   operations: readonly Operation[] = []
 ): string[] {
+  const asked = new Set(ids);
   const takenBack = operations.filter((operation) => {
     const cancellation = cancellationUnderWay(operation, operations);
-    return cancellation !== undefined && ids.includes(cancellation.id);
+    return cancellation !== undefined && asked.has(cancellation.id);
   });
-  return [...new Set([...ids, ...takenBack.map(({ id }) => id)])];
+  return [...new Set([...asked, ...takenBack.map(({ id }) => id)])];
 }
 
 /**
@@ -147,7 +134,7 @@ export function pendingExitAmount(withdrawal: Operation): Operation["terms"]["es
   return estimate && asked?.mint === estimate.mint ? asked : estimate;
 }
 
-/** What it counts for: nothing once it closed with no outcome known, since it may be paid. */
+/** What it counts for: unknown once it closed with no outcome yet, since it may be paid already. */
 function pendingValue(withdrawal: Operation): string | undefined {
   const closed = withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown";
   return closed ? undefined : pendingExitAmount(withdrawal)?.value;
@@ -178,8 +165,8 @@ export function earnExitsUnderWay(
   }
   const pending = new Map<string, EarnPendingExit>();
   for (const [id, values] of amounts) {
-    const known = values.filter((value) => value !== undefined);
-    pending.set(id, known.length === 0 ? {} : { tokenValue: sumDecimalStrings(known) });
+    const known = values.every((value) => value !== undefined);
+    pending.set(id, known ? { tokenValue: sumDecimalStrings(values) } : {});
   }
   const key = JSON.stringify([[...leaving], [...returning], [...pending]]);
   return { leaving, returning, pending, key };

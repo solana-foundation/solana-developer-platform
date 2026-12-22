@@ -1,6 +1,10 @@
 import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnMovementStatus,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
 import type {
@@ -22,7 +26,6 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
-  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
   type EarnVaultWithdrawalRequestReadRow,
   type EarnVaultWithdrawalRequestRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";

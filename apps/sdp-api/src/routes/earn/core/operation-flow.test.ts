@@ -8,6 +8,8 @@ import * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnVaultWithdrawalMechanism,
   type EarnVaultWithdrawalRequestStatus,
 } from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
@@ -77,8 +79,6 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
-  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
-  type EarnVaultWithdrawalMechanism,
   generateEarnVaultWithdrawalRequestId,
   generateEarnWalletWithdrawalRequestTransactionId,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
@@ -3829,7 +3829,14 @@ describe("Earn core operation HTTP flow", () => {
             : ["10", null, null, 25, 7, 1_700_000_000, 1_700_000_060, 1_700_000_120]),
         ]
       );
-      await db.execute(
+      await holdWithdrawal(operationId, requestId);
+      mocks.choiceReads.mockClear();
+      return { operationId, positionId, requestId, walletId };
+    }
+
+    /** The provider holds what the operation asked for. */
+    const holdWithdrawal = (operationId: string, requestId: string) =>
+      getDb(env).execute(
         `UPDATE operations SET status = 'settling', resource_ref = ?::jsonb,
            next_action = ?::jsonb WHERE id = ?`,
         [
@@ -3838,9 +3845,6 @@ describe("Earn core operation HTTP flow", () => {
           operationId,
         ]
       );
-      mocks.choiceReads.mockClear();
-      return { operationId, positionId, requestId, walletId };
-    }
 
     const cancel = (operationId: string, key: string, body: object = {}, authKey = apiKey) =>
       request(`operations/${operationId}/cancel`, "POST", body, key, authKey);
@@ -3964,24 +3968,56 @@ describe("Earn core operation HTTP flow", () => {
       }
     );
 
-    it("reports an accepted cancellation on the withdrawal and refuses a second", async () => {
-      const { operationId } = await seedHeldWithdrawal("operator_redemption");
-      const reviewed = await readOperation(await cancel(operationId, "first-cancel"));
-      const submitted = await request(
-        `operations/${reviewed.id}/submit`,
-        "POST",
-        { actionId: reviewed.actionId, version: reviewed.version },
-        "submit-first-cancel"
-      );
-      expect(submitted.status, await submitted.clone().text()).toBe(202);
-      expect(await readHeld(operationId)).toMatchObject({
-        status: "settling",
-        canCancel: false,
-        cancelRequestedAt: expect.any(String),
+    it.each(["solver_queue", "operator_redemption"] as const)(
+      "reports an accepted %s cancellation on the withdrawal and refuses a second",
+      async (mechanism) => {
+        const { operationId } = await seedHeldWithdrawal(mechanism);
+        const reviewed = await readOperation(await cancel(operationId, "first-cancel"));
+        // Reviewing one asks for nothing yet.
+        expect(await readHeld(operationId)).toMatchObject({
+          canCancel: true,
+          cancelRequestedAt: null,
+        });
+        const submitted = await request(
+          `operations/${reviewed.id}/submit`,
+          "POST",
+          { actionId: reviewed.actionId, version: reviewed.version },
+          "submit-first-cancel"
+        );
+        expect(submitted.status, await submitted.clone().text()).toBe(202);
+        expect(await readHeld(operationId)).toMatchObject({
+          status: "settling",
+          canCancel: false,
+          cancelRequestedAt: expect.any(String),
+        });
+        const second = await cancel(operationId, "second-cancel");
+        expect(second.status, await second.clone().text()).toBe(409);
+        expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it("replays a cancel as it was answered, however far the withdrawal got since", async () => {
+      const { operationId, requestId } = await seedHeldWithdrawal("operator_redemption");
+      const manager = await seedEarnApiKey(env, tenant, {
+        id: "cancel-manager",
+        grants: ["earn.read", "earn.manage"],
+        environment: "sandbox",
       });
-      const second = await cancel(operationId, "second-cancel");
-      expect(second.status, await second.clone().text()).toBe(409);
-      expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
+      // Asked for before anything was sent, when stopping it takes no transaction.
+      await getDb(env).execute(
+        "UPDATE operations SET status = 'prepared', resource_ref = NULL, next_action = ?::jsonb WHERE id = ?",
+        [JSON.stringify({ type: "submit" }), operationId]
+      );
+      const first = await cancel(operationId, "cancel-in-time", {}, manager);
+      expect(first.status, await first.clone().text()).toBe(200);
+      await holdWithdrawal(operationId, requestId);
+      const replayed = await cancel(operationId, "cancel-in-time", {}, manager);
+      expect(replayed.status, await replayed.clone().text()).toBe(200);
+      expect(replayed.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await replayed.json()).toEqual(await first.json());
+      const now = await cancel(operationId, "cancel-now", {}, manager);
+      expect(now.status, await now.clone().text()).toBe(403);
+      expect(mocks.cancelBuild).not.toHaveBeenCalled();
     });
 
     it("refuses while only the provider can end it, before building anything", async () => {
@@ -4039,9 +4075,15 @@ describe("Earn core operation HTTP flow", () => {
       await getDb(env).execute("UPDATE earn_positions SET closed_at = sdp_iso_now() WHERE id = ?", [
         positionId,
       ]);
-      const replayed = await cancel(operationId, "retried-cancel");
-      expect(replayed.status, await replayed.clone().text()).toBe(202);
-      expect((await readOperation(replayed)).id).toBe(first.id);
+      // Within the key's 24 hours, and past them from the cancellation's own row.
+      for (const expired of [false, true]) {
+        if (expired) await expireIdempotencyKey("retried-cancel");
+        const replayed = await cancel(operationId, "retried-cancel");
+        expect(replayed.status, await replayed.clone().text()).toBe(202);
+        expect(replayed.headers.get("Idempotent-Replayed")).toBe("true");
+        expect((await readOperation(replayed)).id).toBe(first.id);
+      }
+      expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
     });
 
     it.each(["solver_queue", "operator_redemption"] as const)(
@@ -4066,6 +4108,38 @@ describe("Earn core operation HTTP flow", () => {
         expect(mocks.choiceReads).not.toHaveBeenCalled();
       }
     );
+
+    it("never refreshes a cancellation into the wallet's next redemption", async () => {
+      const { operationId, requestId } = await seedHeldWithdrawal("operator_redemption");
+      const reviewed = await readOperation(await cancel(operationId, "cancel-then-replaced"));
+      const db = getDb(env);
+      // The operator paid the reviewed one, and the wallet has asked for another since.
+      await db.execute(
+        "UPDATE earn_vault_withdrawal_requests SET status = 'fulfilled', fulfilled_at = sdp_iso_now(), closing_signature = 'paid' WHERE id = ?",
+        [requestId]
+      );
+      const columns = `organization_id, project_id, environment, provider, position_id,
+        custody_wallet_id, owner_address, vault_address, token_mint, share_mint, request_address,
+        mechanism, shares, quoted_assets, share_decimals, asset_decimals, intermediate_mint,
+        intermediate_amount, provider_state_observed, client_request_id, idempotency_fingerprint`;
+      await db.execute(
+        `INSERT INTO earn_vault_withdrawal_requests (id, status, creation_signature, ${columns})
+         SELECT ?, 'pending', 'next-signature', ${columns.replace("client_request_id", "'next'")}
+           FROM earn_vault_withdrawal_requests WHERE id = ?`,
+        [generateEarnVaultWithdrawalRequestId(), requestId]
+      );
+      const refused = await request(
+        `operations/${reviewed.id}/refresh`,
+        "POST",
+        { actionId: reviewed.actionId, version: reviewed.version },
+        "refresh-replaced-cancel"
+      );
+      expect(refused.status, await refused.clone().text()).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: { details: { reason: "operation_not_cancellable" } },
+      });
+      expect(mocks.cancelBuild).toHaveBeenCalledTimes(1);
+    });
 
     it("lets an owner name who pays for the cancellation, and nothing else", async () => {
       const { operationId } = await seedHeldWithdrawal("operator_redemption", { custody: false });

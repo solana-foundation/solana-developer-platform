@@ -5,7 +5,11 @@ import type { ReactNode } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import { testCancellation, testPendingWithdrawal } from "@/test/earn-operations";
+import {
+  testCancellation,
+  testPendingWithdrawal,
+  testWithdrawalBeingCancelled,
+} from "@/test/earn-operations";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
   type EarnOperationsFeed,
@@ -225,28 +229,6 @@ it("polls all active work and only one recent history page", async () => {
   expect(transport.mock.calls.every(([path]) => !String(path).includes("cursor="))).toBe(true);
 });
 
-it("reads a withdrawal as being cancelled for as long as the feed holds its cancellation", async () => {
-  const withdrawal = testPendingWithdrawal();
-  const cancellation = testCancellation(withdrawal, { status: "awaiting_signature" });
-  let active = [cancellation, withdrawal];
-  transport.mockImplementation(async (path: string) =>
-    new URL(path, "https://dashboard.test").searchParams.get("status") === "active"
-      ? page(active)
-      : page([])
-  );
-  const { result } = renderFeed();
-  const shown = () => result.current.operations?.find(({ id }) => id === withdrawal.id);
-  await waitFor(() => expect(shown()).toBeDefined());
-  expect(shown()).toMatchObject({
-    canCancel: false,
-    cancelRequestedAt: cancellation.createdAt,
-  });
-  // The custody provider turned it down: the withdrawal is there to cancel again.
-  active = [{ ...cancellation, status: "failed", nextAction: null }, withdrawal];
-  await act(() => result.current.poll());
-  expect(shown()).toEqual(withdrawal);
-});
-
 it("ends a withdrawal in the same read as the cancellation that took it back", async () => {
   vi.useFakeTimers();
   const withdrawal = testPendingWithdrawal();
@@ -283,6 +265,66 @@ it("ends a withdrawal in the same read as the cancellation that took it back", a
   expect(result.current.toast.operation?.status).toBe("completed");
   expect(statuses()).toEqual(["cancel-withdrawal-1 completed", "withdrawal-1 cancelled"]);
   expect(reads).toEqual(["cancel-withdrawal-1,withdrawal-1"]);
+});
+
+/** A submission's toast, which watches its operation until it ends. */
+function Toast({ operation }: { operation: Operation }) {
+  useEarnOperation(operation.id, operation, undefined, true);
+  return null;
+}
+
+it("names at most a hundred operations a request, and drops none past that", async () => {
+  vi.useFakeTimers();
+  // Sixty cancellations, each read with the withdrawal it takes back.
+  const pairs = Array.from({ length: 60 }, (_, index) =>
+    testWithdrawalBeingCancelled(
+      testPendingWithdrawal({
+        id: `withdrawal-${index}`,
+        intent: { kind: "earn.withdraw", positionId: `position-${index}`, amount: { kind: "all" } },
+        result: null,
+      })
+    )
+  );
+  const active = pairs.flat();
+  const reads: number[] = [];
+  let cursor: string | null = "more";
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    const ids = query.get("operationIds")?.split(",");
+    if (ids === undefined) return page(query.get("status") === "active" ? active : []);
+    reads.push(ids.length);
+    const ended = active
+      .filter(({ id }) => ids.includes(id))
+      .map((operation): Operation => ({ ...operation, status: "completed", nextAction: null }));
+    return page(ended, ids.length < 100 ? cursor : null);
+  });
+  const cache = new Map();
+  const { result } = renderHook(() => useEarnOperations(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
+        {children}
+        {pairs.map(([cancellation]) => (
+          <Toast key={cancellation.id} operation={cancellation} />
+        ))}
+      </SWRConfig>
+    ),
+  });
+  const underWay = () =>
+    result.current.operations?.filter(({ status }) => status !== "completed").length;
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(underWay()).toBe(120);
+
+  // One request's answer stopped short, so none of the read counts.
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(reads).toEqual([100, 20]);
+  expect(result.current.error?.message).toBe("Incomplete operation observation");
+  expect(underWay()).toBe(120);
+
+  cursor = null;
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(reads).toEqual([100, 20, 100, 20]);
+  expect(result.current.error).toBeUndefined();
+  expect(underWay()).toBe(0);
 });
 
 it("keeps an old pending exit mounted when it disappears outside recent history", async () => {

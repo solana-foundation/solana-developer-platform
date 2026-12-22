@@ -8,12 +8,17 @@ import {
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_VAULT_WITHDRAWAL_ACTION_TRANSITIONS,
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
   EARN_VAULT_WITHDRAWAL_REQUEST_TRANSITIONS,
   type EarnVaultWithdrawalActionStatus,
+  type EarnVaultWithdrawalMechanism,
   type EarnVaultWithdrawalRequestStatus,
   isClosedVaultWithdrawalRequestStatus,
 } from "@sdp/types/earn";
-import type { EarnTransactionFailureCode } from "@sdp/types/operations";
+import {
+  type EarnTransactionFailureCode,
+  TERMINAL_OPERATION_STATUSES,
+} from "@sdp/types/operations";
 import { timestampInputSchema } from "@sdp/types/timestamps";
 import {
   type DatabaseClient as AppDb,
@@ -54,16 +59,6 @@ export class QueuedWithdrawalLeaseConflictError extends AppError {
 }
 
 type EarnVaultWithdrawalRequestActionKind = "request" | "cancel";
-export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
-
-/**
- * The one status each provider's request can be cancelled from: an operator redemption for as
- * long as it is open, a solver's queued request only once its payment window has passed.
- */
-export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
-  operator_redemption: "pending",
-  solver_queue: "expired_cancelable",
-} as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
 
 /** A request as its scoped reads return it, with what SDP recorded beside it. */
 export interface EarnVaultWithdrawalRequestReadRow extends EarnVaultWithdrawalRequestRow {
@@ -81,7 +76,9 @@ const PAYOUT_MOVEMENT_ID_SQL = `(SELECT movement.id FROM earn_movements movement
 
 /**
  * Each by a unique index: the live cancel action, the build a custody approval is holding, or the
- * release that holds a redemption's reused address until it lands or definitely fails.
+ * release that holds a redemption's reused address until it lands or definitely fails. A queue
+ * cancellation has none of those until the worker signs it, so a submitted one is read from the
+ * operations in flight, a partial index, and only while the request could be cancelled.
  */
 const CANCEL_REQUESTED_AT_SQL = `COALESCE(
     (SELECT action.created_at FROM earn_vault_withdrawal_request_actions action
@@ -97,7 +94,22 @@ const CANCEL_REQUESTED_AT_SQL = `COALESCE(
         AND lease.request_address = earn_vault_withdrawal_requests.request_address
         AND lease.occupied
         AND release.organization_id = earn_vault_withdrawal_requests.organization_id
-        AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature)
+        AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature),
+    (SELECT MIN(attempt.execution_requested_at) FROM operations operation
+      JOIN operation_attempts attempt ON attempt.operation_id = operation.id
+        AND attempt.action_id = operation.action_id
+        AND attempt.action_version = operation.action_version
+      JOIN earn_wallet_withdrawal_request_transactions build
+        ON build.id = operation.build_ref ->> 'id'
+        AND build.organization_id = operation.organization_id
+      WHERE earn_vault_withdrawal_requests.status = '${EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue}'
+        AND operation.organization_id = earn_vault_withdrawal_requests.organization_id
+        AND operation.project_id = earn_vault_withdrawal_requests.project_id
+        AND operation.environment = earn_vault_withdrawal_requests.environment
+        AND operation.next_check_at IS NOT NULL
+        AND operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
+        AND build.withdrawal_request_id = earn_vault_withdrawal_requests.id
+        AND build.action = 'cancel')
   ) AS cancel_requested_at`;
 
 export interface EarnVaultWithdrawalRequestRow {
@@ -353,13 +365,15 @@ interface FailQueuedWithdrawalActionInput {
 }
 
 export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemptionReleaseRepository {
-  findCurrentRedemptionRequest(input: {
+  /** The open redemption its creation signature names, which its reused address alone can't. */
+  findOpenRedemptionRequest(input: {
     organizationId: string;
     projectId: string;
     environment: SdpEnvironment;
     positionId: string;
     ownerAddress: string;
     custodyWalletId: string | null;
+    creationSignature: string;
   }): Promise<EarnVaultWithdrawalRequestRow | null>;
   acquireRequestReservation(input: {
     id: string;
@@ -959,7 +973,7 @@ async function recordFulfilledQueueMovement(
       ownerAddress,
       request.vault_address,
       request.owner_address,
-      fulfilledQueueReference(request),
+      fulfilledQueueReference(request.creation_signature),
       request.closing_signature,
       null,
       request.idempotency_fingerprint,
@@ -986,20 +1000,19 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
 ): EarnVaultWithdrawalRequestsRepository {
   return {
     ...createCurrentRedemptionReleaseRepository(db),
-    async findCurrentRedemptionRequest(input) {
+    async findOpenRedemptionRequest(input) {
       const row = await db.queryOne(
         `SELECT request.* FROM earn_vault_withdrawal_requests request
          WHERE request.organization_id = ? AND request.project_id = ? AND request.environment = ?
            AND request.position_id = ? AND request.owner_address = ?
            AND request.custody_wallet_id IS NOT DISTINCT FROM ?
-           AND request.mechanism = 'operator_redemption'
+           AND request.mechanism = 'operator_redemption' AND request.creation_signature = ?
            AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND NOT EXISTS (
              SELECT 1 FROM earn_wallet_withdrawal_request_transactions release
              WHERE ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
                AND release.release_finalized_at IS NOT NULL
-           )
-         ORDER BY request.created_at DESC, request.id DESC LIMIT 1`,
+           )`,
         [
           input.organizationId,
           input.projectId,
@@ -1007,6 +1020,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           input.positionId,
           input.ownerAddress,
           input.custodyWalletId,
+          input.creationSignature,
         ]
       );
       return row === null ? null : mapRequest(row);

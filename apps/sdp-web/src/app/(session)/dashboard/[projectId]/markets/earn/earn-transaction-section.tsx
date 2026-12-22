@@ -132,9 +132,9 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
  * @param props.reviewBlocked - Holds Review while the fields cannot be prepared.
- * @param props.autoPrepares - The section has nothing to fill in, so it prepares as it opens
- *   (`useAutoPrepare`): its submission shows at once, held until the terms are in, and a failed
- *   preparation offers another try.
+ * @param props.onRetry - Prepares again after a failure. Given by a section with nothing to fill
+ *   in, which is no form and prepares as it opens (`useAutoPrepare`): its submission shows at
+ *   once, held until the terms are in.
  * @param props.closeLabel - What closing the section says, where Cancel would read as its action.
  * @param props.onClose - Closes the section.
  */
@@ -142,28 +142,34 @@ export function EarnSectionActions({
   section,
   submitLabel,
   reviewBlocked = false,
-  autoPrepares = false,
+  onRetry,
   closeLabel,
   onClose,
 }: {
   section: EarnSectionOperation;
   submitLabel: string;
   reviewBlocked?: boolean;
-  autoPrepares?: boolean;
+  onRetry?: () => void;
   closeLabel?: string;
   onClose: () => void;
 }) {
   const t = useTranslations();
   const { busy, operation, pending, review, step } = section;
   if (step === "details" || operation === undefined) {
-    const opening = autoPrepares && section.failure === undefined;
-    const prepareLabel = autoPrepares
+    const opening = onRetry !== undefined && section.failure === undefined;
+    const prepareLabel = onRetry
       ? "DashboardMarkets.strategyRecord.retry"
       : "DashboardEarn.core.review";
     return (
       <>
         {/* Review submits the form, so Enter in a field prepares; nothing it does moves money. */}
-        <Button disabled={reviewBlocked} loading={busy || opening} size="sm" type="submit">
+        <Button
+          disabled={reviewBlocked}
+          loading={busy || opening}
+          onClick={onRetry}
+          size="sm"
+          type="submit"
+        >
           {opening ? submitLabel : t(prepareLabel)}
         </Button>
         <EarnSectionCancel disabled={pending} label={closeLabel} onClose={onClose} />

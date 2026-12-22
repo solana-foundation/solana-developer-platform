@@ -1,8 +1,6 @@
-import type {
-  EarnVaultQueuedWithdrawalRequestLookup,
-  EarnVaultTransactionPlan,
-} from "@sdp/earn/types";
+import type { EarnVaultQueuedWithdrawalRequest, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { HastraVaultDirectClient } from "@sdp/hastra/client";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
@@ -46,7 +44,6 @@ function spyOnCollaborators() {
     createWalletTransaction: vi.mocked(vi.spyOn(repository, "createWalletTransaction"), {
       partial: true,
     }),
-    read: vi.spyOn(queue, "readQueuedWithdrawalRequest"),
     build: vi.spyOn(queue, "buildQueuedWithdrawalCancel"),
     buildRedemption: vi.spyOn(operator, "buildParRedemptionCancel"),
     cycle: vi.spyOn(reconciliation, "currentRedemptionCycle"),
@@ -119,25 +116,19 @@ function request(
   };
 }
 
-function lookup(): Exclude<EarnVaultQueuedWithdrawalRequestLookup, { status: "closedOrUnknown" }> {
-  return {
-    requestAddress: "request_address",
-    status: "expiredCancelable",
-    request: {
-      requestAddress: "request_address",
-      providerReference: position.vaultAddress,
-      owner: position.ownerAddress,
-      nonce: "7",
-      assetMint: position.tokenMint,
-      shares: "10",
-      assets: "9.9",
-      creationTimestamp: "1700000000",
-      maturityTimestamp: "1700000060",
-      deadlineTimestamp: "1700000120",
-      status: "expiredCancelable",
-    },
-  };
-}
+const escrow: EarnVaultQueuedWithdrawalRequest = {
+  requestAddress: "request_address",
+  providerReference: position.vaultAddress,
+  owner: position.ownerAddress,
+  nonce: "7",
+  assetMint: position.tokenMint,
+  shares: "10",
+  assets: "9.9",
+  creationTimestamp: "1700000000",
+  maturityTimestamp: "1700000060",
+  deadlineTimestamp: "1700000120",
+  status: "expiredCancelable",
+};
 
 const plan = {
   cluster: "devnet",
@@ -152,8 +143,7 @@ beforeEach(() => {
   mocks.createWalletTransaction.mockImplementation(async (input: { id: string }) => ({
     id: input.id,
   }));
-  mocks.read.mockResolvedValue(lookup());
-  mocks.build.mockResolvedValue(plan);
+  mocks.build.mockResolvedValue({ ...plan, request: escrow });
   mocks.simulate.mockImplementation(async ({ plan }) => ({
     ok: true,
     prepared: {
@@ -208,17 +198,14 @@ describe("cancelling an expired queued withdrawal", () => {
     ).toThrow("does not match");
   });
 
-  it.each([
-    { status: "fulfilled" as const },
-    { status: "cancelled" as const },
-    { status: "cancelling" as const },
-    { nonce: null },
-    { creation_timestamp: null },
-  ])("rejects unresolved or closed recorded cycles: %j", (changed) => {
-    expect(() => assertExpiredStrategyEscrow(request(changed), lookup())).toThrow(
-      "can't be cancelled now"
-    );
-  });
+  it.each([{ nonce: null }, { creation_timestamp: null }, { deadline_timestamp: null }])(
+    "rejects a recorded cycle SDP never observed: %j",
+    (changed) => {
+      expect(() => assertExpiredStrategyEscrow(request(changed), escrow)).toThrow(
+        "can't be cancelled now"
+      );
+    }
+  );
 
   it.each([
     { nonce: "8" },
@@ -231,36 +218,27 @@ describe("cancelling an expired queued withdrawal", () => {
     { creationTimestamp: "1700000001" },
     { maturityTimestamp: "1700000061" },
     { deadlineTimestamp: "1700000121" },
-  ])("rejects a different live request or quantity: %j", (changed) => {
-    const current = lookup();
-    current.request = { ...current.request, ...changed };
-    expect(() => assertExpiredStrategyEscrow(request(), current)).toThrow("identity or deadline");
-  });
-
-  it("requires actual provider expiry rather than elapsed local time", () => {
-    const current = lookup();
-    expect(() =>
-      assertExpiredStrategyEscrow(request(), {
-        ...current,
-        status: "fulfillable",
-        request: { ...current.request, status: "fulfillable" },
-      })
-    ).toThrow("can't be cancelled now");
+    // Actual provider expiry, never elapsed local time alone.
+    { status: "fulfillable" as const },
+  ])("rejects a different live request, quantity or state: %j", (changed) => {
+    expect(() => assertExpiredStrategyEscrow(request(), { ...escrow, ...changed })).toThrow(
+      "can't be cancelled now"
+    );
   });
 
   it("refuses an expired verdict whose matching deadline is still in the future", () => {
     const future = String(Math.floor(Date.now() / 1000) + 600);
-    const current = lookup();
-    current.request.deadlineTimestamp = future;
     expect(() =>
-      assertExpiredStrategyEscrow(request({ deadline_timestamp: future }), current)
-    ).toThrow("identity or deadline");
+      assertExpiredStrategyEscrow(request({ deadline_timestamp: future }), {
+        ...escrow,
+        deadlineTimestamp: future,
+      })
+    ).toThrow("can't be cancelled now");
   });
 
   it("persists a private cancellation build under the same custody source", async () => {
     await cancel(request());
-    // One read proves the escrow, and one build uses it.
-    expect(mocks.read).toHaveBeenCalledTimes(1);
+    // The build's own read proves the escrow, so nothing is read twice.
     expect(mocks.build).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
       providerReference: position.vaultAddress,
       owner: position.ownerAddress,
@@ -300,31 +278,28 @@ describe("cancelling an expired queued withdrawal", () => {
       code: "CONFLICT",
       details: { reason: "operation_not_cancellable" },
     });
-    expect(mocks.read).not.toHaveBeenCalled();
-    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
-  });
-
-  it("rechecks provider truth, so a request paid since the last sweep is never cancelled", async () => {
-    mocks.read.mockResolvedValue({
-      requestAddress: "request_address",
-      status: "closedOrUnknown",
-      request: null,
-    });
-    await expect(cancel(request())).rejects.toThrow("can't be cancelled now");
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
-  it("answers 503 while the provider's request can't be read", async () => {
-    mocks.read.mockRejectedValue(
-      Object.assign(new Error("Withdrawal request is unreadable"), { code: "REQUEST_UNREADABLE" })
-    );
-    await expect(cancel(request())).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  const refused = { code: "CONFLICT", details: { reason: "operation_not_cancellable" } };
+  it.each([
+    // Paid or closed since the last sweep, or its window reopened by a clock a little behind SDP's.
+    ["WITHDRAWAL_REQUEST_NOT_FOUND", "already closed", refused],
+    [
+      "WITHDRAW_REFUSED",
+      "cannot be cancelled before its deadline",
+      { ...refused, message: "cannot be cancelled before its deadline" },
+    ],
+    ["REQUEST_UNREADABLE", "unreadable", { code: "PROVIDER_UNAVAILABLE" }],
+  ])("rechecks provider truth and stores nothing on %s", async (code, message, answer) => {
+    mocks.build.mockRejectedValue(Object.assign(new Error(message), { code }));
+    await expect(cancel(request())).rejects.toMatchObject(answer);
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
   it("refuses a builder that changes the returned share amount", async () => {
-    mocks.build.mockResolvedValue({ ...plan, accepted: { shares: "11" } });
+    mocks.build.mockResolvedValue({ ...plan, accepted: { shares: "11" }, request: escrow });
     await expect(cancel(request())).rejects.toThrow("changed the shares it returns");
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
@@ -375,7 +350,7 @@ describe("cancelling an expired queued withdrawal", () => {
         })
       )
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(mocks.read).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
   });
 });
 
@@ -440,8 +415,21 @@ describe("cancelling a pending redemption", () => {
     ["another intermediate", { ...live, mint: "other" }],
   ])("refuses to cancel %s", async (_, cycle) => {
     mocks.cycle.mockResolvedValue(cycle);
-    await expect(cancelRedemption()).rejects.toThrow("The pending redemption changed");
+    await expect(cancelRedemption()).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { reason: "operation_not_cancellable" },
+    });
     expect(mocks.simulate).not.toHaveBeenCalled();
+    expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 while the redemption's own history can't be read", async () => {
+    mocks.cycle.mockRejectedValue(
+      new RpcUnavailableError("upstream_unavailable", "No finalized evidence yet", {
+        cluster: "devnet",
+      })
+    );
+    await expect(cancelRedemption()).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
     expect(mocks.createWalletTransaction).not.toHaveBeenCalled();
   });
 
