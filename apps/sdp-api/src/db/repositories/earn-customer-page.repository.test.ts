@@ -9,6 +9,7 @@ import {
   seedEarnCustomerPosition,
   seedEarnCustomerReference,
   seedEarnCustomerWatch,
+  seedEarnVaultTitle,
 } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -17,6 +18,7 @@ import {
   listEarnCustomerMembership,
   listEarnCustomerPage,
 } from "./earn-customer-page.repository";
+import { listCustomerHistory } from "./earn-customer-routes.repository";
 import type { OperationScope } from "./operations.repository";
 
 const ALICE = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
@@ -270,6 +272,19 @@ describe("listEarnCustomerMembership", () => {
     }
   });
 
+  it("names a strategy by its saved title in every view, whatever label a watch stored", async () => {
+    await seedEarnVaultTitle(env, scope.environment, EARN_CUSTOMER_VAULT, "Zeta Display");
+    await open(ALICE);
+    await watch(BOB, { buildLabel: "Alpha Raw" });
+    await watch(CAROL, { buildLabel: "Alpha Raw", status: "archived" });
+    const { strategies } = await listEarnCustomerMembership(getDb(env), scope);
+    expect(strategies).toMatchObject({
+      active: [{ label: "Zeta Display", walletCount: 2 }],
+      closed: [{ label: "Zeta Display", walletCount: 1 }],
+      all: [{ label: "Zeta Display", walletCount: 3 }],
+    });
+  });
+
   it("refuses a strategy whose holdings carry two token mints", async () => {
     await open(ALICE);
     await open(BOB, { instrument: { ...EARN_CUSTOMER_VAULT, tokenMint: USDG } });
@@ -277,5 +292,25 @@ describe("listEarnCustomerMembership", () => {
       code: "INTERNAL_ERROR",
       message: expect.stringContaining("2 token mints"),
     });
+  });
+});
+
+describe("listCustomerHistory", () => {
+  it("names a watched holding by the active saved title, then its build label, then its vault", async () => {
+    await seedEarnVaultTitle(env, scope.environment, EARN_CUSTOMER_VAULT, "Zeta Display");
+    await watch(ALICE, { buildLabel: "Alpha Raw" });
+    await watch(BOB);
+    const labels = async () => {
+      const records = await listCustomerHistory(getDb(env), scope);
+      return Object.fromEntries(
+        records.map((record) => [record.owner_address, record.display_label])
+      );
+    };
+    expect(await labels()).toEqual({ [ALICE]: "Zeta Display", [BOB]: "Zeta Display" });
+    await getDb(env).execute(
+      "UPDATE earn_strategy_title_overrides SET status = 'archived' WHERE provider_reference = ?",
+      [EARN_CUSTOMER_VAULT.vaultAddress]
+    );
+    expect(await labels()).toEqual({ [ALICE]: "Alpha Raw", [BOB]: "customer-vault" });
   });
 });
