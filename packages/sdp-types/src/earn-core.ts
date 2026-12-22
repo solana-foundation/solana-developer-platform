@@ -165,6 +165,26 @@ export const customerHistorySchema = z.object({
   references: z.record(z.string(), z.string()),
 });
 
+export const EARN_CUSTOMER_VIEWS = ["active", "closed", "all"] as const;
+export type EarnCustomerView = (typeof EARN_CUSTOMER_VIEWS)[number];
+export const EARN_CUSTOMER_STATUSES = ["active", "closed"] as const;
+export type EarnCustomerStatus = (typeof EARN_CUSTOMER_STATUSES)[number];
+
+export interface EarnCustomer {
+  ownerAddress: string;
+  reference: string | null;
+  status: EarnCustomerStatus;
+  positions: EarnCoreSummaryPosition[];
+  history: CustomerLedger[];
+}
+
+export interface EarnCustomersResponse {
+  customers: EarnCustomer[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {

@@ -23,9 +23,10 @@ export async function customerHistory(
   scope: OperationScope,
   current: readonly EarnPositionRow[],
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
-  liveReadStartedAt: number
+  liveReadStartedAt: number,
+  owners?: readonly string[]
 ) {
-  const rows = await listCustomerHistory(db, scope);
+  const rows = await listCustomerHistory(db, scope, owners);
   const totals = await repo.aggregatePositionLedgers({
     ...scope,
     positionIds: [

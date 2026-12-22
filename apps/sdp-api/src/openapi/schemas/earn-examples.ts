@@ -1,6 +1,7 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import type {
   EarnCorePosition,
+  EarnCustomersResponse,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
@@ -148,3 +149,49 @@ export const EARN_DISCOVERY_EXAMPLE = {
   page: 1,
   pageSize: 20,
 } satisfies EarnDiscoveryResponse;
+
+export const EARN_CUSTOMERS_EXAMPLE = {
+  customers: [
+    {
+      ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE,
+      reference: "customer_4821",
+      status: "active",
+      positions: [
+        {
+          id: IDS.position,
+          ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE,
+          provider: "kamino",
+          providerReference: EARN_EXAMPLE_VAULT.providerReference,
+          label: EARN_EXAMPLE_VAULT.label,
+          tokenMint: EARN_DEVNET_USDC_MINT,
+          shareMint: EARN_EXAMPLE_VAULT.shareMint,
+          createdAt: EARN_POSITION_EXAMPLE.createdAt,
+          closedAt: null,
+          shares: "98.41",
+          withdrawableShares: "98.41",
+          tokenValue: "100.37",
+        },
+      ],
+      history: [
+        {
+          id: IDS.position,
+          tracked: true,
+          ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE,
+          provider: "kamino",
+          providerReference: EARN_EXAMPLE_VAULT.providerReference,
+          label: EARN_EXAMPLE_VAULT.label,
+          tokenMint: EARN_DEVNET_USDC_MINT,
+          deposits: "100",
+          withdrawals: "0",
+          earned: "0.37",
+          pending: false,
+          firstActivity: "2026-11-20T14:59:12.000Z",
+          lastActivity: EARN_POSITION_EXAMPLE.createdAt,
+        },
+      ],
+    },
+  ],
+  page: 1,
+  pageSize: 25,
+  total: 1,
+} satisfies EarnCustomersResponse;

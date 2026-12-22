@@ -66,13 +66,26 @@ export interface ActiveCustomerRoute extends CustomerRoute {
   prepared_at: string;
 }
 
-export function listActiveCustomerRoutes(db: DatabaseExecutor, scope: OperationScope) {
+function ownerFilter(owners: readonly string[] | undefined) {
+  return {
+    sql: (column: string) => (owners ? `AND ${column} = ANY(?::text[])` : ""),
+    binds: owners ? [owners] : [],
+  };
+}
+
+export function listActiveCustomerRoutes(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  owners?: readonly string[]
+) {
+  const filter = ownerFilter(owners);
   return db.queryMany<ActiveCustomerRoute>(
     `SELECT owner_address, strategy_id, provider, vault_address, token_mint, share_mint,
             sdp_format_timestamp(prepared_at) AS prepared_at
        FROM earn_customer_routes
-      WHERE organization_id = ? AND project_id = ? AND environment = ? AND status = 'active'`,
-    [scope.organizationId, scope.projectId, scope.environment]
+      WHERE organization_id = ? AND project_id = ? AND environment = ? AND status = 'active'
+        ${filter.sql("owner_address")}`,
+    [scope.organizationId, scope.projectId, scope.environment, ...filter.binds]
   );
 }
 
@@ -134,6 +147,13 @@ export const CUSTOMER_ROUTE_MATCHES_POSITION_SQL = `r.organization_id = earn_pos
           AND r.owner_address = earn_positions.owner_address AND r.provider = earn_positions.provider
           AND r.vault_address = earn_positions.vault_address AND r.token_mint = earn_positions.token_mint
           AND r.share_mint = earn_positions.share_mint`;
+
+// A watch survives handoff as evidence of a preparation. Deposits in
+// the ledger also qualify holdings opened before watches existed.
+export const CUSTOMER_DEPOSIT_ROUTE_POSITION_SQL = `(EXISTS (SELECT 1 FROM earn_movements m
+                         WHERE m.position_id = earn_positions.id AND m.direction = 'deposit')
+                OR EXISTS (SELECT 1 FROM earn_customer_routes r
+                            WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}))`;
 
 /** Decide close_on_zero at claim time. A read started before the deadline
  * cannot close a pending watch just because it finished after the deadline. */
@@ -202,17 +222,20 @@ export const CUSTOMER_HISTORY_POSITION_SQL = `${OWNER_POSITION}
     OR EXISTS (SELECT 1 FROM earn_customer_routes r
       WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${WATCH_EVIDENCE}))`;
 
-/** History includes closed positions and previously observed external balances. */
-export async function listCustomerHistory(db: DatabaseExecutor, scope: OperationScope) {
+export function customerHistoryRowsSql(
+  scope: OperationScope,
+  owners: readonly string[] | undefined
+) {
   const tenant = [scope.organizationId, scope.projectId, scope.environment];
+  const filter = ownerFilter(owners);
   const titles = earnTitleListReadSql("earn_positions");
   // One route per physical holding. Group settled deposits before joining so
   // re-entry never duplicates a position or its lifetime totals.
-  const [customers, dates] = await Promise.all([
-    db.queryMany<HistoryRow>(
-      `WITH deposits AS (
+  return {
+    sql: `WITH deposits AS (
         SELECT DISTINCT m.position_id, m.owner_address FROM earn_movements m
         WHERE m.organization_id = ? AND m.project_id = ? AND m.environment = ?
+          ${filter.sql("m.owner_address")}
           AND ${OWNER_DEPOSIT}
       ), tracked AS (
         SELECT ${titles.columns}, deposits.position_id IS NOT NULL AS has_deposit
@@ -221,7 +244,8 @@ export async function listCustomerHistory(db: DatabaseExecutor, scope: Operation
           AND deposits.owner_address = earn_positions.owner_address
         LEFT JOIN earn_customer_routes r ON ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}
         WHERE earn_positions.organization_id = ? AND earn_positions.project_id = ?
-          AND earn_positions.environment = ? AND ${OWNER_POSITION}
+          AND earn_positions.environment = ? ${filter.sql("earn_positions.owner_address")}
+          AND ${OWNER_POSITION}
           AND (deposits.position_id IS NOT NULL OR (r.build_id IS NOT NULL AND ${WATCH_EVIDENCE}))
       )
       SELECT id, provider, cost_basis_known, closed_at, owner_address, token_mint,
@@ -237,26 +261,40 @@ export async function listCustomerHistory(db: DatabaseExecutor, scope: Operation
         AND b.organization_id = r.organization_id AND b.project_id = r.project_id
         AND b.environment = r.environment AND b.owner_address = r.owner_address
       WHERE r.organization_id = ? AND r.project_id = ? AND r.environment = ?
+        ${filter.sql("r.owner_address")}
         AND (r.observed_holding OR r.status = 'active')
         AND NOT EXISTS (SELECT 1 FROM earn_positions
-                         WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${OWNER_POSITION})
-      ORDER BY id`,
-      [...tenant, ...tenant, ...tenant]
-    ),
+                         WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL} AND ${OWNER_POSITION})`,
+    binds: [...tenant, ...filter.binds, ...tenant, ...filter.binds, ...tenant, ...filter.binds],
+  };
+}
+
+/** History includes closed positions and previously observed external balances. */
+export async function listCustomerHistory(
+  db: DatabaseExecutor,
+  scope: OperationScope,
+  owners?: readonly string[]
+) {
+  const tenant = [scope.organizationId, scope.projectId, scope.environment];
+  const filter = ownerFilter(owners);
+  const history = customerHistoryRowsSql(scope, owners);
+  const [customers, dates] = await Promise.all([
+    db.queryMany<HistoryRow>(`${history.sql}\n      ORDER BY id`, history.binds),
     db.queryMany<ActivityDates>(
       `WITH events AS (
         SELECT owner_address, sdp_try_parse_timestamp(created_at) AS instant
         FROM earn_movements WHERE organization_id = ? AND project_id = ? AND environment = ?
-          AND owner_address IS NOT NULL AND custody_wallet_id IS NULL
+          AND owner_address IS NOT NULL AND custody_wallet_id IS NULL ${filter.sql("owner_address")}
         UNION ALL
         SELECT source ->> 'ownerAddress', sdp_try_parse_timestamp(created_at)
         FROM operations WHERE organization_id = ? AND project_id = ? AND environment = ?
           AND source ->> 'ownerAddress' IS NOT NULL AND source ->> 'walletId' IS NULL
+          ${filter.sql("source ->> 'ownerAddress'")}
       )
       SELECT owner_address, sdp_format_timestamp(min(instant)) AS first_activity,
         sdp_format_timestamp(max(instant)) AS last_activity
       FROM events GROUP BY owner_address`,
-      [...tenant, ...tenant]
+      [...tenant, ...filter.binds, ...tenant, ...filter.binds]
     ),
   ]);
   // The planner can underestimate the owner count and scan all dates per

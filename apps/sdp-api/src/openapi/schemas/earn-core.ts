@@ -1,4 +1,8 @@
-import { customerHistorySchema } from "@sdp/types/earn-core";
+import {
+  customerHistorySchema,
+  customerLedgerSchema,
+  EARN_CUSTOMER_STATUSES,
+} from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
 import { utcTimestampSchema } from "@sdp/types/timestamps";
@@ -9,7 +13,11 @@ import {
   earnWalletPositionSchema,
   earnWalletPositionSummaryResponse,
 } from "./earn";
-import { EARN_DISCOVERY_EXAMPLE, EARN_POSITIONS_EXAMPLE } from "./earn-examples";
+import {
+  EARN_CUSTOMERS_EXAMPLE,
+  EARN_DISCOVERY_EXAMPLE,
+  EARN_POSITIONS_EXAMPLE,
+} from "./earn-examples";
 
 const strategySchema = earnStrategiesResponse.shape.data.shape.strategies.element;
 const nullableDate = z.string().datetime().nullable();
@@ -149,6 +157,11 @@ const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
     example: "0.37",
   }),
 });
+const summaryPositionSchema = earnWalletPositionSchema.extend({
+  createdAt: positionCreatedAt,
+  closedAt: positionClosedAt,
+  discovered: z.boolean().optional(),
+});
 const coreSummarySchema = summarySchema.extend({
   costBasisCoverage: z.enum(["complete", "unknown"]).openapi({
     description:
@@ -157,15 +170,7 @@ const coreSummarySchema = summarySchema.extend({
   unknownCostBasisPositionCount: z.number().int().nonnegative(),
   totalsByStrategy: z.array(
     strategyTotalSchema.extend({
-      positions: z
-        .array(
-          earnWalletPositionSchema.extend({
-            createdAt: positionCreatedAt,
-            closedAt: positionClosedAt,
-            discovered: z.boolean().optional(),
-          })
-        )
-        .optional(),
+      positions: z.array(summaryPositionSchema).optional(),
       totalsByToken: z.array(coreTokenTotalSchema),
     })
   ),
@@ -215,4 +220,41 @@ export const earnDashboardPositionsResponseSchema = positionsPageSchema(
     }),
   }),
   true
+);
+
+export const earnCustomersResponseSchema = successResponseSchema(
+  withOpenApi(
+    z.object({
+      customers: z.array(
+        z.object({
+          ownerAddress: z.string(),
+          reference: z
+            .string()
+            .nullable()
+            .describe("The wallet's customer reference in this project, or null."),
+          status: z
+            .enum(EARN_CUSTOMER_STATUSES)
+            .describe(
+              "active while the wallet has an open holding or a pending deposit or withdrawal; closed once every position has closed."
+            ),
+          positions: z
+            .array(summaryPositionSchema)
+            .describe(
+              "Open holdings with live values. A holding whose live read failed has no shares or tokenValue; one the read proves empty is left out."
+            ),
+          history: z
+            .array(customerLedgerSchema)
+            .describe("Every ledger record of this wallet, tracked and watched, closed included."),
+        })
+      ),
+      page: z.number().int().min(1),
+      pageSize: z.number().int().min(1).max(100),
+      total: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Wallets the view and filters select, across all pages."),
+    }),
+    { example: EARN_CUSTOMERS_EXAMPLE }
+  )
 );
