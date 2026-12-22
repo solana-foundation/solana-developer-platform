@@ -211,7 +211,7 @@ const nextPage = async () =>
 
 async function filterByStrategy(name: string) {
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Filter" }));
+  await user.click(screen.getByRole("button", { name: /^Filter/ }));
   await user.click(await screen.findByRole("menuitem", { name: /^Strategy/ }));
   fireEvent.click(await screen.findByRole("menuitemradio", { name }));
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
@@ -446,15 +446,9 @@ describe("Customers by wallet", () => {
     await nextPage();
     await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
 
-    await filterByStrategy("Plus USDC");
-    const inStrategy = { view: "active", provider: "kamino", providerReference: "plus" };
-    await expectLastListRead({ ...inStrategy, page: "1", pageSize: "25" });
-    await nextPage();
-    await expectLastListRead({ ...inStrategy, page: "2", pageSize: "25" });
-
     for (const typed of ["T", "Ti", "Tide "]) searchFor(typed);
     expect(listReads().filter(({ search }) => search !== undefined)).toEqual([]);
-    const searched = { ...inStrategy, search: "Tide" };
+    const searched = { view: "active", search: "Tide" };
     await expectLastListRead({ ...searched, page: "1", pageSize: "25" });
     expect(listReads().filter(({ search }) => search !== undefined)).toHaveLength(1);
     await nextPage();
@@ -467,8 +461,48 @@ describe("Customers by wallet", () => {
     await nextPage();
     await expectLastListRead({ ...searched, page: "2", pageSize: "50" });
 
+    await filterByStrategy("Plus USDC");
+    await expectLastListRead({
+      ...searched,
+      provider: "kamino",
+      providerReference: "plus",
+      page: "1",
+      pageSize: "50",
+    });
+    await filterByStrategy("All strategies");
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    await nextPage();
+    expect(screen.getByText("Page 2 of 2")).toBeTruthy();
+
     fireEvent.click(await screen.findByRole("radio", { name: "Closed" }));
-    await expectLastListRead({ view: "closed", page: "1", pageSize: "25" });
+    await waitFor(() =>
+      expect(listReads().filter(({ view }) => view === "closed")).toEqual([
+        { view: "closed", page: "1", pageSize: "25" },
+      ])
+    );
+  });
+
+  it("moves to the last page when a poll leaves the page it was on past the end", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let total = 59;
+    renderCustomers({
+      summary: testCustomersSummary([core]),
+      customers: ({ page }) => {
+        if (page === "3" && total === 50) return listed([], { total });
+        return listed([page === "2" ? holdsPlus : holdsCore], { total });
+      },
+    });
+    await nextPage();
+    await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
+    await nextPage();
+    expect(await screen.findByText("Page 3 of 3")).toBeTruthy();
+    expect(await walletTable().findByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
+
+    total = 50;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(await screen.findByText("Page 2 of 2")).toBeTruthy();
+    expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
+    await expectLastListRead({ view: "active", page: "2", pageSize: "25" });
   });
 
   it("offers neither pages nor a page size while one page holds every wallet", async () => {
@@ -528,7 +562,7 @@ describe("Customers by wallet", () => {
     ).toBeTruthy();
   });
 
-  it("says when no wallet matches and clears only the search from there", async () => {
+  it("says when no wallet matches and clears only the search from there, at once", async () => {
     renderCustomers({
       summary: testCustomersSummary([core, plus]),
       customers: ({ search, providerReference }) => {
@@ -545,9 +579,7 @@ describe("Customers by wallet", () => {
     expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
     expect(searchBox()).toHaveProperty("value", "");
-    expect(
-      (await findWalletTable()).getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })
-    ).toBeTruthy();
+    expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
   });
 
   it("shows all of an open strategy's wallets in the list, without the search", async () => {
@@ -561,13 +593,17 @@ describe("Customers by wallet", () => {
 
     expect(document.activeElement?.textContent).toBe("By wallet");
     expect(searchBox()).toHaveProperty("value", "");
-    await expectLastListRead({
-      view: "active",
-      provider: "kamino",
-      providerReference: "core",
-      page: "1",
-      pageSize: "25",
-    });
+    await waitFor(() =>
+      expect(listReads().filter(({ providerReference }) => providerReference === "core")).toEqual([
+        {
+          view: "active",
+          provider: "kamino",
+          providerReference: "core",
+          page: "1",
+          pageSize: "25",
+        },
+      ])
+    );
   });
 
   it("restores the search, strategy and page after a visit to a wallet", async () => {
