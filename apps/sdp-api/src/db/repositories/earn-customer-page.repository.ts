@@ -39,6 +39,20 @@ function customerViewSql(view: EarnCustomerView) {
   }
 }
 
+function strategyRecordsSql(view: EarnCustomerView) {
+  switch (view) {
+    case "active":
+      return "pending";
+    case "closed":
+    case "all":
+      return "history";
+    default: {
+      const exhaustive: never = view;
+      throw internalError(`Unhandled Earn customer view: ${String(exhaustive)}`);
+    }
+  }
+}
+
 export async function listEarnCustomerPage(
   db: DatabaseExecutor,
   scope: OperationScope,
@@ -52,7 +66,8 @@ export async function listEarnCustomerPage(
   if (query.strategy) {
     filters.push(`customers.owner_address IN (
         SELECT owner_address FROM holdings WHERE provider = ? AND vault_address = ?
-        UNION SELECT owner_address FROM history WHERE provider = ? AND vault_address = ?)`);
+        UNION SELECT owner_address FROM ${strategyRecordsSql(query.view)}
+               WHERE provider = ? AND vault_address = ?)`);
     const { provider, providerReference } = query.strategy;
     filterBinds.push(provider, providerReference, provider, providerReference);
   }
@@ -85,7 +100,7 @@ export async function listEarnCustomerPage(
                             AND t.vault_address = r.vault_address AND t.token_mint = r.token_mint
                             AND t.share_mint = r.share_mint)
     ), pending AS (
-      SELECT DISTINCT history.owner_address FROM history
+      SELECT DISTINCT history.owner_address, history.provider, history.vault_address FROM history
         JOIN (${pendingLedgerPositionsSql("ARRAY(SELECT id FROM history WHERE tracked)")}) ledger
           ON ledger.position_id = history.id
        WHERE history.tracked
