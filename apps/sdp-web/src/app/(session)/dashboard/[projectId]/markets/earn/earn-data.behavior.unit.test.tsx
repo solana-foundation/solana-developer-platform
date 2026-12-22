@@ -6,8 +6,13 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { stubDashboardFetch } from "@/test/dashboard-fetch";
+import { testEarnCustomersPage } from "@/test/earn-customers";
 import { testEarnOperation } from "@/test/earn-operations";
-import { useEarnVaultPositions } from "./earn-data";
+import { startFakeClock } from "@/test/fake-clock";
+import { useEarnCustomers, useEarnVaultPositions } from "./earn-data";
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const position: EarnVaultPosition = {
   id: "position",
@@ -280,6 +285,48 @@ function dashboardWrapper({ children }: { children: ReactNode }) {
     <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>{children}</SWRConfig>
   );
 }
+
+describe("customers poll", () => {
+  function renderCustomersRead(refreshInterval: number) {
+    startFakeClock();
+    const reads = stubDashboardFetch(() => Response.json({ data: testEarnCustomersPage([]) }));
+    const { result, rerender } = renderHook(
+      (page) => useEarnCustomers({ view: "active", page, pageSize: 25 }, { refreshInterval }),
+      { wrapper: dashboardWrapper, initialProps: 1 }
+    );
+    const landed = (count: number) =>
+      waitFor(() => {
+        expect(reads).toHaveBeenCalledTimes(count);
+        expect(result.current.isReading).toBe(false);
+      });
+    return { reads, landed, goToPage: rerender };
+  }
+
+  it("reads on every tick of a poll faster than the dashboard's dedupe window", async () => {
+    const { landed } = renderCustomersRead(3_000);
+    await landed(1);
+    for (const count of [2, 3, 4]) {
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      await landed(count);
+    }
+  });
+
+  it("reads a page again only after the dashboard's dedupe window under a slower poll", async () => {
+    const { reads, landed, goToPage } = renderCustomersRead(60_000);
+    await landed(1);
+    goToPage(2);
+    await landed(2);
+
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    goToPage(1);
+    await act(() => new Promise<number>((resolve) => requestAnimationFrame(resolve)));
+    expect(reads).toHaveBeenCalledTimes(2);
+
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    goToPage(2);
+    await landed(3);
+  });
+});
 
 function completedDeposit(ageMs: number, positionId = position.id) {
   return testEarnOperation({

@@ -1,7 +1,7 @@
 "use client";
 
 import { organizationRoleMayPerform } from "@sdp/types/actions";
-import { customerReferenceSchema, type EarnCorePositionSummary } from "@sdp/types/earn-core";
+import { customerReferenceSchema } from "@sdp/types/earn-core";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
@@ -11,6 +11,7 @@ import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payment
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
+import { useProjectId } from "@/lib/use-dashboard-project";
 import { earnQueryKeys, isEarnFilteredMovementKey } from "./earn-query-key";
 
 export type ReferenceState =
@@ -21,27 +22,27 @@ export type ReferenceState =
 
 export function CustomerReference({
   address,
-  history,
+  reference: savedReference,
   state,
   onChange,
 }: {
   state: ReferenceState;
   onChange: (next: ReferenceState) => void;
   address: string;
-  history: EarnCorePositionSummary["customerHistory"];
+  reference: string | null;
 }) {
   const t = useTranslations();
   const { dashboardAccess } = useDashboardWorkspace();
   const { mutate } = useSWRConfig();
+  const project = useProjectId();
   const id = useId();
   const triggerId = useId();
 
   const busy = state.stage === "saving";
   const message = state.stage === "editing" ? state.message : undefined;
-  const reference =
-    history?.references[address] ?? (state.stage === "saved" ? state.value : undefined);
-  const canAdd =
-    history && !reference && organizationRoleMayPerform(dashboardAccess.role, "earn.manage");
+  const reference = savedReference ?? (state.stage === "saved" ? state.value : undefined);
+  const canAdd = !reference && organizationRoleMayPerform(dashboardAccess.role, "earn.manage");
+  const revalidateCustomers = () => void mutate((key) => earnQueryKeys.isCustomers(key, project));
 
   function close() {
     onChange({ stage: "viewing" });
@@ -74,24 +75,12 @@ export function CustomerReference({
             : "DashboardMarkets.customers.referenceFailed"
         ),
       });
-      if (claimed) void mutate(earnQueryKeys.customerPositions());
+      if (claimed) revalidateCustomers();
       return;
     }
     onChange({ stage: "saved", value: parsed.data });
     requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
-    const { reference: next } = response.data.data;
-    void mutate<{ summary: EarnCorePositionSummary; readAt: number }>(
-      earnQueryKeys.customerPositions(),
-      (current) => {
-        const history = current?.summary.customerHistory;
-        if (!current || !history) return current;
-        const customerHistory = {
-          ...history,
-          references: { ...history.references, [address]: next },
-        };
-        return { ...current, summary: { ...current.summary, customerHistory } };
-      }
-    );
+    revalidateCustomers();
     void mutate(
       (key) => paymentsQueryKeys.isTransactionsKey(key) || isEarnFilteredMovementKey(key),
       undefined,

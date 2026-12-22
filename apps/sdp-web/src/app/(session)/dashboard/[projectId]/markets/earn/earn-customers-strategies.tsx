@@ -1,6 +1,6 @@
 "use client";
 
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCoreStrategy, EarnCustomerView } from "@sdp/types/earn-core";
 import { cn } from "@sdp/ui/cn";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { ChevronDownIcon } from "lucide-react";
@@ -12,12 +12,19 @@ import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { earnStrategyHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { type CustomerStrategyRow, formatCustomerHolding } from "./earn-customers-data";
+import {
+  type CustomerStrategyRow,
+  type CustomerWalletRow,
+  customerWalletRow,
+  formatCustomerHolding,
+  positionsHolding,
+} from "./earn-customers-data";
 import {
   CustomerHoldingValue,
   CustomerWalletAddress,
   useCustomerCounts,
 } from "./earn-customers-wallets";
+import { useEarnCustomers } from "./earn-data";
 import { earnDetailLine } from "./earn-format";
 import { earnMintAsset, earnStrategyReferenceKey } from "./earn-strategy";
 import type { EarnBreakdownItem } from "./earn-value-breakdown";
@@ -60,34 +67,61 @@ function OpenStrategy({
   );
 }
 
-/**
- * An open strategy's largest wallets, inset under its name: each wallet and what it holds there,
- * a note on any that did not answer, then Show all and Open the strategy.
- */
-function StrategyWalletPreview({
-  row,
-  definition,
-  detailsLoading,
-  onShowAll,
+type WalletPreviewRead =
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "read"; wallets: readonly CustomerWalletRow[] };
+
+function walletPreviewRead(
+  row: CustomerStrategyRow,
+  view: EarnCustomerView,
+  { customers, error }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "error">
+): WalletPreviewRead {
+  if (customers === undefined) {
+    return error === undefined ? { status: "loading" } : { status: "failed" };
+  }
+  return {
+    status: "read",
+    wallets: customers.customers.map((customer) => ({
+      ...customerWalletRow(customer, view),
+      holding: positionsHolding(
+        customer.positions.filter(
+          (position) =>
+            position.provider === row.provider &&
+            position.providerReference === row.providerReference
+        )
+      ),
+    })),
+  };
+}
+
+function PreviewWallets({
+  read,
+  bareMint,
+  onRetry,
 }: {
-  row: CustomerStrategyRow;
-  definition: EarnCoreStrategy | undefined;
-  detailsLoading: boolean;
-  onShowAll: (strategyId: string) => void;
+  read: WalletPreviewRead;
+  bareMint: string;
+  onRetry: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const preview = row.wallets.slice(0, WALLET_PREVIEW_LIMIT);
-  const hasMore = row.walletCount > preview.length;
-  // The row above names the mint; amounts in another one keep their ticker.
-  const bareMint = row.tokenMint;
-  // Unread wallets sort last, so a withheld total can rest on one the preview leaves out.
-  const unexplained =
-    row.holding === undefined && preview.every((wallet) => wallet.holding !== undefined);
-
-  return (
-    <div className="ps-10 pt-2 pb-5 text-body">
-      {preview.length > 0 ? (
+  switch (read.status) {
+    case "loading":
+      return (
+        <p className="py-2.5 text-secondary" role="status">
+          {t("Shared.SharedComponents.loading")}
+        </p>
+      );
+    case "failed":
+      return (
+        <p className="flex flex-wrap items-baseline gap-x-3 py-2.5 text-secondary">
+          {t("DashboardMarkets.customers.readFailed")}
+          <QuietAction onClick={onRetry}>{t("DashboardMarkets.customers.refresh")}</QuietAction>
+        </p>
+      );
+    case "read":
+      return read.wallets.length > 0 ? (
         <>
           <div
             aria-hidden="true"
@@ -97,7 +131,7 @@ function StrategyWalletPreview({
             <span className="text-right @2xl:pe-7">{t("DashboardMarkets.customers.valueNow")}</span>
           </div>
           <ul className="flex flex-col">
-            {preview.map(({ address, holding, reference }) => (
+            {read.wallets.map(({ address, holding, reference }) => (
               <li
                 className={cn(
                   "flex flex-col gap-0.5 border-t border-border-subtle py-2.5 @2xl:items-center",
@@ -131,18 +165,64 @@ function StrategyWalletPreview({
             ))}
           </ul>
         </>
-      ) : null}
-      {row.hasIncompleteWallets || unexplained ? (
+      ) : null;
+    default: {
+      const exhaustive: never = read;
+      throw new Error(`Unhandled wallet preview read: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+/**
+ * An open strategy's wallets, inset under its name: each wallet and what it holds there,
+ * a note on any that did not answer, then Show all and Open the strategy.
+ */
+function StrategyWalletPreview({
+  row,
+  view,
+  definition,
+  detailsLoading,
+  onShowAll,
+}: {
+  row: CustomerStrategyRow;
+  view: EarnCustomerView;
+  definition: EarnCoreStrategy | undefined;
+  detailsLoading: boolean;
+  onShowAll: (strategyId: string) => void;
+}) {
+  const t = useTranslations();
+  const customers = useEarnCustomers(
+    {
+      view,
+      provider: row.provider,
+      providerReference: row.providerReference,
+      page: 1,
+      pageSize: WALLET_PREVIEW_LIMIT,
+    },
+    { refreshInterval: undefined }
+  );
+  const read = walletPreviewRead(row, view, customers);
+  const visible = read.status === "read" ? read.wallets.length : 0;
+  const hasMore = row.walletCount > visible;
+  const unexplained =
+    row.holding === undefined &&
+    read.status === "read" &&
+    read.wallets.every((wallet) => wallet.holding !== undefined);
+
+  return (
+    <div className="ps-10 pt-2 pb-5 text-body">
+      <PreviewWallets bareMint={row.tokenMint} onRetry={customers.retry} read={read} />
+      {unexplained ? (
         <p className="max-w-prose border-t border-border-subtle py-2.5 text-xs text-secondary">
           {t("DashboardMarkets.customers.unreadWallets")}
         </p>
       ) : null}
       <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 border-t border-border-subtle pt-3 text-meta">
-        {hasMore ? (
+        {hasMore && read.status === "read" ? (
           <>
             <span className="text-secondary tabular-nums">
-              {t("DashboardMarkets.customers.largestWallets", {
-                visible: preview.length,
+              {t("DashboardMarkets.customers.newestWallets", {
+                visible,
                 total: row.walletCount,
               })}
             </span>
@@ -159,6 +239,7 @@ function StrategyWalletPreview({
 
 function CustomerStrategy({
   row,
+  view,
   isOpen,
   onToggle,
   definition,
@@ -166,6 +247,7 @@ function CustomerStrategy({
   onShowAll,
 }: {
   row: CustomerStrategyRow;
+  view: EarnCustomerView;
   isOpen: boolean;
   onToggle: (id: string) => void;
   definition: EarnCoreStrategy | undefined;
@@ -221,6 +303,7 @@ function CustomerStrategy({
             detailsLoading={detailsLoading}
             onShowAll={onShowAll}
             row={row}
+            view={view}
           />
         ) : null}
       </div>
@@ -230,6 +313,7 @@ function CustomerStrategy({
 
 export function CustomersByStrategy({
   rows,
+  view: walletView,
   definitions,
   detailsLoading,
   selectedId,
@@ -237,6 +321,7 @@ export function CustomersByStrategy({
   onShowAll,
 }: {
   rows: readonly CustomerStrategyRow[];
+  view: EarnCustomerView;
   definitions: readonly EarnCoreStrategy[] | undefined;
   detailsLoading: boolean;
   selectedId: string | null;
@@ -299,6 +384,7 @@ export function CustomersByStrategy({
               onShowAll={onShowAll}
               onToggle={onToggle}
               row={row}
+              view={walletView}
             />
           ))}
         </ul>

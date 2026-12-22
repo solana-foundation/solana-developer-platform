@@ -6,6 +6,9 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
+  type EarnCustomersResponse,
+  type EarnCustomerView,
+  type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
@@ -15,9 +18,11 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
+import type { EarnCustomersQuery } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
+import { useProjectId } from "@/lib/use-dashboard-project";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
@@ -772,17 +777,22 @@ export function useEarnVaultPositions(operations?: readonly Operation[]) {
   return { positions: data?.positions, reads, error, isLoading, refresh };
 }
 
-export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePositionSummary> {
+export type EarnCustomersSummary = EarnCorePositionSummary & {
+  customerTotals: Record<EarnCustomerView, EarnCustomerViewTotals>;
+};
+
+export async function fetchEarnWalletPositionSummary(): Promise<EarnCustomersSummary> {
   const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
-    includeOwnerAddresses: true,
-    includePositions: true,
     includeCustomerRoutes: true,
     limit: 1,
   });
-  if (!response.summary) throw new Error("Missing wallet position summary");
-  return response.summary;
+  const { summary } = response;
+  if (!summary) throw new Error("Missing wallet position summary");
+  const { customerTotals } = summary;
+  if (!customerTotals) throw new Error("Missing customer totals");
+  return { ...summary, customerTotals };
 }
 
 export function earnWalletSummaryRefreshInterval(
@@ -808,9 +818,7 @@ export function useEarnWalletPositionSummary({
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     earnQueryKeys.customerPositions(),
     readCustomerPositions,
-    {
-      refreshInterval: earnWalletSummaryRefreshInterval(detailsVisible),
-    }
+    customersPoll(earnWalletSummaryRefreshInterval(detailsVisible))
   );
   return {
     summary: data?.summary,
@@ -820,5 +828,54 @@ export function useEarnWalletPositionSummary({
     refresh: async () => {
       if (!isValidating) await mutate();
     },
+  };
+}
+
+const DASHBOARD_DEDUPE_MS = 10_000;
+
+function customersPoll(refreshInterval: number | undefined) {
+  return refreshInterval !== undefined && refreshInterval < DASHBOARD_DEDUPE_MS
+    ? { refreshInterval, dedupingInterval: Math.floor(refreshInterval / 2) }
+    : { refreshInterval };
+}
+
+function customersList(query: EarnCustomersQuery | null) {
+  return JSON.stringify(
+    query && [query.view, query.provider, query.providerReference, query.search, query.ownerAddress]
+  );
+}
+
+export function useEarnCustomers(
+  query: EarnCustomersQuery | null,
+  {
+    refreshInterval,
+    onRead,
+  }: {
+    refreshInterval: number | undefined;
+    onRead?: (customers: EarnCustomersResponse) => void;
+  }
+) {
+  const project = useProjectId();
+  const key = query === null ? null : earnQueryKeys.customers(project, query);
+  const read = JSON.stringify(key);
+  const list = customersList(query);
+  const { data, error, isValidating, mutate } = useSWR(
+    key,
+    query === null
+      ? null
+      : async () => ({ read, list, customers: await earnDashboardClient.customers(query) }),
+    {
+      ...customersPoll(refreshInterval),
+      keepPreviousData: true,
+      onSuccess: (answer) => onRead?.(answer.customers),
+    }
+  );
+  return {
+    customers: data?.customers,
+    isCurrent: data?.read === read,
+    isSameList: data?.list === list,
+    isReading: isValidating,
+    error,
+    retry: () => void mutate(),
   };
 }

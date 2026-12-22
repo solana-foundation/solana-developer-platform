@@ -1,16 +1,12 @@
 "use client";
 
-import type {
-  CustomerLedger,
-  EarnCorePositionSummary,
-  EarnCoreStrategy,
-} from "@sdp/types/earn-core";
+import type { CustomerLedger, EarnCoreStrategy, EarnCustomer } from "@sdp/types/earn-core";
 import { compareEarnHistory, type LegacyEarnMovement } from "@sdp/types/operations";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { StatusText } from "@sdp/ui/status-text";
-import { isAddress } from "@solana/kit";
+import { type Address, isAddress } from "@solana/kit";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
@@ -27,7 +23,8 @@ import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import { CustomerReference, type ReferenceState } from "./customer-reference";
 import { customerFigures, useCustomerStats, walletHoldings } from "./customer-summary";
-import { buildCustomersPortfolio, type CustomerHolding } from "./earn-customers-data";
+import { positionsHolding } from "./earn-customers-data";
+import { useEarnCustomers } from "./earn-data";
 import { tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
@@ -204,55 +201,76 @@ function CustomerOperations({
   );
 }
 
-export function CustomerDetail({
-  address,
-  summary,
+type CustomerRead =
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "missing" }
+  | { status: "read"; customer: EarnCustomer };
+
+function customerRead(
+  address: string,
+  { customers, error }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "error">
+): CustomerRead {
+  if (customers === undefined) {
+    return error === undefined ? { status: "loading" } : { status: "failed" };
+  }
+  const customer = customers.customers.find((row) => row.ownerAddress === address);
+  return customer === undefined ? { status: "missing" } : { status: "read", customer };
+}
+
+type CustomerStrategyState = "active" | "closed" | "pending";
+
+function customerStrategies(customer: EarnCustomer) {
+  const strategies = new Map<
+    string,
+    {
+      name: string;
+      positions: EarnCustomer["positions"];
+      state: CustomerStrategyState;
+    }
+  >();
+  for (const position of customer.positions) {
+    const key = earnStrategyReferenceKey(position.provider, position.providerReference);
+    const current = strategies.get(key);
+    if (current) current.positions.push(position);
+    else strategies.set(key, { name: position.label, positions: [position], state: "active" });
+  }
+  for (const record of customer.history) {
+    const key = earnStrategyReferenceKey(record.provider, record.providerReference);
+    const current = strategies.get(key);
+    if (!current)
+      strategies.set(key, {
+        name: record.label,
+        positions: [],
+        state: record.pending ? "pending" : "closed",
+      });
+    else if (record.pending) current.state = "pending";
+  }
+  return Array.from(strategies, ([id, row]) => ({
+    id,
+    name: row.name,
+    holding: positionsHolding(row.positions),
+    state: row.state,
+  }));
+}
+
+function CustomerRecord({
+  customer,
   definitions,
 }: {
-  address: string;
-  summary: EarnCorePositionSummary;
+  customer: EarnCustomer;
   definitions: readonly EarnCoreStrategy[] | undefined;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const zone = useTimeZone();
-  const [referenceState, setReferenceState] = useState<ReferenceState>({ stage: "viewing" });
-  const portfolio = buildCustomersPortfolio(summary);
-  const active = portfolio.wallets.find((row) => row.address === address);
-  const records =
-    summary.customerHistory?.positions.filter((row) => row.ownerAddress === address) ?? [];
-  const incomplete =
-    active?.holding === undefined && Boolean(active || portfolio.hasIncompleteWallets);
-  const figures = customerFigures(summary, new Set([address]), definitions, locale, incomplete);
+  const holding = positionsHolding(customer.positions);
+  const incomplete = holding === undefined;
+  const figures = customerFigures(customer, definitions, locale, incomplete);
   const stats = useCustomerStats(figures);
-  const strategyIds = new Map(
-    definitions?.map((row) => [
-      earnStrategyReferenceKey(row.provider, row.providerReference),
-      row.id,
-    ])
-  );
-  const strategies = new Map<
-    string,
-    { name: string; holding: CustomerHolding; state: "active" | "closed" | "pending" }
-  >();
-  for (const row of portfolio.strategies) {
-    const wallet = row.wallets.find((item) => item.address === address);
-    if (!wallet) continue;
-    strategies.set(row.id, { name: row.name, holding: wallet.holding, state: "active" });
-  }
-  for (const record of records) {
-    const key = earnStrategyReferenceKey(record.provider, record.providerReference);
-    if (!strategies.has(key))
-      strategies.set(key, {
-        name: record.label,
-        holding: [],
-        state: record.pending ? "pending" : "closed",
-      });
-    else if (record.pending) {
-      const current = strategies.get(key);
-      if (current) current.state = "pending";
-    }
-  }
+  const strategyIds = strategyIdsByReference(definitions);
+  const strategies = customerStrategies(customer);
+  const records = customer.history;
   const date = (value: CustomerLedger["firstActivity"] | undefined) =>
     value ? formatDateTime(locale, zone, value) : "—";
   const readings = [
@@ -263,40 +281,12 @@ export function CustomerDetail({
   ] as const;
   return (
     <>
-      <div>
-        <Button
-          variant="outline"
-          disabled={referenceState.stage === "saving"}
-          onClick={() => replaceDashboardSearchParams({ customer: null })}
-        >
-          {t("DashboardMarkets.customers.back")}
-        </Button>
-      </div>
-      {isAddress(address) ? (
-        <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
-          <p className="break-all">
-            <DashboardIdentity target={{ kind: "address", address }} copyAddress={address}>
-              {address}
-            </DashboardIdentity>
-          </p>
-          {strategies.size > 0 && (
-            <CustomerReference
-              address={address}
-              history={summary.customerHistory}
-              state={referenceState}
-              onChange={setReferenceState}
-            />
-          )}
-        </RecordBlock>
-      ) : (
-        <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>
-      )}
-      {strategies.size > 0 && (
+      {strategies.length > 0 && (
         <>
           <EarnSummary
             label={t("DashboardMarkets.overview.inStrategies")}
             hint={t("DashboardMarkets.customers.dollarHint")}
-            figure={incomplete ? "—" : walletHoldings(active?.holding ?? [], locale)}
+            figure={walletHoldings(holding, locale)}
             stats={[
               ...stats,
               {
@@ -323,10 +313,10 @@ export function CustomerDetail({
           </div>
           <RecordBlock title={t("DashboardMarkets.customers.strategies")}>
             <ul className="divide-y divide-border-subtle">
-              {Array.from(strategies, ([id, row]) => {
-                const strategyId = strategyIds.get(id);
+              {strategies.map((row) => {
+                const strategyId = strategyIds.get(row.id);
                 return (
-                  <li key={id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
+                  <li key={row.id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
                     <span>
                       {strategyId ? (
                         <DashboardIdentity target={{ kind: "strategy", id: strategyId }}>
@@ -345,14 +335,136 @@ export function CustomerDetail({
           </RecordBlock>
         </>
       )}
+    </>
+  );
+}
+
+function strategyIdsByReference(definitions: readonly EarnCoreStrategy[] | undefined) {
+  return new Map(
+    definitions?.map((row) => [
+      earnStrategyReferenceKey(row.provider, row.providerReference),
+      row.id,
+    ])
+  );
+}
+
+function CustomerReadState({
+  read,
+  definitions,
+  onRetry,
+}: {
+  read: CustomerRead;
+  definitions: readonly EarnCoreStrategy[] | undefined;
+  onRetry: () => void;
+}) {
+  const t = useTranslations();
+  switch (read.status) {
+    case "loading":
+      return <p role="status">{t("Shared.SharedComponents.loading")}</p>;
+    case "failed":
+      return (
+        <Callout variant="warning">
+          {t("DashboardMarkets.customers.readFailed")}{" "}
+          <Button onClick={onRetry}>{t("DashboardMarkets.customers.refresh")}</Button>
+        </Callout>
+      );
+    case "missing":
+      return null;
+    case "read":
+      return <CustomerRecord customer={read.customer} definitions={definitions} />;
+    default: {
+      const exhaustive: never = read;
+      throw new Error(`Unhandled customer read: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+function CustomerWallet({
+  address,
+  definitions,
+  refreshInterval,
+  referenceState,
+  onReferenceChange,
+}: {
+  address: Address;
+  definitions: readonly EarnCoreStrategy[] | undefined;
+  refreshInterval: number;
+  referenceState: ReferenceState;
+  onReferenceChange: (next: ReferenceState) => void;
+}) {
+  const t = useTranslations();
+  const customers = useEarnCustomers(
+    { view: "all", ownerAddress: address, page: 1, pageSize: 1 },
+    { refreshInterval }
+  );
+  const read = customerRead(address, customers);
+  const strategyIds = strategyIdsByReference(definitions);
+  return (
+    <>
+      {customers.customers && customers.error ? (
+        <div role="status">
+          <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
+        </div>
+      ) : null}
+      <RecordBlock title={t("DashboardMarkets.customers.customerWallet")}>
+        <p className="break-all">
+          <DashboardIdentity target={{ kind: "address", address }} copyAddress={address}>
+            {address}
+          </DashboardIdentity>
+        </p>
+        {read.status === "read" ? (
+          <CustomerReference
+            address={address}
+            reference={read.customer.reference}
+            state={referenceState}
+            onChange={onReferenceChange}
+          />
+        ) : null}
+      </RecordBlock>
+      <CustomerReadState definitions={definitions} onRetry={customers.retry} read={read} />
       {/* An operation can precede the first settled position. */}
-      {isAddress(address) && (
-        <CustomerOperations
-          key={address}
+      <CustomerOperations
+        key={address}
+        address={address}
+        records={read.status === "read" ? read.customer.history : []}
+        strategyIds={strategyIds}
+      />
+    </>
+  );
+}
+
+export function CustomerDetail({
+  address,
+  definitions,
+  refreshInterval,
+}: {
+  address: string;
+  definitions: readonly EarnCoreStrategy[] | undefined;
+  refreshInterval: number;
+}) {
+  const t = useTranslations();
+  const [referenceState, setReferenceState] = useState<ReferenceState>({ stage: "viewing" });
+  return (
+    <>
+      <div>
+        <Button
+          variant="outline"
+          disabled={referenceState.stage === "saving"}
+          onClick={() => replaceDashboardSearchParams({ customer: null })}
+        >
+          {t("DashboardMarkets.customers.back")}
+        </Button>
+      </div>
+      {isAddress(address) ? (
+        <CustomerWallet
           address={address}
-          records={records}
-          strategyIds={strategyIds}
+          definitions={definitions}
+          onReferenceChange={setReferenceState}
+          referenceState={referenceState}
+          refreshInterval={refreshInterval}
         />
+      ) : (
+        <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>
       )}
     </>
   );

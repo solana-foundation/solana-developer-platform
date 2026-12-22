@@ -1,7 +1,15 @@
-import type { EarnWalletPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { sentDashboardRequests, stubDashboardFetch } from "@/test/dashboard-fetch";
+import {
+  customersSummaryResponse,
+  testCustomerPosition,
+  testCustomersSummary,
+  testEarnCustomer,
+  testEarnCustomersPage,
+} from "@/test/earn-customers";
 import { setWindowPathname } from "@/test/window-location";
 import {
   appendVaultPositionsRead,
@@ -445,162 +453,55 @@ describe("fetchEarnVaultPositions", () => {
   });
 });
 
-function walletPosition(
-  id: string
-): EarnWalletPosition & { source: { ownerAddress: string }; feeSponsored: boolean } {
-  return {
-    id,
-    ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-    source: { ownerAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
-    feeSponsored: false,
-    provider: "kamino",
-    providerReference: `${id}-ref`,
-    label: id,
-    tokenMint: USDC,
-    shareMint: `${id}-share-mint`,
-    createdAt: TIMESTAMP,
-    closedAt: null,
-    tokenValue: "1.05",
-  };
-}
+describe("customers summary read", () => {
+  const summary = testCustomersSummary([{ ref: "core", label: "Core USDC", value: "3.15" }], {
+    closed: { walletCount: 4 },
+  });
 
-describe("wallet position reads", () => {
-  it("returns the complete aggregate summary", async () => {
-    const fetch = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            data: {
-              positions: [],
-              hasMore: false,
-              nextCursor: null,
-              coverage: "sdp_tracked_positions",
-              summary: {
-                costBasisCoverage: "complete",
-                unknownCostBasisPositionCount: 0,
-                walletCount: 2,
-                positionCount: 3,
-                unavailablePositionCount: 0,
-                totalsByStrategy: [
-                  {
-                    provider: "kamino",
-                    providerReference: "vault_1",
-                    label: "Vault one",
-                    ownerAddresses: ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"],
-                    positions: [walletPosition("p1")],
-                    walletCount: 1,
-                    positionCount: 1,
-                    totalsByToken: [
-                      {
-                        tokenMint: USDC,
-                        walletCount: 1,
-                        positionCount: 1,
-                        unavailablePositionCount: 0,
-                        tokenValue: "1.05",
-                        costBasis: "1",
-                        earned: "0.05",
-                      },
-                    ],
-                  },
-                ],
-                totalsByToken: [
-                  {
-                    tokenMint: USDC,
-                    walletCount: 2,
-                    positionCount: 3,
-                    unavailablePositionCount: 0,
-                    tokenValue: "3.15",
-                    costBasis: "3",
-                    earned: "0.15",
-                  },
-                ],
-              },
-            },
-          }),
-          { headers: { "Content-Type": "application/json" } }
-        )
-    );
-    vi.stubGlobal("fetch", fetch);
+  it("asks for the project's totals without any wallet's details, and returns them whole", async () => {
+    const fetchMock = stubDashboardFetch(() => customersSummaryResponse(summary));
 
-    await expect(fetchEarnWalletPositionSummary()).resolves.toMatchObject({
-      walletCount: 2,
-      positionCount: 3,
-      totalsByStrategy: [{ provider: "kamino", positions: [{ id: "p1" }] }],
-      totalsByToken: [{ tokenMint: USDC, tokenValue: "3.15" }],
-    });
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      "/api/dashboard/markets/earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true&includeCustomerRoutes=true&limit=1",
-      expect.any(Object)
-    );
+    await expect(fetchEarnWalletPositionSummary()).resolves.toEqual(summary);
+    expect(sentDashboardRequests(fetchMock).map(({ path }) => path)).toEqual([
+      "/api/dashboard/markets/earn/positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true&limit=1",
+    ]);
   });
 
   it.each([
-    {
-      name: "a non-array totalsByStrategy",
-      summary: {
-        walletCount: 0,
-        positionCount: 0,
-        unavailablePositionCount: 0,
-        totalsByStrategy: {},
-        totalsByToken: [],
-      },
-    },
-    {
-      name: "a missing positionCount",
-      summary: {
-        walletCount: 0,
-        unavailablePositionCount: 0,
-        totalsByStrategy: [],
-        totalsByToken: [],
-      },
-    },
-    {
-      name: "a numeric withdrawableShares inside a position record",
-      summary: {
-        walletCount: 1,
-        positionCount: 1,
-        unavailablePositionCount: 0,
-        totalsByStrategy: [
-          {
-            provider: "kamino",
-            providerReference: "vault_1",
-            label: "Vault one",
-            positions: [{ ...walletPosition("p1"), withdrawableShares: 0 }],
-            walletCount: 1,
-            positionCount: 1,
-            totalsByToken: [],
-          },
-        ],
-        totalsByToken: [],
-      },
-    },
-  ])("refuses the summary envelope when the contract drifts: $name", async ({ summary }) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              data: {
-                positions: [],
-                hasMore: false,
-                nextCursor: null,
-                coverage: "sdp_tracked_positions",
-                summary: {
-                  costBasisCoverage: "unknown",
-                  unknownCostBasisPositionCount: 0,
-                  ...summary,
-                },
-              },
-            }),
-            {
-              headers: { "Content-Type": "application/json" },
-            }
-          )
-      )
+    { name: "a non-array totalsByStrategy", drift: { totalsByStrategy: {} } },
+    { name: "a missing positionCount", drift: { positionCount: undefined } },
+    { name: "no customerTotals", drift: { customerTotals: undefined } },
+  ])("refuses a summary with $name", async ({ drift }) => {
+    stubDashboardFetch(() =>
+      Response.json({
+        data: {
+          positions: [],
+          hasMore: false,
+          nextCursor: null,
+          coverage: "sdp_tracked_positions",
+          summary: { ...summary, ...drift },
+        },
+      })
     );
 
     await expect(fetchEarnWalletPositionSummary()).rejects.toThrow();
+  });
+
+  it("refuses a customers page whose position has a numeric amount", async () => {
+    const page = testEarnCustomersPage([testEarnCustomer({ positions: [testCustomerPosition()] })]);
+    const [customer] = page.customers;
+    stubDashboardFetch(() =>
+      Response.json({
+        data: {
+          ...page,
+          customers: [{ ...customer, positions: [{ ...testCustomerPosition(), tokenValue: 0 }] }],
+        },
+      })
+    );
+
+    await expect(
+      earnDashboardClient.customers({ view: "active", page: 1, pageSize: 25 })
+    ).rejects.toThrow();
   });
 });
 

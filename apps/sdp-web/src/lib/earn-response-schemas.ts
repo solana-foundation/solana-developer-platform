@@ -2,10 +2,15 @@ import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
 import type {
   EarnCorePosition,
   EarnCorePositionSummary,
+  EarnCustomersResponse,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
-import { customerHistorySchema } from "@sdp/types/earn-core";
+import {
+  customerLedgerSchema,
+  EARN_CUSTOMER_STATUSES,
+  earnCustomerViewTotalsSchema,
+} from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
@@ -52,9 +57,14 @@ const tokenTotal = z.object({
   earned: ledgerFigure,
 });
 
-/** Explicit address opt-in preserves the existing project-summary privacy boundary. */
 export const earnCoreSummarySchema: z.ZodType<EarnCorePositionSummary> = z.object({
-  customerHistory: customerHistorySchema.optional(),
+  customerTotals: z
+    .object({
+      active: earnCustomerViewTotalsSchema,
+      closed: earnCustomerViewTotalsSchema,
+      all: earnCustomerViewTotalsSchema,
+    })
+    .optional(),
   costBasisCoverage: z.enum(["complete", "unknown"]),
   unknownCostBasisPositionCount: z.number().int().nonnegative(),
   walletCount: z.number().int().nonnegative(),
@@ -65,14 +75,33 @@ export const earnCoreSummarySchema: z.ZodType<EarnCorePositionSummary> = z.objec
       provider: z.string(),
       providerReference: z.string(),
       label: z.string(),
-      ownerAddresses: z.array(z.string()).optional(),
-      positions: z.array(z.object({ ...positionFields, ownerAddress: z.string() })).optional(),
       walletCount: z.number().int().nonnegative(),
       positionCount: z.number().int().nonnegative(),
       totalsByToken: z.array(tokenTotal),
     })
   ),
   totalsByToken: z.array(tokenTotal),
+});
+
+const summaryPosition = z.object({
+  ...positionFields,
+  ownerAddress: z.string(),
+  discovered: z.boolean().optional(),
+});
+
+export const earnCustomersResponseSchema: z.ZodType<EarnCustomersResponse> = z.object({
+  customers: z.array(
+    z.object({
+      ownerAddress: z.string(),
+      reference: z.string().nullable(),
+      status: z.enum(EARN_CUSTOMER_STATUSES),
+      positions: z.array(summaryPosition),
+      history: z.array(customerLedgerSchema),
+    })
+  ),
+  page: z.number().int().min(1),
+  pageSize: z.number().int().min(1),
+  total: z.number().int().nonnegative(),
 });
 
 /** Detail and list reads validate the same position without fabricating unknown values. */
