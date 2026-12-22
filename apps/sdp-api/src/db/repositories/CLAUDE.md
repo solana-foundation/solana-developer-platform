@@ -75,6 +75,12 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `pendingOwnerTransactionPositionsSql` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
 
+A Customers wallet's status and its strategies in each view are decided once,
+in `earn-customer-page.repository.ts`: the status CTE chain, the view predicate
+and the view's strategy membership are builders that `listEarnCustomerPage`
+and `listEarnCustomerMembership` share. Never restate them in another query or
+in JavaScript; `customerViewStatuses` is the only view-to-status mapping.
+
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in

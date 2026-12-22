@@ -463,7 +463,10 @@ the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
-`GET /customers` decides each wallet's status in one statement
+A wallet's status and which wallets belong to a strategy in a view have one
+SQL definition (`earn-customer-page.repository.ts`), read paged by
+`GET /customers` and unpaged for the summary's `customerTotals`. A live read
+never changes either. `GET /customers` decides each wallet's status in one statement
 (`listEarnCustomerPage`): `active` while it has an open holding (a position
 `listWalletPositions` returns with `customerDepositRoutesOnly`, or an active
 watch no such position claims) or a pending ledger on a tracked history
@@ -472,16 +475,22 @@ sums); `closed` while it is only in `listCustomerHistory`. Reuse the exported
 SQL fragments; never copy a predicate. Wallets sort by their newest holding,
 open or exited, then address, and `total` counts the same filtered set. The strategy filter
 matches what puts a wallet in the view: an open holding or a pending record
-for `active`, any record for `closed` and `all`, so it agrees with
-`customerTotals`' strategy counts. Only the page's open
+for `active`, any record for `closed` and `all`, through the same builder that
+counts `customerTotals`' strategies. Only the page's open
 holdings are read live, through `hydrateEarnPositionRows` as the summary reads
 them; membership never depends on that read. A holding the read proves empty
 is left out, one it could not read stays without values, and a closed page or
 a wallet with no open holding makes no RPC call.
 With `includeCustomerRoutes`, the summary's `customerTotals`
-(`earnCustomerTotals`) gives each view's wallet count, deposits, withdrawals,
-earnings and strategies from the same history and counted holdings, with no
-extra RPC call; `customerHistory` still needs `includeOwnerAddresses`.
+(`earnCustomerTotals`) takes each view's wallets, wallet count and strategies
+(wallet count, label and token mint) from `listEarnCustomerMembership`, read
+after the live reads and before `listCustomerHistory`, so a position the read
+just closed counts as closed and every member wallet's history rows are there.
+A history record whose wallet is not in that membership (it appeared between
+the two statements) belongs to no view in that read. Deposits, withdrawals,
+earnings and `parIntermediatePositionCount` sum the member wallets' history and
+counted live holdings, with no extra RPC call; `customerHistory` still needs
+`includeOwnerAddresses`.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

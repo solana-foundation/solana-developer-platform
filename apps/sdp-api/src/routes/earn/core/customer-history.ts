@@ -4,6 +4,7 @@ import {
   LIVE_READ_LEDGER_MARGIN_MS,
 } from "@sdp/types/earn-core";
 import type { DatabaseExecutor } from "@/db/client";
+import { listEarnCustomerMembership } from "@/db/repositories/earn-customer-page.repository";
 import { listCustomerHistory } from "@/db/repositories/earn-customer-routes.repository";
 import type {
   EarnMovementsRepository,
@@ -80,9 +81,29 @@ export async function customerHistory(
         [scope.organizationId, scope.projectId, scope.environment, [...addresses]]
       )
     : [];
-  const history: EarnCorePositionSummary["customerHistory"] = {
+  const history: NonNullable<EarnCorePositionSummary["customerHistory"]> = {
     positions,
     references: Object.fromEntries(refs.map((row) => [row.owner_address, row.external_id])),
   };
   return { principals, history };
+}
+
+export async function readCustomerLedgers(
+  db: DatabaseExecutor,
+  repo: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
+  scope: OperationScope,
+  current: readonly EarnPositionRow[],
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  liveReadStartedAt: number
+) {
+  const membership = await listEarnCustomerMembership(db, scope);
+  const { principals, history } = await customerHistory(
+    db,
+    repo,
+    scope,
+    current,
+    live,
+    liveReadStartedAt
+  );
+  return { principals, customers: { history, membership } };
 }
