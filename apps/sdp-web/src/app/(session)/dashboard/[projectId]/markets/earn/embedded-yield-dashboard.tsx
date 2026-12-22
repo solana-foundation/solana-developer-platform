@@ -1,6 +1,10 @@
 "use client";
 
-import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type {
+  CustomerLedger,
+  EarnCorePositionSummary,
+  EarnCoreStrategy,
+} from "@sdp/types/earn-core";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
@@ -19,8 +23,12 @@ import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/das
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import { CustomerDetail } from "./customer-detail";
 import { customerFigures, useCustomerStats } from "./customer-summary";
-import { CustomerTotalsBlock } from "./customer-totals";
-import { type CustomerDollarTotal, customerPortfolio } from "./earn-customers-data";
+import { CustomerTotalsBlock, CustomerTotalsWithoutCustomers } from "./customer-totals";
+import {
+  type CustomerDollarTotal,
+  type CustomerView,
+  customerPortfolio,
+} from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
 import { CustomersByWallet, useCustomerWalletList } from "./earn-customers-wallets";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
@@ -149,6 +157,33 @@ function CustomersEmpty({ integrationHref }: { integrationHref: string }) {
   );
 }
 
+/** No wallet in this view: the first step under Active while the project has no customer. */
+function CustomersEmptyView({
+  view,
+  history,
+  integrationHref,
+}: {
+  view: CustomerView;
+  history: readonly CustomerLedger[];
+  integrationHref: string;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      {view === "active" && !history.length ? (
+        <CustomersEmpty integrationHref={integrationHref} />
+      ) : (
+        <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
+      )}
+      {history.length ? (
+        <CustomerTotalsBlock positions={history} />
+      ) : (
+        <CustomerTotalsWithoutCustomers />
+      )}
+    </>
+  );
+}
+
 interface CustomersPortfolioProps {
   summary: EarnCorePositionSummary | undefined;
   strategies: readonly EarnCoreStrategy[] | undefined;
@@ -214,14 +249,7 @@ function CustomersPortfolio({
     return (
       <>
         {picker}
-        {view === "active" && !history.length ? (
-          <CustomersEmpty integrationHref={integrationHref} />
-        ) : (
-          <>
-            <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
-            <CustomerTotalsBlock positions={history} />
-          </>
-        )}
+        <CustomersEmptyView history={history} integrationHref={integrationHref} view={view} />
       </>
     );
 

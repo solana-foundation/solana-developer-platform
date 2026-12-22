@@ -2,12 +2,16 @@ import { z } from "zod";
 
 const DAY_MS = 86_400_000;
 
-/** Each preset and the days it covers, today included. The first is the default. */
-const PRESET_DAYS = { "30d": 30, "90d": 90, all: null } as const;
-
-export type CustomerPeriodPreset = keyof typeof PRESET_DAYS;
-
+/** In the order the picker offers them. The first is the default. */
 export const CUSTOMER_PERIOD_PRESETS = ["30d", "90d", "all"] as const;
+
+export type CustomerPeriodPreset = (typeof CUSTOMER_PERIOD_PRESETS)[number];
+
+/** The days each preset covers, today included. */
+const PRESET_DAYS = { "30d": 30, "90d": 90, all: null } as const satisfies Record<
+  CustomerPeriodPreset,
+  number | null
+>;
 
 /** The period the Customers totals cover. */
 export interface CustomerPeriod {

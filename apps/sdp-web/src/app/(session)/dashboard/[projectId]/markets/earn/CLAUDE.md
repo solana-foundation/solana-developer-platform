@@ -54,7 +54,9 @@ It turns off `keepPreviousData`, so one period's figures never stand in for
 another's, and its rows and note keep their height while a period loads or
 fails. A quoted fee is labelled and never added to a recorded one, and the note
 counts what the sums leave out. It shows no earnings for a period: SDP keeps no
-balance history.
+balance history. Before a project has a customer it shows only once a network
+fee was charged (`CustomerTotalsWithoutCustomers`), because a first deposit that
+fails on chain still pays one.
 
 ## Strategies tab
 

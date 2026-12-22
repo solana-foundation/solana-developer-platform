@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 
-import type { CustomerTotals, EarnCorePositionSummary } from "@sdp/types/earn-core";
+import type {
+  CustomerTotals,
+  EarnCorePositionSummary,
+  EarnPositionsResponse,
+} from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -26,6 +30,13 @@ const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const SOL = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
 const CUSTOMER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const NONE = { actual: "0", quoted: "0" };
+const NO_FEES = { wallet: NONE, partner: NONE, sponsored: NONE };
+const NO_GAPS = {
+  unknownAmountCount: 0,
+  quotedFeeCount: 0,
+  unknownFeeCount: 0,
+  undatedFeeCount: 0,
+};
 
 function summary(tokenMints: readonly string[] = [USDC]): EarnCorePositionSummary {
   return {
@@ -86,16 +97,22 @@ function summary(tokenMints: readonly string[] = [USDC]): EarnCorePositionSummar
   };
 }
 
+/** What the tab reads: the summary, and no page of rows. */
+function customers(summary: EarnCorePositionSummary): EarnPositionsResponse {
+  return {
+    positions: [],
+    hasMore: false,
+    nextCursor: null,
+    coverage: "sdp_tracked_positions",
+    summary,
+  };
+}
+
 function totals(overrides: Partial<CustomerTotals> = {}): CustomerTotals {
   return {
     totalsByToken: [{ tokenMint: USDC, deposits: "1250.5", withdrawals: "0.000001" }],
-    networkFees: { wallet: NONE, partner: NONE, sponsored: NONE },
-    coverage: {
-      unknownAmountCount: 0,
-      quotedFeeCount: 0,
-      unknownFeeCount: 0,
-      undatedFeeCount: 0,
-    },
+    networkFees: NO_FEES,
+    coverage: NO_GAPS,
     ...overrides,
   };
 }
@@ -118,7 +135,7 @@ beforeEach(() => {
     error: undefined,
     refresh: async () => {},
   });
-  positions.mockResolvedValue({ positions: [], nextCursor: null, summary: summary() } as never);
+  positions.mockResolvedValue(customers(summary()));
   read.mockResolvedValue(totals());
 });
 
@@ -150,6 +167,12 @@ async function renderCustomers(search = "") {
 
 function row(label: string): string | null | undefined {
   return screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+}
+
+/** The Deposits row's amounts, one per line. */
+function lines() {
+  const amounts = screen.getByText("Deposits", { selector: "dt" }).nextElementSibling;
+  return Array.from(amounts?.firstElementChild?.children ?? [], (line) => line.textContent);
 }
 
 function field(name: "From" | "To") {
@@ -258,20 +281,10 @@ describe("Customers period totals", () => {
   });
 
   it("keeps each deposit token on its own line, before and after the read", async () => {
-    positions.mockResolvedValue({
-      positions: [],
-      nextCursor: null,
-      summary: summary([USDC, SOL]),
-    } as never);
+    positions.mockResolvedValue(customers(summary([USDC, SOL])));
     const first = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(first.promise);
     await renderCustomers();
-    const lines = () =>
-      Array.from(
-        screen.getByText("Deposits", { selector: "dt" }).nextElementSibling?.firstElementChild
-          ?.children ?? [],
-        (line) => line.textContent
-      );
     expect(lines()).toEqual(["", ""]);
     first.resolve(
       totals({
@@ -348,18 +361,67 @@ describe("Customers period totals", () => {
     }
   });
 
-  it.each([
+  it("holds a zero for customers who only deposited outside SDP", async () => {
+    const outside = summary();
+    const [holding] = outside.customerHistory?.positions ?? [];
+    if (!holding) throw new Error("expected a holding");
+    outside.customerHistory = {
+      references: {},
+      positions: [{ ...holding, tracked: false, deposits: null, withdrawals: null, earned: null }],
+    };
+    positions.mockResolvedValue(customers(outside));
+    const first = Promise.withResolvers<CustomerTotals>();
+    read.mockReturnValue(first.promise);
+    await renderCustomers();
+    expect(lines()).toEqual([""]);
+    first.resolve(totals({ totalsByToken: [] }));
+    await waitFor(() => expect(lines()).toEqual(["0.00"]));
+    expect(note()).toBe("Nothing settled in this period. Activity outside SDP isn’t included.");
+  });
+
+  describe.each([
     ["", "No customer positions in Sandbox"],
     ["?customers=closed", "No wallets in this view"],
-  ])("stays off the page until the project has a customer (%s)", async (search, message) => {
-    positions.mockResolvedValue({
-      positions: [],
-      nextCursor: null,
-      summary: { ...summary([]), walletCount: 0 },
-    } as never);
-    renderTab(search);
-    expect(await screen.findByText(message)).toBeTruthy();
-    expect(screen.queryByText("Deposits, withdrawals and fees")).toBeNull();
-    expect(read).not.toHaveBeenCalled();
+  ])("while the project has no customer (%s)", (search, message) => {
+    beforeEach(() => {
+      positions.mockResolvedValue(customers({ ...summary([]), walletCount: 0 }));
+    });
+
+    it("stays off the page when nothing was ever charged", async () => {
+      read.mockResolvedValue(totals({ totalsByToken: [] }));
+      renderTab(search);
+      expect(await screen.findByText(message)).toBeTruthy();
+      await waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith({}));
+      await act(async () => {});
+      expect(screen.queryByText("Deposits, withdrawals and fees")).toBeNull();
+    });
+
+    it("shows what a failed first deposit paid, in any period", async () => {
+      const partner = { actual: "0.000005", quoted: "0" };
+      // Charged before the last 30 days.
+      read.mockImplementation(async ({ from }) =>
+        totals({ totalsByToken: [], networkFees: from ? NO_FEES : { ...NO_FEES, partner } })
+      );
+      await renderCustomers(search);
+      expect(screen.getByText(message)).toBeTruthy();
+      await waitFor(() => expect(row("Paid by your fee payer")).toBe("0 SOL"));
+      expect(row("Deposits")).toBe("0.00");
+      pick("All time");
+      await waitFor(() => expect(row("Paid by your fee payer")).toBe("0.000005 SOL"));
+    });
+
+    it.each(["quotedFeeCount", "unknownFeeCount"])(
+      "shows a charge it knows only as a %s",
+      async (gap) => {
+        read.mockResolvedValue(totals({ totalsByToken: [], coverage: { ...NO_GAPS, [gap]: 1 } }));
+        await renderCustomers(search);
+      }
+    );
+
+    it("says so when the totals could not be read", async () => {
+      read.mockRejectedValue(new Error("unavailable"));
+      await renderCustomers(search);
+      expect(await screen.findByText("Couldn’t load these totals.")).toBeTruthy();
+    });
   });
 });

@@ -15,7 +15,11 @@ import { seedEarnAttempt, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { sumCustomerNetworkFees, sumCustomerSettlements } from "./earn-customer-totals.repository";
+import {
+  type CustomerPeriod,
+  sumCustomerNetworkFees,
+  sumCustomerSettlements,
+} from "./earn-customer-totals.repository";
 
 const OWNER = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const OTHER_OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -165,7 +169,7 @@ const seedPayout = (requestId: string, holding: Holding, paid: string) =>
     request_id: null,
   });
 
-const settlements = (period = {}, tenant = scope) =>
+const settlements = (period: CustomerPeriod = {}, tenant = scope) =>
   sumCustomerSettlements(getDb(env), tenant, period);
 
 describe("customer settlement totals", () => {
@@ -264,7 +268,7 @@ describe("customer settlement totals", () => {
     await seedRequest("queued-after", veda, "0.2", { fulfilled_at: DAY_AFTER });
 
     for (const zone of ["UTC", "America/New_York"]) {
-      const read = (period: object) =>
+      const read = (period: CustomerPeriod) =>
         getDb(env).transaction(async (tx) => {
           await tx.execute(`SET LOCAL TIME ZONE '${zone}'`);
           return sumCustomerSettlements(tx, scope, period);
@@ -337,7 +341,7 @@ async function seedAttempt(
   ]);
 }
 
-async function networkFees(period = {}, tenant = scope) {
+async function networkFees(period: CustomerPeriod = {}, tenant = scope) {
   const rows = await sumCustomerNetworkFees(getDb(env), tenant, period);
   return Object.fromEntries(
     rows.map((row) => [

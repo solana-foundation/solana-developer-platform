@@ -1,3 +1,4 @@
+import type { OPERATION_NETWORK_FEE_KIND } from "@sdp/types/operations";
 import type { DatabaseExecutor } from "@/db/client";
 import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { CUSTOMER_HISTORY_POSITION_SQL } from "./earn-customer-routes.repository";
@@ -23,8 +24,8 @@ export interface CustomerSettlementTotals {
  */
 export interface CustomerNetworkFeeTotals {
   basis: "actual" | "quoted" | "unknown" | "undated";
-  /** An `OPERATION_NETWORK_FEE_KIND`, or null when the fee is unknown. */
-  kind: string | null;
+  /** Who paid. Null when the fee is unknown. */
+  kind: (typeof OPERATION_NETWORK_FEE_KIND)[keyof typeof OPERATION_NETWORK_FEE_KIND] | null;
   sol: string | null;
   transaction_count: number;
 }

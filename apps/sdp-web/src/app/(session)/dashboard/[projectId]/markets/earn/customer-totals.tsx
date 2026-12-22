@@ -10,6 +10,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { type ReactNode, useId } from "react";
 import { ScopePicker } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import { RecordBlock, RecordRow } from "@/components/refresh-record";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { formatExactAmount } from "@/lib/token-amount-format";
@@ -17,6 +18,7 @@ import { useClientNow } from "@/lib/use-client-now";
 import {
   CUSTOMER_PERIOD_PRESETS,
   type CustomerPeriod,
+  type CustomerPeriodPreset,
   customerDayParams,
   customerPeriodQuery,
   customerPresetParams,
@@ -37,23 +39,23 @@ const PRESET_LABELS = {
   "30d": "DashboardMarkets.customers.last30Days",
   "90d": "DashboardMarkets.customers.last90Days",
   all: "DashboardMarkets.customers.allTime",
-} as const;
+} as const satisfies Record<CustomerPeriodPreset, MessageKey>;
 
 const DAY_FIELDS = [
   { side: "from", label: "DashboardMarkets.customers.periodFrom" },
   { side: "to", label: "DashboardMarkets.customers.periodTo" },
-] as const;
+] as const satisfies readonly { side: "from" | "to"; label: MessageKey }[];
 
 const SETTLED_ROWS = [
   { side: "deposits", label: "DashboardMarkets.customers.periodDeposits" },
   { side: "withdrawals", label: "DashboardMarkets.customers.periodWithdrawals" },
-] as const;
+] as const satisfies readonly { side: "deposits" | "withdrawals"; label: MessageKey }[];
 
 const FEE_ROWS = [
   { payer: "wallet", label: "DashboardMarkets.customers.paidByCustomers" },
   { payer: "partner", label: "DashboardMarkets.customers.paidByFeePayer" },
   { payer: "sponsored", label: "DashboardMarkets.customers.paidBySdp" },
-] as const;
+] as const satisfies readonly { payer: keyof CustomerTotals["networkFees"]; label: MessageKey }[];
 
 /** What the sums leave out or can't confirm, worded for one and for more. */
 const GAPS = [
@@ -77,7 +79,11 @@ const GAPS = [
     one: "DashboardMarkets.customers.oneUnknownAmount",
     many: "DashboardMarkets.customers.unknownAmountCount",
   },
-] as const;
+] as const satisfies readonly {
+  count: keyof CustomerTotals["coverage"];
+  one: MessageKey;
+  many: MessageKey;
+}[];
 
 /** The presets beside From and To, which always show the days the totals cover. */
 function PeriodControls({ period }: { period: CustomerPeriod }) {
@@ -162,6 +168,15 @@ function nothingSettled({ totalsByToken, coverage }: CustomerTotals): boolean {
   );
 }
 
+/** Whether a customer transaction was ever charged, at a known amount or not. */
+function hasNetworkFees({ networkFees, coverage }: CustomerTotals): boolean {
+  return (
+    coverage.quotedFeeCount > 0 ||
+    coverage.unknownFeeCount > 0 ||
+    FEE_ROWS.some(({ payer }) => isPositiveDecimal(networkFees[payer].actual))
+  );
+}
+
 /** What the totals leave out, or that they could not be read, in the height the longest needs. */
 function TotalsNote({
   totals,
@@ -235,6 +250,12 @@ function PeriodTotals({
                       : formatExactAmount(token[side], locale, tokenSymbol(token.tokenMint))}
                   </div>
                 ))}
+                {/* Until a deposit settles there is no token to name. */}
+                {tokens.length === 0 ? (
+                  <div className="flex h-5 items-center">
+                    {totals ? formatExactAmount("0", locale) : absent}
+                  </div>
+                ) : null}
               </div>
             </RecordRow>
           ))}
@@ -272,9 +293,8 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
   const tokenMints = new Set(
     positions.filter((row) => row.tracked !== false).map((row) => row.tokenMint)
   );
-  // The clock is read before the first paint, so the page never shows without the block. With
-  // nothing recorded by SDP there is nothing to total.
-  if (now === null || tokenMints.size === 0) return null;
+  // The clock is read before the first paint, so the page never shows without the block.
+  if (now === null) return null;
   const period = readCustomerPeriod(from, to, now);
   return (
     <RecordBlock
@@ -285,4 +305,15 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
       <PeriodTotals period={period} tokenMints={[...tokenMints]} />
     </RecordBlock>
   );
+}
+
+/**
+ * The same block while the project has no customer. A first deposit that fails on chain still pays
+ * a network fee, so it shows once any was charged, or when that could not be read.
+ */
+export function CustomerTotalsWithoutCustomers() {
+  const { totals, failed } = useEarnCustomerTotals({});
+  return failed || (totals && hasNetworkFees(totals)) ? (
+    <CustomerTotalsBlock positions={[]} />
+  ) : null;
 }

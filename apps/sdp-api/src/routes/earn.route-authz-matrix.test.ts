@@ -28,7 +28,7 @@ const EARN_ROUTE_ACTIONS = {
 } as const satisfies Record<string, Action>;
 
 /** Routes that refuse every API key, each with a body its validation accepts. */
-const DASHBOARD_ROUTE_BODIES: ReadonlyMap<string, object> = new Map([
+const DASHBOARD_ROUTE_BODIES = new Map<string, Record<string, unknown>>([
   [
     "PUT /customer-reference",
     { ownerAddress: "11111111111111111111111111111111", reference: "customer_1" },
@@ -71,7 +71,7 @@ function requestAsKey(
   route: string,
   rawKey: string,
   extraHeaders: Record<string, string>,
-  body = {}
+  body: Record<string, unknown> = {}
 ) {
   const { method, path } = requestPath(route);
   return app.request(
