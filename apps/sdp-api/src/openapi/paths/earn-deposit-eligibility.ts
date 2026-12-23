@@ -14,7 +14,8 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     "walletId",
     EARN_QUOTAS.eligibility
   );
-  errors[400].description += " For `catalogue_only`, the strategy takes no new deposits.";
+  errors[400].description +=
+    " For `catalogue_only`, the strategy takes no new deposits. For `provider_refused`, the fund is paused.";
   errors[403].description = depositRegionRefusal;
   registry.registerPath({
     method: "get",
@@ -22,7 +23,7 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     operationId: "getEarnDepositEligibility",
     summary: "Check deposit wallet eligibility",
     description:
-      "Checks whether a custody wallet can deposit into a strategy. The result is advisory. SDP checks again at preparation and before broadcast or custody execution. Dashboard sessions can use swapMints to check funding routes.",
+      "Checks whether a custody wallet can deposit into a strategy. The result is advisory. SDP checks again at preparation and before broadcast or custody execution. Dashboard sessions can use `swapMints` to check funding routes.",
     tags: ["Earn"],
     [DOCS_GROUP]: EARN_GROUPS.onboarding,
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
