@@ -5,10 +5,10 @@ import { LanguagesIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslations } from "@/i18n/provider";
 import type { LanguageMenu } from "./language-menu";
+import { loadLanguageMenu } from "./load-language-menu";
 
-const loadMenu = () => import("./language-menu").then((menu) => menu.LanguageMenu);
 /** Ahead of the click. If this fails, the click tries again. */
-const preloadMenu = () => void loadMenu().catch(() => undefined);
+const preloadMenu = () => void loadLanguageMenu().catch(() => undefined);
 
 /**
  * The language button: the landing page's. The dashboard's choice lives in Account → Preferences.
@@ -21,7 +21,7 @@ export function LanguagePicker() {
 
   // Not React.lazy: it keeps a load that failed, and throws it at the whole page.
   const openMenu = () =>
-    void loadMenu().then(
+    void loadLanguageMenu().then(
       (menu) => setMenu(() => menu),
       () => undefined
     );

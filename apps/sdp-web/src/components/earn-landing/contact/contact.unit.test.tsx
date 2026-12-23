@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishI18n, translateEnglish as t } from "@/test/i18n";
 import { ContactCard } from "./contact-card";
-import { FOCUS_AFTER_GLIDE_MS, FOCUS_AFTER_TURN_MS } from "./contact-context";
+import * as contactContext from "./contact-context";
 import { ContactLink } from "./contact-link";
 import { ContactProvider } from "./contact-provider";
 import * as contactRequest from "./contact-request";
 
+const { FOCUS_AFTER_GLIDE_MS, FOCUS_AFTER_TURN_MS } = contactContext;
 const ADA = { name: "Ada Lovelace", company: "Analytical Engines", email: "ada@engines.example" };
 
 function renderCard() {
@@ -78,10 +79,10 @@ afterEach(() => {
 describe("contact links", () => {
   it("lead to the card, and leave it on its offer", () => {
     renderCard();
-    const link = screen.getByRole("link", { name: "Get in touch" });
+    const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Get in touch" });
     fireEvent.click(link);
 
-    expect(document.querySelector(link.getAttribute("href") ?? "")).not.toBeNull();
+    expect(document.querySelector(link.hash)).not.toBeNull();
     expect(shownFace()).toBe(t("EarnLanding.contact.title"));
   });
 
@@ -108,6 +109,18 @@ describe("ContactCard", () => {
     wait(FOCUS_AFTER_TURN_MS);
     expect(shownFace()).toBe(t("EarnLanding.contact.title"));
     expect(document.activeElement?.textContent).toBe(t("EarnLanding.contact.open"));
+  });
+
+  it("keeps its offer up while the fields can't load, and turns to them once they can", async () => {
+    const load = vi.spyOn(contactContext, "loadForm").mockRejectedValue(new Error("offline"));
+    renderCard();
+    await openForm();
+    expect(load).toHaveBeenCalled();
+    expect(shownFace()).toBe(t("EarnLanding.contact.title"));
+
+    load.mockRestore();
+    await openForm();
+    expect(shownFace()).toBe(t("EarnLanding.contact.form.title"));
   });
 
   it("marks what is missing, focuses the first of it and sends nothing", async () => {

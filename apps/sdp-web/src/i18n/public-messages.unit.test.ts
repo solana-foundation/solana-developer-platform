@@ -48,13 +48,16 @@ function browserModules(page: string): Set<string> {
   return browser;
 }
 
-function has(messages: object, key: string): boolean {
-  let value: unknown = messages;
+/** A message catalog, or a branch of one. */
+type Catalog = { readonly [key: string]: string | Catalog };
+
+function has(catalog: Catalog, key: string): boolean {
+  let found: string | Catalog | undefined = catalog;
   for (const segment of key.split(".")) {
-    if (typeof value !== "object" || value === null || !(segment in value)) return false;
-    value = Reflect.get(value, segment);
+    if (typeof found !== "object") return false;
+    found = found[segment];
   }
-  return true;
+  return found !== undefined;
 }
 
 describe("publicMessages", () => {
