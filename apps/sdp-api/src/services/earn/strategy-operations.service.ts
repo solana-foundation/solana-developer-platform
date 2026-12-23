@@ -1,8 +1,15 @@
 import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import {
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
-import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
+import {
+  type EarnProviderReportStatus,
+  providerReportStatusFromData,
+  providerSettlementHoldFromData,
+} from "@sdp/types/earn-provider-orders";
 import type {
   Operation,
   OperationProposalBinding,
@@ -12,7 +19,7 @@ import type {
   SubmitOperation,
 } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
-import { isStoredDeadlineReached } from "@sdp/types/timestamps";
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import {
@@ -88,11 +95,16 @@ export function isTerminalOperation(operation: Operation): boolean {
 
 const CONFIRMATION = "Waiting for transaction confirmation";
 const SETTLEMENT = "Waiting for provider settlement";
+/** What an open provider order waits for, by its report status. */
+const PROVIDER_WAITS = {
+  expected: SETTLEMENT,
+  unreported: "Waiting for the provider to report this order",
+} as const satisfies Record<EarnProviderReportStatus, string>;
 
 /** What submitted work's evidence reports, and what a caller waits for until it is final. */
 interface ObservedProgress {
   status: OperationStatus;
-  waitingFor: typeof CONFIRMATION | typeof SETTLEMENT | null;
+  waitingFor: typeof CONFIRMATION | (typeof PROVIDER_WAITS)[EarnProviderReportStatus] | null;
 }
 
 /** What a provider withdrawal request's lifecycle says about its operation. */
@@ -127,8 +139,8 @@ function queuedRequestProgress(
 }
 
 /** What an operation's vault movement says about it; operations never record custodial ones. */
-function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean): ObservedProgress {
-  switch (movement) {
+function movementProgress(movement: EarnMovementRow): ObservedProgress {
+  switch (movement.status) {
     case "failed":
       return { status: "failed", waitingFor: null };
     case "finalized":
@@ -136,9 +148,12 @@ function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean)
     case "requested":
     case "submitted":
     case "confirmed":
-      return chainFinalized
-        ? { status: "settling", waitingFor: SETTLEMENT }
-        : { status: "submitted", waitingFor: CONFIRMATION };
+      if (movement.chain_finalized_at === null)
+        return { status: "submitted", waitingFor: CONFIRMATION };
+      return {
+        status: "settling",
+        waitingFor: PROVIDER_WAITS[providerReportStatusFromData(movement.provider_data)],
+      };
     case "processing":
     case "pending_approval":
     case "completed":
@@ -146,7 +161,7 @@ function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean)
     case "cancelled":
       throw internalError("Operation movement is not a vault transaction");
     default: {
-      const unknownStatus: never = movement;
+      const unknownStatus: never = movement.status;
       throw internalError(`Unknown movement status: ${unknownStatus}`);
     }
   }
@@ -173,10 +188,15 @@ function projectedError(
   return isTerminalOperation(operation) ? operation.error : failure;
 }
 
-function projectSolverRequest(
-  request: EarnVaultWithdrawalRequestRow
+function projectWithdrawalRequest(
+  request: EarnVaultWithdrawalRequestRow,
+  unresolved: boolean
 ): OperationWithdrawalRequest | undefined {
-  if (request.mechanism !== "solver_queue") return undefined;
+  if (request.mechanism === "operator_redemption") {
+    return unresolved
+      ? { status: "closed_or_unknown", paymentCanStartAt: null, sharesRecoverableAfter: null }
+      : undefined;
+  }
   // Until creation is observed, the row can still hold the build's provisional dates.
   const observed = request.creation_timestamp !== null;
   return {
@@ -190,6 +210,39 @@ function projectSolverRequest(
         ? epochSecondsIso(request.deadline_timestamp)
         : null,
   };
+}
+
+/** Only a proven match establishes cancellation. Without a release, use the request itself. */
+function releasedRequestStatus(
+  status: EarnVaultWithdrawalRequestStatus,
+  cancelsRequest: boolean | null | undefined
+): EarnVaultWithdrawalRequestStatus {
+  switch (cancelsRequest) {
+    case undefined:
+      return status;
+    case true:
+      return "cancelled";
+    case false:
+    case null:
+      return "closed_or_unknown";
+    default: {
+      const exhaustive: never = cancelsRequest;
+      throw internalError(`Unknown release outcome: ${String(exhaustive)}`);
+    }
+  }
+}
+
+// Older workers could mark the request a release closed as superseded.
+// Only that specific failure is safe to correct before the repair runs.
+function repairsSupersededFailure(
+  operation: Operation,
+  cancelsRequest: boolean | null | undefined
+): boolean {
+  return (
+    cancelsRequest === true &&
+    operation.status === "failed" &&
+    operation.error?.code === "REDEMPTION_SUPERSEDED"
+  );
 }
 
 async function projectQueuedOperation(
@@ -218,41 +271,54 @@ async function projectQueuedOperation(
         })
       : snapshot.position;
   const strategyId = position?.strategy_id;
-  const supersedingRelease =
+  // A finalized release ends every open request at its reused address, but cancelled only the one
+  // it names. SDP never learned how an older one ended.
+  const release =
     request.mechanism === "operator_redemption"
       ? await requests.findSupersedingRedemptionRelease({
           ...scope,
           withdrawalRequestId: requestId,
         })
       : null;
-  const progress =
-    supersedingRelease === null
-      ? queuedRequestProgress(request.status, operation.status)
-      : { status: "failed" as const, waitingFor: null, outcome: null };
+  const superseded = release?.cancelsRequest === false;
+  const requestStatus = releasedRequestStatus(request.status, release?.cancelsRequest);
+  const progress = superseded
+    ? { status: "failed" as const, waitingFor: null, outcome: null }
+    : queuedRequestProgress(requestStatus, operation.status);
   const { status } = progress;
-  const observedAt = supersedingRelease?.finalizedAt ?? request.updated_at;
+  const failure = superseded
+    ? {
+        code: "REDEMPTION_SUPERSEDED",
+        message:
+          "Tracking ended without proof of a payout: a later redemption from this wallet was cancelled",
+      }
+    : {
+        code: request.failure_code ?? "TRANSACTION_FAILED",
+        message: request.failure_reason ?? "Withdrawal request failed",
+      };
+  const repaired = repairsSupersededFailure(operation, release?.cancelsRequest);
+  const projected = repaired ? "cancelled" : projectedOperationStatus(operation.status, status);
+  const observedAt = release?.finalizedAt ?? request.updated_at;
+  const cancelRequestedAt = release?.cancelsRequest
+    ? release.acceptedAt
+    : request.cancel_requested_at;
   return {
     ...operation,
     // Request evidence can advance before the operation worker records progress.
     updatedAt:
-      Date.parse(observedAt) > Date.parse(operation.updatedAt) ? observedAt : operation.updatedAt,
-    status: projectedOperationStatus(operation.status, status),
-    nextAction: waitFor(progress),
-    error: projectedError(
-      operation,
-      status === "failed"
-        ? {
-            code:
-              supersedingRelease === null
-                ? (request.failure_code ?? "TRANSACTION_FAILED")
-                : "REDEMPTION_SUPERSEDED",
-            message:
-              supersedingRelease === null
-                ? (request.failure_reason ?? "Withdrawal request failed")
-                : "A finalized redemption release ended tracking without establishing a payout",
-          }
-        : null
-    ),
+      parseStoredTimestamp(observedAt) > parseStoredTimestamp(operation.updatedAt)
+        ? observedAt
+        : operation.updatedAt,
+    status: projected,
+    nextAction: isTerminalOperationStatus(projected) ? null : waitFor(progress),
+    // The provider holds this request now, so only its own cancellation counts from here.
+    canCancel:
+      release === null &&
+      cancelRequestedAt === null &&
+      !isTerminalOperation(operation) &&
+      request.status === EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS[request.mechanism],
+    cancelRequestedAt,
+    error: repaired ? null : projectedError(operation, status === "failed" ? failure : null),
     result: {
       positionId: request.position_id,
       strategyId: strategyId ?? undefined,
@@ -261,13 +327,23 @@ async function projectQueuedOperation(
           ? { ownerAddress: request.owner_address }
           : { walletId: request.custody_wallet_id },
       signature:
-        request.closing_signature ?? request.cancel_signature ?? request.creation_signature,
+        request.closing_signature ??
+        request.cancel_signature ??
+        (release?.cancelsRequest ? release.signature : null) ??
+        request.creation_signature,
       settledAmount:
-        supersedingRelease !== null || request.assets_paid === null
+        release !== null || request.assets_paid === null
           ? null
           : { mint: request.token_mint, value: request.assets_paid },
-      settlementOutcome: progress.outcome,
-      withdrawalRequest: projectSolverRequest(request),
+      settlementOutcome: projected === status ? progress.outcome : null,
+      ...(request.mechanism === "solver_queue" &&
+        request.creation_timestamp !== null && {
+          requestAmount: { mint: request.token_mint, value: request.quoted_assets },
+        }),
+      withdrawalRequest: projectWithdrawalRequest(
+        request,
+        projected === "settling" && requestStatus === "closed_or_unknown"
+      ),
       movementId: request.payout_movement_id ?? undefined,
     },
   };
@@ -320,7 +396,7 @@ function projectMovementOperation(
   const strategyId =
     position.strategy_id ??
     (operation.intent.kind === "earn.deposit" ? operation.intent.strategyId : undefined);
-  const progress = movementProgress(movement.status, movement.chain_finalized_at !== null);
+  const progress = movementProgress(movement);
   const { status } = progress;
   const hold = providerSettlementHoldFromData(movement.provider_data);
   const movementError: Operation["error"] =
@@ -538,7 +614,7 @@ async function admitOperationEffect(
       const refusal: EffectRefusal = {
         code: "SIGNING_REJECTED",
         message:
-          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+          "The pending withdrawal changed after this cancellation was reviewed. If it's still pending, cancel it again.",
       };
       await createOperationsService(env).repository.restrictToObservation(scope, claim, refusal);
       return refusal;
@@ -1190,7 +1266,7 @@ async function advanceActiveEarnOperation(
       resourceRef: null,
       error: {
         code: "TRANSACTION_FAILED",
-        message: "The withdrawal settled or was recovered before this recovery was recorded",
+        message: "The withdrawal was paid or closed before this cancellation was recorded",
       },
     });
   }

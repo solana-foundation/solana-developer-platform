@@ -5,6 +5,7 @@ import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
+  earnLiveDecimalAmountSchema,
   earnStrategiesResponse,
   earnWalletPositionSchema,
   earnWalletPositionSummaryResponse,
@@ -67,7 +68,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
           capabilities: z.object({
             deposit: z.boolean().openapi({
               description:
-                "Accepts deposits in principle. Preparation checks wallet eligibility, strategy status and available capacity.",
+                "Whether you can deposit. Preparation still checks wallet eligibility, strategy status and capacity.",
             }),
             withdraw: z.boolean(),
             depositEligibilityOnboarding: z
@@ -110,18 +111,53 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   createdAt: positionCreatedAt,
   closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
+  periodStartedAt: utcTimestampSchema.optional().openapi({
+    description:
+      "First SDP deposit in the current earnings period. Omitted when costBasis is null. The date can be available before the live value or earnings.",
+  }),
+  attribution: z
+    .object({
+      sdpShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Shares SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalShares: earnLiveDecimalAmountSchema.openapi({
+        description: "Remaining shares SDP attributes to sources outside SDP. Decimal string.",
+      }),
+      sdpIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Intermediate token units SDP attributes to deposits made through SDP. Decimal string.",
+      }),
+      externalIntermediateAmount: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Remaining intermediate token units SDP attributes to outside sources. Decimal string.",
+      }),
+      sdpTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value of the shares and intermediate units attributed to SDP deposits, in the deposit token. Decimal string.",
+      }),
+      externalTokenValue: earnLiveDecimalAmountSchema.openapi({
+        description:
+          "Value left after SDP subtracts sdpTokenValue from the full holding value, in the deposit token. Decimal string.",
+      }),
+      lifetimeEarned: signedDecimalAmount.nullable(),
+    })
+    .optional()
+    .openapi({
+      description:
+        "SDP's estimate of how much of this holding came from its deposits, including intermediate tokens. Only verified SDP deposits start a period, other units count as external and withdrawals split proportionally. `lifetimeEarned` adds earlier periods and is `null` after an outflow with unknown proceeds. Omitted during settlement, for a stale balance or when ownership or value is unknown.",
+    }),
   costBasisKnown: z.boolean().openapi({
     description:
       "False when the purchase history is unknown. Both `costBasis` and `earned` are then null.",
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet receipts, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. `null` for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. A deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "The wallet's live strategy value, including any intermediate tokens, minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds.",
+      "Estimated earnings for this period, `attribution.sdpTokenValue` minus `costBasis`. Can be negative. `null` when either is unknown, when a movement settled in the last 30 seconds, or after an unexplained outflow from a shared holding.",
     example: "0.37",
   }),
 });
@@ -138,6 +174,10 @@ export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
 const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
+  sdpTokenValue: earnLiveDecimalAmountSchema.optional().openapi({
+    description:
+      "Live value attributed to SDP deposits, including intermediate tokens left after a cancellation even when that position has no shares. Omitted unless SDP can determine the value of its deposits in every holding. tokenValue still includes outside units.",
+  }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
       "Sum of the included positions' net principal. Null if coverage is unknown or any included `costBasis` is null.",
@@ -194,10 +234,21 @@ function positionsPageSchema(position: typeof earnCorePositionSchema, dashboard 
         coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
         discovery: z
           .object({
-            strategyCount: z.number().int().nonnegative(),
-            unavailableStrategyCount: z.number().int().nonnegative(),
+            strategyCount: z
+              .number()
+              .int()
+              .nonnegative()
+              .describe("Strategies SDP checked for holdings."),
+            unavailableStrategyCount: z
+              .number()
+              .int()
+              .nonnegative()
+              .describe(
+                "Strategies SDP couldn't read. A holding there is unknown, not zero, and `summary` leaves it out."
+              ),
           })
-          .optional(),
+          .optional()
+          .describe("Present with `discover=true`."),
       }),
       { example: EARN_POSITIONS_EXAMPLE }
     )

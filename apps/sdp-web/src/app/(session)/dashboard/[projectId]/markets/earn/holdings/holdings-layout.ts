@@ -32,9 +32,9 @@ export const HOLDINGS_STRATEGY_COLUMNS = {
 export const HOLDINGS_MOVEMENT_COLUMNS = {
   movement: "w-[58%] @2xl:w-[26%] @3xl:w-[16%]",
   amount: "w-[42%] text-right @2xl:w-[16%] @3xl:w-[14%]",
-  status: `${WIDE_ONLY} @2xl:w-[20%] @3xl:w-[15%]`,
+  status: `${WIDE_ONLY} @2xl:w-[20%] @3xl:w-[17%]`,
   strategy: "hidden @3xl:table-cell @3xl:w-[16%]",
-  wallet: `${WIDE_ONLY} @2xl:w-[16%] @3xl:w-[19%]`,
+  wallet: `${WIDE_ONLY} @2xl:w-[16%] @3xl:w-[17%]`,
   created: `${WIDE_ONLY} text-right @2xl:w-[22%] @3xl:w-[20%]`,
 } as const;
 
@@ -69,14 +69,8 @@ export const HOLDINGS_STRATEGIES_BODY =
  */
 export const HOLDINGS_POSITIONS_BODY = "flex min-h-40 min-w-0 flex-col";
 
-/** Activity's toolbar: Filter, then search on the same row, every control 30px tall. */
-export const HOLDINGS_MOVEMENTS_TOOLBAR = "[--input-height-lg:1.875rem]";
-
-/** Activity's search field: what is left of the row on a phone, 14rem from `sm`. */
-export const HOLDINGS_MOVEMENTS_SEARCH = "min-w-0 flex-1 sm:w-56 sm:flex-none";
-
 /**
- * The Activity body keeps four rows' height in every state: the 30px toolbar, 16px, then a 30px
+ * The Activity body keeps four rows' height in every state: the 36px toolbar, 16px, then a 30px
  * head over four 65px rows. Nothing yet, nothing matching or a failed read sits in the middle.
  */
-export const HOLDINGS_MOVEMENTS_BODY = "flex min-h-[21rem] min-w-0 flex-col gap-4";
+export const HOLDINGS_MOVEMENTS_BODY = "flex min-h-[21.375rem] min-w-0 flex-col gap-4";

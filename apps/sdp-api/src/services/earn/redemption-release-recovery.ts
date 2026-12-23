@@ -15,6 +15,7 @@ import { conflict, internalError, notFound } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
 import type { Env } from "@/types/env";
+import { recordNetworkFee } from "./network-fees";
 import { alertRecoveryUse, verifyRecoveryApproval } from "./redemption-release-approval";
 import { readFinalizedTransaction } from "./strategy-redemption-release.service";
 
@@ -184,6 +185,12 @@ export async function recoverCurrentRedemptionRelease(
     receipt.error !== null
   )
     throw conflict("Recovery requires the exact accepted transaction's finalized success");
+  const { fee, accountKeys, blockTime } = receipt;
+  await recordNetworkFee(
+    env,
+    { id: attempt.id, organizationId: scope.organizationId },
+    { fee, accountKeys, blockTime }
+  );
   return createSystemAuditService(env).logSystemWithin(async (tx) => {
     const claimedOperations = createOperationsRepository(tx);
     const claim = await claimedOperations.claimRecovery(scope, input.operationId);
@@ -191,7 +198,11 @@ export async function recoverCurrentRedemptionRelease(
     requireAcceptedRelease(claim.operation, claim.attempt, input);
     const queues = createPostgresEarnVaultWithdrawalRequestsRepository(tx);
     await queues.consumeCurrentRedemptionRelease(accepted);
-    await queues.recordCurrentRedemptionReleaseFinalized(release);
+    // The operator attests the release, not which redemption it closed: the sweep proves that.
+    await queues.recordCurrentRedemptionReleaseFinalized({
+      ...release,
+      closedCreationSignature: null,
+    });
     await claimedOperations.transition(scope, claim, {
       status: "completed",
       nextAction: null,

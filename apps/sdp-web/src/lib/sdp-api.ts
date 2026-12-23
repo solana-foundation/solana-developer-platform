@@ -2,6 +2,7 @@
 // bundle into a Client Component module, so any client import of it fails the build. Server
 // loaders that call it need no `import "server-only"`.
 import { auth } from "@clerk/nextjs/server";
+import { organizationTermsSchema, SDP_TERMS } from "@sdp/types/mainnet-access";
 import type { ListProjectsResponse, Project } from "@sdp/types/projects";
 import { ORGANIZATION_ROLES, type OrganizationRole } from "@sdp/types/roles";
 import { hashWebTraceId } from "@sdp/types/trace-correlation";
@@ -302,16 +303,21 @@ export function listSdpProjectsForToken(token: string): Promise<Project[]> {
   return fetchRequestProjects(token);
 }
 
-const currentMemberSchema = z.object({ role: z.enum(ORGANIZATION_ROLES) });
+const currentMemberSchema = z.object({
+  role: z.enum(ORGANIZATION_ROLES),
+  organizationId: z.string(),
+  // Older API revisions omit it; they record no acceptance.
+  terms: organizationTermsSchema.optional(),
+});
 
-const getRequestMemberRole = cache(async (): Promise<OrganizationRole> => {
+const getRequestMember = cache(async (): Promise<z.infer<typeof currentMemberSchema>> => {
   const client = assembleSdpApiClient(
     createSdpApiRequest(await getRequestClerkToken(), null, {
       traceId: newWebTraceId(),
       source: "dashboard.members.me",
     })
   );
-  return currentMemberSchema.parse(await client.fetch<unknown>("/v1/members/me")).role;
+  return currentMemberSchema.parse(await client.fetch<unknown>("/v1/members/me"));
 });
 
 /**
@@ -321,8 +327,20 @@ const getRequestMemberRole = cache(async (): Promise<OrganizationRole> => {
  *
  * @returns The caller's Organization Role.
  */
-export function requestMemberRole(): Promise<OrganizationRole> {
-  return getRequestMemberRole();
+export async function requestMemberRole(): Promise<OrganizationRole> {
+  return (await getRequestMember()).role;
+}
+
+/**
+ * The organization that has yet to accept the Terms of Use this build shows, read with
+ * {@link requestMemberRole}'s call. Null once accepted, and while the API holds another version
+ * current (mid-deploy): it would refuse an acceptance of this one.
+ *
+ * @returns The organization's SDP id, or null when nothing is owed.
+ */
+export async function requestOrganizationOwingTerms(): Promise<string | null> {
+  const { organizationId, terms } = await getRequestMember();
+  return terms?.acceptanceRequired && terms.version === SDP_TERMS.version ? organizationId : null;
 }
 
 const getRequestOnboardingStatus = cache(async (): Promise<OnboardingStatusResponse> => {

@@ -255,7 +255,6 @@ function TransferBody({
               : format(value)
           }
           shareMint={data.savings.strategy.shareMint}
-          onChooseRoute={(optionId) => void state.chooseRoute(optionId)}
         />
       ) : null}
       {view === "progress" && operation ? (
@@ -532,7 +531,6 @@ function ReviewTerms({
   format,
   formatEstimate,
   shareMint,
-  onChooseRoute,
 }: {
   operation: EarnOperation | undefined;
   loading: boolean;
@@ -541,7 +539,6 @@ function ReviewTerms({
   format: FormatAmount;
   formatEstimate: FormatAmount;
   shareMint: string | undefined;
-  onChooseRoute: (optionId: string) => void;
 }) {
   if (operation?.status !== "prepared") {
     // Structural stand-ins while SDP prepares the terms.
@@ -557,31 +554,6 @@ function ReviewTerms({
         ))}
       </dl>
     ) : null;
-  }
-  if (operation.nextAction?.type === "select_option") {
-    return (
-      <fieldset className="flex flex-col gap-2" disabled={loading}>
-        <legend className="mb-2 text-sm text-muted-foreground">
-          Choose how to withdraw
-        </legend>
-        {operation.terms.options.map((option) => (
-          <Button
-            key={option.id}
-            type="button"
-            variant="outline"
-            className="h-auto justify-between rounded-xl px-3.5 py-3 text-left"
-            onClick={() => onChooseRoute(option.id)}
-          >
-            <span>{option.label}</span>
-            <span className="text-muted-foreground">
-              {option.settlement === "instant"
-                ? "Right away"
-                : "Pays out later"}
-            </span>
-          </Button>
-        ))}
-      </fieldset>
-    );
   }
   const isShares = (value: { mint: string }) =>
     shareMint !== undefined && value.mint === shareMint;

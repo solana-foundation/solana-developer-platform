@@ -191,6 +191,36 @@ beforeEach(async () => {
 });
 
 describe("a par request over held intermediate", () => {
+  it("keeps the fee payer on a queued refusal and never asks the owner to refill a sponsor", async () => {
+    buildParRedemptionRequest.mockResolvedValue(heldIntermediatePlan(OWNER_REQUEST));
+    const prepare = () =>
+      buildWalletQueuedWithdrawalRequest(env, {
+        actor: { organizationId: ORG, projectId: PROJECT, userId: USER },
+        position: position(OWNER_POSITION, OWNER_ADDRESS, null),
+        terms,
+        scale,
+      });
+    const refusal = { reason: "insufficient_sol", payer: "owner" };
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      fault: "caller",
+      error: "Fund the owner.",
+      refusal,
+      raw: "InsufficientFundsForFee",
+    });
+    await expect(prepare()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      details: { ...refusal, simulation: "InsufficientFundsForFee" },
+    });
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      fault: "sponsor",
+      error: "Sponsor unavailable.",
+    });
+    await expect(prepare()).rejects.toMatchObject({ statusCode: 500 });
+    expect(compileUnsignedVaultTransaction).not.toHaveBeenCalled();
+  });
+
   it("requires the operation worker fence before consuming an asynchronous queue build", async () => {
     const actor = { organizationId: ORG, projectId: PROJECT, userId: USER };
     buildParRedemptionRequest.mockResolvedValue(heldIntermediatePlan(OWNER_REQUEST));

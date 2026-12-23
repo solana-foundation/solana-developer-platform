@@ -6,7 +6,7 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type { EarnVaultOperationRunner } from "@sdp/earn/types";
-import type { VedaDeployment } from "@sdp/types/veda-programs";
+import { type VedaDeployment, vedaDeployment } from "@sdp/types/veda-programs";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -168,9 +168,9 @@ describe("VedaVaultDirectClient capabilities", () => {
     expect(supportsVaultQueuedWithdraw(client)).toBe(true);
   });
 
-  it("still catalogues — the execution client is a superset, not a replacement", () => {
+  it("catalogues both DeFi and RWA strategies through the execution client", () => {
     expect(client.provider).toBe("veda");
-    expect(client.declaredSupport.sourceKinds).toEqual(["defi"]);
+    expect(client.declaredSupport.sourceKinds).toEqual(["defi", "rwa"]);
     expect(client.declaredSupport.depositTokens).toEqual(["USDC", "OUSD"]);
     expect(typeof client.listStrategies).toBe("function");
   });
@@ -236,6 +236,16 @@ describe("buildVaultDeposit", () => {
       { rentPayer?: string },
     ];
     expect(String(built.rentPayer)).toBe(SPONSOR);
+  });
+
+  it("identifies the SPL deposit source on each cluster", () => {
+    for (const cluster of ["devnet", "mainnet"] as const) {
+      expect(client.depositSource(cluster)).toEqual({
+        programAddress: vedaDeployment(cluster)?.vaultProgramAddress,
+        name: "user_ata",
+        slot: 5,
+      });
+    }
   });
 
   it("serializes the plan into the dependency-free Earn contract", async () => {
@@ -767,10 +777,11 @@ describe("queued withdrawal capability", () => {
     expect(String(input.rentPayer)).toBe(SPONSOR);
   });
 
-  it("builds a plain cancellation plan for the named request", async () => {
+  it("builds a plain cancellation plan with the live request it takes back", async () => {
     mocks.buildVedaQueuedWithdrawalCancelPlan.mockResolvedValue({
       ...plan(),
       accepted: { shares: "2.5" },
+      request: queuedRequest({ status: "expiredCancelable" }),
     });
 
     const result = await client.buildQueuedWithdrawalCancel(sandbox, {
@@ -780,6 +791,19 @@ describe("queued withdrawal capability", () => {
     });
 
     expect(result.accepted).toEqual({ shares: "2.5" });
+    expect(result.request).toEqual({
+      requestAddress: VAULT_B,
+      providerReference: VAULT_A,
+      owner: OWNER,
+      nonce: "3",
+      assetMint: DEPOSIT_MINT,
+      shares: "2.5",
+      assets: "2.4875",
+      creationTimestamp: "1800000000",
+      maturityTimestamp: "1800000060",
+      deadlineTimestamp: "1800000180",
+      status: "expiredCancelable",
+    });
     const [, , input] = mocks.buildVedaQueuedWithdrawalCancelPlan.mock.calls[0] as [
       unknown,
       unknown,

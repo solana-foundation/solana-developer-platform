@@ -15,7 +15,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
 import { formatDate } from "@/lib/date-format";
-import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
+import { earnCancelHref, earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
@@ -44,10 +44,9 @@ const NEEDS_YOU_KINDS = {
   deposit_failed: { word: "DashboardEarn.needsYou.kindDepositFailed", tone: "critical" },
   deposit_expired: { word: "DashboardEarn.needsYou.kindDepositExpired", tone: "neutral" },
   withdrawal_not_paid: {
-    word: "DashboardEarn.needsYou.kindWithdrawalNotPaid",
+    word: "DashboardEarn.movementStatus.withdrawalExpired",
     tone: "attention",
   },
-  choose_route: { word: "DashboardEarn.needsYou.kindChooseRoute", tone: "attention" },
 } as const satisfies Record<EarnNeedsYouReason, { word: MessageKey; tone: StatusTone }>;
 
 /**
@@ -84,9 +83,7 @@ function itemReason(
     case "deposit_expired":
       return t("DashboardEarn.needsYou.depositExpired", { wallet });
     case "withdrawal_not_paid":
-      return t("DashboardEarn.needsYou.withdrawalNotPaid", { wallet, date });
-    case "choose_route":
-      return t("DashboardEarn.needsYou.chooseRoute");
+      return t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date });
     default: {
       const exhaustive: never = reason;
       throw new Error(`Unhandled Needs action reason: ${String(exhaustive)}`);
@@ -112,19 +109,16 @@ export function useEarnNeedsYouItems(
 }
 
 /**
- * Where a waiting item opens: its strategy's record, where Deposit sends a deposit again and Get
- * shares back answers an unpaid request, and a route to choose its review, the one place that
- * offers the choice. A strategy no shelf lists has no record, so its item opens its Activity row,
- * and an unpaid request's opens the route choice waiting on its position (`routeChoice`) instead,
- * since that review offers the recovery.
+ * Where a waiting item opens: an unpaid withdrawal where it is cancelled, and a deposit on its
+ * strategy's record, where Deposit sends it again. A strategy no shelf lists has no record, so its
+ * deposit opens its Activity row.
  */
 function itemHref(
-  { operation, reason, routeChoice }: EarnNeedsYouItem,
+  { operation, reason }: EarnNeedsYouItem,
   strategy: Pick<EarnStrategy, "id"> | undefined
 ): string {
-  return strategy && reason !== "choose_route"
-    ? earnStrategyHref(strategy.id)
-    : earnMovementHref((routeChoice ?? operation).id, "organization");
+  if (reason === "withdrawal_not_paid") return earnCancelHref(operation.id, strategy?.id);
+  return strategy ? earnStrategyHref(strategy.id) : earnMovementHref(operation.id, "organization");
 }
 
 /**
@@ -224,7 +218,7 @@ export function EarnNeedsYouBlock({
         // Activity has no Needs action filter, so the link names where it goes, not a count.
         label: t("DashboardEarn.needsYou.showAll"),
         href: href(earnTabHref("movements", { scope: "organization" })),
-        clears: Object.keys(earnActivityParams({ search: "" })),
+        clears: Object.keys(earnActivityParams({})),
       }}
       rows={rows}
     />

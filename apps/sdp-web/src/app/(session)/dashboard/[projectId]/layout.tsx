@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { DashboardScopeLoadingScreen } from "@/components/dashboard-loading-screen";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { DashboardWorkspaceProvider } from "@/contexts/dashboard-workspace-context";
-import { NetworkDebugProvider } from "@/contexts/network-debug-context";
 import { getDashboardFlags } from "@/flags/dashboard";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { type DashboardCacheScope, getDashboardCacheScopeKey } from "@/lib/dashboard-cache-scope";
@@ -12,7 +11,7 @@ import { resolveProjectFromList } from "@/lib/dashboard-project-selection";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { loadQuickStartStatus } from "@/lib/quick-start-server";
 import { listSdpProjects, requestMemberRole } from "@/lib/sdp-api";
-import { getSdpAuth } from "@/lib/sdp-auth";
+import { requireSignedIn } from "@/lib/sdp-auth";
 import { WORKSPACE_LOADING_PATH } from "@/lib/workspace-loading";
 import { ProjectOrganizationSwitch } from "./project-organization-switch";
 
@@ -40,12 +39,12 @@ export default async function ProjectLayout({
     await Promise.all([
       params,
       listSdpProjects(),
-      getSdpAuth(),
+      requireSignedIn(),
       getDashboardFlags(),
       loadQuickStartStatus(),
     ]);
-  if (!orgId || !userId) {
-    throw new Error("The dashboard layout admits only signed-in members of an organization");
+  if (!orgId) {
+    throw new Error("The dashboard layout admits only members of an organization");
   }
   if (projects.some((project) => project.id === projectId)) {
     const dashboardCacheScope = { orgId, userId } satisfies DashboardCacheScope;
@@ -64,9 +63,7 @@ export default async function ProjectLayout({
           serverDashboardCacheScope={dashboardCacheScope}
           projects={projects}
         >
-          <NetworkDebugProvider>
-            <DashboardShell flags={flags}>{children}</DashboardShell>
-          </NetworkDebugProvider>
+          <DashboardShell flags={flags}>{children}</DashboardShell>
         </DashboardWorkspaceProvider>
       </DashboardUrlStateProvider>
     );

@@ -83,7 +83,7 @@ export async function projectWithdrawalRecovery(
     status,
     nextAction:
       status === "settling"
-        ? { type: "wait", reason: "Waiting for verified return of escrowed shares" }
+        ? { type: "wait", reason: "Waiting for the cancellation to finalize" }
         : null,
     error: terminal ? operation.error : recoveryError(evidence, row),
     result: {

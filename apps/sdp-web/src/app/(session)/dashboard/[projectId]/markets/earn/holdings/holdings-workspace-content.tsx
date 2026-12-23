@@ -1,6 +1,6 @@
 "use client";
 
-import { type EarnVaultPosition, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -11,8 +11,9 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { EarnSectionReveal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
+import type { EarnCustodyPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import {
   isPositiveDecimal,
   knownWireDecimal,
@@ -29,20 +30,34 @@ import {
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
-import { LazyEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
+import {
+  LazyEarnCancelSection,
+  LazyEarnWithdrawSection,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import {
   type EarnMovement,
   earnInFlightMovementByPosition,
   earnMovementStatus,
   earnTopUpPosition,
+  isWithdrawalPosition,
+  requestPastWaiting,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
   EarnSummary,
+  EarnVerb,
   useNetEarningsStat,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import {
+  canCancelWithdrawal,
+  cancellableWithdrawal,
+  earnInFlightReasonKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
-import { preloadEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
+import {
+  preloadEarnCancelSection,
+  preloadEarnWithdrawSection,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnMintAsset,
   earnStrategyReferenceKey,
@@ -65,14 +80,20 @@ import {
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { DashboardIdentity } from "@/components/dashboard-identity";
-import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { EARN_ACTION_PARAMS, earnMovementHref, earnStrategyHref } from "@/lib/earn-routes";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
+import {
+  EARN_ACTION_PARAMS,
+  EARN_POSITION_PARAM,
+  earnCancelHref,
+  earnStrategyHref,
+} from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
+  awaitsPayoutAmount,
   type HoldingsAllocation,
   holdingsSummaryHints,
   isOpenVaultPosition,
@@ -203,7 +224,7 @@ function HoldingsSummary({
   );
 }
 
-/** How a position reads: its newest movement under way, in words with why, or Active. */
+/** How a position reads: its newest movement under way, with why or how much, or Active. */
 interface PositionStatusText {
   word: string;
   tone: StatusTone;
@@ -212,28 +233,43 @@ interface PositionStatusText {
 
 function positionStatusText(
   movement: EarnMovement | undefined,
+  { pendingExit, tokenMint }: EarnCustodyPosition,
+  operations: readonly Operation[] | undefined,
+  locale: string,
   t: ReturnType<typeof useTranslations>
 ): PositionStatusText {
   if (movement === undefined) {
     return { word: t("DashboardMarkets.treasury.positionStatusActive"), tone: "positive" };
   }
-  const status = earnMovementStatus(movement);
-  return {
-    word: t(`DashboardEarn.movementStatus.${status.word}` as const),
-    tone: status.tone,
-    reason: t(`DashboardEarn.core.status.${movement.status}` as const),
-  };
+  const { word, tone } = earnMovementStatus(movement);
+  const text = { word: t(`DashboardEarn.movementStatus.${word}` as const), tone };
+  const isPending = word === "withdrawalPending" || word === "withdrawalExpired";
+  // Pending says what it waits on already, so the line under it says how much. While SDP checks
+  // how its request closed there may be nothing left to pay, so it says that instead.
+  if (isPending && pendingExit != null && requestPastWaiting(movement) !== "checking") {
+    return {
+      ...text,
+      reason:
+        pendingExit.tokenValue === undefined
+          ? t("DashboardMarkets.treasury.positionPendingUnpriced")
+          : formatTokenValue(pendingExit.tokenValue, tokenMint, locale),
+    };
+  }
+  const reason = earnInFlightReasonKey(movement, operations);
+  return { ...text, reason: reason && t(reason) };
 }
 
 function HoldingsPositionBalanceCell({
+  positionId,
   formattedBalance,
   parIntermediate,
   status,
   syncing,
   lastVerifiedAt,
 }: {
+  positionId: string;
   formattedBalance: string;
-  parIntermediate: EarnVaultPosition["parIntermediate"];
+  parIntermediate: EarnCustodyPosition["parIntermediate"];
   status: PositionStatusText;
   syncing: boolean;
   lastVerifiedAt?: number;
@@ -242,8 +278,15 @@ function HoldingsPositionBalanceCell({
   const locale = useLocale();
   const syncingLabel = t("DashboardMarkets.treasury.positionBalanceSyncing");
   // One line under the balance qualifies it: a stale read, the par intermediate it includes, or,
-  // on a phone, where the status column drops out, the position's status word.
-  let note: ReactNode;
+  // on a phone, where the status column drops out, the position's status word, which a movement
+  // under way puts ahead of the intermediate.
+  const underWay = status.reason !== undefined;
+  const word = (
+    <StatusText className="block whitespace-normal @2xl:hidden" tone={status.tone}>
+      {status.word}
+    </StatusText>
+  );
+  let note: ReactNode = word;
   if (lastVerifiedAt !== undefined) {
     note = (
       <span
@@ -256,20 +299,20 @@ function HoldingsPositionBalanceCell({
   } else if (parIntermediate !== undefined && !syncing) {
     // Wraps rather than truncates, so the amount reads whole.
     note = (
-      <span
-        className="block whitespace-normal text-pretty text-tertiary"
-        data-earn-vault-par-intermediate
-      >
-        {t("DashboardEarn.parRedemption.positionIntermediate", {
-          amount: formatProviderAmount(parIntermediate.amount, locale),
-        })}
-      </span>
-    );
-  } else {
-    note = (
-      <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
-        {status.word}
-      </StatusText>
+      <>
+        {underWay ? word : null}
+        <span
+          className={cn(
+            "whitespace-normal text-pretty text-tertiary",
+            underWay ? "hidden @2xl:block" : "block"
+          )}
+          data-earn-vault-par-intermediate
+        >
+          {t("DashboardEarn.parRedemption.positionIntermediate", {
+            amount: formatProviderAmount(parIntermediate.amount, locale),
+          })}
+        </span>
+      </>
     );
   }
   return (
@@ -283,6 +326,8 @@ function HoldingsPositionBalanceCell({
       <div
         className="flex min-h-5 items-center justify-end"
         data-earn-vault-balance={balanceReadState(syncing, lastVerifiedAt)}
+        id={balanceId(positionId)}
+        tabIndex={-1}
         title={syncing ? syncingLabel : undefined}
       >
         <div className="min-w-0 whitespace-normal wrap-anywhere" data-earn-vault-balance-value>
@@ -313,18 +358,29 @@ function HoldingsPositionBalanceCell({
 /** The block a positions table sits in, which an exit opened in place draws under. */
 type HoldingsTable = "positions" | "retired-positions";
 
-/** An exit opened in place, on a row whose strategy has no record page to open it on. */
-interface HoldingsOpenExit {
+/** What a row's verb opens: one of the position's exits, or cancelling its pending withdrawal. */
+type HoldingsExit =
+  | { readonly source: EarnVaultParRedemptionSource }
+  | { readonly source: "cancel"; readonly withdrawal: Operation };
+
+/** One opened in place, on a row whose strategy has no record page to open it on. */
+type HoldingsOpenExit = HoldingsExit & {
   readonly table: HoldingsTable;
-  readonly position: EarnVaultPosition;
-  readonly source: EarnVaultParRedemptionSource;
-}
+  readonly position: EarnCustodyPosition;
+};
 
 /** The record page's parameter that opens each exit there. */
 const EXIT_PARAMS = {
   shares: EARN_ACTION_PARAMS.withdraw,
   intermediate: EARN_ACTION_PARAMS.redeem,
 } as const satisfies Record<EarnVaultParRedemptionSource, string>;
+
+/** The record page with a row's verb open on it. */
+function exitHref(exit: HoldingsExit, position: EarnCustodyPosition, strategyId: string): string {
+  return exit.source === "cancel"
+    ? earnCancelHref(exit.withdrawal.id, strategyId)
+    : earnStrategyHref(strategyId, { [EXIT_PARAMS[exit.source]]: position.id });
+}
 
 /** A row exit's toggle, found again to take focus back when its section closes. */
 function exitToggleId({ position, source }: Pick<HoldingsOpenExit, "position" | "source">) {
@@ -340,55 +396,60 @@ function holdingsWalletName(
   return wallet?.label?.trim() || shortenMarketAddress(wallet?.publicKey ?? walletId);
 }
 
+/** What every verb on a row shares. */
+interface HoldingsRowExits {
+  /** The section open in place has a request in flight, so the row's verbs wait. */
+  exitPending: boolean;
+  onToggleExit: (exit: HoldingsExit) => void;
+  /** The row's verb open in place, if any. */
+  openSource: HoldingsExit["source"] | undefined;
+  position: EarnCustodyPosition;
+  /** The strategy whose record page takes the verb; undefined where none lists it. */
+  recordStrategyId: string | undefined;
+}
+
 /**
- * One exit verb on a row: a link that opens it on the strategy's record page, or, for a row with
- * no record (a strategy no shelf lists), a toggle that opens it in place under the table.
+ * One verb on a row: a link that opens it on the strategy's record page, or, for a row with no
+ * record (a strategy no shelf lists), a toggle that opens it in place under the table.
  */
 function HoldingsExitControl({
   children,
+  exit,
   exitPending,
   label,
-  onToggle,
-  open,
+  onToggleExit,
+  openSource,
   position,
   recordStrategyId,
-  source,
-}: {
+}: HoldingsRowExits & {
   children: ReactNode;
-  /** The exit open in place has a request in flight, so this verb waits. */
-  exitPending: boolean;
-  /** The verb's full name, where the visible words shorten on a phone. */
+  exit: HoldingsExit;
+  /** The verb's full name, where the visible words are shorter. */
   label?: string;
-  onToggle: () => void;
-  open: boolean;
-  position: EarnVaultPosition;
-  recordStrategyId: string | undefined;
-  source: EarnVaultParRedemptionSource;
 }) {
   const href = useProjectHref();
   if (recordStrategyId !== undefined) {
     return (
       <Button asChild size="sm" variant="outline">
-        <Link
-          aria-label={label}
-          href={href(earnStrategyHref(recordStrategyId, { [EXIT_PARAMS[source]]: position.id }))}
-        >
+        <Link aria-label={label} href={href(exitHref(exit, position, recordStrategyId))}>
           {children}
         </Link>
       </Button>
     );
   }
+  const { source } = exit;
+  const preload = source === "cancel" ? preloadEarnCancelSection : preloadEarnWithdrawSection;
   return (
     <Button
       aria-label={label}
-      aria-pressed={open}
+      aria-pressed={openSource === source}
       className="aria-pressed:bg-fill-subtle"
       data-earn-position-exit={exitToggleId({ position, source })}
       disabled={exitPending}
-      onClick={onToggle}
+      onClick={() => onToggleExit(exit)}
       // Pointing at it loads the section's code, ahead of the press that opens it.
-      onFocus={preloadEarnWithdrawSection}
-      onPointerEnter={preloadEarnWithdrawSection}
+      onFocus={preload}
+      onPointerEnter={preload}
       size="sm"
       type="button"
       variant="outline"
@@ -399,26 +460,18 @@ function HoldingsExitControl({
 }
 
 function HoldingsPositionActions({
-  exitPending,
-  onToggleExit,
-  openSource,
-  position,
-  recordStrategyId,
+  cancellable,
   withdrawing,
-}: {
-  /** The exit open in place has a request in flight. */
-  exitPending: boolean;
-  onToggleExit: (position: EarnVaultPosition, source: EarnVaultParRedemptionSource) => void;
-  /** The row's exit open in place, if any. */
-  openSource: EarnVaultParRedemptionSource | undefined;
-  position: EarnVaultPosition;
-  /** The strategy whose record page takes the exit; undefined where none lists it. */
-  recordStrategyId: string | undefined;
+  ...exits
+}: HoldingsRowExits & {
+  /** The pending withdrawal Cancel takes back, if one can be (`cancellableWithdrawal`). */
+  cancellable: Operation | undefined;
   /** A withdrawal from it is under way, so another one withdraws more. */
   withdrawing: boolean;
 }) {
   const t = useTranslations();
   const canWrite = useCanWrite();
+  const { position } = exits;
   // The exit routes (PRO-1702). Deliberately NOT gated on availability,
   // the Earn shelf, or environment: money out beats money off (ADR 0002), so the
   // verbs stay live wherever a position exists. A provider whose exit SDP
@@ -433,41 +486,35 @@ function HoldingsPositionActions({
   const holdsIntermediate = redeemable !== undefined && isPositiveDecimal(redeemable);
   // A read-only member (`viewer`) sees the position but no exit, which the API refuses them.
   if (!canWrite) return null;
+  const cancel = cancellable ? (
+    <HoldingsExitControl
+      {...exits}
+      exit={{ source: "cancel", withdrawal: cancellable }}
+      label={t("DashboardEarn.core.cancelWithdrawal")}
+    >
+      {t("DashboardEarn.core.cancel")}
+    </HoldingsExitControl>
+  ) : null;
+  // The record page Cancel opens has the row's other verbs beside it.
+  if (cancel && exits.recordStrategyId !== undefined) return cancel;
+  const withdraw = t("DashboardMarkets.treasury.withdraw");
   return (
     <div className="flex flex-wrap justify-end gap-2">
+      {cancel}
       {holdsIntermediate ? (
-        // A phone's action slot fits the verb alone, so the token drops from the label there;
-        // the control's name keeps it at every width.
-        <HoldingsExitControl
-          exitPending={exitPending}
-          label={t("DashboardMarkets.treasury.redeemIntermediate")}
-          onToggle={() => onToggleExit(position, "intermediate")}
-          open={openSource === "intermediate"}
-          position={position}
-          recordStrategyId={recordStrategyId}
-          source="intermediate"
-        >
-          <span className="@2xl:hidden">
-            {t("DashboardMarkets.treasury.redeemIntermediateShort")}
-          </span>
-          <span className="hidden @2xl:inline">
-            {t("DashboardMarkets.treasury.redeemIntermediate")}
-          </span>
+        <HoldingsExitControl {...exits} exit={{ source: "intermediate" }}>
+          <EarnVerb
+            full={t("DashboardMarkets.treasury.redeemIntermediate")}
+            short={t("DashboardMarkets.treasury.redeemIntermediateShort")}
+          />
         </HoldingsExitControl>
       ) : null}
       {holdsShares ? (
-        <HoldingsExitControl
-          exitPending={exitPending}
-          onToggle={() => onToggleExit(position, "shares")}
-          open={openSource === "shares"}
-          position={position}
-          recordStrategyId={recordStrategyId}
-          source="shares"
-        >
-          {t(
-            withdrawing
-              ? "DashboardMarkets.treasury.withdrawMore"
-              : "DashboardMarkets.treasury.withdraw"
+        <HoldingsExitControl {...exits} exit={{ source: "shares" }}>
+          {withdrawing ? (
+            <EarnVerb full={t("DashboardMarkets.treasury.withdrawMore")} short={withdraw} />
+          ) : (
+            withdraw
           )}
         </HoldingsExitControl>
       ) : null}
@@ -476,16 +523,13 @@ function HoldingsPositionActions({
 }
 
 /**
- * An exit opened in place on a row with no record page: the withdraw section, framed under the
- * table, for that one position. Its heading takes focus as it opens.
+ * An exit opened in place on a row with no record page: the withdraw or cancel section, framed
+ * under the table, for that one position. Its heading takes focus as it opens.
  */
 function HoldingsExitSection({
   exit,
-  onClose,
-  onPendingChange,
-  onUpdated,
   operations,
-  walletName,
+  ...section
 }: {
   exit: HoldingsOpenExit;
   onClose: () => void;
@@ -496,33 +540,45 @@ function HoldingsExitSection({
   walletName: (walletId: string) => string;
 }) {
   const { position } = exit;
+  const shared = {
+    ...section,
+    framed: true,
+    headingRef: focusEarnSectionHeading,
+    operations,
+    strategy: {
+      name: positionDisplayName(position),
+      provider: position.provider,
+      shareMint: position.shareMint,
+    },
+  };
+  if (exit.source === "cancel") {
+    return (
+      <LazyEarnCancelSection
+        {...shared}
+        operations={operations ?? []}
+        position={position}
+        withdrawal={exit.withdrawal}
+      />
+    );
+  }
   return (
     <LazyEarnWithdrawSection
-      framed
-      headingRef={focusEarnSectionHeading}
+      {...shared}
       initialPosition={position}
-      onClose={onClose}
-      onPendingChange={onPendingChange}
-      onUpdated={onUpdated}
-      operations={operations}
       positions={[position]}
       source={exit.source}
-      strategy={{
-        name: positionDisplayName(position),
-        provider: position.provider,
-        shareMint: position.shareMint,
-      }}
-      walletName={walletName}
     />
   );
 }
 
 interface HoldingsPositionRows {
-  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
+  balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance;
   /** The shelf strategy whose record a position's row opens; left out, rows stay plain. */
-  recordStrategyIdOf?: (position: EarnVaultPosition) => string | undefined;
+  recordStrategyIdOf?: (position: EarnCustodyPosition) => string | undefined;
   /** Each position's newest movement under way (`earnInFlightMovementByPosition`). */
   inFlight: ReadonlyMap<string, EarnMovement>;
+  /** The shared operations feed, for what can be cancelled. */
+  operations: readonly Operation[] | undefined;
   /** The exit open in place on a row with no record page, if any. */
   openExit: HoldingsOpenExit | null;
   /** That exit has a request in flight, so no row opens or closes one. */
@@ -542,12 +598,13 @@ function HoldingsPositionsTable({
   inFlight,
   onToggleExit,
   openExit,
+  operations,
   positions,
   recordStrategyIdOf,
   table,
   walletById,
 }: HoldingsPositionRows & {
-  positions: readonly EarnVaultPosition[];
+  positions: readonly EarnCustodyPosition[];
   /** Names the table for tests and tooling, and the block an exit opens in place under. */
   table: HoldingsTable;
 }) {
@@ -595,19 +652,35 @@ function HoldingsPositionsTable({
             const asset = earnMintAsset(position.tokenMint);
             const balance = balanceOf(position);
             const movement = inFlight.get(position.id);
-            const status = positionStatusText(movement, t);
+            const status = positionStatusText(movement, position, operations, locale, t);
             const recordStrategyId = recordStrategyIdOf?.(position);
+            const wallet = holdingsWalletName(walletById, position.custodyWalletId);
+            const detail = earnDetailLine([earnProviderLabel(position.provider), asset.symbol]);
             return (
               <EarnStrategyRecordRow
                 asset={asset}
-                detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
+                detail={
+                  <>
+                    <span className="@2xl:hidden" title={wallet}>
+                      {wallet}
+                    </span>
+                    <span className="hidden @2xl:inline" title={detail}>
+                      {detail}
+                    </span>
+                  </>
+                }
                 identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}
                 key={position.id}
                 name={positionDisplayName(position)}
                 strategyId={recordStrategyId}
               >
                 <HoldingsPositionBalanceCell
-                  formattedBalance={formatTokenValue(balance.value, position.tokenMint, locale)}
+                  positionId={position.id}
+                  formattedBalance={formatTokenValue(
+                    awaitsPayoutAmount(position) ? undefined : balance.value,
+                    position.tokenMint,
+                    locale
+                  )}
                   lastVerifiedAt={balance.lastVerifiedAt}
                   parIntermediate={position.parIntermediate}
                   status={status}
@@ -624,7 +697,7 @@ function HoldingsPositionsTable({
                     target={{ kind: "wallet", id: position.custodyWalletId }}
                     copyAddress={walletById.get(position.custodyWalletId)?.publicKey}
                   >
-                    {holdingsWalletName(walletById, position.custodyWalletId)}
+                    {wallet}
                   </DashboardIdentity>
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
@@ -638,10 +711,9 @@ function HoldingsPositionsTable({
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
                   <div className={EARN_ROW_CONTROL}>
                     <HoldingsPositionActions
+                      cancellable={cancellableWithdrawal(position.id, operations)}
                       exitPending={exitPending}
-                      onToggleExit={(exitPosition, source) =>
-                        onToggleExit({ table, position: exitPosition, source })
-                      }
+                      onToggleExit={(exit) => onToggleExit({ ...exit, table, position })}
                       openSource={
                         openExit?.table === table && openExit.position.id === position.id
                           ? openExit.source
@@ -668,7 +740,6 @@ function HoldingsPositions({
   failed,
   isLoading,
   positions,
-  recoverableWithdrawalId,
   unrecordedShareMints,
   ...rows
 }: HoldingsPositionRows & {
@@ -676,13 +747,10 @@ function HoldingsPositions({
   exitSection: ReactNode;
   failed: boolean;
   isLoading: boolean;
-  positions: readonly EarnVaultPosition[];
-  /** A withdrawal whose provider request holds a position's shares, so the list drops it. */
-  recoverableWithdrawalId?: string;
+  positions: readonly EarnCustodyPosition[];
   unrecordedShareMints: ReadonlySet<string> | undefined;
 }) {
   const t = useTranslations();
-  const href = useProjectHref();
 
   // An empty or failed list sits in the middle of the rows' footprint.
   const centered = !isLoading && positions.length === 0;
@@ -714,21 +782,7 @@ function HoldingsPositions({
   }
 
   return (
-    <RecordBlock
-      // The escrowed position is off this list; its Activity row's review holds the way back.
-      aside={
-        recoverableWithdrawalId === undefined ? undefined : (
-          <Button asChild size="sm" variant="outline">
-            <DashboardTabLink
-              href={href(earnMovementHref(recoverableWithdrawalId, "organization"))}
-            >
-              {t("DashboardEarn.core.recoveryOptions")}
-            </DashboardTabLink>
-          </Button>
-        )
-      }
-      title={t("DashboardMarkets.treasury.vaultPositionsTitle")}
-    >
+    <RecordBlock title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
       <div className={cn(HOLDINGS_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
       {exitSection}
     </RecordBlock>
@@ -749,7 +803,7 @@ function HoldingsRetiredPositions({
   exitOpen: boolean;
   /** Where an exit opened in place on one of its rows is drawn, under the table. */
   exitSection: ReactNode;
-  positions: readonly EarnVaultPosition[];
+  positions: readonly EarnCustodyPosition[];
 }) {
   const t = useTranslations();
   // An exit under way keeps the block while it runs, though its position may leave the list.
@@ -768,19 +822,22 @@ function HoldingsRetiredPositions({
 }
 
 /**
- * The positions each list shows, newest first as the API orders them: an open one, or one whose
- * balance is still syncing, under No longer offered when its strategy left the shelf
- * (`offShelfPositionIds`), otherwise under Active positions.
+ * The positions each list shows, newest first as the API orders them: an open one, one waiting on
+ * its first shares from a deposit, or one whose balance is still syncing, under No longer offered
+ * when its strategy left the shelf (`offShelfPositionIds`), otherwise under Active positions.
  */
 function partitionListedPositions(
-  positions: readonly EarnVaultPosition[] | undefined,
-  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance,
-  offShelfPositionIds: ReadonlySet<string> | undefined
+  positions: readonly EarnCustodyPosition[] | undefined,
+  balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance,
+  offShelfPositionIds: ReadonlySet<string> | undefined,
+  inFlight: ReadonlyMap<string, EarnMovement>
 ) {
-  const active: EarnVaultPosition[] = [];
-  const retired: EarnVaultPosition[] = [];
+  const active: EarnCustodyPosition[] = [];
+  const retired: EarnCustodyPosition[] = [];
   for (const position of positions ?? []) {
-    if (!isOpenVaultPosition(position) && !balanceOf(position).syncing) continue;
+    const depositing =
+      position.closedAt === null && inFlight.get(position.id)?.kind === "earn.deposit";
+    if (!isOpenVaultPosition(position) && !depositing && !balanceOf(position).syncing) continue;
     (offShelfPositionIds?.has(position.id) ? retired : active).push(position);
   }
   return { active, retired };
@@ -790,8 +847,38 @@ function partitionListedPositions(
  * The one exit open in place on Strategies, for rows with no record page. A row's verb toggles
  * its own, and closing hands focus back to it.
  */
-function useHoldingsOpenExit() {
+function useHoldingsOpenExit(
+  listed: ReturnType<typeof partitionListedPositions>,
+  operations: readonly Operation[] | undefined,
+  ready: boolean
+) {
   const [open, setOpen] = useState<HoldingsOpenExit | null>(null);
+  const canWrite = useCanWrite();
+  const cancel = useDashboardSearchParam(EARN_ACTION_PARAMS.cancel);
+  const positionId = useDashboardSearchParam(EARN_POSITION_PARAM);
+
+  // The URL opens a section once, after both reads answer. Keep that request
+  // selected when the feed refreshes or the link leaves the URL.
+  useEffect(() => {
+    if (!ready || (cancel === null && positionId === null)) return;
+    if (cancel !== null) {
+      const withdrawal = operations?.find((item) => item.id === cancel);
+      if (canWrite && withdrawal && canCancelWithdrawal(withdrawal)) {
+        const exit = linkedCancellation(listed, withdrawal);
+        if (exit) setOpen(exit);
+      }
+    } else if (positionId !== null) {
+      const balance = document.getElementById(balanceId(positionId));
+      if (!balance) return;
+      balance.focus({ preventScroll: true });
+      balance.scrollIntoView?.({ block: "center" });
+    }
+    replaceDashboardSearchParams({
+      [EARN_ACTION_PARAMS.cancel]: null,
+      [EARN_POSITION_PARAM]: null,
+    });
+  }, [ready, cancel, positionId, listed, operations, canWrite]);
+
   const toggle = useCallback((exit: HoldingsOpenExit) => {
     setOpen((current) =>
       current !== null &&
@@ -813,10 +900,31 @@ function useHoldingsOpenExit() {
   return { open, toggle, close };
 }
 
+function balanceId(positionId: string): string {
+  return `earn-balance-${positionId}`;
+}
+
+/** Match the selected request even when its strategy has left the shelf. */
+function linkedCancellation(
+  listed: ReturnType<typeof partitionListedPositions>,
+  withdrawal: Operation
+): HoldingsOpenExit | undefined {
+  const matches = (position: EarnCustodyPosition) => isWithdrawalPosition(withdrawal, position.id);
+  const retired = listed.retired.find(matches);
+  const position = retired ?? listed.active.find(matches);
+  if (!position) return undefined;
+  return {
+    source: "cancel",
+    table: retired ? "retired-positions" : "positions",
+    position,
+    withdrawal,
+  };
+}
+
 interface EarnHoldingsWorkspaceContentProps
   extends Pick<HoldingsStrategiesProps, "environment" | "providerAccess" | "strategies"> {
   allocation: HoldingsAllocation;
-  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
+  balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance;
   balancesRefreshing: boolean;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
@@ -835,15 +943,13 @@ interface EarnHoldingsWorkspaceContentProps
   /** The shared operations feed, for what each position has under way. */
   operations: readonly Operation[] | undefined;
   portfolioApy: string | undefined;
-  positions: readonly EarnVaultPosition[] | undefined;
+  positions: readonly EarnCustodyPosition[] | undefined;
   positionsFailed: boolean;
   /**
    * Until the positions and the project's own shelf both read: the shelf decides which list an
    * open position belongs in, so one it no longer offers never shows under Active positions first.
    */
   positionsLoading: boolean;
-  /** A withdrawal waiting on its provider request for a position this tab no longer lists. */
-  recoverableWithdrawalId?: string;
   summaryLoading: boolean;
   /** The custody wallets, to name each position's wallet. */
   wallets: readonly EarnFundingWallet[];
@@ -875,7 +981,6 @@ export function EarnHoldingsWorkspaceContent({
   positionsFailed,
   positionsLoading,
   providerAccess,
-  recoverableWithdrawalId,
   strategies,
   summaryLoading,
   wallets,
@@ -884,20 +989,21 @@ export function EarnHoldingsWorkspaceContent({
     () => new Map(wallets.map((wallet) => [wallet.id, wallet] as const)),
     [wallets]
   );
-  const listed = useMemo(
-    () => partitionListedPositions(positions, balanceOf, allocation.offShelfPositionIds),
-    [allocation.offShelfPositionIds, balanceOf, positions]
-  );
   const inFlight = useMemo(
     () =>
-      earnInFlightMovementByPosition(
-        operations,
-        earnTopUpPosition([...listed.active, ...listed.retired], strategies)
-      ),
-    [listed, operations, strategies]
+      earnInFlightMovementByPosition(operations, earnTopUpPosition(positions ?? [], strategies)),
+    [operations, positions, strategies]
   );
-  const exits = useHoldingsOpenExit();
+  const listed = useMemo(
+    () => partitionListedPositions(positions, balanceOf, allocation.offShelfPositionIds, inFlight),
+    [allocation.offShelfPositionIds, balanceOf, inFlight, positions]
+  );
   const [exitPending, setExitPending] = useState(false);
+  const exits = useHoldingsOpenExit(
+    listed,
+    operations,
+    !positionsLoading && positions !== undefined && operations !== undefined && !exitPending
+  );
   const walletName = useCallback(
     (walletId: string) => holdingsWalletName(walletById, walletId),
     [walletById]
@@ -908,6 +1014,7 @@ export function EarnHoldingsWorkspaceContent({
     inFlight,
     onToggleExit: exits.toggle,
     openExit: exits.open,
+    operations,
     walletById,
   };
   // The section eases open under its table and closes the same way; the block's 16px gap goes
@@ -918,7 +1025,9 @@ export function EarnHoldingsWorkspaceContent({
         <div className="pt-4">
           <HoldingsExitSection
             exit={exits.open}
-            key={`${exitToggleId(exits.open)}`}
+            key={
+              exits.open.source === "cancel" ? exits.open.withdrawal.id : exitToggleId(exits.open)
+            }
             onClose={exits.close}
             onPendingChange={setExitPending}
             onUpdated={onOperationUpdated}
@@ -940,7 +1049,7 @@ export function EarnHoldingsWorkspaceContent({
           ] as const
       )
     );
-    return (position: EarnVaultPosition) =>
+    return (position: EarnCustodyPosition) =>
       byReference.get(earnStrategyReferenceKey(position.provider, position.providerReference));
   }, [strategies]);
   return (
@@ -961,7 +1070,6 @@ export function EarnHoldingsWorkspaceContent({
         failed={positionsFailed}
         isLoading={positionsLoading}
         positions={listed.active}
-        recoverableWithdrawalId={recoverableWithdrawalId}
         unrecordedShareMints={allocation.unrecordedShareMints}
       />
       <HoldingsStrategies

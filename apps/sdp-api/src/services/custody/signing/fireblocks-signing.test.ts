@@ -370,13 +370,36 @@ describe("Fireblocks executes asynchronously", () => {
         db.queryOne("SELECT earn_vault_deposit_exposure('sandbox','veda',?)::text AS amount", [
           WALLET.address,
         ]);
-      const totals = () =>
+      const totals = (id = positionId) =>
         createPostgresEarnMovementsRepository(db).aggregatePositionLedgers({
           organizationId: ORGANIZATION_ID,
           environment: "sandbox",
-          positionIds: [positionId],
+          positionIds: [id],
           changedSince: "2000-01-01T00:00:00.000Z",
         });
+      // A detail read of the owner claim must see the in-flight custody deposit too.
+      const sibling = "owner-claim";
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+            kind, owner_address, vault_address, token_mint, share_mint, label, activated_at)
+          VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', ?, ?, ?, ?, 'Owner', sdp_iso_now())`,
+        [
+          sibling,
+          ORGANIZATION_ID,
+          PROJECT_ID,
+          WALLET.address,
+          WALLET.address,
+          WALLET.address,
+          WALLET.address,
+        ]
+      );
+      await db.execute(
+        `INSERT INTO earn_position_observations (organization_id, environment, position_id, provider,
+          observed_at, newest_slot, shares, intermediate_amount)
+         VALUES (?, 'sandbox', ?, 'veda', now(), 1, '1', '0')`,
+        [ORGANIZATION_ID, sibling]
+      );
+      expect((await totals(sibling)).get(sibling)?.sharedHolding).toBe(true);
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
       const claimed = await input.repository.claim(row);
       assert.isNotNull(claimed);
@@ -1602,6 +1625,7 @@ describe("audited custody resolution", () => {
       expect(await input.repository.get(review.attemptId)).toMatchObject({
         verification_status: "verified",
         verified_transaction: wire,
+        finalized_context: { feeLamports: "5000" },
       });
       expect(await holds()).toEqual({ reserved: true, leased: true });
       const entries = await audit();
@@ -1887,6 +1911,7 @@ describe("finalized async custody evidence", () => {
       corroborated: true,
       slot: "50",
       blockTime: "1",
+      feeLamports: "5000",
       logs,
     });
   });
@@ -1913,6 +1938,7 @@ describe("finalized async custody evidence", () => {
       corroborated: true,
       slot: "50",
       blockTime: "1",
+      feeLamports: "5000",
       logs,
     });
     const concurrent = await input.repository.verified(
@@ -1937,7 +1963,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     const verified = await input.repository.get(input.externalId);
     assert.isNotNull(verified);
@@ -1951,7 +1982,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, verified)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     expect(rpc.calls).toHaveLength(reads);
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
@@ -2049,7 +2085,12 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
-      finalizedContext: { corroborated: true, slot: "50", blockTime: "1" },
+      finalizedContext: {
+        corroborated: true,
+        slot: "50",
+        blockTime: "1",
+        feeLamports: "5000",
+      },
     });
     expect(rpc.calls.map((call) => call.method)).not.toContain("getMultipleAccounts");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");

@@ -18,6 +18,8 @@ Most lists take `page` (from 1) and `pageSize`. The page's items are in `data`, 
 
 Ask for the next `page` while `hasMore` is `true`.
 
+Some lists put `total`, `page` and `pageSize` in `data` instead, without `hasMore`. Stop once `page × pageSize` reaches `total`.
+
 ## Cursors
 
 A few lists take a `limit` and a cursor parameter instead. Each page returns a `nextCursor`: send it back in the cursor parameter the operation names, such as `cursor`, to get the next page. It's `null` on the last page.

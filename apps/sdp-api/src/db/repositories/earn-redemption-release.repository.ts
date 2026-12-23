@@ -1,6 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
 import { type OperationReference, TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
+import { notifyChangeWithin } from "@/db/change-notifications";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
@@ -31,7 +32,7 @@ export interface CurrentRedemptionReleaseInput {
 }
 
 /** Shared aliases are fixed so every address and reconciliation guard uses one identity. */
-export const CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `
+const SAME_REDEMPTION_SQL = `
   request.mechanism = 'operator_redemption' AND release.environment = request.environment AND release.request_address = request.request_address
   AND release.organization_id = request.organization_id AND release.project_id = request.project_id
   AND (request.position_id IS NULL OR release.position_id = request.position_id)
@@ -42,13 +43,38 @@ export const CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `
   AND release.token_mint = request.token_mint AND release.share_mint = request.share_mint
   AND release.action = 'cancel' AND release.mechanism = 'operator_redemption'
   AND release.withdrawal_request_id IS NULL AND release.operation_only
-  AND release.consumed_attempt_id IS NOT NULL AND release.consumed_at >= request.created_at`;
+  AND release.consumed_attempt_id IS NOT NULL`;
+const RELEASE_FOLLOWS_REQUEST_SQL =
+  "sdp_try_parse_timestamp(release.consumed_at) >= sdp_try_parse_timestamp(request.created_at)";
+
+export const CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `
+  ${SAME_REDEMPTION_SQL} AND ${RELEASE_FOLLOWS_REQUEST_SQL}`;
 
 /** Finalized release ends active tracking without inventing a historical payout or cancellation. */
 export const FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL = `EXISTS (
   SELECT 1 FROM earn_wallet_withdrawal_request_transactions release
   WHERE ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
     AND release.release_finalized_at IS NOT NULL
+)`;
+
+const RELEASE_PROOF_JOIN = `earn_redemption_release_proofs proof
+  ON proof.transaction_id = release.id AND proof.organization_id = release.organization_id
+    AND proof.status = 'active'`;
+
+/**
+ * When a finalized release gave back exactly this request's intermediate, as an instant, else
+ * null. A release covers every earlier request at its reused address, but it cancelled only the
+ * one the address history proves it closed. SDP never learned how any other ended, so a reader
+ * of balances or earnings must not count that one as returned. An unproven release or an
+ * unreadable time reads null too, which keeps the request counted as open.
+ */
+export const CURRENT_REDEMPTION_RELEASED_AT_SQL = `(
+  SELECT MAX(sdp_try_parse_timestamp(release.release_finalized_at))
+  FROM earn_wallet_withdrawal_request_transactions release
+  JOIN ${RELEASE_PROOF_JOIN}
+  WHERE ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+    AND release.release_finalized_at IS NOT NULL
+    AND proof.creation_signature = request.creation_signature
 )`;
 
 /** Scope for freezing a historical request without assigning it a later cycle's outcome. */
@@ -71,7 +97,9 @@ async function isSourceFencedByCurrentRedemptionRelease(
     `SELECT EXISTS (
        SELECT 1 FROM ${table} request
        JOIN earn_wallet_withdrawal_request_transactions release
-         ON ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+         ON ${SAME_REDEMPTION_SQL}
+         -- An unreadable instant cannot prove a return or safely lift the fence.
+         AND ${RELEASE_FOLLOWS_REQUEST_SQL} IS NOT FALSE
        JOIN operation_attempts attempt ON attempt.id = release.consumed_attempt_id
          AND attempt.organization_id = release.organization_id
          AND attempt.project_id = release.project_id AND attempt.environment = release.environment
@@ -121,6 +149,18 @@ export function isQueuedBuildFencedByCurrentRedemptionReleaseWithin(
   );
 }
 
+/** A finalized release that ended an open request's tracking. */
+export interface SupersedingRedemptionRelease {
+  acceptedAt: string;
+  finalizedAt: string;
+  /**
+   * Whether history proves it gave back exactly this request. A release also covers older
+   * requests at its reused address, and SDP never learned how those ended.
+   */
+  cancelsRequest: boolean | null;
+  signature: string | null;
+}
+
 /** Releasing a provider request changes no historical financial request row. */
 export interface CurrentRedemptionReleaseRepository {
   findSupersedingRedemptionRelease(input: {
@@ -128,7 +168,7 @@ export interface CurrentRedemptionReleaseRepository {
     projectId: string;
     environment: SdpEnvironment;
     withdrawalRequestId: string;
-  }): Promise<{ id: string; finalizedAt: string } | null>;
+  }): Promise<SupersedingRedemptionRelease | null>;
   isRequestFencedByCurrentRedemptionRelease(
     input: CurrentRedemptionRequestFenceInput
   ): Promise<boolean>;
@@ -139,12 +179,73 @@ export interface CurrentRedemptionReleaseRepository {
     }
   ): Promise<EarnWalletWithdrawalRequestTransactionRow>;
   recordCurrentRedemptionReleaseFinalized(
-    input: CurrentRedemptionReleaseInput
+    input: CurrentRedemptionReleaseInput & {
+      /** The creation history proves this release closed; null when nothing proved it. */
+      closedCreationSignature: string | null;
+    }
   ): Promise<EarnWalletWithdrawalRequestTransactionRow>;
+  /**
+   * Finalized releases that never recorded which redemption they closed, claimed for one more
+   * proof each. An earlier revision or an operator wrote these.
+   */
+  claimUnprovenRedemptionReleases(input: {
+    environment: SdpEnvironment;
+    retryBefore: string;
+    limit: number;
+  }): Promise<UnprovenRedemptionRelease[]>;
+  /** Record, once, the creation a finalized release closed. */
+  recordRedemptionReleaseClosedCreation(input: ReleaseProof): Promise<void>;
+  /**
+   * Mark cancelled each operation stored as superseded whose own redemption a proven release
+   * closed. Returns how many changed.
+   */
+  cancelProvenSupersededOperations(input: { environment: SdpEnvironment }): Promise<number>;
   /** First finalized miss after expiry; only a later miss can prove the release never ran. */
   recordCurrentRedemptionReleaseAbsent(
     input: CurrentRedemptionReleaseInput
   ): Promise<EarnWalletWithdrawalRequestTransactionRow>;
+}
+
+/** What a proof of one finalized release needs: the release and the redemption it reviewed. */
+export interface UnprovenRedemptionRelease
+  extends Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "id"
+    | "organization_id"
+    | "environment"
+    | "provider"
+    | "vault_address"
+    | "request_address"
+    | "owner_address"
+  > {
+  share_decimals: number;
+  asset_decimals: number;
+  release_amount: string;
+  intermediate_mint: string;
+  release_creation_signature: string;
+  /** The accepted attempt that sent the release, and its transaction signature. */
+  attempt_id: string;
+  signature: string;
+}
+
+type ReleaseProof = Pick<
+  CurrentRedemptionReleaseInput,
+  "organizationId" | "transactionId" | "environment"
+> & {
+  closedCreationSignature: string;
+};
+
+/** A claim can race a retry. The first proof is permanent. */
+async function recordReleaseProof(db: DatabaseExecutor, input: ReleaseProof): Promise<void> {
+  await db.execute(
+    `INSERT INTO earn_redemption_release_proofs (transaction_id, organization_id, creation_signature)
+     SELECT id, organization_id, ? FROM earn_wallet_withdrawal_request_transactions
+     WHERE id = ? AND organization_id = ? AND environment = ?
+       AND release_finalized_at IS NOT NULL AND mechanism = 'operator_redemption'
+       AND action = 'cancel' AND withdrawal_request_id IS NULL AND operation_only
+     ON CONFLICT (transaction_id) DO NOTHING`,
+    [input.closedCreationSignature, input.transactionId, input.organizationId, input.environment]
+  );
 }
 
 type Scope = Pick<CurrentRedemptionReleaseInput, "organizationId" | "projectId" | "environment">;
@@ -156,18 +257,18 @@ type ReleaseBuild = EarnWalletWithdrawalRequestTransactionRow & {
 };
 const values = (scope: Scope) => [scope.organizationId, scope.projectId, scope.environment];
 
-async function lockBuild(
+/** Lock the scoped build before checking which withdrawal a cancellation can release. */
+export async function lockQueuedWithdrawalBuild(
   tx: DatabaseExecutor,
   scope: Scope,
   attempt: AttemptReference
 ): Promise<EarnWalletWithdrawalRequestTransactionRow | null> {
   if (attempt.buildRef?.kind !== "earn.queued_transaction") return null;
-  const build = await tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
+  return tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
     `SELECT * FROM earn_wallet_withdrawal_request_transactions
      WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? FOR UPDATE`,
     [attempt.buildRef.id, ...values(scope)]
   );
-  return build !== null && isCurrentRedemptionReleaseBuild(build) ? build : null;
 }
 
 async function requireAttempt(
@@ -210,10 +311,10 @@ async function requireAttempt(
 export async function acceptCurrentRedemptionReleaseWithin(
   tx: DatabaseExecutor,
   scope: Scope,
-  attempt: AttemptReference
+  attempt: AttemptReference,
+  build: EarnWalletWithdrawalRequestTransactionRow
 ): Promise<void> {
-  const build = await lockBuild(tx, scope, attempt);
-  if (build === null) return;
+  if (!isCurrentRedemptionReleaseBuild(build)) return;
   await requireAttempt(tx, { ...scope, transactionId: build.id, attemptId: attempt.id });
   await tx.queryOne("SELECT pg_advisory_xact_lock(2, hashtext(?))", [
     `${scope.environment}:${build.request_address}`,
@@ -274,8 +375,9 @@ export async function releaseCurrentRedemptionReleaseWithin(
   scope: Scope,
   attempt: AttemptReference
 ): Promise<void> {
-  const build = await lockBuild(tx, scope, attempt);
-  if (build === null || build.consumed_attempt_id !== attempt.id) return;
+  const build = await lockQueuedWithdrawalBuild(tx, scope, attempt);
+  if (!build || !isCurrentRedemptionReleaseBuild(build) || build.consumed_attempt_id !== attempt.id)
+    return;
   const refused = await tx.queryOne(
     `SELECT 1 FROM custody_async_transactions WHERE external_id = ? AND organization_id = ?
        AND project_id = ? AND environment = ? AND status = 'completed' AND verification_status = 'refused'`,
@@ -332,19 +434,41 @@ export function createCurrentRedemptionReleaseRepository(
 ): CurrentRedemptionReleaseRepository {
   return {
     async findSupersedingRedemptionRelease(input) {
-      const row = await db.queryOne<{ id: string; finalized_at: string }>(
-        `SELECT release.id, release.release_finalized_at AS finalized_at
+      const row = await db.queryOne<{
+        accepted_at: string;
+        finalized_at: string;
+        cancels_request: boolean | null;
+        signature: string | null;
+      }>(
+        `SELECT COALESCE(attempt.execution_requested_at, release.consumed_at) AS accepted_at,
+           release.release_finalized_at AS finalized_at,
+           proof.creation_signature = request.creation_signature AS cancels_request,
+           attempt.signature
          FROM earn_vault_withdrawal_requests request
          JOIN earn_wallet_withdrawal_request_transactions release
            ON ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+         JOIN operation_attempts attempt ON attempt.id = release.consumed_attempt_id
+           AND attempt.organization_id = release.organization_id
+           AND attempt.project_id = release.project_id AND attempt.environment = release.environment
+         LEFT JOIN ${RELEASE_PROOF_JOIN}
          WHERE request.id = ? AND request.organization_id = ?
            AND request.project_id = ? AND request.environment = ?
            AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND release.release_finalized_at IS NOT NULL
-         ORDER BY release.release_finalized_at DESC, release.id DESC LIMIT 1`,
+         -- Its own cancellation first, so a later release of another request never replaces it.
+         ORDER BY cancels_request DESC NULLS LAST,
+           sdp_try_parse_timestamp(release.release_finalized_at) DESC NULLS LAST,
+           release.id DESC LIMIT 1`,
         [input.withdrawalRequestId, ...values(input)]
       );
-      return row === null ? null : { id: row.id, finalizedAt: row.finalized_at };
+      return row === null
+        ? null
+        : {
+            acceptedAt: row.accepted_at,
+            finalizedAt: row.finalized_at,
+            cancelsRequest: row.cancels_request,
+            signature: row.signature,
+          };
     },
     isRequestFencedByCurrentRedemptionRelease(input) {
       return isRequestFencedByCurrentRedemptionReleaseWithin(db, input);
@@ -381,12 +505,107 @@ export function createCurrentRedemptionReleaseRepository(
           throw conflict("Redemption release has no accepted signed attempt");
         const updated = await tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
           `UPDATE earn_wallet_withdrawal_request_transactions
-           SET release_finalized_at = COALESCE(release_finalized_at, sdp_iso_now()), updated_at = sdp_iso_now()
+           SET release_finalized_at = COALESCE(release_finalized_at, sdp_iso_now()),
+             updated_at = sdp_iso_now()
            WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? RETURNING *`,
           [input.transactionId, ...values(input)]
         );
         if (updated === null) throw notFound("Current redemption release");
+        if (input.closedCreationSignature !== null)
+          await recordReleaseProof(tx, {
+            ...input,
+            closedCreationSignature: input.closedCreationSignature,
+          });
+        if (build.release_finalized_at == null) {
+          // The release refills the holding, as a cancelled request does. Reopening and bumping
+          // the position makes a close decided on the empty balance before it fail its check.
+          await tx.execute(
+            `UPDATE earn_positions SET closed_at = NULL, updated_at = sdp_iso_now()
+             WHERE id = ? AND organization_id = ?`,
+            [build.position_id, input.organizationId]
+          );
+        }
         return { ...updated, last_valid_block_height: String(updated.last_valid_block_height) };
+      });
+    },
+    async claimUnprovenRedemptionReleases(input) {
+      const rows = await db.queryMany<UnprovenRedemptionRelease>(
+        `WITH candidates AS MATERIALIZED (
+           SELECT id FROM earn_wallet_withdrawal_request_transactions release
+           WHERE environment = ? AND action = 'cancel' AND mechanism = 'operator_redemption'
+             AND withdrawal_request_id IS NULL AND operation_only
+             AND consumed_attempt_id IS NOT NULL
+             AND release_finalized_at IS NOT NULL
+             -- An archived proof still reserves its transaction. Never recreate it.
+             AND NOT EXISTS (SELECT 1 FROM earn_redemption_release_proofs proof
+               WHERE proof.transaction_id = release.id AND proof.organization_id = release.organization_id)
+             AND release_creation_signature IS NOT NULL AND release_amount IS NOT NULL
+             AND intermediate_mint IS NOT NULL
+             AND share_decimals IS NOT NULL AND asset_decimals IS NOT NULL
+             AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz
+           ORDER BY sdp_try_parse_timestamp(updated_at), id
+           LIMIT ?
+           FOR UPDATE SKIP LOCKED
+         ), claimed AS (
+           UPDATE earn_wallet_withdrawal_request_transactions build
+           SET updated_at = sdp_iso_now()
+           FROM candidates
+           WHERE build.id = candidates.id
+           RETURNING build.*
+         )
+         SELECT claimed.id, claimed.organization_id, claimed.environment, claimed.provider,
+           claimed.vault_address, claimed.request_address, claimed.owner_address,
+           claimed.share_decimals, claimed.asset_decimals, claimed.release_amount, claimed.intermediate_mint,
+           claimed.release_creation_signature, attempt.id AS attempt_id, attempt.signature
+         FROM claimed
+         JOIN operation_attempts attempt ON attempt.id = claimed.consumed_attempt_id
+           AND attempt.organization_id = claimed.organization_id
+           AND attempt.project_id = claimed.project_id AND attempt.environment = claimed.environment
+         WHERE attempt.signature IS NOT NULL`,
+        [input.environment, input.retryBefore, input.limit]
+      );
+      return rows.map((row) => ({
+        ...row,
+        share_decimals: Number(row.share_decimals),
+        asset_decimals: Number(row.asset_decimals),
+      }));
+    },
+    async recordRedemptionReleaseClosedCreation(input) {
+      await recordReleaseProof(db, input);
+    },
+    async cancelProvenSupersededOperations(input) {
+      return db.transaction(async (tx) => {
+        // Only a stored superseded outcome moves, and only for the request history names.
+        const cancelled = await tx.queryMany<{ id: string; project_id: string }>(
+          `UPDATE operations operation
+           SET status = 'cancelled', error = NULL, updated_at = sdp_iso_now()
+           FROM earn_wallet_withdrawal_request_transactions release
+           JOIN ${RELEASE_PROOF_JOIN}
+           JOIN earn_vault_withdrawal_requests request
+             ON ${CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+             AND proof.creation_signature = request.creation_signature
+           WHERE release.environment = ? AND release.release_finalized_at IS NOT NULL
+             AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+             AND operation.kind = 'earn.withdraw'
+             AND operation.organization_id = request.organization_id
+             AND operation.project_id = request.project_id
+             AND operation.environment = request.environment
+             AND operation.resource_ref ->> 'kind' = 'earn.withdrawal_request'
+             AND operation.resource_ref ->> 'id' = request.id
+             AND operation.status = 'failed'
+             AND operation.error ->> 'code' = 'REDEMPTION_SUPERSEDED'
+           RETURNING operation.id, operation.project_id`,
+          [input.environment]
+        );
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- hints share the writer's transaction.
+        for (const operation of cancelled)
+          await notifyChangeWithin(tx, {
+            environment: input.environment,
+            projectId: operation.project_id,
+            kind: "operation",
+            id: operation.id,
+          });
+        return cancelled.length;
       });
     },
     async recordCurrentRedemptionReleaseAbsent(input) {

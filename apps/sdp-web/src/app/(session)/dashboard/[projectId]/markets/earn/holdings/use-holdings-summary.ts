@@ -9,6 +9,7 @@ import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets
 import {
   type EarnStrategiesInFlight,
   earnCustodyStrategiesInFlight,
+  isPendingExit,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
@@ -16,6 +17,7 @@ import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
   estimatedHoldingsApy,
   type HoldingsAllocation,
+  hasPendingExit,
   holdingsEarnedPending,
   holdingsEarnedUsd,
   holdingsShelfScope,
@@ -69,10 +71,6 @@ function holdingsShareMints(
   };
 }
 
-function availableValue<Value>(error: unknown, value: Value | undefined): Value | undefined {
-  return error ? undefined : value;
-}
-
 function holdingsPortfolioApy(
   allocation: HoldingsAllocation,
   positions: readonly EarnVaultPosition[] | undefined,
@@ -80,7 +78,11 @@ function holdingsPortfolioApy(
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
 ): string | undefined {
-  if (allocation.deployedValue === undefined || positionsError || strategiesError) return undefined;
+  // What a withdrawal has pending earns no rate, so a total waiting only on its payout holds nothing
+  // up here.
+  const counted =
+    allocation.deployedValue !== undefined || allocation.deployedAbsence === "awaitsPayout";
+  if (!counted || positionsError || strategiesError) return undefined;
   return estimatedHoldingsApy({
     positions: onShelfPositions(positions, allocation.offShelfPositionIds),
     strategies,
@@ -92,21 +94,22 @@ export type HoldingsReadStage = "loading" | "failed" | "ready";
 
 function holdingsReadStage(
   { positions, positionsError, wallets, walletsError }: ReturnType<typeof useHoldingsBalances>,
-  shelfUnread: boolean
+  listingUnread: boolean
 ): HoldingsReadStage {
   const positionsUnread = positions === undefined;
   const walletsUnread = wallets === undefined;
   if ((positionsUnread && positionsError) || (walletsUnread && walletsError)) return "failed";
-  if (positionsUnread || walletsUnread || shelfUnread) return "loading";
+  if (positionsUnread || walletsUnread || listingUnread) return "loading";
   return "ready";
 }
 
 /**
  * Refreshes the holdings an operation's settlement changed, the one rule every surface that shows
  * them follows: a movement that completed refreshes its position and wallet as a pair, past that
- * movement; a queued request that opened or ended, or a recovery that returned its shares,
- * refreshes every holding. Provider heartbeats can change `updatedAt` without changing any
- * holding, so it acts only when the status, resource or result changes.
+ * movement; a withdrawal its provider took on, or a request that ended there (paid, or cancelled
+ * with its holdings returned), refreshes every holding. Provider heartbeats can change
+ * `updatedAt` without changing any holding, so it acts only when the status, resource or result
+ * changes.
  *
  * @param balances - The holdings reads to refresh.
  * @returns A callback taking each operation as the feed now has it.
@@ -126,10 +129,9 @@ function useHoldingsSettlementRefresh({
       if (operation.status === "completed" && operation.resourceRef?.kind === "earn.movement") {
         void refreshOperation(operation.resourceRef.id, result.positionId, result.source.walletId);
       } else if (
+        isPendingExit(operation) ||
         (operation.resourceRef?.kind === "earn.withdrawal_request" &&
-          (operation.status === "settling" || isEarnOperationTerminal(operation))) ||
-        (operation.resourceRef?.kind === "earn.withdrawal_recovery" &&
-          operation.status === "completed")
+          isEarnOperationTerminal(operation))
       ) {
         void refresh();
       }
@@ -177,13 +179,14 @@ function useStrategiesMovedSinceRead(
  *
  * A holding in a strategy the shelf no longer lists stays out of every figure
  * (`offShelfPositionIds`). Earnings use the API's custody summary. A failed read withholds its
- * affected figures. The shared feed refreshes holdings when work settles.
+ * affected figures, including a stale active feed: money waiting on a provider would go
+ * missing from them unsaid. The shared feed refreshes holdings when work settles.
  */
 export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
-  const { operations } = useEarnOperations();
-  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations);
+  const { operations, activeError: feedError, retry: retryOperations } = useEarnOperations();
+  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations, feedError);
   const {
     lastCertifiedPositionSummary,
     positions,
@@ -204,10 +207,11 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const allocation = useMemo(
     () =>
       summarizeHoldingsAllocation({
-        positions: availableValue(positionsError, positions),
+        positions,
+        positionsFailed: Boolean(positionsError),
         shareMints,
         shelf: shelfScope,
-        wallets: availableValue(walletsError, wallets),
+        wallets: walletsError ? undefined : wallets,
       }),
     [positions, positionsError, shareMints, shelfScope, wallets, walletsError]
   );
@@ -220,8 +224,10 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   );
   const earnedUsd = useMemo(
     () =>
-      positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
-    [positionSummary, positionsError, shelfScope]
+      positionsError || hasPendingExit(onShelfPositions(positions, allocation.offShelfPositionIds))
+        ? undefined
+        : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
+    [allocation, positions, positionSummary, positionsError, shelfScope]
   );
   const inFlight = useMemo(
     () => earnCustodyStrategiesInFlight(operations, strategies, positions),
@@ -241,9 +247,11 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
       }),
     [lastCertifiedPositionSummary, movingStrategyKeys, positionSummary, positionsError, shelfScope]
   );
-  // The shelf decides what counts and where a holding is listed, so its first answer gates both.
-  const shelfUnread = strategies === undefined && !strategiesError;
-  const readStage = holdingsReadStage(balances, shelfUnread);
+  // The shelf decides what counts and where a holding is listed, and the feed what each one has
+  // pending with its provider, so their first answers gate both.
+  const listingUnread =
+    (strategies === undefined && !strategiesError) || (operations === undefined && !feedError);
+  const readStage = holdingsReadStage(balances, listingUnread);
   const refreshSettledHoldings = useHoldingsSettlementRefresh(balances);
   useEarnOperationStatusChanges(refreshSettledHoldings);
   return {
@@ -260,12 +268,14 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     readStage,
     refreshSettledHoldings,
     shelf,
-    /** The project's shelf has neither rows nor an error yet. */
-    shelfUnread,
+    /** The shelf or the feed has neither rows nor an error yet, so no holding can be listed. */
+    listingUnread,
+    /** Re-reads whatever has failed: the positions, the wallets, the shelf and the feed. */
     retryFailedReads: async () => {
       await Promise.allSettled([
         balances.retryFailedReads(),
         strategiesError ? shelf.refresh() : undefined,
+        feedError ? retryOperations() : undefined,
       ]);
     },
   };

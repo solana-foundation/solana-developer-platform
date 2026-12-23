@@ -16,6 +16,7 @@ import type {
   EarnVaultWithdrawQuoteInput,
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
+import { KAMINO_KVAULT_PROGRAM_IDS } from "@sdp/types/kamino-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { type Address, address, createNoopSigner } from "@solana/kit";
 import { SdpKaminoError } from "./errors";
@@ -204,6 +205,11 @@ export class KaminoVaultDirectClient
         )
     );
     return toEarnVaultTransactionPlan(plan);
+  }
+
+  /** Both deposit and deposit_with_min_shares_out use this account table. */
+  depositSource(cluster: SolanaCluster) {
+    return { programAddress: KAMINO_KVAULT_PROGRAM_IDS[cluster], name: "user_token_ata", slot: 6 };
   }
 
   /**

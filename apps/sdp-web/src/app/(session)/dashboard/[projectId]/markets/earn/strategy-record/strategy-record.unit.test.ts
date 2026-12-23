@@ -3,7 +3,12 @@ import type { Operation, OperationSource } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
-import { testEarnOperation } from "@/test/earn-operations";
+import {
+  testCancellation,
+  testEarnOperation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+} from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   findRecordStrategy,
@@ -197,6 +202,53 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
+  it("counts a pending withdrawal, and waits for the payout where its provider sets the amount", () => {
+    const held = (tokenValue: string | undefined, inWallet = "0") =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [
+            position({ shares: inWallet, tokenValue: inWallet, pendingExit: { tokenValue } }),
+          ],
+        })
+      );
+    expect(held("100")).toMatchObject({ position: { value: { kind: "value", value: "100" } } });
+    // What its wallet still has would understate it, for the strategy and for that wallet.
+    for (const inWallet of ["0", "20"]) {
+      expect(held(undefined, inWallet)).toMatchObject({
+        position: {
+          value: { kind: "settling" },
+          wallets: [{ walletId: "wallet-1", value: { kind: "settling" } }],
+        },
+      });
+    }
+  });
+
+  it("states no ledger figure without a position whose every share is with its provider", () => {
+    // The API's totals leave that position out, so these are the other wallet's alone.
+    const emptied = position({
+      id: "position-2",
+      custodyWalletId: "wallet-2",
+      shares: "0",
+      tokenValue: "0",
+      costBasis: null,
+      earned: null,
+      pendingExit: { tokenValue: "100" },
+    });
+    expect(
+      strategyRecordHoldings(
+        strategy(),
+        reads({ positions: [position(), emptied], settlingStrategyKeys: new Set([KEY]) })
+      )
+    ).toMatchObject({
+      position: {
+        value: { kind: "value", value: "1303.92" },
+        earned: { kind: "settling" },
+        deposited: { kind: "settling" },
+      },
+    });
+  });
+
   it("refreshes earned while the API withholds it for a settlement, and reads it unread otherwise", () => {
     const withheld = strategyRecordHoldings(
       strategy(),
@@ -383,6 +435,30 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
+  it("keeps each wallet's place while balances refresh", () => {
+    const positions = [
+      position({ id: "small", custodyWalletId: "wallet-small", tokenValue: "50" }),
+      position(),
+    ];
+    const order = (refreshing: boolean) => {
+      const holdings = strategyRecordHoldings(strategy(), reads({ positions, refreshing }));
+      return holdings.kind === "held" && holdings.position.wallets.map(({ walletId }) => walletId);
+    };
+    expect(order(false)).toEqual(["wallet-1", "wallet-small"]);
+    expect(order(true)).toEqual(order(false));
+  });
+
+  it("keeps the current deposit date while valuation is unavailable after a full exit", () => {
+    const periodStartedAt = "2026-12-01T10:00:00.000Z";
+    const result = strategyRecordHoldings(
+      strategy(),
+      reads({
+        positions: [position({ periodStartedAt, earned: null })],
+      })
+    );
+    expect(result).toMatchObject({ position: { wallets: [{ since: periodStartedAt }] } });
+  });
+
   it("lists each wallet largest first, dropping a clause it cannot state", () => {
     const holdings = strategyRecordHoldings(
       strategy(),
@@ -476,7 +552,7 @@ describe("strategyRecordIncoming", () => {
 describe("strategyRecordState", () => {
   const held = strategyRecordHoldings(strategy(), reads());
 
-  it("reads Withdrawing while an exit is under way, an escrowed-only position included", () => {
+  it("reads its newest withdrawal under way, from a position it emptied included", () => {
     const withdrawals = strategyRecordWithdrawals(
       [
         withdrawal({ positionId: "escrowed" }),
@@ -491,21 +567,33 @@ describe("strategyRecordState", () => {
     expect(strategyRecordState("available", { kind: "none" }, withdrawals)).toEqual({
       kind: "withdrawing",
       count: 2,
+      word: "withdrawalPending",
       amount: { mint: USDC, value: "1000" },
     });
   });
 
-  it("names no amount while a withdrawal of everything has none", () => {
-    const withdrawals = [
-      withdrawal(),
-      withdrawal({
-        id: "all",
-        intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
-      }),
-    ];
-    expect(strategyRecordState("available", held, withdrawals)).toEqual({
+  it("counts a withdrawal of everything at its quote, and names no amount without one", () => {
+    const beside = (all: Operation) =>
+      strategyRecordState(
+        "available",
+        held,
+        strategyRecordWithdrawals(
+          [withdrawal({ status: "submitted" }), all],
+          strategy(),
+          new Set(["position-1"])
+        )
+      );
+    expect(beside(testPendingWithdrawal())).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    // wYLDS pays par in USDC, and only its own request names it.
+    const redeemed = { kind: "intermediate", mint: "wylds", value: "100" } as const;
+    const redemption = testPendingWithdrawal({
+      intent: { kind: "earn.withdraw", positionId: "position-1", amount: redeemed },
+    });
+    expect(beside(redemption)).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    expect(beside(testPendingWithdrawal({}, "provider_order"))).toEqual({
       kind: "withdrawing",
       count: 2,
+      word: "withdrawing",
       amount: undefined,
     });
   });
@@ -549,6 +637,15 @@ describe("strategyRecordState", () => {
   });
 });
 
+/** A withdrawal paid in its own transaction, with nothing left to its provider. */
+const INSTANT_TERMS: Operation["terms"] = {
+  expiresAt: null,
+  estimate: null,
+  minimum: null,
+  fees: null,
+  options: [{ id: "direct", label: "Direct", settlement: "instant", estimatedSeconds: null }],
+};
+
 describe("strategyRecordRequests", () => {
   const request = (id: string, changes: Partial<Operation> = {}) =>
     withdrawal({
@@ -575,8 +672,10 @@ describe("strategyRecordRequests", () => {
         request("waiting"),
         request("paid", { status: "completed" }),
         request("confirming", { status: "submitted" }),
-        withdrawal({ id: "instant" }),
+        withdrawal({ id: "instant", terms: INSTANT_TERMS }),
         withdrawal({ id: "cancelled-preparation", status: "cancelled" }),
+        // An order its provider pays later names no request, and waits all the same.
+        testPendingWithdrawal({ id: "ordered" }, "provider_order"),
       ],
       strategy(),
       [position()]
@@ -585,6 +684,7 @@ describe("strategyRecordRequests", () => {
       requests.map(({ operation, state, walletId }) => [operation.id, state, walletId])
     ).toEqual([
       ["waiting", "waiting", "wallet-1"],
+      ["ordered", "waiting", "wallet-1"],
       ["returned", "returned", "wallet-2"],
     ]);
   });
@@ -669,22 +769,14 @@ describe("strategyRecordRequests", () => {
     ]);
   });
 
-  it("lists a recovered request once: the recovery that returned its shares adds no row", () => {
+  it("lists a cancelled request once: the operation that cancelled it adds no row", () => {
     const requests = strategyRecordRequests(
       [
-        withdrawal({
-          id: "recovery",
+        testCancellation(testUnpaidWithdrawal({ id: "original" }), {
           status: "completed",
-          intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
-          resourceRef: { kind: "earn.withdrawal_recovery", id: "recovery-action" },
           result: { ...recorded({ walletId: "wallet-1" }), settlementOutcome: "recovered" },
         }),
-        withdrawal({
-          id: "recovering",
-          status: "submitted",
-          intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
-          resourceRef: { kind: "earn.withdrawal_recovery", id: "recovery-action-2" },
-        }),
+        testCancellation(testPendingWithdrawal({ id: "other" })),
         request("original", {
           status: "cancelled",
           result: {
@@ -703,18 +795,6 @@ describe("strategyRecordRequests", () => {
     );
     expect(requests.map(({ operation, state }) => [operation.id, state])).toEqual([
       ["original", "returned"],
-    ]);
-  });
-
-  it("names the open position a request's shares are set aside from, never a closed one", () => {
-    const requests = strategyRecordRequests(
-      [queued("open", "expired_cancelable"), queued("closed", "expired_cancelable", "position-2")],
-      strategy(),
-      [position(), position({ id: "position-2", closedAt: "2026-11-30T00:00:00Z" })]
-    );
-    expect(requests.map(({ operation, positionId }) => [operation.id, positionId])).toEqual([
-      ["open", "position-1"],
-      ["closed", undefined],
     ]);
   });
 });

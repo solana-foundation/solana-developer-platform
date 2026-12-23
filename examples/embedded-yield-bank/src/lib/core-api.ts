@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { WithdrawalIntent } from "@/types";
-import { ApiError } from "./api";
+import { ApiError, getOperations } from "./api";
 import { coreOperationSchema, type EarnOperation } from "./core-operation";
 
 const pendingKey = "northstar:pending-operation:v1";
@@ -80,17 +80,50 @@ export function prepareWithdrawalOperation(
   return prepare("/api/withdrawals", input);
 }
 
+/**
+ * A 400, 403 or 404 to the first send, on an operation that is still `prepared`
+ * or can no longer be read, means SDP took nothing.
+ */
+async function isRefusedSubmission(
+  error: ApiError,
+  operationId: string
+): Promise<boolean> {
+  if (![400, 403, 404].includes(error.status)) return false;
+  try {
+    const operations = await getOperations([operationId]);
+    return operations.every((operation) => operation.status === "prepared");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A refused resend keeps its saved action: the earlier send may still be running,
+ * so only a first send can be dropped.
+ */
 async function submitSaved(
-  action: z.infer<typeof actionSchema>
+  action: z.infer<typeof actionSchema>,
+  firstSend: boolean
 ): Promise<EarnOperation> {
-  const operation = await request(
-    `/api/operations/${encodeURIComponent(action.operationId)}/submit`,
-    {
-      actionId: action.actionId,
-      version: action.version,
-      idempotencyKey: action.idempotencyKey,
-    }
-  );
+  let operation: EarnOperation;
+  try {
+    operation = await request(
+      `/api/operations/${encodeURIComponent(action.operationId)}/submit`,
+      {
+        actionId: action.actionId,
+        version: action.version,
+        idempotencyKey: action.idempotencyKey,
+      }
+    );
+  } catch (error) {
+    if (
+      firstSend &&
+      error instanceof ApiError &&
+      (await isRefusedSubmission(error, action.operationId))
+    )
+      window.localStorage.removeItem(pendingKey);
+    throw error;
+  }
   if (operation.id !== action.operationId)
     throw new Error("Operation response does not match the saved request");
   window.localStorage.removeItem(pendingKey);
@@ -117,7 +150,7 @@ export async function submitPreparedOperation(
         "Recover the earlier pending operation before approving another"
       );
     window.localStorage.setItem(pendingKey, JSON.stringify(action));
-    return submitSaved(action);
+    return submitSaved(action, saved === null);
   });
 }
 
@@ -147,33 +180,7 @@ export async function resumePendingOperation(): Promise<EarnOperation | null> {
     const saved = window.localStorage.getItem(pendingKey);
     return saved === null
       ? null
-      : submitSaved(actionSchema.parse(JSON.parse(saved)));
-  });
-}
-
-async function updatePreparedOperation(
-  operationId: string,
-  {
-    action,
-    input,
-  }:
-    | { action: "cancel"; input: Record<string, never> }
-    | {
-        action: "refresh";
-        input: { actionId: string; version: number; optionId?: string };
-      }
-): Promise<EarnOperation> {
-  return withOperationLock(async () => {
-    assertNoPendingSubmission();
-    const keyName = `northstar:${action}:${operationId}:${JSON.stringify(input)}`;
-    const key = window.localStorage.getItem(keyName) ?? crypto.randomUUID();
-    window.localStorage.setItem(keyName, key);
-    const operation = await request(
-      `/api/operations/${encodeURIComponent(operationId)}/${action}`,
-      { ...input, idempotencyKey: key }
-    );
-    window.localStorage.removeItem(keyName);
-    return operation;
+      : submitSaved(actionSchema.parse(JSON.parse(saved)), false);
   });
 }
 
@@ -182,24 +189,16 @@ export async function requestOperationCancellation(
 ): Promise<EarnOperation> {
   if (!operation.canCancel)
     throw new Error("This operation cannot be cancelled");
-  return updatePreparedOperation(operation.id, { action: "cancel", input: {} });
-}
-
-/** Refresh prepares only an advertised action before any submission is accepted. */
-export async function refreshPreparedOperation(
-  operation: EarnOperation,
-  optionId?: string
-): Promise<EarnOperation> {
-  if (
-    operation.status !== "prepared" ||
-    (operation.nextAction?.type !== "refresh" &&
-      operation.nextAction?.type !== "select_option")
-  )
-    throw new Error("This operation cannot be refreshed");
-  const input: { actionId: string; version: number; optionId?: string } = {
-    actionId: operation.actionId,
-    version: operation.version,
-  };
-  if (optionId) input.optionId = optionId;
-  return updatePreparedOperation(operation.id, { action: "refresh", input });
+  return withOperationLock(async () => {
+    assertNoPendingSubmission();
+    const keyName = `northstar:cancel:${operation.id}`;
+    const key = window.localStorage.getItem(keyName) ?? crypto.randomUUID();
+    window.localStorage.setItem(keyName, key);
+    const cancelled = await request(
+      `/api/operations/${encodeURIComponent(operation.id)}/cancel`,
+      { idempotencyKey: key }
+    );
+    window.localStorage.removeItem(keyName);
+    return cancelled;
+  });
 }

@@ -234,6 +234,7 @@ export async function setClerkOrganizationTier(
       ...sdpMetadata,
       tier,
       enableProductionProject: true,
+      testAutomationOrg: true,
       providerOverrides: undefined,
     },
   };

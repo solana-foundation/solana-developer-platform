@@ -1,13 +1,12 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import type { Operation } from "@sdp/types/operations";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useActivityScope } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
-  EarnHoldingsDialogs,
-  useEarnHoldingsDialogState,
+  EarnMovementReviewDialog,
   useEarnOperationUpdates,
-  useEarnWithdrawalRecovery,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import { EarnMovements } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import {
@@ -15,17 +14,12 @@ import {
   useEarnNeedsYouItems,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import {
-  earnWithdrawalPositionIds,
-  firstRecoverableWithdrawal,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
-import {
   canReviewInTreasury,
   type EarnActivityLink,
   useEarnActivityLink,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-activity-link";
 import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { TabRowReadStamp } from "@/components/read-stamp";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
@@ -40,17 +34,17 @@ import { useHoldingsSummary } from "./use-holdings-summary";
 export type EarnHoldingsView = Extract<EarnTabId, "strategies" | "movements">;
 
 /**
- * The workspace's one dialog, Activity's: a movement's review, which Recovery options replaces
- * with the recovery's withdrawal. A "View in Earn" link to work still under way opens its review,
- * once per link: a preparation, which Activity never lists, is reached only that way.
+ * The movement under review in the workspace's one dialog, Activity's. A "View in Earn" link to
+ * work still under way opens its review, once per link: a preparation, which Activity never
+ * lists, is reached only that way.
  *
  * @param link - The link Activity is open on.
- * @returns The open dialog and what opens or closes it.
+ * @returns The movement under review and what opens or closes it.
  */
-function useEarnHoldingsDialog(link: EarnActivityLink) {
+function useEarnMovementReview(link: EarnActivityLink) {
   const scope = useActivityScope();
-  const dialogState = useEarnHoldingsDialogState();
-  const { openReview } = dialogState;
+  const [reviewed, openReview] = useState<Operation | null>(null);
+  const closeReview = useCallback(() => openReview(null), []);
   const [linkReviewed, setLinkReviewed] = useState<string | null>(null);
   if (
     link.movementId !== linkReviewed &&
@@ -65,7 +59,7 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
       openReview(link.operation);
     }
   }
-  return dialogState;
+  return { reviewed, openReview, closeReview };
 }
 
 /**
@@ -98,7 +92,7 @@ export function EarnHoldingsWorkspace({
     readStage,
     refreshSettledHoldings,
     shelf,
-    shelfUnread,
+    listingUnread,
   } = useHoldingsSummary({ includePortfolioApy: view === "strategies" });
   const {
     catalogueCluster,
@@ -111,11 +105,11 @@ export function EarnHoldingsWorkspace({
     devnetCatalogueLoading,
     refreshCatalogue,
   } = useHoldingsCatalogueShelves(sdpEnvironment, shelf);
-  // One read of the feed the activity list reads: what waits on the owner, the escrowed exit
-  // Strategies links to, and the operation behind a "View in Earn" link.
+  // One read of the feed the activity list reads: what waits on the owner, what each position has
+  // under way, and the operation behind a "View in Earn" link.
   const { operations, refresh: refreshOperations } = useEarnOperations();
   const link = useEarnActivityLink(view === "movements", operations);
-  const { dialog, closeDialog, openRecovery, openReview } = useEarnHoldingsDialog(link);
+  const { reviewed, openReview, closeReview } = useEarnMovementReview(link);
   const {
     positions,
     positionsError,
@@ -128,7 +122,6 @@ export function EarnHoldingsWorkspace({
     refresh: refreshHoldingsBalances,
   } = balances;
   const onOperationUpdated = useEarnOperationUpdates(refreshSettledHoldings);
-  const withdrawalRecovery = useEarnWithdrawalRecovery(positions);
   const needsYou = useEarnNeedsYouItems(operations);
   // The Strategies tab counts what Needs action lists, on Strategies and Activity alike: the
   // other tabs never read the feed, so they show no count.
@@ -141,20 +134,6 @@ export function EarnHoldingsWorkspace({
         : "DashboardEarn.needsYou.tabCount"
     )
   );
-  // Strategies no longer lists an escrowed position, so it links to the Activity row whose
-  // review offers its recovery, skipping a position whose recovery Needs action shows a row for.
-  const recoveryLinkId = useMemo(() => {
-    const covered = new Set(
-      shownNeedsYouRows(needsYou).flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
-    );
-    return firstRecoverableWithdrawal(
-      operations?.filter(
-        (operation) => !earnWithdrawalPositionIds(operation).some((id) => covered.has(id))
-      ),
-      withdrawalRecovery
-    )?.id;
-  }, [needsYou, operations, withdrawalRecovery]);
-
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // The read stamp is the one refresh on Strategies and Activity: positions and wallets once
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
@@ -198,10 +177,9 @@ export function EarnHoldingsWorkspace({
           portfolioApy={portfolioApy}
           positions={positions}
           positionsFailed={Boolean(positionsError)}
-          positionsLoading={positionsLoading || shelfUnread}
+          positionsLoading={positionsLoading || listingUnread}
           balanceOf={balanceOf}
           providerAccess={providerAccess}
-          recoverableWithdrawalId={recoveryLinkId}
           strategies={catalogueStrategies}
           summaryLoading={readStage === "loading"}
           balancesRefreshing={balancesRefreshing}
@@ -218,7 +196,8 @@ export function EarnHoldingsWorkspace({
           shelf={shelf.strategies}
           shelfFailed={Boolean(shelf.error)}
           strategies={catalogueStrategies}
-          wallets={activeWallets}
+          wallets={wallets}
+          walletsFailed={Boolean(walletsError)}
         />
       );
       break;
@@ -236,15 +215,13 @@ export function EarnHoldingsWorkspace({
       />
       {panel}
 
-      <EarnHoldingsDialogs
-        dialog={dialog}
-        onClose={closeDialog}
-        onRecover={openRecovery}
+      <EarnMovementReviewDialog
+        movement={reviewed}
+        onClose={closeReview}
         onUpdated={onOperationUpdated}
         operations={operations}
         positions={positions}
         strategies={catalogueStrategies}
-        withdrawalRecovery={withdrawalRecovery}
       />
     </DashboardWorkspaceOverviewPanel>
   );

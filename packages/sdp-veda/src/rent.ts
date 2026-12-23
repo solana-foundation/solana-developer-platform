@@ -73,6 +73,36 @@ export function chargeAtaCreationRentTo(
   });
 }
 
+/** Every associated token account the plan's creates name, in plan order. */
+export function createdAtaAddresses(instructions: readonly Instruction[]): readonly Address[] {
+  return instructions.flatMap((instruction) => {
+    const ata = isAtaCreateInstruction(instruction)
+      ? instruction.accounts?.[ATA_ACCOUNT_INDEX]?.address
+      : undefined;
+    return ata === undefined ? [] : [ata];
+  });
+}
+
+/**
+ * Drop the creates of accounts that already exist, for a sponsored plan.
+ *
+ * On chain such a create is a no-op, but Kora charges the fee payer full rent
+ * for every idempotent create it funds, against its per-transaction
+ * `max_allowed_lamports` (3,000,000 on mainnet). Two needless creates put
+ * every sponsored Veda deposit and queue request over that cap, and Kora
+ * refused to sign them.
+ */
+export function withoutExistingAtaCreates(
+  instructions: readonly Instruction[],
+  existing: ReadonlySet<Address>
+): readonly Instruction[] {
+  return instructions.filter((instruction) => {
+    if (!isAtaCreateInstruction(instruction)) return true;
+    const ata = instruction.accounts?.[ATA_ACCOUNT_INDEX]?.address;
+    return ata === undefined || !existing.has(ata);
+  });
+}
+
 /**
  * The associated token account a plan creates for `mint`, or undefined when
  * the plan creates none. Read from the instruction's own accounts (ata at

@@ -61,7 +61,7 @@ const examples = [
         schema: withdrawal,
       },
     ],
-    responses: ["Withdrawal terms after refresh (trimmed)"],
+    responses: ["Withdrawal terms after refresh (trimmed)", "Withdrawal above the position value"],
   },
 ] as const;
 
@@ -80,6 +80,10 @@ describe("Earn core guide examples", () => {
         [...requests.map(({ title }) => title), ...responses].sort(),
         "Every JSON block is a validated request or a named response"
       );
+      for (const title of responses) {
+        const body = blocks.find(([, blockTitle]) => blockTitle === title)?.[2] ?? "";
+        assert.doesNotThrow(() => JSON.parse(body), `Invalid JSON in ${title}`);
+      }
       for (const { path, title, schema } of requests) {
         assert.ok(source.includes(`POST ${path}`), `Expected documented POST ${path}`);
         const body = blocks.find(([, blockTitle]) => blockTitle === title)?.[2] ?? "";

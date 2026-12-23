@@ -18,6 +18,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
+import {
+  earnExitsUnderWay,
+  withPendingExit,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import {
   splitSection,
@@ -32,11 +36,20 @@ import {
 import { formatDate } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
+  type EarnOperationsFeed,
   isEarnOperationTerminal,
   useEarnOperation,
   useEarnOperations,
 } from "@/lib/earn-operations";
+import {
+  TEST_SHARE_MINT as SHARE_MINT,
+  testCancellation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+  testWithdrawalBeingCancelled,
+} from "@/test/earn-operations";
 import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
+import { useHoldingsSummary } from "./use-holdings-summary";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -96,18 +109,10 @@ const mocks = vi.hoisted(() => ({
         name: string | undefined;
         shareMint: string | undefined;
         canAct: boolean;
+        cancelHref?: string;
+        rowId: string;
         onClose: () => void;
-        onRecover?: () => void;
         onUpdated?: (operation: Operation) => void;
-      }
-    | undefined,
-  // The recovery dialog a review's Recovery options opens in its place.
-  recovery: undefined as
-    | {
-        position: { id: string };
-        fromOperationId: string;
-        name: string | undefined;
-        onClose: () => void;
       }
     | undefined,
   walletBalances: undefined as
@@ -151,7 +156,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const SHARE_MINT = "Share1111111111111111111111111111111111111";
 // A share mint known only through the strategy catalogue — no position row.
 const CATALOGUE_SHARE_MINT = "ShareCatalogue11111111111111111111111111111";
 
@@ -415,7 +419,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
         };
       })()
     ),
-  useEarnVaultPositions: () => {
+  useEarnVaultPositions: (operations?: readonly Operation[]) => {
+    const exits = earnExitsUnderWay(operations);
     const exited = {
       id: "earn_vault_position_exited",
       provider: "kamino",
@@ -430,7 +435,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
       shares: "0",
       tokenValue: "0",
     };
-    const positions = mocks.positionsEmpty
+    const held = mocks.positionsEmpty
       ? []
       : [
           {
@@ -465,6 +470,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
             ? { ...exited, parIntermediate: mocks.exitedPositionParIntermediate }
             : exited,
         ];
+    // As the real read does: each position with what the feed says its withdrawals have pending.
+    const positions = held.map((position) => withPendingExit(position, exits));
     return {
       // Real SWR keeps stale data alongside an error; the workspace guard is
       // what must refuse to render it as live.
@@ -499,8 +506,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   },
 }));
 
-// Activity's dialogs stand in for themselves; the action sections they share code with keep the
-// real module.
+// Activity's dialog stands in for itself; the action sections it shares code with keep the real
+// module.
 vi.mock(
   "@/app/(session)/dashboard/[projectId]/markets/earn/earn-operation-review",
   async (importOriginal) => ({
@@ -510,10 +517,6 @@ vi.mock(
     EarnOperationReviewModal: (props: NonNullable<typeof mocks.review>) => {
       mocks.review = props;
       return <div role="dialog">{`Review ${props.operation.id}`}</div>;
-    },
-    EarnWithdrawalRecoveryModal: (props: NonNullable<typeof mocks.recovery>) => {
-      mocks.recovery = props;
-      return <div role="dialog">{`Recover ${props.name}`}</div>;
     },
   })
 );
@@ -557,6 +560,15 @@ let coreFeed: Parameters<typeof coreOperations.EarnMovements>[0] | undefined;
 
 /** What the shared operation feed's next active and history reads return. */
 const feed: { active: Operation[]; recent: Operation[] } = { active: [], recent: [] };
+
+/** The feed as it answers with nothing in it. */
+const ANSWERED_FEED: EarnOperationsFeed = {
+  operations: [],
+  activeIds: [],
+  nextCursor: null,
+  expanded: false,
+  ended: [],
+};
 
 /** Each test's SWR cache, so no feed read or operation observer carries into the next test. */
 let swrCache = new Map();
@@ -616,37 +628,38 @@ async function observe(operation: Operation) {
   });
 }
 
-/** A withdrawal of the exited fixture whose provider request holds every share. */
-function escrowedExit(): Operation {
-  const operation = coreOperation("settling");
+/** `withdrawal`, leaving one of the fixture's positions for its wallet. */
+function leaving(holding: "exited" | "live" | "retired", withdrawal: Operation): Operation {
+  const positionId = `earn_vault_position_${holding}`;
   return {
-    ...operation,
-    id: "escrowed-exit",
-    kind: "earn.withdraw",
-    intent: {
-      kind: "earn.withdraw",
-      positionId: "earn_vault_position_exited",
-      amount: { kind: "all" },
+    ...withdrawal,
+    intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+    result: withdrawal.result && {
+      ...withdrawal.result,
+      positionId,
+      strategyId: `earn_strategy_${holding}`,
+      source: { walletId: "cwlt_live" },
     },
-    resourceRef: { kind: "earn.withdrawal_request", id: "queued-request" },
-    result: operation.result && { ...operation.result, positionId: "earn_vault_position_exited" },
   };
 }
 
-/** A withdrawal of the whole live position, waiting on its provider request. */
+/** A withdrawal from the live position, pending with its provider at 100 USDC. */
 function liveExit(overrides: Partial<Operation> = {}): Operation {
-  return {
-    ...coreOperation("settling"),
-    id: "live-exit",
-    kind: "earn.withdraw",
-    intent: {
-      kind: "earn.withdraw",
-      positionId: "earn_vault_position_live",
-      amount: { kind: "all" },
-    },
-    resourceRef: { kind: "earn.withdrawal_request", id: "queued-request" },
-    ...overrides,
-  };
+  return leaving("live", testPendingWithdrawal({ id: "live-exit", ...overrides }));
+}
+
+/** One from the retired position, which no shelf lists, so no record page takes its verbs. */
+function retiredExit(overrides: Partial<Operation> = {}): Operation {
+  return leaving("retired", testPendingWithdrawal({ id: "retired-exit", ...overrides }));
+}
+
+/** The live position once a withdrawal has taken every share out of the wallet. */
+function emptyLivePosition() {
+  mocks.livePositionShares = "0";
+  mocks.livePositionTokenValue = "0";
+  mocks.walletBalances = [
+    { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
+  ];
 }
 
 /** The Strategies Needs action block's heading, which counts what waits ("2 actions required"). */
@@ -682,6 +695,31 @@ function failedDeposit(overrides: Partial<Operation> = {}): Operation {
     error: { code: "FEE_BALANCE", message: "The wallet was short of SOL for the fee." },
     ...overrides,
   };
+}
+
+/** A feed holding `operations` whose every read fails until `answer`. */
+function failingFeed(operations: Operation[]): { answer: () => void } {
+  swrCache = new Map();
+  feed.active = operations;
+  feed.recent = operations;
+  const read = vi
+    .spyOn(earnDashboardClient, "operations")
+    .mockRejectedValue(new Error("Operation history unavailable"));
+  return {
+    answer: () => {
+      read.mockImplementation(async (query) => ({ operations: feedRead(query), nextCursor: null }));
+    },
+  };
+}
+
+/** The retry Markets and a strategy's page offer over the same reads. */
+function RetryReads() {
+  const { retryFailedReads } = useHoldingsSummary();
+  return (
+    <button onClick={() => void retryFailedReads()} type="button">
+      Retry reads
+    </button>
+  );
 }
 
 /** Publishes `operations` as the feed's history, active while not terminal, and has it read. */
@@ -827,6 +865,10 @@ function livePositionRow(): HTMLTableRowElement {
 const LIVE_WITHDRAW_HREF =
   "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live?withdraw=earn_vault_position_live";
 
+/** The live position's record page, opened on cancelling its pending withdrawal. */
+const LIVE_CANCEL_HREF =
+  "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live?cancel=live-exit";
+
 /** The live strategy's record page, opened on its deposit. */
 const LIVE_DEPOSIT_HREF = "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live?deposit=1";
 
@@ -852,7 +894,12 @@ function liveRow(): HTMLTableRowElement {
   return row;
 }
 
-/** The live position's Status cell: the word and its reason. */
+/** The live position's balance. */
+function liveBalance(): string | null | undefined {
+  return liveRow().querySelector("[data-earn-vault-balance-value]")?.textContent;
+}
+
+/** The live position's Status cell: the word and the line under it. */
 function liveStatus(): string | null | undefined {
   return within(liveRow()).getAllByRole("cell")[3]?.textContent;
 }
@@ -867,7 +914,8 @@ const devnetStrategyRow = (name: string) =>
     .find((row) => row?.textContent?.includes("Devnet"));
 
 beforeEach(() => {
-  swrCache = new Map();
+  // The feed has answered before the first paint, which waits for it.
+  swrCache = new Map([[earnQueryKeys.operations(), { data: ANSWERED_FEED }]]);
   tabRow = document.createElement("div");
   document.body.append(tabRow);
   tabCounts = new Map();
@@ -880,7 +928,6 @@ beforeEach(() => {
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
   mocks.review = undefined;
-  mocks.recovery = undefined;
   mocks.walletBalances = [
     { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
     // The vault receipt token the custody wallet actually holds on chain, for
@@ -926,9 +973,12 @@ afterEach(() => {
 });
 
 beforeAll(async () => {
-  // Transform the withdraw section once, so the first exit a test opens waits on no build and
+  // Transform the sections once, so the first one a test opens waits on no build and
   // findByRole's timeout covers only the open.
-  await import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section");
+  await Promise.all([
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section"),
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-cancel-section"),
+  ]);
 });
 
 describe("EarnHoldingsWorkspace", () => {
@@ -958,10 +1008,8 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("refreshes holdings and cash when a delayed operation outcome changes", async () => {
     renderWorkspace();
-    const operation = coreOperation("settling");
-    operation.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
-    await observe({ ...operation, status: "submitted" });
-    await observe(operation);
+    await observe(liveExit({ status: "submitted" }));
+    await observe(liveExit());
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
     expect(mocks.refreshStrategies).not.toHaveBeenCalled();
@@ -969,8 +1017,7 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("refreshes queue balances at escrow confirmation, not submission or heartbeat", async () => {
     renderWorkspace();
-    const submitted = coreOperation("submitted");
-    submitted.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
+    const submitted = liveExit({ status: "submitted", updatedAt: "2026-11-18T00:00:00Z" });
     await observe(submitted);
     await observe({ ...submitted, updatedAt: "2026-11-18T00:00:15Z" });
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
@@ -986,31 +1033,30 @@ describe("EarnHoldingsWorkspace", () => {
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes returned escrow shares without treating recovery as withdrawal proceeds", async () => {
+  it("refreshes the shares a cancelled withdrawal returns, never as money paid", async () => {
     renderWorkspace();
-    const operation = coreOperation("completed");
-    operation.kind = "earn.withdraw";
-    operation.intent = {
-      kind: "earn.withdraw",
-      positionId: "earn_vault_position_live",
-      amount: { kind: "all" },
-    };
-    operation.resourceRef = { kind: "earn.withdrawal_recovery", id: "recovery" };
-    if (operation.result) {
-      operation.result.settlementOutcome = "recovered";
-      operation.result.settledAmount = { mint: SHARE_MINT, value: "10" };
-    }
-    await observe({ ...operation, status: "submitted" });
-    await observe(operation);
+    const exit = liveExit();
+    await observe(exit);
+    await observe({
+      ...exit,
+      status: "cancelled",
+      nextAction: null,
+      canCancel: false,
+      result: exit.result && {
+        ...exit.result,
+        settlementOutcome: "cancelled",
+        settledAmount: { mint: SHARE_MINT, value: "10" },
+      },
+    });
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("$10.00")).toBeNull();
+    expect(liveStatus()).toBe("Active");
   });
 
   it("does not reread holdings or cash for a provider heartbeat", async () => {
     renderWorkspace();
-    const operation = coreOperation("settling");
-    operation.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
+    const operation = liveExit({ updatedAt: "2026-11-18T00:00:00Z" });
     await observe({ ...operation, status: "submitted" });
     await observe(operation);
     await observe({ ...operation, updatedAt: "2026-11-18T00:00:15Z" });
@@ -1023,6 +1069,8 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("resolves an old exit missing from the feed in a shared batch and refreshes its exact wallet", async () => {
     vi.useFakeTimers();
+    // This feed answers its own first read.
+    swrCache = new Map();
     const pending = { ...coreOperation("settling"), createdAt: "2026-11-17T00:00:00Z" };
     const recent = Array.from({ length: 50 }, (_, index) => ({
       ...coreOperation("completed"),
@@ -1209,25 +1257,53 @@ describe("EarnHoldingsWorkspace", () => {
       expect(screen.queryByRole("link", { name })).toBeNull();
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
-    // A review opened from Activity can be read and closed, never acted on or recovered from.
+    // A pending withdrawal reads the same, with no Cancel.
+    await publishFeed([liveExit()]);
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(screen.queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+    // A review opened from Activity can be read and closed, never acted on.
     view.rerender(workspaceElement("movements"));
-    act(() => coreFeed?.onReview(escrowedExit()));
-    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    act(() => coreFeed?.onReview(liveExit()));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("live-exit"));
     expect(mocks.review?.canAct).toBe(false);
-    expect(mocks.review?.onRecover).toBeUndefined();
   });
 
   it("reads each position's status from the feed, the reason in words", async () => {
     renderWorkspace();
     expect(liveStatus()).toBe("Active");
 
-    await publishFeed([liveExit()]);
-    expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
+    await publishFeed([liveExit({ status: "submitted" })]);
+    expect(liveStatus()).toBe("WithdrawingSubmitted to Solana");
     // A second exit while the first is under way withdraws more, on the same record page.
     expect(
       within(liveRow()).getByRole("link", { name: "Withdraw more" }).getAttribute("href")
     ).toBe(LIVE_WITHDRAW_HREF);
     expect(within(liveRow()).queryByRole("link", { name: "Withdraw" })).toBeNull();
+  });
+
+  it.each([
+    ["fulfillable", "Withdrawal pending100.00 USDC"],
+    ["expired_cancelable", "Withdrawal expired100.00 USDC"],
+    ["cancelling", "CancellingWaiting for provider settlement"],
+    ["closed_or_unknown", "Withdrawal pendingChecking outcome"],
+  ] as const)("says where a %s withdrawal request stands", async (status, reads) => {
+    renderWorkspace();
+    const exit = testPendingWithdrawal({ id: "live-exit" }, "solver_queue");
+    await publishFeed([
+      leaving("live", {
+        ...exit,
+        cancelRequestedAt: status === "cancelling" ? "2026-11-25T00:00:00Z" : null,
+        result: exit.result && {
+          ...exit.result,
+          withdrawalRequest: {
+            status,
+            paymentCanStartAt: "2026-11-18T00:00:00Z",
+            sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+          },
+        },
+      }),
+    ]);
+    expect(liveStatus()).toBe(reads);
   });
 
   it("reads a top-up on the position it adds to before SDP records it", async () => {
@@ -1245,8 +1321,7 @@ describe("EarnHoldingsWorkspace", () => {
 
     // An exit started after it is the newer movement, so the row reads that one.
     await publishFeed([topUp, liveExit({ createdAt: "2026-11-19T00:00:00Z" })]);
-    expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
-    expect(within(liveRow()).getByRole("link", { name: "Withdraw more" })).toBeTruthy();
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
   });
 
   it("keeps a position its par intermediate still funds and offers only its par redemption", async () => {
@@ -1256,7 +1331,7 @@ describe("EarnHoldingsWorkspace", () => {
       withdrawableAmount: "2000",
       tokenValue: "2000",
     };
-    const view = renderWorkspace();
+    renderWorkspace();
 
     const residualRow = screen
       .getAllByText("Exited provider vault")
@@ -1286,12 +1361,11 @@ describe("EarnHoldingsWorkspace", () => {
     expect(document.activeElement).toBe(within(exit).getByRole("heading"));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // The row still offers its own exit, so a review of an open request from it offers no
-    // recovery.
-    view.rerender(workspaceElement("movements"));
-    act(() => coreFeed?.onReview(escrowedExit()));
-    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
-    expect(mocks.review?.onRecover).toBeUndefined();
+    // A phone has one line there, which a pending withdrawal takes from the intermediate.
+    await publishFeed([leaving("exited", testPendingWithdrawal({ id: "exited-exit" }))]);
+    expect(residualRow.querySelector("[data-earn-vault-par-slot]")?.textContent).toBe(
+      "Withdrawal pendingIncludes 2,000.00 wYLDS"
+    );
   });
 
   it("renders strategy columns with the provider under each strategy and liquidity in words", () => {
@@ -1408,22 +1482,22 @@ describe("EarnHoldingsWorkspace", () => {
     // The API's order, newest first: a balance that changes under an action never moves its row.
     expect(balanceHeader.getAttribute("aria-sort")).toBe("none");
     expect(firstColumn(table)).toEqual([
-      "Retired provider vaultKamino · USDC",
-      "Exited provider vaultKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
     ]);
 
     await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("descending");
     expect(firstColumn(table)).toEqual([
-      "Exited provider vaultKamino · USDC",
-      "Retired provider vaultKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
     ]);
 
     await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("ascending");
     expect(firstColumn(table)).toEqual([
-      "Retired provider vaultKamino · USDC",
-      "Exited provider vaultKamino · USDC",
+      "Retired provider vaultOperating treasuryKamino · USDC",
+      "Exited provider vaultOperating treasuryKamino · USDC",
     ]);
   });
 
@@ -1682,7 +1756,11 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     expect(earnedReading()).toBe("≈$0.00");
-    expect(screen.getByRole("button", { name: /Est\. earnings are −\$0\.000001\./ })).toBeDefined();
+    expect(
+      screen.getByRole("button", {
+        name: /Estimated earnings are −\$0\.000001\. For each open position, we count only funds deposited through SDP since its last full exit\./,
+      })
+    ).toBeDefined();
     expect(summaryFigure()).toBe("$125.25");
   });
 
@@ -1765,12 +1843,17 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("leaves est. earnings unavailable once a withdrawal waits on its provider", async () => {
     mocks.positionSummary = liveStrategySummary(null, null);
-    renderWorkspace();
+    const view = renderWorkspace();
     await observe(liveExit({ status: "submitted" }));
     expect(earnedReading()).toBe("Updating balance…");
 
     // An open provider request keeps the ledger from stating the principal for days.
     await observe(liveExit());
+    expect(earnedReading()).toBe("—");
+
+    // The API's totals leave out a position whose every share is there, so they are the rest's.
+    mocks.positionSummary = liveStrategySummary("0.25");
+    view.rerender(workspaceElement());
     expect(earnedReading()).toBe("—");
   });
 
@@ -2028,139 +2111,79 @@ describe("EarnHoldingsWorkspace", () => {
     expect(tabCounts.get("strategies")).toBeNull();
   });
 
-  it("gives the escrowed exit's link up to a recovery Needs action already lists", async () => {
+  it("lists an unpaid withdrawal under Needs action, which opens its Cancel", async () => {
     renderWorkspace();
-    const recovery: Operation = {
-      ...escrowedExit(),
-      id: "chosen-recovery",
-      status: "prepared",
-      nextAction: { type: "select_option" },
-      resourceRef: null,
-      createdAt: "2026-11-20T00:00:00Z",
-    };
-    await publishFeed([recovery, escrowedExit()]);
-    const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
-    if (!block) throw new Error("Expected the Needs action block");
-    expect(within(block).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
-    );
-    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
-  });
-
-  it("lists an unpaid request under Needs action, which takes the escrowed exit's link", async () => {
-    renderWorkspace();
-    const exit = escrowedExit();
-    const unpaid: Operation = {
-      ...exit,
-      result: exit.result && {
-        ...exit.result,
-        withdrawalRequest: {
-          status: "expired_cancelable",
-          paymentCanStartAt: "2026-11-18T00:00:00Z",
-          sharesRecoverableAfter: "2026-11-25T00:00:00Z",
-        },
-      },
-    };
-    // A route choice the owner left open on its position is the same action: one row.
-    const recovery: Operation = {
-      ...exit,
-      id: "chosen-recovery",
-      status: "prepared",
-      nextAction: { type: "select_option" },
-      resourceRef: null,
-      result: null,
-      createdAt: "2026-11-26T00:00:00Z",
-    };
-    await publishFeed([recovery, unpaid]);
-    const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
-    if (!block) throw new Error("Expected the Needs action block");
+    const unpaid = leaving("live", testUnpaidWithdrawal({ id: "live-exit" }));
+    await publishFeed([unpaid]);
+    const block = section("1 action required");
     const row = within(block).getByRole("link");
-    // No shelf lists the exited position's strategy, so there is no record: the row opens the
-    // route choice waiting on its position, whose review offers the recovery.
-    expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
-    );
-    expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
+    expect(row.getAttribute("href")).toBe(LIVE_CANCEL_HREF);
+    expect(within(row).getAllByText("Withdrawal expired")).toHaveLength(2);
     // Midnight UTC is the prior calendar day for viewers west of UTC.
     const deadline = formatDate(
       "en",
       Intl.DateTimeFormat().resolvedOptions().timeZone,
       "2026-11-25T00:00:00Z"
     );
-    expect(
-      within(row).getByText(`Operating treasury was not paid by ${deadline}. Get the shares back.`)
-    ).toBeTruthy();
+    expect(within(row).getByText(`Operating treasury · Expired ${deadline}`)).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
-    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+
+    // Cancelling it answers it, so the row leaves as the cancellation is submitted.
+    await publishFeed(testWithdrawalBeingCancelled(unpaid));
+    expect(screen.queryByRole("heading", { name: NEEDS_ACTION_HEADING })).toBeNull();
+    expect(tabCounts.get("strategies")).toBeNull();
   });
 
-  it("answers an unpaid request off the shelf while its position still holds shares", async () => {
-    const view = renderWorkspace();
-    // The retired position keeps 5 shares under No longer offered, which has no record. A request
-    // for the rest ended unpaid, and no route choice waits on the position yet.
-    const unpaid = liveExit({
-      id: "retired-unpaid",
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "earn_vault_position_retired",
-        amount: { kind: "all" },
-      },
-      result: {
-        positionId: "earn_vault_position_retired",
-        signature: "signature",
-        source: { walletId: "cwlt_live" },
-        settledAmount: null,
-        settlementOutcome: null,
-        withdrawalRequest: {
-          status: "expired_cancelable",
-          paymentCanStartAt: "2026-11-18T00:00:00Z",
-          sharesRecoverableAfter: "2026-11-25T00:00:00Z",
-        },
-      },
-    });
-    await publishFeed([unpaid]);
-    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid&scope=organization"
+  it("opens the selected expired request when a delisted position has two", async () => {
+    const user = userEvent.setup();
+    const older = leaving("retired", testUnpaidWithdrawal({ id: "older" }));
+    const newest = leaving(
+      "retired",
+      testUnpaidWithdrawal({
+        id: "newest",
+        resourceRef: { kind: "earn.withdrawal_request", id: "another" },
+      })
     );
-
-    // The request's review offers Recovery options, though the position keeps its own exit.
-    view.rerender(workspaceElement("movements"));
-    act(() => coreFeed?.onReview(unpaid));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toBe("Review retired-unpaid")
-    );
-    const recover = mocks.review?.onRecover;
-    if (!recover) throw new Error("Expected Recovery options");
-    act(() => recover());
-    await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toBe("Recover Retired provider vault")
-    );
-    expect(mocks.recovery?.position.id).toBe("earn_vault_position_retired");
-    expect(mocks.recovery?.fromOperationId).toBe("retired-unpaid");
-    act(() => mocks.recovery?.onClose());
-
-    // Once a route choice waits on the position, the row opens that choice instead.
-    view.rerender(workspaceElement("strategies"));
-    await publishFeed([
-      liveExit({
-        id: "retired-choice",
-        intent: unpaid.intent,
-        status: "prepared",
-        nextAction: { type: "select_option" },
-        resourceRef: null,
-        result: null,
-        createdAt: "2026-11-26T00:00:00Z",
-      }),
-      unpaid,
-    ]);
-    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice&scope=organization"
-    );
-  });
-
-  it("keeps the escrowed exit's link when its recovery sits past the rows Needs action shows", async () => {
+    const cancel = vi
+      .spyOn(earnDashboardClient, "cancel")
+      .mockResolvedValue(testCancellation(older, { status: "prepared" }));
+    window.history.replaceState(null, "", "/dashboard/prj_test_sandbox/markets/earn");
     renderWorkspace();
-    // Five older failures fill Needs action, so the recovery is its sixth item and has no row.
+    await publishFeed([newest, older]);
+    const links = within(section("2 actions required")).getAllByRole("link");
+    const link = links.find((item) => item.getAttribute("href")?.endsWith("?cancel=older"));
+    if (!link) throw new Error("Missing the older request");
+    await user.click(link);
+    await within(section("No longer offered")).findByRole("region", { name: "Cancel withdrawal" });
+    await waitFor(() =>
+      expect(cancel).toHaveBeenCalledExactlyOnceWith("older", expect.any(String))
+    );
+    expect(window.location.search).toBe("");
+    // A feed refresh must not reopen the link or switch to the newer request.
+    await publishFeed([newest, { ...older }]);
+    expect(
+      within(section("No longer offered")).getByRole("region", { name: "Cancel withdrawal" })
+    ).toBeTruthy();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("focuses the wallet balance from a cancellation receipt and shows the wallet on phones", async () => {
+    window.history.replaceState(null, "", "/?position=earn_vault_position_live");
+    renderWorkspace();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(liveRow().querySelector("[data-earn-vault-balance]"))
+    );
+    expect(window.location.search).toBe("");
+    const nameCell = liveRow().cells.item(0);
+    if (!nameCell) throw new Error("Missing position");
+    expect(within(nameCell).getByText("Operating treasury").classList.contains("@2xl:hidden")).toBe(
+      true
+    );
+  });
+
+  it("counts an unpaid withdrawal past the rows Needs action shows", async () => {
+    renderWorkspace();
+    // Five older failures fill Needs action, so the withdrawal is its sixth item and has no row.
     const failures = Array.from({ length: 5 }, (_, index) =>
       failedDeposit({
         id: `failed-deposit-${index}`,
@@ -2172,58 +2195,205 @@ describe("EarnHoldingsWorkspace", () => {
         },
       })
     );
-    const recovery: Operation = {
-      ...escrowedExit(),
-      id: "chosen-recovery",
-      status: "prepared",
-      nextAction: { type: "select_option" },
-      resourceRef: null,
-      createdAt: "2026-11-20T00:00:00Z",
-    };
-    await publishFeed([recovery, ...failures, escrowedExit()]);
-    const block = screen.getByRole("heading", { name: "6 actions required" }).closest("section");
-    if (!block) throw new Error("Expected the Needs action block");
+    const unpaid = leaving("live", testUnpaidWithdrawal({ id: "live-exit" }));
+    await publishFeed([...failures, unpaid]);
     // The tab counts every item, as the block's title does, not only the rows it shows.
     expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need action" });
     expect(
-      within(block)
+      within(section("6 actions required"))
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
-    ).not.toContain(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery&scope=organization"
-    );
-    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit&scope=organization"
-    );
+    ).not.toContain(LIVE_CANCEL_HREF);
+    // Its position still cancels it.
+    expect(
+      within(liveRow()).getByRole("link", { name: "Cancel withdrawal" }).getAttribute("href")
+    ).toBe(LIVE_CANCEL_HREF);
   });
 
-  it("links Strategies to the Movements row of an exit its provider request holds", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/dashboard/prj_test_sandbox/markets/earn?scope=customers"
-    );
-    const view = renderWorkspace();
-    // The exited fixture is off the table, but nothing waits on its provider yet.
-    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  it("keeps a position whose withdrawal took every share, at what is still to be paid", async () => {
+    emptyLivePosition();
+    renderWorkspace();
+    expect(within(section("Active positions")).queryByText("Steakhouse USDC")).toBeNull();
 
-    await observe(escrowedExit());
-    const recovery = screen.getByRole("link", { name: "Recovery options" });
-    fireEvent.click(recovery);
-    expect(new URLSearchParams(window.location.search).get("scope")).toBe("organization");
-    view.rerender(workspaceElement("movements"));
-    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    await publishFeed([liveExit()]);
+    expect(liveBalance()).toBe("100.00 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(summaryFigure()).toBe("$100.00");
+    // Nothing is left to withdraw, so the row cancels and nothing else.
+    expect(
+      within(liveRow())
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+    ).toContain(LIVE_CANCEL_HREF);
+    expect(within(liveRow()).queryByRole("link", { name: /^Withdraw/ })).toBeNull();
+
+    // Paid: the position is over.
+    await publishFeed([liveExit({ status: "completed", nextAction: null, canCancel: false })]);
+    expect(within(section("Active positions")).queryByText("Steakhouse USDC")).toBeNull();
   });
 
-  it("links no recovery for an exit that settles directly, or for a viewer", async () => {
-    const view = renderWorkspace();
-    await observe({ ...escrowedExit(), resourceRef: { kind: "earn.movement", id: "direct-exit" } });
-    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  it("counts a part withdrawal in the balance until it is paid, and says how much", async () => {
+    renderWorkspace();
+    await publishFeed([liveExit()]);
+    expect(liveBalance()).toBe("225.25 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(summaryFigure()).toBe("$225.25");
+  });
 
-    mocks.canWrite = false;
-    await observe(escrowedExit());
-    view.rerender(workspaceElement());
-    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  it("says a provider sets the amount when it pays, never a made-up figure", async () => {
+    emptyLivePosition();
+    renderWorkspace();
+    // A provider order carries no quote, and its provider takes no cancellation.
+    await publishFeed([
+      leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
+    ]);
+    expect(liveBalance()).toBe("—");
+    expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
+    expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+    // Nor does the total leave it out: it is unknown, and says why.
+    expect(summaryFigure()).toBe("—");
+    expect(screen.getByLabelText("Waiting for a withdrawal amount")).toBeTruthy();
+    // The strategy's own row says the same, not that a read failed.
+    const listed = devnetStrategyRow("Steakhouse USDC")?.textContent;
+    expect(listed).toContain("Amount pending");
+    expect(listed).not.toContain("Live value unavailable");
+  });
+
+  it("keeps what is left in the wallet on the row of a withdrawal with no amount yet", async () => {
+    renderWorkspace();
+    await publishFeed([
+      leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
+    ]);
+    // The status beside it says there is more to come, which a total has no room to.
+    expect(liveBalance()).toBe("125.25 USDC");
+    expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
+    expect(summaryFigure()).toBe("—");
+    // What is still invested earns its rate either way.
+    expect(within(section("In strategies")).getByText("6.2%")).toBeTruthy();
+  });
+
+  it("cancels a pending withdrawal from its strategy's page, which has its other verbs", async () => {
+    renderWorkspace();
+    await publishFeed([liveExit()]);
+    const cancel = within(liveRow()).getByRole("link", { name: "Cancel withdrawal" });
+    expect(cancel.textContent).toBe("Cancel");
+    expect(cancel.getAttribute("href")).toBe(LIVE_CANCEL_HREF);
+    expect(within(liveRow()).queryByRole("link", { name: /^Withdraw/ })).toBeNull();
+
+    // One its provider won't take back, as before a queued request expires, has no Cancel.
+    await publishFeed([liveExit({ canCancel: false })]);
+    expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+    expect(
+      within(liveRow()).getByRole("link", { name: "Withdraw more" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
+  });
+
+  it("reads a withdrawal being cancelled as one row, with what the cancellation waits on", async () => {
+    renderWorkspace();
+    await publishFeed(testWithdrawalBeingCancelled(liveExit(), { status: "awaiting_signature" }));
+    expect(liveStatus()).toBe("CancellingWaiting for a signature");
+    expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+    // This first read cannot establish whether the wallet includes the return.
+    expect(summaryFigure()).toBe("\u2014");
+  });
+
+  it("opens Cancel in place on a row no record page takes", async () => {
+    const user = userEvent.setup();
+    const cancel = vi
+      .spyOn(earnDashboardClient, "cancel")
+      .mockResolvedValue(testCancellation(retiredExit(), { status: "prepared" }));
+    renderWorkspace();
+    await publishFeed([retiredExit()]);
+    const retired = section("No longer offered");
+    const toggle = within(retired).getByRole("button", { name: "Cancel withdrawal" });
+    // No page has the row's other verbs, so they stay beside it.
+    expect(within(retired).getByRole("button", { name: "Withdraw more" })).toBeTruthy();
+    await user.click(toggle);
+    const opened = await within(retired).findByRole("region", { name: "Cancel withdrawal" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(within(opened).getByRole("heading"));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    expect(cancel.mock.calls[0]?.[0]).toBe("retired-exit");
+
+    // Closing it hands focus back to the row's Cancel, with nothing submitted.
+    await user.click(within(opened).getByRole("button", { name: "Keep withdrawal" }));
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("draws no positions until the feed says what each has pending", async () => {
+    swrCache = new Map();
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.spyOn(earnDashboardClient, "operations").mockImplementation(async (query) => {
+      await answered;
+      return { operations: feedRead(query), nextCursor: null };
+    });
+    feed.active = [liveExit()];
+    feed.recent = [liveExit()];
+    renderWorkspace();
+    expect(section("Active positions").querySelector("table [data-earn-vault-balance]")).toBeNull();
+    expect(screen.queryByText("$125.25")).toBeNull();
+
+    await act(async () => {
+      answer();
+      await answered;
+    });
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+  });
+
+  it("withholds totals when active operations go stale after a successful read", async () => {
+    renderWorkspace();
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+    vi.mocked(earnDashboardClient.operations).mockRejectedValueOnce(new Error("Feed unavailable"));
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("—"));
+    expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
+    await publishFeed([liveExit()]);
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+  });
+
+  it("withholds every total while the feed has never answered, until a refresh reads it", async () => {
+    const user = userEvent.setup();
+    const { answer } = failingFeed([liveExit()]);
+    renderWorkspace();
+
+    // Only the feed knows about the 100 USDC with the provider, so no figure may leave it out.
+    await waitFor(() => expect(summaryFigure()).toBe("—"));
+    expect(screen.getByRole("button", { name: "A position value could not be read" })).toBeTruthy();
+    expect(screen.queryByText("$125.25")).toBeNull();
+    // The row says its balance is an earlier one, and money out stays open.
+    expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
+    expect(within(liveRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")).toBe(
+      LIVE_WITHDRAW_HREF
+    );
+
+    answer();
+    await user.click(
+      within(tabRow).getByRole("button", { name: /Refresh positions, balances and activity/ })
+    );
+    await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
+    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+  });
+
+  it("claims no empty list while the feed has never answered, and Retry reads it again", async () => {
+    const user = userEvent.setup();
+    emptyLivePosition();
+    const { answer } = failingFeed([liveExit()]);
+    render(workspaceElement("strategies", <RetryReads />));
+    await waitFor(() =>
+      expect(section("Active positions").textContent).toContain("Positions could not be loaded")
+    );
+    // A position the shelf no longer lists stays in its own block.
+    expect(section("No longer offered").textContent).toContain("Retired provider vault");
+
+    answer();
+    await user.click(screen.getByRole("button", { name: "Retry reads" }));
+    await waitFor(() => expect(liveStatus()).toBe("Withdrawal pending100.00 USDC"));
   });
 
   it("opens a pending movement's review as its one dialog, named by its holding", async () => {
@@ -2234,9 +2404,10 @@ describe("EarnHoldingsWorkspace", () => {
     expect(mocks.review?.name).toBe("Steakhouse USDC");
     expect(mocks.review?.shareMint).toBe(SHARE_MINT);
     expect(mocks.review?.canAct).toBe(true);
-    // The live position keeps its own exit, so its review offers no recovery while the request
-    // is open.
-    expect(mocks.review?.onRecover).toBeUndefined();
+    // Cancelling it opens where every other surface opens it.
+    expect(
+      `/dashboard/prj_test_sandbox${mocks.review?.cancelHref?.replace("/dashboard", "")}`
+    ).toBe(LIVE_CANCEL_HREF);
 
     // The workspace stays mounted across its tabs, so the open review survives a switch.
     view.rerender(workspaceElement("strategies"));
@@ -2265,10 +2436,10 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it("opens a linked preparation's review, which Activity never lists, and spends the link", async () => {
-    renderLinkedActivity("route-choice", [
-      liveExit({ id: "route-choice", status: "prepared", nextAction: { type: "select_option" } }),
+    renderLinkedActivity("under-review", [
+      liveExit({ id: "under-review", status: "prepared", nextAction: { type: "submit" } }),
     ]);
-    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review route-choice"));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review under-review"));
     expect(window.location.search).toBe("?tab=movements");
   });
 
@@ -2278,47 +2449,25 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("reopens an escrowed exit from its review once the holdings table drops the position", async () => {
-    const view = renderWorkspace();
-    // The exited fixture holds no shares, so its row and exit are gone from the table.
-    expect(screen.queryByText("Exited provider vault")).toBeNull();
-    await observe(escrowedExit());
-    view.rerender(workspaceElement("movements"));
-    act(() => coreFeed?.onReview(escrowedExit()));
-    // The dialog module loads on demand, behind its loading frame.
+  it("reviews the cancellation in place of a withdrawal being cancelled", async () => {
+    renderWorkspace("movements");
+    const exit = liveExit();
+    await publishFeed(testWithdrawalBeingCancelled(exit, { status: "awaiting_signature" }));
+    act(() => coreFeed?.onReview(exit));
     await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toBe("Review escrowed-exit")
+      expect(screen.getByRole("dialog").textContent).toBe("Review cancel-live-exit")
     );
-    expect(mocks.review?.name).toBe("Exited provider vault");
-    expect(mocks.review?.canAct).toBe(true);
-    const recover = mocks.review?.onRecover;
-    if (!recover) throw new Error("Expected Recovery options");
+    // Closing it hands focus back to the withdrawal's row, the only one Activity lists.
+    expect(mocks.review?.rowId).toBe("live-exit");
+    expect(mocks.review?.name).toBe("Steakhouse USDC");
 
-    // Recovery options replaces the review with the recovery of that position, back to the
-    // movement it was pressed in.
-    act(() => recover());
-    await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toBe("Recover Exited provider vault")
-    );
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(mocks.recovery?.position.id).toBe("earn_vault_position_exited");
-    expect(mocks.recovery?.fromOperationId).toBe("escrowed-exit");
-
-    // Closing the dialog leaves the review's recovery in place.
-    act(() => mocks.recovery?.onClose());
-    expect(screen.queryByRole("dialog")).toBeNull();
-    mocks.review = undefined;
-    act(() => coreFeed?.onReview(escrowedExit()));
-    await waitFor(() => expect(mocks.review?.onRecover).toBeDefined());
-    act(() => mocks.review?.onClose());
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    // A holding row's exit afterwards opens that position's own withdrawal, not the recovery.
-    view.rerender(workspaceElement("strategies"));
-    expect(
-      within(livePositionRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")
-    ).toBe(LIVE_WITHDRAW_HREF);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // Once it has cancelled the withdrawal, the review is the withdrawal's again.
+    await publishFeed([
+      testCancellation(exit, { status: "completed", nextAction: null }),
+      { ...exit, status: "cancelled", nextAction: null, canCancel: false },
+    ]);
+    expect(screen.getByRole("dialog").textContent).toBe("Review live-exit");
+    expect(mocks.review?.operation.status).toBe("cancelled");
   });
 
   it("keeps the vault exit verb live in production, where deposits are closed", () => {

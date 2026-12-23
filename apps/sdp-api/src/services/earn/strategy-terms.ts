@@ -6,7 +6,7 @@ import {
   parseDecimalAmount,
   TokenAmountError,
 } from "@sdp/solana/amount";
-import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
+import { EARN_PREPARATION_REFUSAL, EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { AppError, badRequest } from "@/lib/errors";
 import { invalidField } from "@/lib/field-errors";
@@ -89,8 +89,13 @@ export function strategySharesForTokenAmount(input: {
       throw badRequest("Withdrawal token amount is out of range or has unsupported precision");
     throw error;
   }
-  if (value <= 0n || amount <= 0n || amount > value)
-    throw badRequest("Withdrawal exceeds the live strategy token value");
+  if (value <= 0n || amount <= 0n)
+    throw badRequest("Withdrawal and position values must be positive");
+  if (amount > value)
+    throw badRequest(
+      "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+      { reason: EARN_PREPARATION_REFUSAL.withdrawalLimit }
+    );
   const shares = parseDecimalAmount(input.shares, input.shareDecimals);
   const units = (shares * amount) / value;
   if (units <= 0n) throw badRequest("Withdrawal is smaller than one strategy share unit");

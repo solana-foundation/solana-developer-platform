@@ -8,7 +8,6 @@ import {
   type EarnWithdrawLimit,
   type EarnWithdrawRequestInput,
   earnPositionOutgoing,
-  earnWithdrawalRecoveryRequest,
   earnWithdrawalRequest,
   earnWithdrawLimit,
   earnWithdrawMax,
@@ -19,7 +18,7 @@ const TOKEN = "usdc-mint";
 const INTERMEDIATE = "wylds-mint";
 
 type LimitPosition = Parameters<typeof earnWithdrawLimit>[0];
-type RequestPosition = Parameters<typeof earnWithdrawalRecoveryRequest>[1];
+type RequestPosition = Parameters<typeof earnWithdrawalRequest>[1];
 
 const PAR_INTERMEDIATE = {
   mint: INTERMEDIATE,
@@ -30,7 +29,6 @@ const PAR_INTERMEDIATE = {
 
 const POSITION: RequestPosition = {
   id: "position-1",
-  provider: "veda",
   custodyWalletId: "wallet-1",
   tokenMint: TOKEN,
 };
@@ -370,7 +368,7 @@ describe("earnWithdrawalRequest", () => {
     const { intent, fingerprint } = earnWithdrawalRequest(
       "project-1",
       POSITION,
-      input({ amount: "10.00", max: { kind: "all" } })
+      input({ amount: "10.00", max: { kind: "all", shares: "3" } })
     );
     expect(intent.amount).toStrictEqual({ kind: "all" });
     expect(fingerprint).toBe(
@@ -475,67 +473,10 @@ describe("earnWithdrawalRequest", () => {
       earnWithdrawalRequest("project-1", { ...POSITION, tokenMint: "other-mint" }, input({})),
       earnWithdrawalRequest("project-1", POSITION, input({ amount: "6" })),
       earnWithdrawalRequest("project-1", POSITION, input({ unit: "shares" })),
-      earnWithdrawalRequest("project-1", POSITION, input({ max: { kind: "all" } })),
+      earnWithdrawalRequest("project-1", POSITION, input({ max: { kind: "all", shares: "3" } })),
       earnWithdrawalRequest("project-1", POSITION, input({ slippageBps: 100 })),
       earnWithdrawalRequest("project-1", POSITION, input({ route: "solver_queue" })),
     ].map((request) => request.fingerprint);
     expect(new Set([base, ...changed]).size).toBe(changed.length + 1);
-  });
-});
-
-describe("earnWithdrawalRecoveryRequest", () => {
-  it("asks for All at the default tolerance, under the key the withdraw form's All claims", () => {
-    const policy = { quoteRequired: true, defaultToleranceBps: 50 } as const;
-    const recovery = earnWithdrawalRecoveryRequest("project-1", POSITION, undefined, policy);
-    expect(recovery.intent).toStrictEqual({
-      kind: "earn.withdraw",
-      positionId: "position-1",
-      amount: { kind: "all" },
-      slippageBps: 50,
-    });
-    expect(recovery.fingerprint).toBe(
-      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,null,true,"token","50",null]'
-    );
-    const all = earnWithdrawalRequest("project-1", POSITION, {
-      source: "shares",
-      amount: "10.00",
-      max: { kind: "all" },
-      unit: "token",
-      slippageBps: 50,
-      route: undefined,
-    });
-    expect(all).toStrictEqual(recovery);
-  });
-
-  it("asks for All with no tolerance for a vault exit that applies no minimum", () => {
-    const recovery = earnWithdrawalRecoveryRequest("project-1", POSITION);
-    expect(recovery.intent).toStrictEqual({
-      kind: "earn.withdraw",
-      positionId: "position-1",
-      amount: { kind: "all" },
-    });
-  });
-
-  it("names the exit taken after SDP refused the one it tried", () => {
-    const { intent, fingerprint } = earnWithdrawalRecoveryRequest(
-      "project-1",
-      POSITION,
-      "solver_queue"
-    );
-    expect(intent.route).toBe("solver_queue");
-    expect(JSON.parse(fingerprint)).toStrictEqual([
-      "project-1",
-      "prepare",
-      "withdraw",
-      "position-1",
-      "wallet-1",
-      "usdc-mint",
-      false,
-      null,
-      true,
-      "token",
-      null,
-      "solver_queue",
-    ]);
   });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { SDP_TERMS } from "@sdp/types/mainnet-access";
+import { SDP_TERMS, sdpTermsRuns } from "@sdp/types/mainnet-access";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
@@ -20,6 +20,16 @@ import TermsPage from "./page";
 async function renderPage() {
   const html = renderToStaticMarkup(await TermsPage());
   return new DOMParser().parseFromString(html, "text/html");
+}
+
+/** Every paragraph and list item of the terms. */
+function termsTexts(): string[] {
+  return SDP_TERMS.sections.flatMap((section) =>
+    section.blocks.flatMap((block) => {
+      if (block.kind === "list") return block.items;
+      return block.kind === "paragraph" ? [block.text] : [];
+    })
+  );
 }
 
 describe("TermsPage", () => {
@@ -47,14 +57,25 @@ describe("TermsPage", () => {
       section.blocks.flatMap((block) => (block.kind === "list" ? block.items : []))
     );
     expect(doc.querySelectorAll("li")).toHaveLength(items.length);
-    expect(doc.querySelector("strong")?.textContent).toBe("Company");
+    expect(Array.from(doc.querySelectorAll("strong"), (run) => run.textContent)).toEqual(
+      termsTexts().flatMap((text) =>
+        sdpTermsRuns(text).flatMap((run) => (run.bold ? [run.text] : []))
+      )
+    );
     expect(doc.body.textContent).not.toContain("**");
+  });
+
+  it("links the Privacy Policy's address", async () => {
+    const doc = await renderPage();
+    const address = "https://solana.com/privacy-policy";
+    expect(termsTexts().join("\n")).toContain(address);
+    expect(doc.querySelector(`a[href="${address}"]`)?.textContent).toBe(address);
   });
 
   it("keys every block uniquely", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await renderPage();
-    expect(error.mock.calls.flat().join("\n")).not.toContain("same key");
+    expect(error.mock.calls.flat().join("\n")).not.toMatch(/same key|unique "key"/);
     error.mockRestore();
   });
 });

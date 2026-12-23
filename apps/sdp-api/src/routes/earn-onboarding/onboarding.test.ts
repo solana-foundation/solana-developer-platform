@@ -1,4 +1,8 @@
-import { wisdomTreeOnboardingClient } from "@sdp/earn/providers/wisdomtree/onboarding";
+import {
+  wisdomTreeOnboardingClient,
+  wisdomTreeWalletRegistrationMessage,
+} from "@sdp/earn/providers/wisdomtree/onboarding";
+import { generateKeyPairSigner, getBase58Decoder, signBytes } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
@@ -26,6 +30,14 @@ const application = {
   },
 };
 const db = getDb(env);
+function get(path: string) {
+  return app.request(
+    `${base}/${path}`,
+    { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+    bindings
+  );
+}
+
 function post(path: string, body: Record<string, unknown>, key: string) {
   return app.request(
     `${base}/${path}`,
@@ -113,9 +125,65 @@ describe("Earn onboarding HTTP boundary", () => {
     expect(replay.status).toBe(200);
     expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await replay.text()).not.toMatch(/DO-NOT-PERSIST|tax_id/);
+    const changed = { ...application.application, org_details: { name: "Changed" } };
+    expect((await post("cp_http", { application: changed }, "create-http")).status).toBe(422);
     expect(wisdomTreeOnboardingClient.saveBusiness).toHaveBeenCalledTimes(1);
     const rows = await db.prepare("SELECT * FROM idempotency_keys").all();
     expect(JSON.stringify(rows)).not.toMatch(/DO-NOT-PERSIST|tax_id/);
+  });
+  it("reads a form, saves the application and answers a correction", async () => {
+    const form = await get("forms/business");
+    expect(form.status).toBe(200);
+    expect(await form.json()).toMatchObject({ data: { form: { can_create: true } } });
+    expect((await post("cp_http", application, "create")).status).toBe(200);
+    vi.spyOn(wisdomTreeOnboardingClient, "getBusiness").mockResolvedValue({
+      org_guid: childGuid,
+      onboarding_status: "needs_resubmission",
+      sensitive_data_redacted: true,
+      resubmission_reasons: [{ id: 7 }],
+    });
+    const status = await get("cp_http");
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({
+      data: { state: "linked", corrections: [{ id: 7 }] },
+    });
+    vi.spyOn(wisdomTreeOnboardingClient, "answerCorrection").mockResolvedValue({
+      reason: { id: 7, requiredAction: "explanation", partnerResubmitted: true },
+    });
+    const answer = await post("cp_http/corrections/7", { explanation: "Updated" }, "correct");
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      data: { counterpartyId: "cp_http", reasonId: 7, answered: true },
+    });
+  });
+  it("registers an external wallet with proof for the linked business", async () => {
+    expect((await post("cp_http", application, "create")).status).toBe(200);
+    vi.spyOn(wisdomTreeOnboardingClient, "getModerator").mockResolvedValue({
+      guid: moderatorGuid,
+      client_organizations: [{ guid: childGuid }],
+    });
+    vi.spyOn(wisdomTreeOnboardingClient, "getBusiness").mockResolvedValue({
+      org_guid: childGuid,
+      onboarding_status: "active",
+      sensitive_data_redacted: true,
+    });
+    vi.spyOn(wisdomTreeOnboardingClient, "registerSolanaWallet").mockResolvedValue({});
+    const { address: owner, keyPair } = await generateKeyPairSigner();
+    const message = wisdomTreeWalletRegistrationMessage(
+      {
+        organizationId: TEST_ORG.id,
+        projectId: "prj_onboarding_http",
+        environment: "sandbox",
+        counterpartyId: "cp_http",
+      },
+      owner
+    );
+    const signature = getBase58Decoder().decode(await signBytes(keyPair.privateKey, message));
+    const result = await post("cp_http/wallets", { owner, signature }, "register");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      data: { counterpartyId: "cp_http", owner, registered: true },
+    });
   });
   it("checks the parent before even an idempotent replay", async () => {
     expect((await post("cp_http", application, "owned-replay")).status).toBe(200);

@@ -135,21 +135,23 @@ async function getTransactionSigners(): Promise<{
   };
 }
 
+/** A refusal after a lost attempt proves nothing, so the lost one is reported. */
 async function retryUncertainSubmit<T>(submit: () => Promise<T>): Promise<T> {
-  let lastError: unknown;
+  let lost: unknown;
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       return await submit();
     } catch (error) {
-      lastError = error;
-      if (error instanceof SdpApiError && error.status < 500) throw error;
+      if (error instanceof SdpApiError && error.status < 500)
+        throw lost ?? error;
+      lost = error;
       if (attempt < 2)
         await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
     }
   }
 
-  throw lastError;
+  throw lost;
 }
 
 /** What a preparation may add to its request; an absent term is omitted, never sent empty. */
@@ -301,15 +303,4 @@ export async function cancelCoreOperation(id: string, idempotencyKey: string) {
   const client = new EmbeddedYieldClient(getConfig());
   await getOwnedOperation(client, id, (await getDemoSigner()).address);
   return client.cancelOperation(id, idempotencyKey);
-}
-
-/** Preparing a selected route or replacement terms never requests a signature. */
-export async function refreshCoreOperation(
-  id: string,
-  action: { actionId: string; version: number; optionId?: string },
-  idempotencyKey: string
-) {
-  const client = new EmbeddedYieldClient(getConfig());
-  await getOwnedOperation(client, id, (await getDemoSigner()).address);
-  return client.refreshOperation(id, action, idempotencyKey);
 }

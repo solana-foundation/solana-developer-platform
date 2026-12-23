@@ -74,11 +74,20 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `held`, never claimed again; it stays pinned, and
 `PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
+A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
+searched. Use the signature saved with that slot (0342) as the next pass's
+exclusive bound. An older worker can advance either signature alone. Ignore
+a saved head slot if its signature no longer matches the pass in progress.
+`waitsForEarlierDeposit` holds back a withdrawal from discovered shares until
+each earlier deposit scan searches through its slot. Once an attempt has
+`execution_requested_at`, the worker must record or fail the deposit first,
+even while the operation still says `prepared`.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in
-`terms.options`; a recovery is reviewed alone. Readers find the reviewed route
+`terms.options`; a cancellation lists only itself. Readers find the reviewed
+route
 through `preparedWithdrawalOption` (`terms.selectedOptionId` when a row has it,
 else an older row's only option), and SQL that checks a reviewed route mirrors
 it. Later refreshes preserve that route or fail if it is unavailable. No
@@ -91,16 +100,18 @@ matches the current action. For `operations.transaction_summary`, match
 the action ID, version and source wallet. An older revision can replace
 the action without touching this column.
 
-Refresh and public cancellation are preparation-only. Both serialize against
+Refresh and `cancelPreparation` are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the
-operation's history. A definitive signing refusal or proven nonexecution makes
+operation's history. Cancelling a withdrawal its provider holds is a second
+operation and never reopens the first. A definitive signing refusal or proven
+nonexecution makes
 the operation terminal `failed`; retrying needs a new request/key. An uncertain
 outcome cannot authorize a replacement or another operation.
 
-`canCancel` derives from durable operation state and every prior attempt.
-Public cancellation cannot follow any accepted submit. An exposed owner
-transaction with an unknown outcome also keeps it false. Route permissions
-remain separate.
+`canCancel` derives from durable operation state and every prior attempt, then
+from the request row once a provider holds the withdrawal. An exposed owner
+transaction with an unknown outcome keeps it false. Route permissions remain
+separate.
 Provider cleanup for permission loss or expiry does not reopen this capability.
 
 `createOrReplay` locks the configured project's deposit allowance by scope
@@ -157,6 +168,19 @@ Things that will bite:
   authorized. Custody rows carry no owner address and can carry a null or
   sibling project stamp, so either filter drops deposits, and a dropped
   deposit reads as yield.
+- **A period values a movement the way the lifetime ledger does.**
+  `SETTLED_MOVEMENT_SQL` serves both `aggregatePositionLedgers` and
+  `sumCustomerSettlements` (`earn-customer-totals.repository.ts`), and a test
+  holds an open period equal to the lifetime figures. That query reads each
+  position's movements through `CROSS JOIN LATERAL`: row security hides row
+  counts from the planner, and a plain join compared every position with every
+  movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
+  hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
+  Keep the receipt and quote lookups keyed by attempt ID. Under tenant row
+  security, PostgreSQL can otherwise rescan every fee or action per deposit.
+  Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
+  Movements and queued actions store it in `failure_code`. A redemption release
+  uses the matching operation's error and `updated_at` for its current action.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino
@@ -177,19 +201,22 @@ Things that will bite:
   as a vault deposit.
 - **An async payout is unique by durable request, not transaction signature.**
   Migration 0119 adds `withdrawal_request_id` to observed payout rows; a solver
-  transaction may fulfill several requests. Initiated movements retain their
-  signature uniqueness. Apply the migration before deploying the writer and
-  retain it on rollback. Migration 0123 clears `request_id` on new or updated
-  observed payouts, including writes from the previous API revision, so they
-  cannot reserve an initiated command's key. Initiated movements still require
-  a caller key and keep the existing unique indexes. Historical settled rows
-  and amounts are not rewritten; see ADR 0005 for rollout and recovery rules.
+  transaction may fulfill several requests. `fulfilledQueueReference` names each
+  by the signature that opened it, and refuses a paid one without it: a wallet's
+  Hastra redemptions all reuse one request address. Initiated movements retain
+  their signature uniqueness. Apply the migration before deploying the writer
+  and retain it on rollback. Migration 0123 clears `request_id` on new or
+  updated observed payouts, including writes from the previous API revision, so
+  they cannot reserve an initiated command's key. Initiated movements still
+  require a caller key and keep the existing unique indexes. Historical settled
+  rows and amounts are not rewritten; see ADR 0005 for rollout and recovery
+  rules.
 - **Provider reads cannot reopen an active cancellation.** Normal request
   advancement to an eligible state excludes active cancel actions. Only atomic
   action-failure recovery may reopen it. A failed create cannot discard a
   request once its nonce, creation timestamp or durable provider observation
-  establishes existence. These are internal provider lifecycle constraints,
-  not a public post-submit cancellation flow.
+  establishes existence. `/cancel` starts one only from
+  `EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS`.
 - **Expired owner-signed builds remain recovery records.** Cleanup releases their
   reservations, retaining the unsigned message, tenant, owner and terms. A
   late submit verifies the signed message before consuming the build, and only
@@ -212,9 +239,16 @@ Things that will bite:
   two distinct endpoints answering. One endpoint leaves it pending; a pooled
   null can come from a lagging or pruned backend. After acceptance, the release
   immutability trigger lets only that write-once marker and finality change.
-- **Finalized releases supersede tracking, not financial history.** The exact
-  finalized release fence makes the earlier operation terminal with
-  `REDEMPTION_SUPERSEDED` and no payout claim. Covered requests and actions leave
+- **Finalized releases end tracking, not financial history.** The exact
+  creation immediately before a cancellation is recorded once in
+  `earn_redemption_release_proofs`. The reviewed creation alone proves nothing.
+  The sweep checks earlier releases and repairs only proven superseded failures.
+  The finalized release ends the operation it cancelled as `cancelled`, and
+  any earlier one it covers with `REDEMPTION_SUPERSEDED`; neither claims a
+  payout. Their rows keep an open status, so a read asking whether a request is
+  still open must also exclude released ones
+  (`CURRENT_REDEMPTION_RELEASED_AT_SQL` for balances and earnings, the covers
+  predicate for closure). Covered requests and actions leave
   sweep queues, and cannot regain address occupancy after another release
   fails. Their original financial rows retain the previous status and evidence
   so a rolling previous revision can still read them.
@@ -227,6 +261,24 @@ Things that will bite:
   without prior SDP history; repeated cancellations never add the same tokens.
   Open and unknown requests reserve their amounts separately, never a second time
   through retained backing.
+- **A missing network fee is unknown, never zero.**
+  `operation_attempt_network_fees` (0328) holds what a landed transaction paid
+  the network and who paid it: one row per attempt, first write wins, and only
+  when the receipt's fee payer is the one the attempt's own build names. A null
+  `landed_at` means no read had the block time yet, and only a later read fills
+  it. `recordNetworkFee` (`../../services/earn/network-fees.ts`) writes it from
+  the receipt settlement already read. A new path that reads one of our receipts
+  passes it there, repairs, provider settlement and operator recovery included,
+  and never reads one for the fee. Call it before settlement commits, so a
+  crash in between reads the receipt again. A path that never reads it twice,
+  like the owner scan, calls `recordNetworkFeeWithin` in the settling
+  transaction instead. It is reporting only: a failed write logs
+  `sdp_api_earn_network_fee_write_failed`, settlement carries on, and nothing
+  that moves money reads the table. Known gaps: anything that landed before
+  0328 and was not read again, a date only Kamino's deposit repair could fill,
+  an owner's own broadcast or a custody execution that failed on chain, a
+  custody execution another account paid for, and a queued cancel proven by its
+  closing event instead of its receipt.
 - **Ids are heterogeneous by design.** History keeps the ids the projection
   preserved, so nothing may parse an id for its kind — read `execution_model`.
 - **`getUnsettledVaultMovementStats` duplicates `claimUnsettledVaultMovements`'
@@ -337,7 +389,21 @@ queued obligations. Keep the missing-valuation predicate aligned with
 ledger scan. A failed query must not publish healthy zeros. Provider settlement
 holds leave the provider poll/delivery queues and appear in `provider_hold` with
 a persistent `held_count`. A malformed present hold throws; it never reads as
-an absent hold or authorizes automatic settlement.
+an absent hold or authorizes automatic settlement. An open provider order's
+report status lives in `provider_data.providerReport`, from
+`EARN_PROVIDER_REPORT_STATUSES` (`@sdp/types/earn-provider-orders`); none
+recorded means `expected`. Read it through `EARN_PROVIDER_REPORT_STATUS_SQL`.
+The claim, the health rows and the guarded writes share
+`EARN_OPEN_PROVIDER_ORDER_SQL`, so they agree on which orders are open.
+`provider_delivery` counts `expected` orders and `provider_unreported` counts
+`unreported` ones; both stay in `provider_poll`. That row and the claim, which
+takes the most overdue order first, share `EARN_PROVIDER_ORDER_DUE_AT_SQL`, so an
+hourly check never reads as late.
+
+The `operations` queue includes pinned withdrawals waiting on earlier deposits.
+Their deadline is two hours after `owner_scan_waiting_since` (0340). Keep the
+predicate aligned with the partial index in 0341. A new scan lease never
+restarts the timer.
 
 ## Ramps: status pull queue
 

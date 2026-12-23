@@ -866,7 +866,7 @@ const toParsedInstruction = (ix: JsonParsedInstruction): ParsedInstruction =>
         info: null,
       };
 
-const toParsedTokenBalance = (balance: JsonParsedTokenBalance): ParsedTokenBalance => ({
+export const toParsedTokenBalance = (balance: JsonParsedTokenBalance): ParsedTokenBalance => ({
   accountIndex: Number(balance.accountIndex),
   mint: balance.mint,
   owner: balance.owner ?? null,
@@ -910,6 +910,30 @@ const tokenAmount = z
   .regex(/^\d{1,20}$/)
   .transform(BigInt)
   .pipe(z.uint64());
+
+/** A delegated balance may stay unchanged. Establish the pre-balance
+ * without assuming a matching post-balance or a transfer took place. */
+export function singleTokenBalanceBefore(
+  rows: readonly ParsedTokenBalance[],
+  match: TokenMatch,
+  decimals: number
+): string | undefined {
+  const balances = rows.filter(
+    (row) => row.mint === match.mint && (!row.owner || row.owner === match.owner)
+  );
+  const before = balances[0];
+  if (
+    balances.length !== 1 ||
+    !before?.owner ||
+    before.decimals !== decimals ||
+    !Number.isInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 255 ||
+    !tokenAmount.safeParse(before.amount).success
+  )
+    return;
+  return before.amount;
+}
 
 type TokenMetadataProblem =
   | "token_metadata_missing"

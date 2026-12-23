@@ -2,6 +2,7 @@ import { notImplemented } from "@sdp/earn/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Operation, OperationReference, OperationSource } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
 import { signature } from "@solana/kit";
@@ -14,6 +15,7 @@ import {
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
 import {
   isAsyncCustodySignature,
@@ -23,6 +25,7 @@ import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { verifyEarnTransactionSubmission } from "./async-custody";
 import { resolveVaultParRedemptionClient } from "./execution-registry";
+import { recordNetworkFee } from "./network-fees";
 import type {
   OperationObservationRpc,
   UnsentTransactionVerdict,
@@ -30,11 +33,15 @@ import type {
 import { earnRuntime } from "./runtime";
 import { createVaultDeadline } from "./vault-deadline";
 import { broadcastVaultTransaction } from "./vault-execution.service";
+import { releasedRedemptionCreation } from "./vault-queued-withdrawal-reconciliation.service";
 
 interface FinalizedReleaseTransaction {
   signature: string | null;
   executionResultKnown: boolean;
   error: unknown | null;
+  /** Both unset on the custody lane, which records its own receipt's fee. */
+  fee?: bigint;
+  accountKeys?: readonly string[];
   logs: readonly string[] | null;
   blockTime: string | null;
 }
@@ -48,13 +55,16 @@ type ClusterRpc = ReturnType<typeof createClusterRpc>;
  * release never ran: the same evidence an absent request create needs.
  */
 const RELEASE_ABSENCE_RECHECK_MS = 30_000;
+/** Minimum spacing between two proof attempts on one release. */
+const RELEASE_PROOF_RETRY_MS = 15 * 60 * 1_000;
+const RELEASE_PROOF_BATCH_SIZE = 25;
 const RELEASE_FAILED = {
   code: "TRANSACTION_FAILED",
-  message: "The current redemption release failed on chain",
+  message: "The cancellation failed on chain",
 };
 const RELEASE_EXPIRED = {
   code: "TRANSACTION_EXPIRED",
-  message: "The current redemption release expired before it landed",
+  message: "The cancellation expired before it landed",
 };
 
 /** One cluster client serves every chain read a release pass makes. */
@@ -92,6 +102,8 @@ export async function readFinalizedTransaction(
         signature: transaction.transaction.signatures[0] ?? null,
         executionResultKnown: transaction.meta?.err !== undefined,
         error: transaction.meta?.err ?? null,
+        fee: transaction.meta?.fee,
+        accountKeys: transaction.transaction.message.accountKeys,
         logs: transaction.meta?.logMessages ?? null,
         blockTime: transaction.blockTime?.toString() ?? null,
       };
@@ -245,7 +257,7 @@ export async function projectCurrentRedemptionRelease(
         : operation.updatedAt,
     nextAction:
       status === "settling"
-        ? { type: "wait", reason: "Waiting for the current redemption release to finalize" }
+        ? { type: "wait", reason: "Waiting for the cancellation to finalize" }
         : null,
     // Release evidence replaces an earlier pass's recovery error; a terminal operation keeps its own.
     error: isTerminalOperationStatus(operation.status) ? operation.error : null,
@@ -260,6 +272,76 @@ export async function projectCurrentRedemptionRelease(
       settlementOutcome: recovered && status === "completed" ? "recovered" : null,
     },
   };
+}
+
+/** Match the exact return against its creation. Only a finalized operator
+ * recovery may have returned a different amount from the reviewed one. */
+async function proveReleasedRedemption(
+  env: Env,
+  build: Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "environment"
+    | "provider"
+    | "release_amount"
+    | "release_creation_signature"
+    | "vault_address"
+    | "request_address"
+    | "owner_address"
+    | "share_decimals"
+    | "asset_decimals"
+    | "intermediate_mint"
+  >,
+  transaction: FinalizedReleaseTransaction,
+  mode: "settlement" | "repair"
+): Promise<string | null> {
+  if (
+    transaction.signature === null ||
+    transaction.logs === null ||
+    transaction.logs.includes("Log truncated") ||
+    transaction.blockTime === null ||
+    build.share_decimals === null ||
+    build.asset_decimals === null ||
+    build.intermediate_mint === null
+  )
+    return null;
+  const client = resolveVaultParRedemptionClient(env, build.provider, createVaultDeadline());
+  if (client === null) throw notImplemented(build.provider, "par redemptions");
+  const events = await client.decodeParRedemptionLifecycleEvents(earnRuntime(env), {
+    providerReference: build.vault_address,
+    requestAddress: build.request_address,
+    logs: transaction.logs,
+    blockTime: transaction.blockTime,
+    shareDecimals: build.share_decimals,
+    assetDecimals: build.asset_decimals,
+  });
+  const [cancellation, ...others] = events.filter(
+    (event) =>
+      event.kind === "redemptionCancelled" &&
+      event.requestAddress === build.request_address &&
+      event.owner === build.owner_address &&
+      event.intermediateMint === build.intermediate_mint
+  );
+  if (!cancellation || others.length > 0) return null;
+  const amount = cancellation.intermediateAmount;
+  const changed = build.release_amount != null && build.release_amount !== amount;
+  if (changed && mode === "settlement") return null;
+  return releasedRedemptionCreation(
+    env,
+    client,
+    {
+      environment: build.environment,
+      vault_address: build.vault_address,
+      request_address: build.request_address,
+      share_decimals: build.share_decimals,
+      asset_decimals: build.asset_decimals,
+    },
+    {
+      signature: transaction.signature,
+      owner: build.owner_address,
+      amount,
+      reviewedCreation: changed ? null : (build.release_creation_signature ?? null),
+    }
+  );
 }
 
 /** Observe only this signed cancellation, never a historical request cycle. */
@@ -300,7 +382,7 @@ export async function advanceCurrentRedemptionRelease(
       resourceRef: { kind: "earn.redemption_release", id: buildId },
       nextAction:
         status === "settling"
-          ? { type: "wait", reason: "Waiting for the current redemption release to finalize" }
+          ? { type: "wait", reason: "Waiting for the cancellation to finalize" }
           : null,
       error: status === "failed" ? error : null,
     });
@@ -348,36 +430,85 @@ export async function advanceCurrentRedemptionRelease(
   }
   if (transaction.signature !== claim.attempt.signature || !transaction.executionResultKnown)
     return update("settling");
+  const { fee, accountKeys, blockTime } = transaction;
+  await recordNetworkFee(
+    env,
+    { id: claim.attempt.id, organizationId: scope.organizationId },
+    { fee, accountKeys, blockTime }
+  );
   // A finalized error proves no instruction effects survived. The terminal
   // operation transition releases the PDA fence in the same DB transaction.
   if (transaction.error !== null) return update("failed");
-  if (
-    transaction.logs === null ||
-    transaction.blockTime === null ||
-    build.share_decimals === null ||
-    build.asset_decimals === null ||
-    build.intermediate_mint === null
-  )
-    return update("settling");
-  const client = resolveVaultParRedemptionClient(env, build.provider, createVaultDeadline());
-  if (client === null) throw notImplemented(build.provider, "par redemptions");
-  const events = await client.decodeParRedemptionLifecycleEvents(earnRuntime(env), {
-    providerReference: build.vault_address,
-    requestAddress: build.request_address,
-    logs: transaction.logs,
-    blockTime: transaction.blockTime,
-    shareDecimals: build.share_decimals,
-    assetDecimals: build.asset_decimals,
-  });
-  const cancellations = events.filter(
-    (event) =>
-      event.kind === "redemptionCancelled" &&
-      event.requestAddress === build.request_address &&
-      event.owner === build.owner_address &&
-      event.intermediateMint === build.intermediate_mint &&
-      (build.release_amount == null || event.intermediateAmount === build.release_amount)
+  const closedCreationSignature = await proveReleasedRedemption(
+    env,
+    build,
+    transaction,
+    "settlement"
   );
-  if (cancellations.length !== 1) return update("settling");
-  await repository.recordCurrentRedemptionReleaseFinalized(input);
+  // Unproven stays settling; the operator recovery runbook is the way out.
+  if (closedCreationSignature === null) return update("settling");
+  await repository.recordCurrentRedemptionReleaseFinalized({ ...input, closedCreationSignature });
   return update("completed");
+}
+
+/**
+ * Finalized releases that never recorded which redemption they closed, written by an earlier
+ * revision or an operator. Proves each from its address history, then marks cancelled the
+ * operations those proofs show were stored as superseded. Bounded and retry spaced; a release
+ * it can't prove changes nothing.
+ */
+export async function repairRedemptionReleaseOutcomes(
+  env: Env,
+  environment: SdpEnvironment,
+  now = Date.now(),
+  readTransaction: FinalizedTransactionReader = releaseChainReads().readTransaction
+): Promise<void> {
+  const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
+  const releases = await repository.claimUnprovenRedemptionReleases({
+    environment,
+    retryBefore: new Date(now - RELEASE_PROOF_RETRY_MS).toISOString(),
+    limit: RELEASE_PROOF_BATCH_SIZE,
+  });
+  let failures = 0;
+  for (const release of releases) {
+    try {
+      const transaction = await readTransaction(release.signature);
+      if (
+        !transaction ||
+        transaction.signature !== release.signature ||
+        !transaction.executionResultKnown ||
+        transaction.error !== null
+      )
+        continue;
+      const { fee, accountKeys, blockTime } = transaction;
+      await recordNetworkFee(
+        env,
+        { id: release.attempt_id, organizationId: release.organization_id },
+        { fee, accountKeys, blockTime }
+      );
+      const closedCreationSignature = await proveReleasedRedemption(
+        env,
+        release,
+        transaction,
+        "repair"
+      );
+      if (closedCreationSignature !== null)
+        await repository.recordRedemptionReleaseClosedCreation({
+          organizationId: release.organization_id,
+          environment: release.environment,
+          transactionId: release.id,
+          closedCreationSignature,
+        });
+    } catch (error) {
+      failures += 1;
+      logEvent("error", {
+        event: "sdp_api_earn_redemption_release_proof_failed",
+        environment,
+        transaction_id: release.id,
+        ...describeError(error),
+      });
+    }
+  }
+  await repository.cancelProvenSupersededOperations({ environment });
+  if (failures > 0) throw internalError(`Redemption release checks failed: ${failures}`);
 }

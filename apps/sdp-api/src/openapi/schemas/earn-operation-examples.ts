@@ -40,7 +40,6 @@ const DEPOSIT_PREPARED: Operation = {
     strategyId: EARN_EXAMPLE_IDS.strategy,
     source: OWNER,
     amount: { mint: USDC, value: "100" },
-    slippageBps: 50,
   },
   actionId: "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
   version: 1,
@@ -203,12 +202,16 @@ const WITHDRAWAL_CANCELLED: Operation = {
   ...WITHDRAWAL_ROUTE_SWITCHED,
   status: "cancelled",
   nextAction: null,
+  resourceRef: {
+    kind: "operation.preparation",
+    id: "earn_wallet_withdrawal_request_transaction_5a7c9e1b-3d62-4c6a-8e0b-2d4f3c5e7a9b",
+  },
   canCancel: false,
   cancelRequestedAt: "2026-11-21T09:31:05.000Z",
   updatedAt: "2026-11-21T09:31:05.000Z",
 };
 
-/** A devnet Veda request past its payment window with its shares still in escrow. */
+/** A devnet Veda request no solver paid in time, so it can be cancelled for its shares. */
 const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   ...WITHDRAWAL_ROUTE_SWITCHED,
   id: "op_9300c970-88b6-4d86-bbaa-a096d3903869",
@@ -230,7 +233,7 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
     kind: "earn.withdrawal_request",
     id: "earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42",
   },
-  canCancel: false,
+  canCancel: true,
   result: {
     positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
     source: EARN_QUEUED_POSITION_EXAMPLE.source,
@@ -238,6 +241,7 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
       "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
     settledAmount: null,
     settlementOutcome: null,
+    requestAmount: QUEUED_EXIT.amount,
     withdrawalRequest: {
       status: "expired_cancelable",
       paymentCanStartAt: "2026-11-22T09:30:45.000Z",
@@ -247,6 +251,44 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   updatedAt: "2026-11-25T09:31:00.000Z",
 };
 
+const CANCEL_EXPIRED = {
+  id: "recover_expired_escrow:earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42",
+  label: "Cancel withdrawal",
+  settlement: "instant",
+  estimatedSeconds: null,
+  mechanism: "recover_expired_escrow",
+  amount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
+  minimum: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
+} as const;
+
+/** The second operation, which returns that request's shares once its owner signs it. */
+const CANCEL_PREPARED: Operation = {
+  ...WITHDRAWAL_PREPARED,
+  id: "op_c1a7e3f5-2b4d-4a6c-9e8f-7d5b3a1c0e92",
+  intent: {
+    kind: "earn.withdraw",
+    positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
+    amount: { kind: "all" },
+  },
+  actionId: "opa_7b9d1f3a-5c2e-4d8b-a0f6-4e6c8a2b0d13",
+  terms: {
+    ...WITHDRAWAL_PREPARED.terms,
+    inputAmount: CANCEL_EXPIRED.amount,
+    description:
+      "Cancel the expired withdrawal of 25.42 shares. The shares return to the wallet and nothing is paid out.",
+    estimate: CANCEL_EXPIRED.amount,
+    minimum: CANCEL_EXPIRED.minimum,
+    options: [CANCEL_EXPIRED],
+    selectedOptionId: CANCEL_EXPIRED.id,
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_e4b2a0c8-6f1d-4e3b-8a5c-9d7f1b3e5a26",
+  },
+  createdAt: "2026-11-25T09:40:00.000Z",
+  updatedAt: "2026-11-25T09:40:00.000Z",
+};
+
 /** One realistic response per operation route, each checked against the public schema. */
 export const EARN_OPERATION_EXAMPLES = {
   deposit: DEPOSIT_PREPARED,
@@ -254,6 +296,8 @@ export const EARN_OPERATION_EXAMPLES = {
   submit: DEPOSIT_QUEUED,
   refresh: WITHDRAWAL_ROUTE_SWITCHED,
   cancel: WITHDRAWAL_CANCELLED,
+  /** `/cancel` once the provider holds the withdrawal: a new operation, not the original. */
+  cancelHeld: CANCEL_PREPARED,
   get: WITHDRAWAL_ESCROW_EXPIRED,
   list: { operations: [WITHDRAWAL_ESCROW_EXPIRED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
