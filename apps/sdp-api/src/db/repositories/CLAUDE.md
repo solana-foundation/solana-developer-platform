@@ -168,6 +168,8 @@ Things that will bite:
   counts from the planner, and a plain join compared every position with every
   movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
   hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
+  Keep the receipt and quote lookups keyed by attempt ID. Under tenant row
+  security, PostgreSQL can otherwise rescan every fee or action per deposit.
   Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
   Movements and queued actions store it in `failure_code`. A redemption release
   uses the matching operation's error and `updated_at` for its current action.

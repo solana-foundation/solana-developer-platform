@@ -200,7 +200,7 @@ export const customerTotalsSchema = z.object({
       })
     )
     .describe(
-      "One entry per deposit token customers have used. Amounts are zero when nothing settled in the period."
+      "One entry per deposit token in positions tracked in Customers. Amounts are zero when nothing settled for those positions in the period."
     ),
   networkFees: z
     .object({
@@ -209,7 +209,7 @@ export const customerTotalsSchema = z.object({
       sponsored: customerNetworkFeeSchema.describe("Paid by SDP."),
     })
     .describe(
-      "Solana network fees by payer, excluding account rent. Recorded fees use the block time. Quoted and unknown fees use the UTC day SDP observed the outcome. Failed transactions count only when SDP knows they landed."
+      "Solana network fees by payer for all external wallets, including withdrawals from untracked positions. Excludes account rent. Recorded fees use the block time. Quoted and unknown fees use the UTC day SDP observed the outcome. Failed transactions count only when SDP knows they landed."
     ),
   coverage: z
     .object({

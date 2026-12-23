@@ -208,7 +208,7 @@ function TotalsNote({ read }: { read: CustomerTotalsRead }) {
   const { totals } = read;
   return [
     ...(read.status === "failed" ? [t("DashboardMarkets.customers.totalsStale")] : []),
-    ...(nothingSettled(totals) ? [t("DashboardMarkets.customers.nothingSettled")] : []),
+    ...(nothingSettled(totals) ? [t("DashboardMarkets.customers.noTrackedSettlements")] : []),
     ...GAPS.flatMap(({ count, one, many }) => {
       const value = totals.coverage[count];
       return value ? [t(value === 1 ? one : many, { count: value.toLocaleString(locale) })] : [];
@@ -264,7 +264,7 @@ function PeriodTotals({
           ))}
         </TotalsGroup>
         <TotalsGroup
-          hint={t("DashboardMarkets.customers.networkFeesHint")}
+          hint={t("DashboardMarkets.customers.networkFeeScopeHint")}
           title={t("DashboardMarkets.customers.networkFees")}
         >
           {FEE_ROWS.map(({ payer, label }) => (
@@ -301,7 +301,7 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
   const period = readCustomerPeriod(from, to, now);
   return (
     <RecordBlock
-      hint={t("DashboardMarkets.customers.periodTotalsHint")}
+      hint={t("DashboardMarkets.customers.periodScopeHint")}
       title={t("DashboardMarkets.customers.periodTotals")}
     >
       <PeriodControls period={period} />

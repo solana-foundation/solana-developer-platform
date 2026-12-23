@@ -299,6 +299,22 @@ describe("customer settlement totals", () => {
     ]);
   });
 
+  it("counts the fee but excludes a withdrawal from an untracked position of the same wallet", async () => {
+    const tracked = await seedHolding("tracked", "usdc");
+    await seedDeposit("deposit", tracked, "10", { settled_at: DAY_BEFORE });
+    const imported = await seedHolding("imported", "usdc");
+    await getDb(env).execute(
+      "UPDATE earn_positions SET cost_basis_known = false WHERE id = 'imported'"
+    );
+    await seedWithdrawal("exit", imported, "7");
+    await seedFee("exit", "6000");
+
+    expect(await settlements(WEEKEND)).toEqual([
+      { token_mint: "usdc", deposits: "0", withdrawals: "0", unvalued_count: 0 },
+    ]);
+    expect(await networkFees(WEEKEND)).toEqual({ "actual network_wallet": ["0.000006", 1] });
+  });
+
   it("counts a settlement with an unreadable date only while the period is open", async () => {
     const veda = await seedHolding("veda", "usdc");
     await seedDeposit("dated", veda, "1");
@@ -401,7 +417,125 @@ async function networkFees(period: CustomerPeriod = {}, tenant = scope) {
   );
 }
 
+/** One recorded fee per ten deposits. Every attempt has a quote. */
+async function seedFeeHistory() {
+  const db = getDb(env);
+  const holding = await seedHolding("history", "usdc");
+  await db.execute(
+    `INSERT INTO operations
+       (id, organization_id, project_id, environment, kind, status, intent, source, principal,
+        action_principal, request_key, fingerprint, action_id, terms)
+     SELECT 'op_' || i, ?, ?, ?, 'earn.deposit', 'completed', '{"kind":"earn.deposit"}',
+            '{}', '{}', '{}', 'attempt_' || i, 'fingerprint', 'action_' || i, ?::jsonb
+       FROM generate_series(1, 2000) i`,
+    [
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+      JSON.stringify({
+        fees: [{ kind: OPERATION_NETWORK_FEE_KIND.partner, mint: SOL_MINT, value: "0.000005" }],
+      }),
+    ]
+  );
+  await db.execute(
+    `INSERT INTO operation_attempts
+       (id, operation_id, organization_id, project_id, environment, action_id, action_version, principal)
+     SELECT request_key, id, organization_id, project_id, environment, action_id, action_version, principal
+       FROM operations WHERE project_id = ?`,
+    [scope.projectId]
+  );
+  await db.execute(
+    `INSERT INTO earn_movements
+       (id, organization_id, project_id, environment, provider, owner_address, vault_address,
+        position_id, execution_model, direction, status, denomination, amount_requested,
+        amount_settled, confirmed_at, settled_at, signature, signed_transaction,
+        last_valid_block_height, request_id, idempotency_fingerprint)
+     SELECT 'movement_' || id, organization_id, project_id, environment, ?, ?, ?, ?,
+            'vault_direct', 'deposit', 'finalized', 'usdc', '1', '1', ?, ?, 'signature_' || id,
+            'AQ==', '100', id, id
+       FROM operation_attempts WHERE project_id = ?`,
+    [
+      holding.provider,
+      OWNER,
+      holding.vault_address,
+      holding.position_id,
+      SETTLED,
+      SETTLED,
+      scope.projectId,
+    ]
+  );
+  await db.execute(
+    `INSERT INTO operation_attempt_network_fees
+       (attempt_id, organization_id, project_id, environment, owner_address, fee_mode,
+        fee_payer, lamports, landed_at)
+     SELECT 'attempt_' || i, ?, ?, ?, ?, 'wallet', ?, 6000, ? FROM generate_series(10, 2000, 10) i`,
+    [scope.organizationId, scope.projectId, scope.environment, OWNER, OWNER, SETTLED]
+  );
+  await db.execute(
+    "ANALYZE operations, operation_attempts, earn_movements, operation_attempt_network_fees"
+  );
+}
+
+/** Explain the exact statement that produced the totals, including its date bounds. */
+async function readFeeQuery(period: CustomerPeriod) {
+  const query = vi.spyOn(getDb(env), "queryMany");
+  try {
+    const totals = await networkFees(period);
+    const [sql, params] = required(query.mock.calls[0]);
+    return { totals, sql, params };
+  } finally {
+    query.mockRestore();
+  }
+}
+
+interface PlanNode {
+  Plans?: PlanNode[];
+  "Relation Name"?: string;
+  "Index Cond"?: string;
+  "Actual Loops": number;
+}
+
+function planNodes(node: PlanNode): PlanNode[] {
+  return node.Plans ? [node, ...node.Plans.flatMap(planNodes)] : [node];
+}
+
 describe("customer network fees", () => {
+  it("looks up each landed attempt once and prices only those without a receipt under tenant RLS", async () => {
+    await seedFeeHistory();
+    await runWithTenantDatabaseIdentity(scope, async () => {
+      const db = getDb(env);
+      for (const period of [{}, { from: WEEKEND.from }]) {
+        const { totals, sql, params } = await readFeeQuery(period);
+        expect(totals).toEqual({
+          "actual network_wallet": ["0.0012", 200],
+          "quoted network_partner": ["0.009", 1800],
+        });
+
+        const plan = required(
+          await db.queryOne<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
+            `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ${sql}`,
+            params
+          )
+        );
+        const scans = planNodes(plan["QUERY PLAN"][0].Plan);
+        // Inspect the executed lookups. The failed-release branch also has
+        // an attempt index scan, but it never runs for this fixture.
+        for (const [table, loops] of [
+          ["operation_attempt_network_fees", 2000],
+          ["operation_attempts", 1800],
+        ] as const) {
+          expect(scans).toContainEqual(
+            expect.objectContaining({
+              "Relation Name": table,
+              "Index Cond": expect.stringContaining(".attempt_id"),
+              "Actual Loops": loops,
+            })
+          );
+        }
+      }
+    });
+  });
+
   it("adds up what each payer paid for customers of the project", async () => {
     await seedFee("wallet-1", "5000");
     await seedFee("wallet-2", "10000");
@@ -579,14 +713,12 @@ describe("customer network fees", () => {
   });
 
   it("reads recorded fees through the project index under row security", async () => {
-    const db = getDb(env);
-    const queryMany = vi.spyOn(db, "queryMany");
-    await sumCustomerNetworkFees(db, scope, WEEKEND);
-    const [sql, params] = required(queryMany.mock.calls[0]);
-    queryMany.mockRestore();
-    const plan = await db.transaction(async (tx) => {
-      await tx.execute("SET LOCAL enable_seqscan = off");
-      return tx.queryMany(`EXPLAIN ${sql}`, params);
+    const plan = await runWithTenantDatabaseIdentity(scope, async () => {
+      const { sql, params } = await readFeeQuery(WEEKEND);
+      return getDb(env).transaction(async (tx) => {
+        await tx.execute("SET LOCAL enable_seqscan = off");
+        return tx.queryMany(`EXPLAIN ${sql}`, params);
+      });
     });
     expect(JSON.stringify(plan)).toMatch(/operation_attempt_network_fees_project_landed/);
   });

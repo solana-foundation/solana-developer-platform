@@ -327,15 +327,25 @@ describe("Customers period totals", () => {
     expect(row("Deposits")).toBe("1,250.50 USDC");
   });
 
-  it("says when nothing settled and keeps the rows", async () => {
+  it("explains how a fee can still count with no tracked settlements", async () => {
     read.mockResolvedValue(
-      totals({ totalsByToken: [{ tokenMint: USDC, deposits: "0.000000", withdrawals: "0" }] })
+      totals({
+        totalsByToken: [{ tokenMint: USDC, deposits: "0.000000", withdrawals: "0" }],
+        networkFees: { ...NO_FEES, wallet: { actual: "0.000006", quoted: "0" } },
+      })
     );
     await renderCustomers();
     await waitFor(() =>
-      expect(note()).toBe("Nothing settled in this period. Activity outside SDP isn’t included.")
+      expect(note()).toContain(
+        "No deposits or withdrawals settled for tracked positions in this period."
+      )
     );
+    expect(
+      screen.getByRole("button", { name: /withdrawals from untracked positions/ })
+    ).toBeTruthy();
     expect(row("Deposits")).toBe("0.00 USDC");
+    expect(row("Withdrawals")).toBe("0.00 USDC");
+    expect(row("Paid by customers")).toBe("0.000006 SOL");
   });
 
   it.each([
@@ -381,7 +391,9 @@ describe("Customers period totals", () => {
     expect(lines()).toEqual([""]);
     first.resolve(totals({ totalsByToken: [] }));
     await waitFor(() => expect(lines()).toEqual(["0.00"]));
-    expect(note()).toBe("Nothing settled in this period. Activity outside SDP isn’t included.");
+    expect(note()).toBe(
+      "No deposits or withdrawals settled for tracked positions in this period. Activity outside SDP isn’t included."
+    );
   });
 
   describe.each([

@@ -168,12 +168,19 @@ export function sumCustomerNetworkFees(
               AND release.custody_wallet_id IS NULL AND release.release_finalized_at IS NULL
               AND failed.status = 'failed' AND failed.error ->> 'code' = 'TRANSACTION_FAILED'
          ) landed
-         LEFT JOIN current_actions operation ON operation.attempt_id = landed.attempt_id
+         -- Both lookups are unique. LIMIT keeps them keyed by attempt even
+         -- when row security makes a full rescan look cheap to the planner.
+         LEFT JOIN LATERAL (
+           SELECT terms FROM current_actions
+            WHERE attempt_id = landed.attempt_id
+            LIMIT 1
+         ) operation ON true
          LEFT JOIN LATERAL jsonb_path_query_first(
            operation.terms, '$.fees[*] ? (@.kind starts with "network_")') AS quote ON true
         WHERE ${settled.sql}
-          AND NOT EXISTS (SELECT 1 FROM operation_attempt_network_fees fee
-                           WHERE fee.attempt_id = landed.attempt_id AND fee.status = 'active')
+          AND (SELECT 1 FROM operation_attempt_network_fees fee
+                WHERE fee.attempt_id = landed.attempt_id AND fee.status = 'active'
+                LIMIT 1) IS NULL
      )
      SELECT basis, kind, trim_scale(SUM(sol))::text AS sol, COUNT(*)::int AS transaction_count
        FROM fees GROUP BY basis, kind`,
