@@ -11,6 +11,7 @@ import {
   getFarmUserStatePDA,
   getUserSharesInTokensStakedInFarm,
 } from "@kamino-finance/klend-sdk/dist/classes/farm_utils.js";
+import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
 import { formatDecimalAmount, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { type Address, address, getBase64Encoder, type Instruction } from "@solana/kit";
@@ -307,8 +308,13 @@ function isObject(value: unknown): value is object {
 }
 
 /** The payload of an account returned as base64, else undefined. */
-function base64Data(value: object): string | undefined {
-  const data: unknown = "data" in value ? value.data : undefined;
+interface BatchedAccount {
+  owner?: unknown;
+  data?: unknown;
+}
+
+function base64Data(value: BatchedAccount): string | undefined {
+  const { data } = value;
   if (!Array.isArray(data)) return undefined;
   const [payload, encoding]: unknown[] = data;
   return encoding === "base64" && typeof payload === "string" ? payload : undefined;
@@ -390,18 +396,23 @@ function configuredFarms(state: { vaultFarm: unknown; firstLossCapitalFarm: unkn
  * lists: a 165-byte, initialized Token-program account of `mint` owned by
  * `owner`.
  */
-function listsAsShareAccount(value: object | null, owner: Address, mint: Address): boolean {
-  if (value === null) return false;
+function listsAsShareAccount(value: BatchedAccount | null, owner: Address, mint: Address): boolean {
+  return listedShareAccount(value, owner, mint) !== undefined;
+}
+
+function listedShareAccount(value: BatchedAccount | null, owner: Address, mint: Address) {
+  if (value === null) return undefined;
   const data = base64Data(value);
   if (data === undefined) {
     throw new Error("Kamino share account was not returned as base64");
   }
-  const program: unknown = "owner" in value ? value.owner : undefined;
-  if (String(program) !== TOKEN_PROGRAM_ADDRESS) return false;
+  if (String(value.owner) !== TOKEN_PROGRAM_ADDRESS) return undefined;
   const bytes = getBase64Encoder().encode(data);
-  if (bytes.length !== getTokenSize()) return false;
+  if (bytes.length !== getTokenSize()) return undefined;
   const token = getTokenDecoder().decode(bytes);
-  return token.state !== AccountState.Uninitialized && token.mint === mint && token.owner === owner;
+  return token.state !== AccountState.Uninitialized && token.mint === mint && token.owner === owner
+    ? token
+    : undefined;
 }
 
 /** Decimal strings are the boundary currency; `Decimal` never escapes this file. */
@@ -987,9 +998,11 @@ async function readUnstakedShareBaseUnits(
   return sumRawTokenAccountBaseUnits(response?.value);
 }
 
+type BoundVault = Awaited<ReturnType<typeof bindVault>>;
+
 interface BoundHolding {
   vault: Address;
-  bound: Awaited<ReturnType<typeof bindVault>>;
+  bound: BoundVault;
   farms: string[];
   farmStates: string[];
 }
@@ -1163,35 +1176,47 @@ async function holdingFromReads(
   chain: ChainReads,
   shareRead: PromiseSettledResult<bigint> | undefined
 ): Promise<KaminoPosition> {
-  const { client, state, config, rpc, assetIdentity } = holding.bound;
-  const shareDecimals = mintDecimals(state.sharesMintDecimals, "sharesMintDecimals");
+  const stakedShares = await stakedFarmShares(holding, chain.farmStates.rpc, input.owner);
+  if (shareRead === undefined) {
+    throw vaultUnreadable(holding.vault, runtime.cluster, "share accounts were not read");
+  }
+  if (shareRead.status === "rejected") throw shareRead.reason;
+  return positionFromShares(
+    holding,
+    input.owner,
+    shareRead.value,
+    stakedShares,
+    await vaultTokensPerShare(runtime, holding, input.slot, chain.reserves.rpc)
+  );
+}
 
+async function stakedFarmShares(
+  holding: Pick<BoundHolding, "bound" | "farms">,
+  farmStates: BatchRpc,
+  owner: Address
+): Promise<Decimal> {
   // The farm loop of `getUserSharesBalanceSingleVault`, over the batched user states.
   let stakedShares = new Decimal(0);
   for (const farm of holding.farms) {
     stakedShares = stakedShares.add(
       await getUserSharesInTokensStakedInFarm(
-        chain.farmStates.rpc as Kit2,
-        input.owner as Kit2,
+        farmStates as Kit2,
+        owner as Kit2,
         farm as Kit2,
-        state.sharesMintDecimals.toNumber()
+        holding.bound.state.sharesMintDecimals.toNumber()
       )
     );
   }
-  if (shareRead === undefined) {
-    throw vaultUnreadable(holding.vault, runtime.cluster, "share accounts were not read");
-  }
-  if (shareRead.status === "rejected") throw shareRead.reason;
-  const unstakedBase = shareRead.value;
-  const shares = requireNonNegativeFiniteDecimal(
-    "total share balance",
-    new Decimal(formatDecimalAmount(unstakedBase, shareDecimals)).add(
-      requireNonNegativeFiniteDecimal("staked share balance", stakedShares)
-    )
-  );
+  return stakedShares;
+}
 
-  let tokenValue: string | undefined;
-  let rawRate: unknown;
+async function vaultTokensPerShare(
+  runtime: KaminoRuntime,
+  holding: Pick<BoundHolding, "bound" | "vault">,
+  slot: bigint,
+  reserveAccounts: BatchRpc
+): Promise<Decimal | undefined> {
+  const { client, state, config, rpc } = holding.bound;
   try {
     const reserves = await loadStateOnlyReserves(
       runtime,
@@ -1201,20 +1226,36 @@ async function holdingFromReads(
       rpc,
       config.klendProgramId,
       config.slotDurationMs,
-      chain.reserves.rpc
+      reserveAccounts
     );
-    rawRate = await client.getTokensPerShareSingleVault(
-      state,
-      input.slot as Kit2,
-      reserves,
-      input.slot as Kit2
+    return requireNonNegativeFiniteDecimal(
+      "vault exchange rate",
+      await client.getTokensPerShareSingleVault(state, slot as Kit2, reserves, slot as Kit2)
     );
   } catch {
-    rawRate = undefined;
+    return undefined;
   }
+}
+
+function positionFromShares(
+  holding: Pick<BoundHolding, "bound" | "vault">,
+  owner: Address,
+  unstakedBase: bigint,
+  stakedShares: Decimal,
+  rate: Decimal | undefined
+): KaminoPosition {
+  const { state, config, assetIdentity } = holding.bound;
+  const shareDecimals = mintDecimals(state.sharesMintDecimals, "sharesMintDecimals");
+  const shares = requireNonNegativeFiniteDecimal(
+    "total share balance",
+    new Decimal(formatDecimalAmount(unstakedBase, shareDecimals)).add(
+      requireNonNegativeFiniteDecimal("staked share balance", stakedShares)
+    )
+  );
+
+  let tokenValue: string | undefined;
   try {
-    if (rawRate === undefined) throw new Error("vault exchange rate unavailable");
-    const rate = requireNonNegativeFiniteDecimal("vault exchange rate", rawRate);
+    if (rate === undefined) throw new Error("vault exchange rate unavailable");
     const decimals = mintDecimals(state.tokenMintDecimals, "tokenMintDecimals");
     // Round-trip through the repo's own fixed-point helpers so the string that
     // leaves this package is scaled exactly like every other amount in SDP.
@@ -1229,7 +1270,7 @@ async function holdingFromReads(
 
   return {
     vault: holding.vault,
-    owner: input.owner,
+    owner,
     cluster: config.cluster,
     shares: shares.toFixed(),
     withdrawableShares: formatDecimalAmount(unstakedBase, shareDecimals),
@@ -1237,6 +1278,115 @@ async function holdingFromReads(
     tokenMint: assetIdentity.depositTokenMint,
     sharesMint: assetIdentity.shareMint,
   };
+}
+
+interface OwnerHolding extends BoundHolding {
+  owner: Address;
+  shareAccount: Address;
+  accounts: readonly string[];
+}
+
+export async function readKaminoPositionsForOwners(
+  runtime: KaminoRuntime,
+  input: { holdings: ReadonlyArray<{ vault: string; owner: string }>; slot: bigint },
+  assertActive: AssertActive
+): Promise<Array<PromiseSettledResult<KaminoPosition>>> {
+  assertActive();
+  const rpc = createKaminoReadRpc(runtime.rpcUrl);
+  const vaultAddresses = new Map<string, Address>();
+  const vaultReads = new Map<string, PromiseSettledResult<Omit<BoundHolding, "farmStates">>>();
+  for (const reference of new Set(input.holdings.map((holding) => holding.vault))) {
+    try {
+      vaultAddresses.set(reference, address(reference));
+    } catch (reason) {
+      vaultReads.set(reference, { status: "rejected", reason });
+    }
+  }
+
+  const vaultAccounts = await readAccountBatch(rpc, [...vaultAddresses.values()]).catch(
+    failedBatch
+  );
+  assertActive();
+  await Promise.all(
+    [...vaultAddresses].map(async ([reference, vault]) => {
+      try {
+        const bound = await bindVault(runtime, vault, assertActive, {
+          rpc,
+          accounts: vaultAccounts.rpc,
+        });
+        vaultReads.set(reference, {
+          status: "fulfilled",
+          value: { vault, bound, farms: configuredFarms(bound.state) },
+        });
+      } catch (reason) {
+        vaultReads.set(reference, { status: "rejected", reason });
+      }
+    })
+  );
+
+  const reserves = readAccountBatch(
+    rpc,
+    [...vaultReads.values()].flatMap((read) =>
+      read.status === "fulfilled"
+        ? vaultReserves(read.value.bound.client, read.value.bound.state)
+        : []
+    )
+  ).catch(failedBatch);
+  const rates = new Map<Address, Promise<Decimal | undefined>>();
+  const tokensPerShare = (holding: OwnerHolding): Promise<Decimal | undefined> => {
+    const known = rates.get(holding.vault);
+    if (known) return known;
+    const rate = reserves.then((batch) =>
+      vaultTokensPerShare(runtime, holding, input.slot, batch.rpc)
+    );
+    rates.set(holding.vault, rate);
+    return rate;
+  };
+
+  return readOwnerHoldings({
+    holdings: input.holdings,
+    assertActive,
+    derive: async (holding): Promise<OwnerHolding> => {
+      const vaultRead = vaultReads.get(holding.vault);
+      if (vaultRead === undefined) throw new Error("Kamino vault was not read");
+      if (vaultRead.status === "rejected") throw vaultRead.reason;
+      const owner = address(holding.owner);
+      const [shareAccount] = await findAssociatedTokenPda({
+        owner,
+        mint: vaultRead.value.bound.assetIdentity.shareMint,
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+      });
+      const farmStates = await Promise.all(
+        vaultRead.value.farms.map(async (farm) =>
+          // SAFETY: The SDK's Kit 2 takes this RPC client and these address
+          // strings unchanged at runtime; only the two Kit copies' types differ.
+          String(await getFarmUserStatePDA(rpc as Kit2, owner as Kit2, farm as Kit2))
+        )
+      );
+      return {
+        ...vaultRead.value,
+        owner,
+        shareAccount,
+        farmStates,
+        accounts: [shareAccount, ...farmStates],
+      };
+    },
+    fetch: (accounts) => readAccountBatch(rpc, accounts),
+    read: async (holding, batch) => {
+      const shareAccount = listedShareAccount(
+        batch.account(holding.shareAccount),
+        holding.owner,
+        holding.bound.assetIdentity.shareMint
+      );
+      return positionFromShares(
+        holding,
+        holding.owner,
+        shareAccount?.amount ?? 0n,
+        await stakedFarmShares(holding, batch.rpc, holding.owner),
+        await tokensPerShare(holding)
+      );
+    },
+  });
 }
 
 /**

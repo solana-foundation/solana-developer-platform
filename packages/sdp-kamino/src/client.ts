@@ -1,3 +1,4 @@
+import { toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { KaminoEarnClient } from "@sdp/earn/providers/kamino/client";
 import type {
   EarnProvenRpcResolver,
@@ -8,6 +9,9 @@ import type {
   EarnVaultDepositQuoteProvider,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultTransactionPlan,
@@ -29,8 +33,9 @@ import {
   quoteKaminoDeposit,
   quoteKaminoWithdraw,
   readKaminoPositions,
+  readKaminoPositionsForOwners,
 } from "./sdk";
-import type { KaminoInstructionPlan, KaminoRuntime } from "./types";
+import type { KaminoInstructionPlan, KaminoPosition, KaminoRuntime } from "./types";
 
 /** Convert the kit-native plan to the dependency-free Earn wire contract. */
 export function toEarnVaultTransactionPlan(plan: KaminoInstructionPlan): EarnVaultTransactionPlan {
@@ -82,7 +87,10 @@ export function toEarnVaultTransactionPlan(plan: KaminoInstructionPlan): EarnVau
  */
 export class KaminoVaultDirectClient
   extends KaminoEarnClient
-  implements EarnVaultDepositQuoteProvider, EarnVaultWithdrawQuoteProvider
+  implements
+    EarnVaultDepositQuoteProvider,
+    EarnVaultWithdrawQuoteProvider,
+    EarnVaultOwnerBatchProvider
 {
   /**
    * Where a PROVEN RPC endpoint comes from and how its operation is bounded.
@@ -352,19 +360,56 @@ export class KaminoVaultDirectClient
         // reports holdings, while an explicitly requested vault may still return
         // a truthful zero balance.
         if (readAllHoldings && position.shares === "0") return [];
-        return [
-          {
-            providerReference: String(position.vault),
-            owner: String(position.owner),
-            cluster: position.cluster,
-            shares: position.shares,
-            withdrawableShares: position.withdrawableShares,
-            ...(position.tokenValue === undefined ? {} : { tokenValue: position.tokenValue }),
-            tokenMint: String(position.tokenMint),
-            shareMint: String(position.sharesMint),
-          },
-        ];
+        return [toEarnVaultPositionSnapshot(position)];
       });
     });
   }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    return this.withRuntime(ctx, "Reading vault positions", async (runtime, assertActive) => {
+      if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+
+      const slot = await createKaminoReadRpc(runtime.rpcUrl).getSlot().send();
+      assertActive();
+      const results = await readKaminoPositionsForOwners(
+        runtime,
+        {
+          holdings: input.holdings.map(({ owner, providerReference }) => ({
+            owner,
+            vault: providerReference,
+          })),
+          slot,
+        },
+        assertActive
+      );
+      return toOwnerPositionsRead(
+        input.holdings,
+        results,
+        toEarnVaultPositionSnapshot,
+        (cause) =>
+          new SdpKaminoError(
+            "VAULT_UNREADABLE",
+            `Kamino could not read any of ${input.holdings.length} requested vault positions.`,
+            { cause }
+          )
+      );
+    });
+  }
+}
+
+function toEarnVaultPositionSnapshot(position: KaminoPosition): EarnVaultPositionSnapshot {
+  const snapshot: EarnVaultPositionSnapshot = {
+    providerReference: String(position.vault),
+    owner: String(position.owner),
+    cluster: position.cluster,
+    shares: position.shares,
+    withdrawableShares: position.withdrawableShares,
+    tokenMint: String(position.tokenMint),
+    shareMint: String(position.sharesMint),
+  };
+  if (position.tokenValue !== undefined) snapshot.tokenValue = position.tokenValue;
+  return snapshot;
 }

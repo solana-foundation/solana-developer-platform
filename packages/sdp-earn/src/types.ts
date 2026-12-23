@@ -1003,6 +1003,31 @@ export interface EarnVaultDirectProvider extends EarnVaultProvider {
   sponsoredPrograms(cluster: SolanaCluster): readonly string[];
 }
 
+export interface EarnVaultOwnerHolding {
+  owner: string;
+  providerReference: string;
+}
+
+export interface EarnVaultOwnerHoldingFailure extends EarnVaultOwnerHolding {
+  cause: unknown;
+}
+
+export interface EarnVaultOwnerPositionsInput {
+  holdings: readonly EarnVaultOwnerHolding[];
+}
+
+export interface EarnVaultOwnerPositionsRead {
+  snapshots: EarnVaultPositionSnapshot[];
+  failures: EarnVaultOwnerHoldingFailure[];
+}
+
+export interface EarnVaultOwnerBatchProvider extends EarnVaultDirectProvider {
+  readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead>;
+}
+
 /**
  * Optional capability: the money-OUT half of the vault-direct model, kept
  * SEPARATE from money-in deliberately.

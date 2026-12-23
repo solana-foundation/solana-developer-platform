@@ -29,6 +29,7 @@
     "keygen:local": "tsx scripts/generate-local-keypair.ts",
     "typecheck": "tsc --noEmit",
     "verify:earn-swap:routes": "node --import tsx scripts/verify-earn-swap-routes.ts",
+    "verify:earn-owner-batch": "node --import tsx scripts/verify-earn-owner-batch.ts",
     "verify:earn-hastra:surfpool": "node --import tsx scripts/verify-earn-hastra-surfpool.ts",
     "verify:earn-payout:surfpool": "node --import tsx scripts/verify-earn-payout-surfpool.ts",
     "verify:earn-swap:surfpool": "node --import tsx scripts/verify-earn-swap-surfpool.ts",

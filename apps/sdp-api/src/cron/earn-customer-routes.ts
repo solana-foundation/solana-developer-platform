@@ -46,6 +46,9 @@ export async function refreshEarnCustomerRoutes(env: Env) {
       minimumSlotByPositionId: new Map(
         routes.map((route) => [route.build_id, Number(height.absoluteSlot)])
       ),
+      skipEmptyConfirmationFor: new Set(
+        routes.filter((route) => !route.close_on_zero).map((route) => route.build_id)
+      ),
     }
   );
   const observations = routes.flatMap(
