@@ -1,7 +1,9 @@
-import type {
-  EarnCorePosition,
-  EarnDiscoveryResponse,
-  EarnPositionsResponse,
+import {
+  type CustomerTotals,
+  customerTotalsSchema,
+  type EarnCorePosition,
+  type EarnDiscoveryResponse,
+  type EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
@@ -195,6 +197,10 @@ export function createEarnClient(transport: EarnTransport) {
       return earnDepositEligibilitySchema.parse(
         await read(queryPath("/v1/earn/deposit-eligibility", query), { cache: "no-store" })
       );
+    },
+    /** Dashboard only. UTC days, both included; without either, all time. */
+    async customerTotals(query: { from?: string; to?: string }): Promise<CustomerTotals> {
+      return customerTotalsSchema.parse(await read(queryPath("/v1/earn/customer-totals", query)));
     },
     async discovery(
       query: EarnDiscoveryQuery = {},

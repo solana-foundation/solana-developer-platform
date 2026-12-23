@@ -1,7 +1,9 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
+import { customerTotalsSchema } from "@sdp/types/earn-core";
 import { z } from "zod";
 import { errorResponseSchema, successResponseSchema } from "@/openapi/schemas/base";
 import { updateCustomerReferenceSchema } from "@/routes/earn/customer-reference/schemas";
+import { customerTotalsQuerySchema } from "@/routes/earn/customer-totals/schemas";
 import { registerEarnCorePaths } from "./earn-core";
 import { registerEarnDepositEligibilityPath } from "./earn-deposit-eligibility";
 import { EARN_GROUPS } from "./earn-groups";
@@ -33,6 +35,25 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
         content: jsonContent(successResponseSchema(z.object({ reference: z.string() }))),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+    },
+  });
+  registry.registerPath({
+    method: "get",
+    path: "/v1/earn/customer-totals",
+    operationId: "getEarnCustomerTotals",
+    tags: ["Earn"],
+    [DOCS_GROUP]: EARN_GROUPS.customers,
+    summary: "Total customer flows and network fees for a period",
+    description:
+      "Requires a dashboard session with earn.read for this project. API keys get 403 before date validation. Totals customer deposits, withdrawals and network fees in SDP over whole UTC days. Omit both dates for all time.",
+    security: [{ clerkBearerAuth: [] }],
+    request: { query: customerTotalsQuerySchema },
+    responses: {
+      200: {
+        description: "Totals for the period, with counts of what they leave out.",
+        content: jsonContent(successResponseSchema(customerTotalsSchema)),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 500, 503]),
     },
   });
 }

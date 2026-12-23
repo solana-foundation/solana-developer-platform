@@ -27,7 +27,8 @@ program creation and allocation configuration.
 ## Customers tab
 
 Customers refreshes one project-scoped position summary from the tab row's
-read stamp, and `earn-customers-data.ts` derives every view from it. A row
+read stamp, and `earn-customers-data.ts` derives the readings and both lists
+from it. A row
 holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
 Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
 USD stablecoin holdings added up and other currencies left out, Held saying so
@@ -42,6 +43,21 @@ wallet that holds the strategy at all. Unread positions still count, and a
 total that includes one reads Could not read, never a short sum. An open
 strategy lists its five largest wallets: Show all filters By wallet to it, and
 Open the strategy links to its record.
+
+Deposits, withdrawals and fees (`customer-totals.tsx`) is the one block with a
+read of its own (`useEarnCustomerTotals`, database only), keyed by its days, so
+new dates never re-read positions; the read stamp refreshes both. Its period is
+`?from=` and `?to=` (`customer-totals-period.ts`): a preset by name (`from=90d`,
+`from=all`, neither param for the last 30 days) or UTC days. The dates change
+nothing outside the block, and the wallet status filter changes nothing in it.
+It turns off `keepPreviousData`, so one period's figures never stand in for
+another's, and its rows and note keep their height while a period loads or
+fails. A quoted fee is labelled and never added to a recorded one, and the note
+counts what the sums leave out. It shows no earnings for a period: SDP keeps no
+balance history. Before a project has a customer it shows only once a network
+fee was charged (`CustomerTotalsWithoutCustomers`), because a first deposit that
+fails on chain still pays one. A failed refresh keeps the last all-time result
+for this decision. Without a result, show the error through retries.
 
 ## Strategies tab
 
@@ -424,7 +440,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
 - Queue acceptance and Solana submission never establish a payout. The
   Activity tab rules above apply to every history surface.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
-  endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
+  endpoints, including single-position reads, and the dashboard-only customer routes. Shared operation proxies live under `api/dashboard/operations`.
   Preserve project, environment, auth and idempotency headers through the seam.
 - `earn-data.ts` supplies shared discovery and position reads. Activity and
   outstanding exits use current operations.

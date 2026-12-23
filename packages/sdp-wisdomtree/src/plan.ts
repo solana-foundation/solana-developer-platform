@@ -14,7 +14,7 @@ import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
 import { fundTokenEligibility } from "./deposit-eligibility";
 import { SdpWisdomTreeError } from "./errors";
 import { assertPlanTargetsCluster } from "./guards";
-import { parseFundMint } from "./mint";
+import { verifyFundMintAccount, type WisdomTreeBuildDirection } from "./mint";
 import { encodeWisdomTreeFundTokenAccount } from "./token-account";
 import {
   deriveExtraAccountMetasAddress,
@@ -41,74 +41,19 @@ export interface WisdomTreeDepositPlanInput {
   rentPayer?: TransactionSigner;
 }
 
-/** The two money directions a WisdomTree plan can be built for. */
-export type WisdomTreeBuildDirection = "deposit" | "redemption";
-
-/**
- * Verify the live fund mint against the measured registry before any plan is
- * built against it: owner program, initialization, decimals, transfer-hook,
- * and live pause state must be safe, or the build refuses. A paused fund is
- * especially dangerous for subscriptions: the USDC leg itself is an ordinary
- * transfer and could land even though WisdomTree cannot deliver shares.
- *
- * Registry DRIFT (missing mint, wrong program, wrong decimals, wrong hook) is
- * `MINT_MISMATCH` — SDP's problem, a 500. A live PAUSE is not drift: the
- * instrument is exactly as registered, it just refuses to move money right
- * now, so it surfaces as the caller-fixable `DEPOSIT_REFUSED` /
- * `WITHDRAW_REFUSED` for the direction being built.
- */
+/** Validate the mint when the plan has no account batch to reuse. */
 export async function verifyFundMint(
   reader: WisdomTreeChainReader,
   runtime: WisdomTreeRuntime,
   fund: WisdomTreeFund,
   direction: WisdomTreeBuildDirection
 ): Promise<void> {
-  verifyFundMintAccount(await reader.getAccount(address(fund.mint)), runtime, fund, direction);
-}
-
-/** `verifyFundMint` over a mint account this build has already read. */
-function verifyFundMintAccount(
-  account: WisdomTreeChainAccount | null,
-  runtime: WisdomTreeRuntime,
-  fund: WisdomTreeFund,
-  direction: WisdomTreeBuildDirection
-): void {
-  if (account === null) {
-    throw new SdpWisdomTreeError(
-      "MINT_MISMATCH",
-      `Fund mint ${fund.mint} does not exist on ${runtime.cluster}.`
-    );
-  }
-  if (account.owner !== String(TOKEN_2022_PROGRAM)) {
-    throw new SdpWisdomTreeError(
-      "MINT_MISMATCH",
-      `Fund mint ${fund.mint} is owned by ${account.owner}, not the Token-2022 program.`
-    );
-  }
-  const parsed = parseFundMint(account.data);
-  if (!parsed.initialized) {
-    throw new SdpWisdomTreeError("MINT_MISMATCH", `Fund mint ${fund.mint} is not initialized.`);
-  }
-  if (parsed.paused === true) {
-    throw new SdpWisdomTreeError(
-      direction === "deposit" ? "DEPOSIT_REFUSED" : "WITHDRAW_REFUSED",
-      `Fund mint ${fund.mint} is paused; refusing to move money while settlement is disabled.`
-    );
-  }
-  if (parsed.decimals !== fund.decimals) {
-    throw new SdpWisdomTreeError(
-      "MINT_MISMATCH",
-      `Fund mint ${fund.mint} carries ${parsed.decimals} decimals; the registry states ${fund.decimals}.`
-    );
-  }
-  const expectedHook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS[runtime.cluster];
-  if (parsed.transferHookProgram !== expectedHook) {
-    throw new SdpWisdomTreeError(
-      "MINT_MISMATCH",
-      `Fund mint ${fund.mint} names transfer hook ${parsed.transferHookProgram ?? "none"}; ` +
-        `the registry states ${expectedHook ?? "none"} for ${runtime.cluster}.`
-    );
-  }
+  verifyFundMintAccount(
+    await reader.getAccount(address(fund.mint)),
+    runtime.cluster,
+    fund,
+    direction
+  );
 }
 
 /**
@@ -155,7 +100,7 @@ export async function buildWisdomTreeDepositPlan(
   // about who paid rent, and only a chain read can make it.
   const [mintAccount = null, ownerFundAccount, onReceiptUsdcAccount = null] =
     await reader.getAccounts([fundMint, ownerFundAta, onReceiptUsdcAta]);
-  verifyFundMintAccount(mintAccount, runtime, input.fund, "deposit");
+  verifyFundMintAccount(mintAccount, runtime.cluster, input.fund, "deposit");
   if (!fundTokenEligibility(ownerFundAccount, fundMint, input.owner.address).eligible) {
     throw new SdpWisdomTreeError("COMPLIANCE_APPROVAL_REQUIRED", EARN_DEPOSIT_INELIGIBLE_MESSAGE);
   }
@@ -275,7 +220,7 @@ export async function buildWisdomTreeRedemptionPlan(
     validationAccount = null,
     ownerFundAccount = null,
   ] = await reader.getAccounts([fundMint, onReceiptFundAta, validationAddress, ownerFundAta]);
-  verifyFundMintAccount(mintAccount, runtime, input.fund, "redemption");
+  verifyFundMintAccount(mintAccount, runtime.cluster, input.fund, "redemption");
   const accepted = acceptAtMintScale(input.shares, input.fund.decimals, "Redemption quantity");
 
   const instructions: Instruction[] = [];

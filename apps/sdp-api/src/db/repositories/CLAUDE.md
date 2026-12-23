@@ -160,6 +160,19 @@ Things that will bite:
   authorized. Custody rows carry no owner address and can carry a null or
   sibling project stamp, so either filter drops deposits, and a dropped
   deposit reads as yield.
+- **A period values a movement the way the lifetime ledger does.**
+  `SETTLED_MOVEMENT_SQL` serves both `aggregatePositionLedgers` and
+  `sumCustomerSettlements` (`earn-customer-totals.repository.ts`), and a test
+  holds an open period equal to the lifetime figures. That query reads each
+  position's movements through `CROSS JOIN LATERAL`: row security hides row
+  counts from the planner, and a plain join compared every position with every
+  movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
+  hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
+  Keep the receipt and quote lookups keyed by attempt ID. Under tenant row
+  security, PostgreSQL can otherwise rescan every fee or action per deposit.
+  Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
+  Movements and queued actions store it in `failure_code`. A redemption release
+  uses the matching operation's error and `updated_at` for its current action.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino

@@ -164,6 +164,25 @@ rates by open position value. A closed wallet has no current APY. The dollar
 figures count supported USD stablecoins at face value. Other assets keep
 their token units on the detail page. Each operation retains its token amount.
 
+The **Deposits, withdrawals and fees** block covers all your customer
+wallets together, whichever view you select. Pick a preset, or set **From**
+and **To**. Both days are included, in UTC. The dates don't change the
+figures above the block or the wallets below it.
+
+Deposits and withdrawals count only for positions tracked in **Customers**,
+on the day they settle. Fees cover all external wallets. For example, if you
+withdraw through SDP from a position outside **Customers**, the fee counts
+even though the withdrawal amount doesn't.
+
+Recorded fees count on the day Solana charged them. Quoted and unknown fees
+count on the day SDP observed the outcome, which can be the next UTC day.
+
+Network fees are in SOL, with a row for what your customers, your fee payer
+and SDP each paid. If SDP has no record of a fee, the row shows the amount
+quoted before signing when available, labeled as quoted. A note under the
+totals counts quoted fees, unknown fees and unknown amounts. Activity outside
+SDP isn't included.
+
 Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
 or a failed operation can appear in history without changing those totals.
 A balance can include funds deposited outside SDP. Estimated earnings

@@ -402,6 +402,7 @@ describe("OpenAPI spec", () => {
     expect(operations).toEqual(
       [
         "PUT /v1/earn/customer-reference",
+        "GET /v1/earn/customer-totals",
         "GET /v1/earn/deposit-eligibility",
         "GET /v1/earn/discovery",
         "GET /v1/earn/positions",
@@ -426,7 +427,7 @@ describe("OpenAPI spec", () => {
       for (const method of OPERATION_METHODS) {
         if (!item[method]) continue;
         expect(item[method]?.security, `${method} ${path}`).toEqual(
-          path === "/v1/earn/customer-reference"
+          path.startsWith("/v1/earn/customer-")
             ? [{ clerkBearerAuth: [] }]
             : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
         );
