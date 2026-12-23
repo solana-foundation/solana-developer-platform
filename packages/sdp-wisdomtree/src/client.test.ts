@@ -22,6 +22,8 @@ import {
   extraAccountMetaListAccount,
   fakeReader,
   literalHookEntry,
+  sentBodies,
+  stubChain,
   tokenAccountData,
   wtgxxMintAccountData,
 } from "./fixtures.test-helper";
@@ -339,5 +341,115 @@ describe("readVaultPositions", () => {
       providerReferences: [],
     });
     expect(discoveredEmpty).toEqual([]);
+  });
+});
+
+describe("readVaultPositionsForOwners", () => {
+  const HOLDER_B = "Vote111111111111111111111111111111111111111";
+  const HOLDER_C = "Stake11111111111111111111111111111111111111";
+
+  async function fundAta(owner: string): Promise<string> {
+    const [ata] = await findAssociatedTokenPda({
+      owner: address(owner),
+      mint: address(WTGXX.mint),
+      tokenProgram: address(TOKEN_2022),
+    });
+    return String(ata);
+  }
+
+  function snapshot(owner: string, shares: string) {
+    return {
+      providerReference: WTGXX.mint,
+      owner,
+      cluster: "mainnet-beta",
+      shares,
+      withdrawableShares: shares,
+      tokenMint: USDC,
+      shareMint: WTGXX.mint,
+    };
+  }
+
+  function chainClient(resolveRpcUrl: () => Promise<string>) {
+    return new WisdomTreeVaultDirectClient(resolveRpcUrl, (_label, operation) =>
+      operation(() => {})
+    );
+  }
+  const offlineRpcUrl = async () => "http://offline.invalid";
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads every owner's fund account in one getMultipleAccounts and answers as the single read does", async () => {
+    const fetchMock = stubChain({
+      [await fundAta(OWNER)]: { owner: TOKEN_2022, data: tokenAccountData(37_969_751_026n) },
+      [await fundAta(HOLDER_B)]: { owner: TOKEN_2022, data: tokenAccountData(1n) },
+    });
+    const client = chainClient(offlineRpcUrl);
+    const owners = [OWNER, HOLDER_B, HOLDER_C];
+
+    const read = await client.readVaultPositionsForOwners(productionCtx, {
+      holdings: owners.map((owner) => ({ owner, providerReference: WTGXX.mint })),
+    });
+
+    expect(sentBodies(fetchMock).map((body) => body.method)).toEqual(["getMultipleAccounts"]);
+    expect(read).toEqual({
+      snapshots: [
+        snapshot(OWNER, "37.969751026"),
+        snapshot(HOLDER_B, "0.000000001"),
+        snapshot(HOLDER_C, "0"),
+      ],
+      failures: [],
+    });
+    for (const owner of owners) {
+      await expect(
+        client.readVaultPositions(productionCtx, { owner, providerReferences: [WTGXX.mint] })
+      ).resolves.toEqual(read.snapshots.filter((position) => position.owner === owner));
+    }
+  });
+
+  it("fails only the holdings it cannot read and returns the others", async () => {
+    stubChain({
+      [await fundAta(OWNER)]: { owner: TOKEN_2022, data: tokenAccountData(5_000_000_000n) },
+      [await fundAta(HOLDER_B)]: { owner: TOKEN_2022, data: Uint8Array.from([1, 2]) },
+    });
+
+    const read = await chainClient(offlineRpcUrl).readVaultPositionsForOwners(productionCtx, {
+      holdings: [
+        { owner: OWNER, providerReference: WTGXX.mint },
+        { owner: HOLDER_B, providerReference: WTGXX.mint },
+        { owner: HOLDER_C, providerReference: USDC },
+      ],
+    });
+
+    expect(read).toEqual({
+      snapshots: [snapshot(OWNER, "5")],
+      failures: [
+        {
+          owner: HOLDER_B,
+          providerReference: WTGXX.mint,
+          cause: expect.objectContaining({ code: "VAULT_UNREADABLE" }),
+        },
+        {
+          owner: HOLDER_C,
+          providerReference: USDC,
+          cause: expect.objectContaining({ code: "BAD_REQUEST" }),
+        },
+      ],
+    });
+  });
+
+  it("throws VAULT_UNREADABLE when no holding can be read", async () => {
+    await expect(
+      chainClient(offlineRpcUrl).readVaultPositionsForOwners(productionCtx, {
+        holdings: [{ owner: OWNER, providerReference: USDC }],
+      })
+    ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
+  });
+
+  it("answers an empty holdings list without resolving an RPC endpoint", async () => {
+    const resolveRpcUrl = vi.fn(async () => "http://offline.invalid");
+    await expect(
+      chainClient(resolveRpcUrl).readVaultPositionsForOwners(productionCtx, { holdings: [] })
+    ).resolves.toEqual({ snapshots: [], failures: [] });
+    expect(resolveRpcUrl).not.toHaveBeenCalled();
   });
 });

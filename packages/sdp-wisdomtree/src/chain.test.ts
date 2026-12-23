@@ -17,6 +17,8 @@ import { createWisdomTreeChainReader } from "./chain";
 import {
   extraAccountMetaListAccount,
   literalHookEntry,
+  sentBodies,
+  stubChain,
   tokenAccountData,
   wtgxxMintAccountData,
 } from "./fixtures.test-helper";
@@ -34,48 +36,6 @@ const RPC_URL = "http://rpc.invalid";
 const SLOT = 7;
 const runtime: WisdomTreeRuntime = { cluster: "mainnet-beta", rpcUrl: RPC_URL };
 const encoder = getAddressEncoder();
-
-type Accounts = Record<string, { owner: string; data: Uint8Array }>;
-
-function wire(account: { owner: string; data: Uint8Array } | undefined) {
-  if (!account) return null;
-  return {
-    data: [Buffer.from(account.data).toString("base64"), "base64"],
-    executable: false,
-    lamports: 1,
-    owner: account.owner,
-    rentEpoch: 0,
-    space: account.data.length,
-  };
-}
-
-function answer(accounts: Accounts, init: RequestInit | undefined): Response {
-  const body = JSON.parse(String(init?.body)) as { id: unknown; method: string; params: unknown[] };
-  const context = { slot: SLOT };
-  const result =
-    body.method === "getMultipleAccounts"
-      ? { context, value: (body.params[0] as string[]).map((key) => wire(accounts[key])) }
-      : { context, value: wire(accounts[String(body.params[0])]) };
-  return Response.json({ jsonrpc: "2.0", id: body.id, result });
-}
-
-/** Serves `accounts` to kit through a stubbed global fetch; `failures` reject the first calls. */
-function stubChain(accounts: Accounts, failures: Error[] = []) {
-  const queued = [...failures];
-  const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-    const failure = queued.shift();
-    if (failure) throw failure;
-    return answer(accounts, init);
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
-}
-
-function sentBodies(fetchMock: ReturnType<typeof stubChain>) {
-  return fetchMock.mock.calls.map(
-    ([, init]) => JSON.parse(String(init?.body)) as { method: string; params: unknown[] }
-  );
-}
 
 function socketDeath(): TypeError {
   return new TypeError("fetch failed", {

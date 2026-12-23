@@ -1,5 +1,6 @@
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address, getAddressEncoder } from "@solana/kit";
+import { vi } from "vitest";
 import type { WisdomTreeChainReader } from "./chain";
 import { TRANSFER_HOOK_EXECUTE_DISCRIMINATOR } from "./transfer-hook";
 
@@ -79,4 +80,54 @@ export function fakeReader(
       return accountAddresses.map((accountAddress) => read(String(accountAddress)));
     },
   };
+}
+
+type ChainAccounts = Record<string, { owner: string; data: Uint8Array }>;
+
+interface RpcRequestBody {
+  id: unknown;
+  method: string;
+  params: unknown[];
+}
+
+function rpcRequestBody(init: RequestInit | undefined): RpcRequestBody {
+  const body: RpcRequestBody = JSON.parse(String(init?.body));
+  return body;
+}
+
+function wire(account: { owner: string; data: Uint8Array } | undefined) {
+  if (!account) return null;
+  return {
+    data: [Buffer.from(account.data).toString("base64"), "base64"],
+    executable: false,
+    lamports: 1,
+    owner: account.owner,
+    rentEpoch: 0,
+    space: account.data.length,
+  };
+}
+
+function answer(accounts: ChainAccounts, init: RequestInit | undefined): Response {
+  const body = rpcRequestBody(init);
+  const [target] = body.params;
+  const value = Array.isArray(target)
+    ? target.map((key) => wire(accounts[String(key)]))
+    : wire(accounts[String(target)]);
+  return Response.json({ jsonrpc: "2.0", id: body.id, result: { context: { slot: 7 }, value } });
+}
+
+/** Serves `accounts` to kit through a stubbed global fetch; `failures` reject the first calls. */
+export function stubChain(accounts: ChainAccounts, failures: Error[] = []) {
+  const queued = [...failures];
+  const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const failure = queued.shift();
+    if (failure) throw failure;
+    return answer(accounts, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+export function sentBodies(fetchMock: ReturnType<typeof stubChain>): RpcRequestBody[] {
+  return fetchMock.mock.calls.map(([, init]) => rpcRequestBody(init));
 }

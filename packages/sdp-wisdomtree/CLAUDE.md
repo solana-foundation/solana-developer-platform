@@ -112,6 +112,13 @@ Builds read every account they can name up front in one `getAccounts` request
 on-receipt fund ATA, ExtraAccountMetaList, owner fund ATA). Hook resolution
 reads through that snapshot and fetches any other seed account once.
 
+`readVaultPositionsForOwners` derives each owner's Token-2022 fund ATA with no
+request and reads them all through `readOwnerHoldings`: one
+`getMultipleAccounts` per 100 accounts, no Connect call. It counts only the
+ATA, as `readVaultPositions` does, and a missing ATA is zero. Measured on
+mainnet on 2026-12-22 for 20 WTGXX holders: 20 `getAccountInfo` requests read
+one owner at a time, 1 `getMultipleAccounts` read together.
+
 ## Build-time mint verification
 
 `verifyFundMint` compares the LIVE mint (owner program, initialized/paused
