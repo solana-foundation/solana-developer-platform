@@ -129,7 +129,9 @@ provider request state). A list shows the word alone, under Amount on a phone:
 never add a second line, a title or a popover to it. The review adds at most one
 line under the word (`earnStatusNote`): when a withdrawal is payable, what an
 expired one needs, what a cancellation returns, or why it failed. The rows below
-never repeat it.
+never repeat it. A movement that failed on chain (`failedOnChain`) stores the
+program's own error, an instruction's index and a code, so every surface says
+Rejected on chain, or that nothing moved, and never that message.
 
 A failed movement, a customer's included, opens `EarnMovementReviewDialog`, the
 one place that says why. So does custody work under way, and while a withdrawal
@@ -403,9 +405,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   advertise `payout-terms` so the API keeps those fields for this tab. Each
   position carries its own suggestion, and switching From clears a chosen
   payout, so one position's payout never rides on another's withdrawal.
-  A failed payout withdrawal's outcome keeps the error's message and, only for
-  an on-chain failure (`TRANSACTION_FAILED`), adds retrying in the deposit
-  token: the vault may have paid under its quote and failed the balance check. A completed payout
+  A payout withdrawal that failed on chain also offers the deposit token
+  instead: the vault may have paid under its quote and failed the balance check. A completed payout
   withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
   unknown while it is.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):

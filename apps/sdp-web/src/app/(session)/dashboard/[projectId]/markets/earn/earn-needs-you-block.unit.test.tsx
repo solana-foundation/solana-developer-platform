@@ -239,16 +239,25 @@ describe("EarnNeedsYouBlock", () => {
     );
   });
 
-  it("says a failure without the API's reason in its own words", () => {
+  it.each([
+    ["no reason", null],
+    [
+      "the program's own error",
+      {
+        code: "TRANSACTION_FAILED",
+        message: "instruction at index 1 was rejected: the program rejected it with error code 1",
+      },
+    ],
+  ])("says a failure with %s in its own words", (_, error) => {
     renderBlock([
       {
-        operation: operation("failed", { error: null }),
+        operation: operation("failed", { error }),
         reason: "deposit_failed",
         since: "2026-12-04T11:59:30Z",
       },
     ]);
     const row = within(block("1 action required")).getByRole("link");
-    expect(within(row).getByText("Deposit failed. Try again.")).toBeTruthy();
+    expect(within(row).getByText("Nothing moved from Treasury. Deposit again.")).toBeTruthy();
     expect(within(row).getByText("1m")).toBeTruthy();
   });
 

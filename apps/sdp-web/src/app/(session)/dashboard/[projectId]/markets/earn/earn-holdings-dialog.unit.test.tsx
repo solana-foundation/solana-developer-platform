@@ -82,6 +82,8 @@ it("says a withdrawal is pending in its row's word, with nothing about the wait 
 
 it.each([
   ["SIGNING_REJECTED", "Withdrawal failed", "The fee sponsor rejected this transaction."],
+  // The program's own error reads as a code, so its line says what it means.
+  ["TRANSACTION_FAILED", "Withdrawal failed", "Rejected on chain. Nothing moved."],
   // Its word is the reason, so its line says what that means for the money.
   ["TRANSACTION_EXPIRED", "Expired", "Nothing moved."],
 ])("says how a withdrawal that ended in %s ended, once", async (code, word, line) => {

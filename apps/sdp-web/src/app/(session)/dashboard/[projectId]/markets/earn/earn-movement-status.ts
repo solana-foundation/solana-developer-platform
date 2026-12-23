@@ -62,6 +62,21 @@ export function failedByExpiry(operation: Pick<Operation, "status" | "error">): 
   return operation.status === "failed" && operation.error?.code === TRANSACTION_EXPIRED;
 }
 
+/** The code a failed operation carries when its transaction landed and the chain refused it. */
+const TRANSACTION_FAILED = "TRANSACTION_FAILED";
+
+/**
+ * Whether an operation's transaction landed and failed (`TRANSACTION_FAILED`). A movement's
+ * message is then the program's own error, an instruction's index and a code, so every surface
+ * says what it means instead.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether it failed on chain.
+ */
+export function failedOnChain(operation: Pick<Operation, "status" | "error">): boolean {
+  return operation.status === "failed" && operation.error?.code === TRANSACTION_FAILED;
+}
+
 /** A movement's word and the tone it reads in, for its `StatusText`. */
 interface EarnMovementStatusText {
   word: EarnMovementWord;

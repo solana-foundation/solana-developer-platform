@@ -64,6 +64,11 @@ function payableAfter(iso: string): string {
 
 const amountUnknown = t("DashboardEarn.outcome.amountUnknown");
 const nothingMoved = t("DashboardEarn.outcome.nothingMoved");
+/** What SDP stores for a transaction that landed and failed: the program's own error. */
+const failedOnChain = {
+  code: "TRANSACTION_FAILED",
+  message: "instruction at index 1 was rejected: the program rejected it with error code 1",
+};
 
 interface OutcomeCase {
   readonly name: string;
@@ -162,6 +167,15 @@ describe("a deposit's outcome", () => {
         error: { code: "PROVIDER_REJECTED", message: "The vault is paused." },
       }),
       expected: { tone: "failed", title: word("depositFailed"), note: "The vault is paused." },
+    },
+    {
+      name: "failed on chain never shows the program's error",
+      operation: deposit({ status: "failed", error: failedOnChain }),
+      expected: {
+        tone: "failed",
+        title: word("depositFailed"),
+        note: t("DashboardEarn.outcome.rejectedOnChain"),
+      },
     },
     {
       name: "failed with no error has no note",
@@ -451,15 +465,12 @@ describe("a withdrawal's outcome", () => {
     },
     // Ended otherwise.
     {
-      name: "a payout swap that failed on chain keeps its reason and points to the deposit token",
-      operation: swapped({
-        status: "failed",
-        error: { code: "TRANSACTION_FAILED", message: "custom program error: 0x1900" },
-      }),
+      name: "a payout swap that failed on chain points to the deposit token",
+      operation: swapped({ status: "failed", error: failedOnChain }),
       expected: {
         tone: "failed",
         title: word("withdrawalFailed"),
-        note: `custom program error: 0x1900 ${t("DashboardEarn.outcome.payoutSwapFailedRetry", { token: "USDC" })}`,
+        note: t("DashboardEarn.outcome.payoutRejectedOnChain", { token: "USDC" }),
       },
     },
     {

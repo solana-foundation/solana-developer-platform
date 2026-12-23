@@ -1453,8 +1453,7 @@
       "actionsRequiredOne": "1 action required",
       "kindDepositFailed": "Deposit failed",
       "kindDepositExpired": "Deposit expired",
-      "depositFailed": "Deposit failed. Try again.",
-      "depositExpired": "Nothing moved from {wallet}. Deposit again.",
+      "nothingMoved": "Nothing moved from {wallet}. Deposit again.",
       "showAll": "Show all activity",
       "tabCount": "need action",
       "tabCountOne": "needs action",
@@ -1492,7 +1491,8 @@
       "withdrawalCancelled": "Withdrawal cancelled",
       "withdrawalNotCancelled": "Withdrawal not cancelled",
       "nothingMoved": "Nothing moved.",
-      "payoutSwapFailedRetry": "If the vault paid less than quoted, try again and receive {token} instead."
+      "rejectedOnChain": "Rejected on chain. Nothing moved.",
+      "payoutRejectedOnChain": "Rejected on chain. Nothing moved. Try again, or receive {token} instead."
     }
   }
 }

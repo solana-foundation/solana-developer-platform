@@ -24,6 +24,7 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStrategy,
+  failedOnChain,
   formatMovementTickerAmount,
 } from "./earn-movement-status";
 import {
@@ -67,7 +68,7 @@ function waitedLabel(since: string, now: number, t: Translate): string {
 }
 
 /**
- * Why the item waits and what answers it: a failure in the API's own words, the rest in ours,
+ * Why the item waits and what answers it: a refusal in the API's own words, the rest in ours,
  * naming the wallet and, for an unpaid request, the day its payment window ended (`date`, the day
  * its wait began).
  */
@@ -79,9 +80,11 @@ function itemReason(
   const { wallet, date } = values;
   switch (reason) {
     case "deposit_failed":
-      return operation.error?.message ?? t("DashboardEarn.needsYou.depositFailed");
+      return operation.error === null || failedOnChain(operation)
+        ? t("DashboardEarn.needsYou.nothingMoved", { wallet })
+        : operation.error.message;
     case "deposit_expired":
-      return t("DashboardEarn.needsYou.depositExpired", { wallet });
+      return t("DashboardEarn.needsYou.nothingMoved", { wallet });
     case "withdrawal_not_paid":
       return t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date });
     default: {

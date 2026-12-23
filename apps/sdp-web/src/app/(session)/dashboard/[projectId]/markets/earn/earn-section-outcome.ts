@@ -16,6 +16,7 @@ import {
   type EarnMovementWord,
   earnMovementStatus,
   failedByExpiry,
+  failedOnChain,
   isEarnMovement,
   movementRecoveryRoute,
   movementSettlement,
@@ -74,10 +75,10 @@ function outcomeTitleKey(kind: Operation["kind"], word: EarnMovementWord): Messa
 }
 
 /**
- * Why an ended operation failed, that nothing moved, or what no amount can say. A payout swap
- * whose transaction failed on chain (`TRANSACTION_FAILED`) may have failed its balance check, when
- * the vault paid less than the swap needs, so it adds the same withdrawal without the swap. Any
- * other failure, such as a signing refusal, keeps its message alone.
+ * Why an ended operation failed, that nothing moved, or what no amount can say. The API words a
+ * refusal and a failed cancellation for a reader, but a movement the chain rejected carries the
+ * program's own error, so that one reads in our words. A payout swap may have failed its balance
+ * check, when the vault paid less than the swap needs, so it offers the withdrawal without one.
  */
 function endedNote(operation: Operation, t: Translate): string | undefined {
   const settlement = movementSettlement(operation);
@@ -90,15 +91,13 @@ function endedNote(operation: Operation, t: Translate): string | undefined {
   if (operation.status === "cancelled" || failedByExpiry(operation)) {
     return t("DashboardEarn.outcome.nothingMoved");
   }
-  const {
-    error,
-    terms: { payout },
-  } = operation;
-  if (error?.code !== "TRANSACTION_FAILED" || payout === undefined) return error?.message;
-  const retry = t("DashboardEarn.outcome.payoutSwapFailedRetry", {
-    token: tokenSymbol(payout.swapInput.mint),
-  });
-  return `${error.message} ${retry}`;
+  if (!isEarnMovement(operation) || !failedOnChain(operation)) return operation.error?.message;
+  const { payout } = operation.terms;
+  return payout === undefined
+    ? t("DashboardEarn.outcome.rejectedOnChain")
+    : t("DashboardEarn.outcome.payoutRejectedOnChain", {
+        token: tokenSymbol(payout.swapInput.mint),
+      });
 }
 
 /** When its provider can pay it, in UTC, once SDP states it or the route's wait implies it. */
