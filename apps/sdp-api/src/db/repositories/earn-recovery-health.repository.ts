@@ -10,7 +10,7 @@ import { sqlLiteralList } from "@/db/postgres-utils";
 import {
   EARN_OBSERVATION_PREDICATES,
   EARN_OPEN_PROVIDER_ORDER_SQL,
-  EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
+  EARN_PROVIDER_ORDER_DUE_AT_SQL,
   EARN_PROVIDER_REPORT_STATUS_SQL,
 } from "./earn-observation-claims";
 import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-redemption-release.repository";
@@ -29,7 +29,7 @@ export interface EarnRecoveryHealth {
  * Provider delivery without a recorded deadline gets 24 elapsed hours before
  * investigation. Keep protocol deadlines in epoch seconds to preserve their range.
  *
- * An order its provider has not reported by then moves from `provider_delivery`
+ * An order its provider answers 404 for after that moves from `provider_delivery`
  * to `provider_unreported`, a count: SDP cannot tell whether it was delivered.
  */
 export async function readEarnRecoveryHealth(
@@ -86,10 +86,7 @@ export async function readEarnRecoveryHealth(
       UNION ALL
       SELECT 'provider_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM earn_movements
-      CROSS JOIN LATERAL (VALUES (
-        sdp_try_parse_timestamp(COALESCE(reconciliation_attempted_at, chain_finalized_at))
-          + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL}
-      )) AS due(instant)
+      CROSS JOIN LATERAL (VALUES (${EARN_PROVIDER_ORDER_DUE_AT_SQL})) AS due(instant)
       WHERE environment = ? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
       UNION ALL
       SELECT 'provider_delivery',

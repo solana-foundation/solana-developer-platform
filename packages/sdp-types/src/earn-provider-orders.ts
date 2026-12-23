@@ -50,8 +50,8 @@ export const EARN_DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
 /**
  * How an open order stands with its provider.
  * - `expected`: SDP counts on a delivery, which is overdue after a day.
- * - `unreported`: the provider still answers 404 a day after the source transaction
- *   finalized. That claims neither delivery nor failure.
+ * - `unreported`: the provider's latest answer is a 404, more than a day after the
+ *   source transaction finalized. That claims neither delivery nor failure.
  */
 export const EARN_PROVIDER_REPORT_STATUSES = ["expected", "unreported"] as const;
 export type EarnProviderReportStatus = (typeof EARN_PROVIDER_REPORT_STATUSES)[number];

@@ -88,8 +88,9 @@ could read as delivered. Of the 19 WTGXX purchases on mainnet through
 2026-12-17, we could trace only 12 to a payment from the receiving wallet.
 Redemption payouts carry no reference either.
 
-If Connect still answers 404 a day after the payment finalizes, SDP marks the
-order unreported:
+If Connect answers 404 more than a day after the payment finalizes, SDP marks
+the order unreported. One such answer is enough, even if Connect showed the
+order before:
 
 - The operation says it is waiting for the provider to report the order.
 - SDP checks it hourly instead of every minute: 24 Connect requests a day

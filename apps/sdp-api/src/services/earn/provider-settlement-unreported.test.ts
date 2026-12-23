@@ -318,6 +318,25 @@ describe("an order the provider does not report", () => {
     }
   );
 
+  it("goes by the latest answer, so one late 404 marks even an order it has seen", async () => {
+    const order = await openOrder("deposit");
+    orders.set(SOURCE, reported(SOURCE, DELIVERY, "Order Received"));
+    await order.pollAfter("25 hours");
+    expect(await order.report()).toBe("expected");
+
+    orders.delete(SOURCE);
+    await order.pollWithLastCheck("61 seconds");
+    expect(await order.report()).toBe("unreported");
+
+    // The delivery is out, but SDP only looks again an hour after that 404.
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
+    await credit(DELIVERY, 100);
+    await order.pollWithLastCheck("10 minutes");
+    expect(await order.read()).toMatchObject(OPEN);
+    await order.pollWithLastCheck("61 minutes");
+    expect(await order.read()).toMatchObject({ status: "finalized", shares_out: "100" });
+  });
+
   it("never marks an order SDP is refused, so lost access stays overdue", async () => {
     const order = await openOrder("deposit");
     orders.set(SOURCE, { status: 403, body: { message: "Not allowed for this user" } });

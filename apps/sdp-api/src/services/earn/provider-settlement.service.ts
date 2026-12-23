@@ -273,9 +273,10 @@ async function reconcileProviderOrder(
 }
 
 /**
- * An order is `unreported` while its provider still answers 404 a day after the source
- * transaction finalized, and `expected` on any other answer. A 403 is SDP's own access
- * failing, which has to stay overdue. The status decides nothing about settlement.
+ * The status follows the provider's latest answer. A 404 more than a day after the source
+ * transaction finalized makes an order `unreported`, even if an earlier lookup found it, and
+ * any other answer makes it `expected`. A 403 is SDP's own access failing, which has to stay
+ * overdue. The status decides nothing about settlement.
  */
 async function recordProviderReport(
   ledger: EarnMovementsRepository,

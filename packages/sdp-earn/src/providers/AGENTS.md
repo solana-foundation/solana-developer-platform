@@ -285,10 +285,10 @@ automatic provider reads stop until the evidence is investigated. Unknown
 statuses and inaccessible orders remain pending with structured diagnostics.
 If the provider can hide an order from SDP for good, such as another tenant's,
 report it as a `not_visible` observation with its HTTP status. Take that status
-from the order request alone: a failed login must throw. A 404 that lasts
-a day past source finality makes the order `unreported`: it stays open, its
-operation says so, and checks drop from every minute to hourly. A 403 never
-does. If a 404 only means the provider hasn't indexed the transaction yet, as on
+from the order request alone: a failed login must throw. A 404 more than a day
+after source finality makes the order `unreported`, even if an earlier lookup
+found it: it stays open, its operation says so, and checks drop from every
+minute to hourly. A 403 never does. If a 404 only means the provider hasn't indexed the transaction yet, as on
 Plume, return `processing` instead, so an order that is a day old counts as an
 overdue delivery.
 Registry tests refuse to put a deployed provider-order integration on the shelf without this

@@ -396,8 +396,9 @@ recorded means `expected`. Read it through `EARN_PROVIDER_REPORT_STATUS_SQL`.
 The claim, the health rows and the guarded writes share
 `EARN_OPEN_PROVIDER_ORDER_SQL`, so they agree on which orders are open.
 `provider_delivery` counts `expected` orders and `provider_unreported` counts
-`unreported` ones; both stay in `provider_poll`, which shares its check interval
-with the claim so an hourly check never reads as late.
+`unreported` ones; both stay in `provider_poll`. That row and the claim, which
+takes the most overdue order first, share `EARN_PROVIDER_ORDER_DUE_AT_SQL`, so an
+hourly check never reads as late.
 
 The `operations` queue includes pinned withdrawals waiting on earlier deposits.
 Their deadline is two hours after `owner_scan_waiting_since` (0340). Keep the

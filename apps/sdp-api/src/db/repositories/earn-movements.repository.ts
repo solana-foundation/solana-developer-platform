@@ -41,7 +41,7 @@ import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repo
 import {
   claimSelectedEarnObservations,
   EARN_OPEN_PROVIDER_ORDER_SQL,
-  EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL,
+  EARN_PROVIDER_ORDER_DUE_AT_SQL,
   EARN_PROVIDER_REPORT_STATUS_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
@@ -585,9 +585,9 @@ export interface EarnMovementsRepository {
    */
   advanceVaultMovement(input: AdvanceVaultMovementInput): Promise<EarnMovementRow | null>;
   /**
-   * Claim open provider orders due another check: a minute after the last one,
-   * or an hour while the order is `unreported`. An unreadable last check holds
-   * that row and lets the others proceed.
+   * Claim open provider orders due another check, most overdue first: a minute
+   * after the last one, or an hour while the order is `unreported`. An unreadable
+   * last check holds that row and lets the others proceed.
    */
   claimProviderOrderMovements(input: {
     environment: SdpEnvironment;
@@ -2582,10 +2582,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`WITH candidates AS (
         SELECT id FROM earn_movements WHERE ${EARN_OPEN_PROVIDER_ORDER_SQL}
           AND environment=? AND provider=ANY(?::text[])
-          AND (reconciliation_attempted_at IS NULL
-            OR sdp_try_parse_timestamp(reconciliation_attempted_at)
-              + ${EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL} <= now())
-        ORDER BY COALESCE(reconciliation_attempted_at,created_at),id
+          AND (reconciliation_attempted_at IS NULL OR ${EARN_PROVIDER_ORDER_DUE_AT_SQL} <= now())
+        ORDER BY ${EARN_PROVIDER_ORDER_DUE_AT_SQL}, id
         LIMIT ? FOR UPDATE SKIP LOCKED
       ) UPDATE earn_movements m SET reconciliation_attempted_at=sdp_iso_now()
         FROM candidates c WHERE m.id=c.id RETURNING m.*`)

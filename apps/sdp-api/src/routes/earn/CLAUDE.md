@@ -435,9 +435,10 @@ owner fields remains unknown. Health counts held movements separately from
 provider polling and delivery lag.
 
 An open order's report status is `expected` or `unreported`
-(`EARN_PROVIDER_REPORT_STATUSES`). It turns `unreported` when the provider still
-reports it `not_visible` with a 404 a day after source finality, and back on any
-other answer. While `unreported`, its wait reason says so, its checks drop from
+(`EARN_PROVIDER_REPORT_STATUSES`), and follows the provider's latest answer. One
+`not_visible` 404 more than a day after source finality turns it `unreported`,
+even if an earlier lookup found the order, and any other answer turns it back.
+While `unreported`, its wait reason says so, its checks drop from
 every minute to hourly, and health counts it in `provider_unreported` instead of
 delivery lag. The status never decides settlement. Two answers stay `expected`,
 and so overdue: a 403, which is SDP's own access failing, and Plume's 404, which

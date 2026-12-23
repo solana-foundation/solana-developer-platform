@@ -35,8 +35,12 @@ const providerOrderCheckIntervals = {
   expected: "1 minute",
   unreported: "1 hour",
 } as const satisfies Record<EarnProviderReportStatus, string>;
-/** Wait between checks of an open provider order. */
-export const EARN_PROVIDER_ORDER_CHECK_INTERVAL_SQL = `CASE ${EARN_PROVIDER_REPORT_STATUS_SQL}
+/**
+ * When an open provider order's next check is due: one interval after the last check, or
+ * after source finality while it has none. Null when that time is unreadable.
+ */
+export const EARN_PROVIDER_ORDER_DUE_AT_SQL = `sdp_try_parse_timestamp(COALESCE(reconciliation_attempted_at, chain_finalized_at))
+  + CASE ${EARN_PROVIDER_REPORT_STATUS_SQL}
   ${EARN_PROVIDER_REPORT_STATUSES.map(
     (status) => `WHEN '${status}' THEN interval '${providerOrderCheckIntervals[status]}'`
   ).join("\n  ")} END`;

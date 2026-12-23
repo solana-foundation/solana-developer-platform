@@ -367,6 +367,26 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(await claimedAfter("61 seconds")).toBe(1);
     });
 
+    it("claims the most overdue order first, across both intervals and first checks", async () => {
+      const hourly = await openOrder();
+      const everyMinute = await openOrder();
+      const unchecked = await openOrder();
+      await ledger.transitionProviderReport({ ...hourly, report: report("unreported") });
+      await setLastCheck(hourly.movementId, "61 minutes");
+      await setLastCheck(everyMinute.movementId, "10 minutes");
+      // Never checked, so its first minute counts from source finality.
+      await getDb(env).execute(
+        `UPDATE earn_movements
+            SET chain_finalized_at = sdp_format_timestamp(now() - interval '5 minutes') WHERE id = ?`,
+        [unchecked.movementId]
+      );
+      const claimed: string[] = [];
+      for (let claim = 0; claim < 3; claim++)
+        for (const { id } of await ledger.claimProviderOrderMovements(claimInput)) claimed.push(id);
+      // Overdue by nine minutes, four minutes and one minute.
+      expect(claimed).toEqual([everyMinute.movementId, unchecked.movementId, hourly.movementId]);
+    });
+
     it("holds an order whose last check is unreadable and still claims the others", async () => {
       const unreadable = await openOrder();
       const readable = await openOrder();
