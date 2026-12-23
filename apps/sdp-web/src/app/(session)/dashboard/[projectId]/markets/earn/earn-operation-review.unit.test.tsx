@@ -1044,7 +1044,9 @@ describe("Earn movement review dialog", () => {
     const dialog = screen.getByRole("dialog", { name: "withdraw" });
     expect(within(dialog).getByRole("heading", { name: "withdraw" })).toBeDefined();
     expect(within(dialog).getByText("Treasury vault")).toBeDefined();
-    expect(within(dialog).getByText("Waiting for the provider request")).toBeDefined();
+    expect(within(dialog).getByText("waitingForSettlement")).toBeDefined();
+    expect(within(dialog).queryByText("Waiting for the provider request")).toBeNull();
+    expect(within(dialog).queryByText("settlementNote")).toBeNull();
     // The open review joins the shared observation batch instead of reading on its own.
     expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
   });
@@ -1068,13 +1070,37 @@ describe("Earn movement review dialog", () => {
     );
   }
 
+  it("keeps the support instruction and error on a disputed settlement", () => {
+    const reason = "Contact support to reconcile the disputed custody transaction.";
+    const message = "The custody provider refused the transaction.";
+    reviewOf(
+      escrowedWithdrawal({
+        nextAction: { type: "wait", reason },
+        error: { code: "CUSTODY_EXECUTION_REFUSED", message },
+      })
+    );
+    expect(screen.getByText(reason)).toBeDefined();
+    expect(screen.getByText(message)).toBeDefined();
+    expect(screen.queryByText("waitingForSettlement")).toBeNull();
+  });
+
+  it("says when SDP is checking a closed withdrawal's outcome", () => {
+    const withdrawal = testUnpaidWithdrawal();
+    const request = withdrawal.result?.withdrawalRequest;
+    if (!request) throw new Error("Missing withdrawal request");
+    request.status = "closed_or_unknown";
+    reviewOf({ ...withdrawal, canCancel: false });
+    expect(screen.getByText("requestChecking")).toBeDefined();
+    expect(screen.queryByText("waitingForSettlement")).toBeNull();
+  });
+
   it.each([
     ["a redemption", testPendingWithdrawal()],
     ["a request that ended unpaid", testUnpaidWithdrawal()],
   ])("links %s to where it is cancelled, and closes on the way", (_, withdrawal) => {
     const onClose = vi.fn();
     reviewOf(withdrawal, { onClose });
-    expect(screen.getByText("continuesInActivity")).toBeDefined();
+    expect(screen.queryByText("continuesInActivity")).toBeNull();
     const cancel = screen.getByRole("link", { name: "cancelWithdrawal" });
     expect(cancel.getAttribute("href")).toContain("/earn/strategy?cancel=withdrawal-1");
     // The dialog cancels nothing itself: that is reviewed on the strategy's page.

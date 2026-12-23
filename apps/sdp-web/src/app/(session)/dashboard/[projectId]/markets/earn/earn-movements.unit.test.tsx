@@ -372,7 +372,7 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Treasury vault");
     expect(leaving).toContain("All holdings");
     expect(leaving).toContain("Withdrawal pending");
-    expect(leaving).toContain("Waiting for provider settlement");
+    expect(leaving).not.toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
 
@@ -416,7 +416,9 @@ describe("Activity rows", () => {
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
     expect(amount("paid")).toBe("+$6.99");
     expect(amount("unknown")).toBe("—");
-    expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
+    expect(within(row("unknown")).getAllByRole("cell")[2]?.title).toBe(
+      "The exact amount is unavailable."
+    );
     expect(amount("swap")).toBe("$6.99");
     expect(amount("swap-missing")).toBe("—");
   });
@@ -504,14 +506,10 @@ describe("Activity rows", () => {
   );
 
   it.each([
-    [
-      "fulfillable",
-      "$25.80Estimate25.80 USDC",
-      "Withdrawal pendingWaiting for provider settlement",
-    ],
+    ["fulfillable", "$25.80Estimate25.80 USDC", "Withdrawal pending"],
     ["expired_cancelable", "All holdingsRequested", "Withdrawal expired"],
-    ["cancelling", "All holdingsRequested", "CancellingWaiting for provider settlement"],
-    ["closed_or_unknown", "All holdingsRequested", "Withdrawal pendingChecking outcome"],
+    ["cancelling", "All holdingsRequested", "Cancelling"],
+    ["closed_or_unknown", "All holdingsRequested", "Withdrawal pending"],
   ] as const)(
     "says where a %s request stands, and estimates only a payout",
     (status, stated, standing) => {
@@ -534,7 +532,7 @@ describe("Activity rows", () => {
     }
   );
 
-  it("keeps a withdrawal one row while it is cancelled, saying where the cancellation stands", () => {
+  it("keeps the cancellation reason off the withdrawal row", () => {
     const leaving = withdrawal("leaving", "settling", {
       resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
       cancelRequestedAt: at(31),
@@ -546,7 +544,8 @@ describe("Activity rows", () => {
     renderActivity();
     expect(rowIds()).toEqual(["leaving"]);
     expect(row("leaving").textContent).toContain("Cancelling");
-    expect(row("leaving").textContent).toContain("Waiting for a signature");
+    expect(row("leaving").textContent).not.toContain("Waiting for a signature");
+    expect(within(row("leaving")).getAllByRole("cell")[2]?.title).toBe("Waiting for a signature");
   });
 
   it("says what a cancelled withdrawal left, never the shares it asked for", () => {
@@ -554,7 +553,9 @@ describe("Activity rows", () => {
     cancelled.terms.inputAmount = { mint: SHARES, value: "9.999065" };
     feed.operations = [cancelled];
     renderActivity();
-    expect(row("cancelled").textContent).toContain("Your shares have been restored.");
+    expect(within(row("cancelled")).getAllByRole("cell")[2]?.title).toBe(
+      "Your shares have been restored."
+    );
     expect(row("cancelled").textContent).not.toContain("9.999065");
   });
 
@@ -586,29 +587,27 @@ describe("Activity rows", () => {
     expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
-    expect(row("lapsed").textContent).toContain("The transaction expired before signing");
+    expect(row("lapsed").textContent).not.toContain("The transaction expired before signing");
     expect(row("refused").textContent).toContain("Withdrawal failed");
-    expect(row("refused").textContent).toContain("The fee sponsor rejected this transaction.");
+    expect(row("refused").textContent).not.toContain("The fee sponsor rejected this transaction.");
     expect(row("done").textContent).toContain("Withdrawn");
     // Cancelling belongs to the strategy's page, never to a row.
     expect(screen.queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
 
-  it("keeps a failure's reason under Amount, where a phone reads the status", () => {
-    feed.operations = [
-      withdrawal("refused", "failed", {
-        error: { code: "SIGNING_REJECTED", message: "The fee sponsor rejected this transaction." },
-        createdAt: at(1),
-      }),
-    ];
-    renderActivity();
-
-    // jsdom draws both; below `@2xl` a browser shows only the Amount cell's copy.
-    const [, amount, status] = within(row("refused")).getAllByRole("cell");
-    for (const cell of [amount, status]) {
-      expect(cell?.textContent).toContain("Withdrawal failed");
-      expect(cell?.textContent).toContain("The fee sponsor rejected this transaction.");
-    }
+  it.each([
+    ["TRANSACTION_EXPIRED", "Expired", "The transaction expired before signing"],
+    ["SIGNING_REJECTED", "Withdrawal failed", "The fee sponsor rejected this transaction."],
+  ])("opens the review for %s before a transaction exists", (code, label, message) => {
+    const failed = withdrawal("failed", "failed", { error: { code, message } });
+    feed.operations = [failed];
+    const { onReview } = renderActivity();
+    const movement = within(row("failed"));
+    const [, amount, status] = movement.getAllByRole("cell");
+    expect(amount?.textContent).toBe(`All holdings${label}`);
+    expect(status?.textContent).toBe(label);
+    fireEvent.click(movement.getByRole("button", { name: /Review Withdrawal/ }));
+    expect(onReview).toHaveBeenCalledExactlyOnceWith(failed);
   });
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {

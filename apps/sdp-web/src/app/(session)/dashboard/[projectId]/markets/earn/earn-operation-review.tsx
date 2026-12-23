@@ -43,9 +43,13 @@ import {
   deliveredAmount,
   depositInputAmount,
   earnMovementKindKey,
+  earnMovementStatus,
+  failedByExpiry,
+  isEarnMovement,
   isPendingExit,
   movementRecoveryRoute,
   movementSettlement,
+  providerRequestState,
   returnedShares,
 } from "./earn-movement-status";
 import { sendOperationAction } from "./earn-operation-keys";
@@ -71,8 +75,7 @@ import { EarnWithdrawalRoutePicker, EarnWithdrawalRouteRow } from "./earn-withdr
 const REVIEW_REFRESH_MS = 25_000;
 
 /**
- * A movement still under way, opened from its Activity row: its review, kept current from the
- * shared feed. Activity draws no review of its own.
+ * A movement opened from its Activity row, kept current from the shared feed.
  *
  * @param props.operation - The movement as the feed last read it, or the operation cancelling it.
  * @param props.rowId - The movement its Activity row lists, which takes focus back on close.
@@ -204,6 +207,32 @@ export function useEarnOperationReview(
   };
 }
 
+/** Show an expiry or settlement update once, keeping actionable errors separate. */
+function reviewStatus(operation: Operation, t: ReturnType<typeof useTranslations>) {
+  const { status, nextAction, error } = operation;
+  const settlementWait = status === "settling" && nextAction?.type === "wait";
+  if (error && failedByExpiry(operation)) {
+    return { label: error.message, tone: "neutral", settlementWait, error: null } as const;
+  }
+  if (settlementWait && !error && isPendingExit(operation) && isEarnMovement(operation)) {
+    const { word, tone } = earnMovementStatus(operation);
+    const state = providerRequestState(operation);
+    const label =
+      state === "checking"
+        ? t("DashboardMarkets.strategyRecord.requestChecking")
+        : state === "waiting"
+          ? t("DashboardMarkets.strategyRecord.waitingForSettlement")
+          : t(`DashboardEarn.movementStatus.${word}` as const);
+    return { label, tone, settlementWait, error };
+  }
+  return {
+    label: settlementWait ? nextAction.reason : t(`DashboardEarn.core.status.${status}` as const),
+    tone: EARN_OPERATION_STATUS_TONE[status],
+    settlementWait,
+    error,
+  };
+}
+
 /** The same review and signing UI resumes an operation recovered after reload. */
 export function EarnOperationReview({
   operation: initial,
@@ -240,8 +269,7 @@ export function EarnOperationReview({
   });
   const operation = review.operation ?? initial;
   const { busy, error, expired, readError } = review;
-  const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
-  const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
+  const { label, tone, settlementWait, error: operationError } = reviewStatus(operation, t);
   const showProvider =
     provider &&
     canAct &&
@@ -251,7 +279,7 @@ export function EarnOperationReview({
   return (
     <div className="mt-5 space-y-4" aria-live="polite">
       <p className="text-body font-medium text-primary">
-        {statusTone ? <StatusText tone={statusTone}>{t(statusKey)}</StatusText> : t(statusKey)}
+        {tone ? <StatusText tone={tone}>{label}</StatusText> : label}
       </p>
       <EarnReviewSummary operation={operation} position={position} shareMint={shareMint} />
       {canAct ? (
@@ -262,8 +290,8 @@ export function EarnOperationReview({
           onChoose={(optionId) => void review.chooseRoute(optionId)}
         />
       ) : null}
-      <EarnOperationStatus operation={operation} expired={expired} />
-      {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
+      {settlementWait ? null : <EarnOperationStatus operation={operation} expired={expired} />}
+      {operationError ? <Callout variant="danger">{operationError.message}</Callout> : null}
       {error ? <Callout variant="danger">{error}</Callout> : null}
       {readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
@@ -339,9 +367,11 @@ function EarnOperationActions({
   if (operation.status !== "prepared" && !cancelsHere && operation.nextAction?.type !== "submit") {
     // Accepted work with nothing left to decide: the dialog can close while it carries on.
     return onDone ? (
-      <div className="flex items-center justify-between gap-3 pt-4">
-        <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
-        <div className="flex shrink-0 gap-3">
+      <div className="flex items-center gap-3 pt-4">
+        {operation.status !== "settling" ? (
+          <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
+        ) : null}
+        <div className="ml-auto flex shrink-0 gap-3">
           {cancelHref && pendingExit && operation.canCancel ? (
             <Button asChild variant="secondary">
               <Link href={href(cancelHref)} onClick={onDone}>

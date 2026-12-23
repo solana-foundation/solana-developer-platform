@@ -106,17 +106,17 @@ Needs action and the strategy record keep token amounts
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
-On a phone only Movement and Amount show, so Amount carries the word and the
-whole reason.
+Activity shows just the status label. On a phone it sits under Amount.
+The desktop Status cell keeps the reason in its title.
 The word comes from the status, route and cancellation SDP projects
 (`earnMovementStatus`), never from which fields are present: work SDP moves
 reads Depositing or Withdrawing, work a provider holds Deposit pending or
-Withdrawal pending. A row still under way opens its review in the workspace's
-one dialog (`EarnMovementReviewDialog`), which shows a withdrawal's cancellation
-while one is under way, so an approval it waits on can be given; an ended one
-opens its transaction's page (`earnRowTarget`), or its strategy's record where
-SDP recorded no movement and a shelf lists it, else stays plain. No row renders
-review UI.
+Withdrawal pending. Active custody movements open `EarnMovementReviewDialog`.
+The dialog shows settlement once above the details. During cancellation it
+shows the cancellation so the user can approve it. A recorded movement opens
+its transaction page once it ends. If a custody transaction expired or failed
+before SDP recorded it, the dialog shows the reason. Other rows link to the
+strategy when available (`earnRowTarget`).
 
 Filter (Direction is `kind`, Status the word, Strategy, Wallet) narrows the one
 list (`earn-movement-list.ts`). Never add a search over the rows loaded: it

@@ -53,6 +53,35 @@ it("links a pending withdrawal's review to where it is cancelled", async () => {
   );
 });
 
+it("shows settlement once, without a second progress line", async () => {
+  const withdrawal = testPendingWithdrawal(
+    { nextAction: { type: "wait", reason: "Waiting for provider settlement" } },
+    "solver_queue"
+  );
+  renderReview(withdrawal, [withdrawal]);
+  expect(await screen.findByText("Waiting for settlement")).toBeDefined();
+  expect(screen.queryByText("Waiting for provider settlement")).toBeNull();
+  expect(screen.queryByText("Waiting for the provider to confirm payment.")).toBeNull();
+  expect(screen.queryByText(/Progress continues/)).toBeNull();
+});
+
+it("shows the full reason when a transaction expired before signing", async () => {
+  const message = "The transaction expired before signing";
+  const withdrawal = testPendingWithdrawal({
+    status: "failed",
+    error: { code: "TRANSACTION_EXPIRED", message },
+    nextAction: null,
+    resourceRef: null,
+    result: null,
+    canCancel: false,
+  });
+  renderReview(withdrawal, [withdrawal]);
+  expect(await screen.findByText(message)).toBeDefined();
+  expect(screen.queryByText("Failed")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
+});
+
 it("shows the cancellation in a withdrawal's place, so its approval can be acted on", async () => {
   const withdrawal = testPendingWithdrawal();
   const cancellation = testCancellation(withdrawal, {

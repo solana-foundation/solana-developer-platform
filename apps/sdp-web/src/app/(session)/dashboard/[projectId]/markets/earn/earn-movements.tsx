@@ -323,10 +323,9 @@ const earnRowTargetSchema = z.discriminatedUnion("kind", [
 type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
- * A row still moving opens its review, where it is acted on; one that has ended opens its
- * transaction's page, as every activity list does (a queued withdrawal's is its recorded
- * payout), or its strategy's record before SDP has recorded the movement; anything else is a
- * plain row.
+ * Active custody movements open their review. Recorded movements open their
+ * transaction. If a transaction expired or failed before SDP recorded it,
+ * the review still has the reason.
  */
 function earnRowTarget(
   row: EarnActivityRow,
@@ -341,6 +340,8 @@ function earnRowTarget(
   if (operation.result?.movementId) {
     return { kind: "transaction", movementId: operation.result.movementId };
   }
+  if (operation.status === "failed" && canReviewInTreasury(operation, scope))
+    return { kind: "review" };
   return row.record ? { kind: "strategy", record: row.record } : null;
 }
 
@@ -425,11 +426,8 @@ function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
 }
 
 /**
- * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
- * it started, in UTC as its header says. A row still moving opens its review, where it is acted
- * on; one that has ended opens its transaction's page, as every activity list does, or its
- * strategy's record before SDP has recorded the movement, and stays a plain row when it has
- * neither.
+ * One movement with its amount, status, wallet and start time in UTC.
+ * The row opens the review or record selected by `earnRowTarget`.
  */
 function EarnActivityRowView({
   linked,
@@ -504,28 +502,18 @@ function EarnActivityRowView({
         )}
       >
         <EarnActivityAmount amount={row.amount} />
-        {/* On a phone the status column drops out, so its word and reason read here. The
-              reason reads whole: a phone has no pointer to hover its title. */}
-        <span className="block @2xl:hidden">
-          <StatusText className="block whitespace-normal" tone={row.status.tone}>
-            {row.status.label}
-          </StatusText>
-          {row.reason ? (
-            <span className="block whitespace-normal text-pretty break-words text-tertiary">
-              {row.reason}
-            </span>
-          ) : null}
-        </span>
-      </TableCell>
-      <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
-        <StatusText className="block whitespace-normal" tone={row.status.tone}>
+        {/* Use the gap between columns before wrapping the status on phones. */}
+        <StatusText className="-ml-6 block whitespace-normal @2xl:hidden" tone={row.status.tone}>
           {row.status.label}
         </StatusText>
-        {row.reason ? (
-          <span className="line-clamp-2 text-pretty text-tertiary" title={row.reason}>
-            {row.reason}
-          </span>
-        ) : null}
+      </TableCell>
+      <TableCell
+        className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}
+        title={row.reason}
+      >
+        <StatusText className="-mr-4 block whitespace-normal" tone={row.status.tone}>
+          {row.status.label}
+        </StatusText>
       </TableCell>
       <TableCell
         className={cn(
