@@ -5,6 +5,7 @@ import {
   deploymentReleaseChannel,
   isModuleInDeploymentReleaseChannel,
 } from "@/flags/release-channel";
+import { isModuleOpenToSignedInOrganization } from "./organization-preview";
 import { isRampsEnabled } from "./ramps";
 
 export type DashboardFlags = {
@@ -15,6 +16,8 @@ export type DashboardFlags = {
   markets: boolean;
   payments: boolean;
   ramps: boolean;
+  /** Direct subscriptions (beta) show where the release channel runs them or the organization's preview names them. */
+  subscriptions: boolean;
   /** The workspace switcher links to the hosted sandbox (the `sandbox-on-beta` flag). */
   sandboxOnBeta: boolean;
   /** This deployment's release channel; the API playground offers only its modules. */
@@ -39,7 +42,16 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     marketsEnabled,
     rampsEnabled,
     sandboxOnBetaEnabled,
-  ] = await Promise.all([dvp(), earn(), issuance(), markets(), isRampsEnabled(), sandboxOnBeta()]);
+    subscriptionsEnabled,
+  ] = await Promise.all([
+    dvp(),
+    earn(),
+    issuance(),
+    markets(),
+    isRampsEnabled(),
+    sandboxOnBeta(),
+    isModuleOpenToSignedInOrganization("subscriptions"),
+  ]);
 
   return {
     // Custody and Payments are `stable` and have no flag of their own: the release channel alone decides (HOO-1956).
@@ -50,6 +62,8 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     markets: marketsEnabled,
     payments: isModuleInDeploymentReleaseChannel("payments"),
     ramps: rampsEnabled,
+    // Subscriptions has no flag of its own: the release channel and the private preview decide, as the API does.
+    subscriptions: subscriptionsEnabled,
     sandboxOnBeta: sandboxOnBetaEnabled,
     releaseChannel: deploymentReleaseChannel(),
   };

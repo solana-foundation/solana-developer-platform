@@ -20,6 +20,7 @@ const FLAGS: DashboardFlags = {
   payments: true,
   releaseChannel: "experimental",
   ramps: true,
+  subscriptions: false,
   sandboxOnBeta: false,
 };
 

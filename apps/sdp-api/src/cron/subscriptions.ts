@@ -1,4 +1,4 @@
-import { isSubscriptionsEnabled } from "@/lib/feature-flags";
+import { isSubscriptionsServed } from "@/lib/private-preview";
 import {
   collectDueDirectSubscriptions,
   recoverDirectCollections,
@@ -32,27 +32,28 @@ async function collectNow(env: Env): Promise<void> {
 /**
  * Direct subscription collection (PRO-2493): signs new pulls, each admitted through
  * `assertMoneyStartAdmitted` as the subscription's mandate. It starts money, so it runs only where
- * the release channel offers the module.
+ * the module is served: in channel, or as a private preview, where admission refuses every
+ * organization the allowlist does not name.
  */
 export const subscriptionsCollectCron = defineCron({
   name: "collect-subscriptions",
   schedule: "*/5 * * * *",
   scope: "cluster",
   effect: "starts",
-  enabled: isSubscriptionsEnabled,
+  enabled: isSubscriptionsServed,
   run: collectNow,
 });
 
 async function recoverCollectionsNow(env: Env): Promise<void> {
   // Where collection runs, its own pass recovers first; this covers a channel that switched it off.
-  if (isSubscriptionsEnabled(env)) return;
+  if (isSubscriptionsServed(env)) return;
   await recoverDirectCollections(env, new Date());
 }
 
 /**
  * Direct subscription collection recovery (PRO-2493): settles saved collection sends from the
- * chain where the collect cron is off, so a pull sent before the release channel stopped offering
- * the module is still recorded. It signs nothing, so it is always on, like every `finishes` cron.
+ * chain where the collect cron is off, so a pull sent before the module stopped being served is
+ * still recorded. It signs nothing, so it is always on, like every `finishes` cron.
  */
 export const subscriptionsCollectionRecoveryCron = defineCron({
   name: "recover-subscription-collections",

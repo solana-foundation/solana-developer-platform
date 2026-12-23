@@ -30,6 +30,7 @@ export function dashboardFlagsAt(releaseChannel: SdpReleaseChannel): DashboardFl
     payments,
     // `isRampsEnabled`: Payments is on and the channel runs at least one provider.
     ramps: payments && rampProvidersInReleaseChannel(releaseChannel).length > 0,
+    subscriptions: inChannel(releaseChannel, "subscriptions"),
     sandboxOnBeta: false,
     releaseChannel,
   };

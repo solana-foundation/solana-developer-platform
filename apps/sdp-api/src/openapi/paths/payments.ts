@@ -781,7 +781,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Activate subscription plan",
     operationId: "activatePaymentSubscriptionPlan",
     description:
-      "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back with the same terms. It needs a destination; an `active` plan answers as it is.",
+      "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back. It needs a destination and a collecting wallet (`pullerWalletId`) other than its owner.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRowRerunHeaders,
@@ -797,6 +797,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(paymentSubscriptionPlanResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        400: "The plan needs a destination and a collecting wallet other than its owner. That wallet's custody needs a rule that signs Subscriptions program collections without approval.",
         409: "An earlier activation is still landing. Retry once it settles.",
       }),
     },

@@ -18,7 +18,7 @@ const cases: { channel: SdpReleaseChannel; comingSoon: Record<GatedSurface, bool
       issuance: true,
       markets: false,
       ramps: true,
-      subscriptions: true,
+      subscriptions: false,
     },
   },
   {

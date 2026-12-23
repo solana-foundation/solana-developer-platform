@@ -13,7 +13,7 @@ import {
 } from "@sdp/types/release-channels";
 import type { Context, Next } from "hono";
 import { forbidden } from "@/lib/errors";
-import { isEarnEnabled } from "@/lib/feature-flags";
+import { isEarnEnabled, isSubscriptionsEnabled } from "@/lib/feature-flags";
 import type { Env } from "@/types/env";
 
 type PreviewContext = Context<{ Bindings: Env }>;
@@ -37,6 +37,15 @@ export function isModuleInPrivatePreviewOn(
  */
 export function isEarnServed(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
   return isEarnEnabled(env) || isModuleInPrivatePreviewOn(env, "earn");
+}
+
+/**
+ * Whether this deployment serves direct subscriptions to anyone: its release channel runs them,
+ * or they are a private preview there. Money admission still refuses each collection for an
+ * organization the allowlist does not name.
+ */
+export function isSubscriptionsServed(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
+  return isSubscriptionsEnabled(env) || isModuleInPrivatePreviewOn(env, "subscriptions");
 }
 
 /**

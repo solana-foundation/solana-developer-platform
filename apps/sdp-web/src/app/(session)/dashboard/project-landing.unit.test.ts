@@ -50,6 +50,7 @@ const DASHBOARD_FLAGS = vi.hoisted(
       payments: false,
       releaseChannel: "experimental",
       ramps: false,
+      subscriptions: false,
       sandboxOnBeta: false,
     }) as const satisfies DashboardFlags
 );
