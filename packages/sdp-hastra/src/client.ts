@@ -1,3 +1,4 @@
+import { readOwnerHoldings, toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { HastraEarnClient } from "@sdp/earn/providers/hastra/client";
 import { buildSwapLegWithFloor, EarnSwapFloorError } from "@sdp/earn/swap-floor";
 import type {
@@ -12,6 +13,9 @@ import type {
   EarnVaultDirectProvider,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultParRedemptionCancelInput,
   EarnVaultParRedemptionLifecycleEvent,
   EarnVaultParRedemptionLifecycleInput,
@@ -36,7 +40,7 @@ import type {
 import { hastraDeployment } from "@sdp/types/hastra-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import type { HastraClusterConfig } from "./addresses";
 import {
   associatedTokenAddress,
@@ -97,11 +101,13 @@ import {
   getAccount,
   getMultipleAccounts,
   getMultipleAccountWires,
+  type RpcAccount,
 } from "./rpc";
 import {
   assertExistingOwnerTokenUsable,
   assertOwnerTokenUsable,
   decodeTokenAccount,
+  type HastraState,
   loadHastraState,
   readHastraState,
   type StakePriceState,
@@ -112,6 +118,7 @@ export class HastraVaultDirectClient
   extends HastraEarnClient
   implements
     EarnVaultDirectProvider,
+    EarnVaultOwnerBatchProvider,
     EarnVaultDepositQuoteProvider,
     EarnVaultWithdrawProvider,
     EarnVaultWithdrawQuoteProvider,
@@ -567,63 +574,70 @@ export class HastraVaultDirectClient
         ],
         "POSITION_UNREADABLE"
       );
-      const prime = primeAccount
-        ? decodeTokenAccount(
-            primeAccount,
-            "Owner PRIME token account",
-            config.deployment.primeMint,
-            owner
-          )
-        : null;
-      const wylds = wyldsAccount
-        ? decodeTokenAccount(
-            wyldsAccount,
-            "Owner wYLDS token account",
-            config.deployment.wYldsMint,
-            owner
-          )
-        : null;
-      const atoms = prime?.amount ?? 0n;
-      // wYLDS an open request has delegated to Hastra's redeem authority is
-      // that request's; only the rest is a residual holding (a cancelled
-      // request's wYLDS, for one).
-      const pledged =
-        wylds?.delegate === state.addresses.redeemVaultAuthority ? wylds.delegatedAmount : 0n;
-      const freeWylds = wylds && wylds.amount > pledged ? wylds.amount - pledged : 0n;
-      if (readAll && atoms === 0n && freeWylds === 0n) return [];
-      const shares = formatAtoms(atoms);
-      const parValue =
-        atoms === 0n || (state.stakePrice.price > 0n && state.stakePrice.timestamp > 0n)
-          ? formatAtoms(assetsForShares(atoms, state.stakePrice))
-          : undefined;
-      return [
-        {
-          providerReference: config.deployment.primeMint,
-          owner: owner,
-          cluster: runtime.cluster,
-          shares,
-          // Hastra exposes freeze administration on PRIME. Frozen tokens stay
-          // the owner's holding but the token program will reject a burn.
-          withdrawableShares: prime?.frozen
-            ? "0"
-            : formatAtoms(liquidShares(atoms, state.stakeVaultLiquidity, state.stakePrice)),
-          tokenValue: parValue,
-          tokenMint: config.depositMint,
-          shareMint: config.deployment.primeMint,
-          ...(freeWylds > 0n
-            ? {
-                parIntermediate: {
-                  mint: config.deployment.wYldsMint,
-                  amount: formatAtoms(freeWylds),
-                  withdrawableAmount: wylds?.frozen ? "0" : formatAtoms(freeWylds),
-                  // vault-mint redeems wYLDS for USDC one atom for one atom.
-                  tokenValue: formatAtoms(freeWylds),
-                },
-              }
-            : {}),
-        },
-      ];
+      const { snapshot, held } = ownerPosition(
+        runtime.cluster,
+        config,
+        state,
+        owner,
+        primeAccount,
+        wyldsAccount
+      );
+      if (readAll && !held) return [];
+      return [snapshot];
     });
+  }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    return this.withRuntime(
+      ctx,
+      "Reading Hastra PRIME positions",
+      async (runtime, config, assertActive) => {
+        let sharedState: Promise<HastraState> | undefined;
+        const results = await readOwnerHoldings({
+          holdings: input.holdings,
+          assertActive,
+          derive: async (holding) => {
+            this.assertKnownReference(config, holding.providerReference);
+            const owner = publicKey("owner", holding.owner, "POSITION_UNREADABLE");
+            sharedState ??= loadHastraState(runtime, config);
+            const state = await sharedState;
+            const [prime, wylds] = await Promise.all([
+              associatedTokenAddress(owner, address(config.deployment.primeMint)),
+              associatedTokenAddress(owner, address(config.deployment.wYldsMint)),
+            ]);
+            return { owner, state, prime, wylds, accounts: [prime, wylds] };
+          },
+          fetch: async (accounts) => {
+            const read = await getMultipleAccounts(runtime, accounts, "POSITION_UNREADABLE");
+            return new Map(accounts.map((account, index) => [account, read[index]]));
+          },
+          read: ({ owner, state, prime, wylds }, batch) =>
+            ownerPosition(
+              runtime.cluster,
+              config,
+              state,
+              owner,
+              batchedAccount(batch, prime),
+              batchedAccount(batch, wylds)
+            ).snapshot,
+        });
+        return toOwnerPositionsRead(
+          input.holdings,
+          results,
+          (snapshot) => snapshot,
+          (cause) =>
+            new SdpHastraError(
+              "POSITION_UNREADABLE",
+              `Hastra could not read any of ${input.holdings.length} requested PRIME positions.`,
+              { cause }
+            )
+        );
+      }
+    );
   }
 
   async getParRedemptionOptions(
@@ -991,4 +1005,84 @@ function liquidShares(shares: bigint, liquidity: bigint, price: StakePriceState)
   if (price.price <= 0n) return shares;
   const cap = maxSharesForAssets(liquidity, price);
   return shares < cap ? shares : cap;
+}
+
+function batchedAccount(
+  batch: ReadonlyMap<string, RpcAccount | null>,
+  account: Address
+): RpcAccount | null {
+  const read = batch.get(account);
+  if (read === undefined) {
+    throw new SdpHastraError(
+      "POSITION_UNREADABLE",
+      `The Solana RPC answer did not include account ${account}.`
+    );
+  }
+  return read;
+}
+
+function ownerPosition(
+  cluster: SolanaCluster,
+  config: HastraClusterConfig,
+  state: HastraState,
+  owner: Address,
+  primeAccount: RpcAccount | null,
+  wyldsAccount: RpcAccount | null
+): { snapshot: EarnVaultPositionSnapshot; held: boolean } {
+  const prime = primeAccount
+    ? decodeTokenAccount(
+        primeAccount,
+        "Owner PRIME token account",
+        config.deployment.primeMint,
+        owner
+      )
+    : null;
+  const wylds = wyldsAccount
+    ? decodeTokenAccount(
+        wyldsAccount,
+        "Owner wYLDS token account",
+        config.deployment.wYldsMint,
+        owner
+      )
+    : null;
+  const atoms = prime?.amount ?? 0n;
+  // wYLDS an open request has delegated to Hastra's redeem authority is
+  // that request's; only the rest is a residual holding (a cancelled
+  // request's wYLDS, for one).
+  const pledged =
+    wylds?.delegate === state.addresses.redeemVaultAuthority ? wylds.delegatedAmount : 0n;
+  const freeWylds = wylds && wylds.amount > pledged ? wylds.amount - pledged : 0n;
+  const shares = formatAtoms(atoms);
+  const parValue =
+    atoms === 0n || (state.stakePrice.price > 0n && state.stakePrice.timestamp > 0n)
+      ? formatAtoms(assetsForShares(atoms, state.stakePrice))
+      : undefined;
+  return {
+    held: atoms > 0n || freeWylds > 0n,
+    snapshot: {
+      providerReference: config.deployment.primeMint,
+      owner: owner,
+      cluster,
+      shares,
+      // Hastra exposes freeze administration on PRIME. Frozen tokens stay
+      // the owner's holding but the token program will reject a burn.
+      withdrawableShares: prime?.frozen
+        ? "0"
+        : formatAtoms(liquidShares(atoms, state.stakeVaultLiquidity, state.stakePrice)),
+      tokenValue: parValue,
+      tokenMint: config.depositMint,
+      shareMint: config.deployment.primeMint,
+      ...(freeWylds > 0n
+        ? {
+            parIntermediate: {
+              mint: config.deployment.wYldsMint,
+              amount: formatAtoms(freeWylds),
+              withdrawableAmount: wylds?.frozen ? "0" : formatAtoms(freeWylds),
+              // vault-mint redeems wYLDS for USDC one atom for one atom.
+              tokenValue: formatAtoms(freeWylds),
+            },
+          }
+        : {}),
+    },
+  };
 }
