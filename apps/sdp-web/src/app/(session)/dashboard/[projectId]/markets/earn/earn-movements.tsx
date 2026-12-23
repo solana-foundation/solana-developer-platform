@@ -446,6 +446,47 @@ function CustomerFailureStatus({ label, reason }: { label: string; reason: strin
   );
 }
 
+/** Phones show the same status control under Amount as wide tables show in Status. */
+function EarnActivityAmountAndStatus({
+  row,
+  canReview,
+}: {
+  row: EarnActivityRow;
+  canReview: boolean;
+}) {
+  const failure = row.operation.status === "failed" && !canReview ? row.reason : undefined;
+  const status = failure ? (
+    <CustomerFailureStatus label={row.status.label} reason={failure} />
+  ) : (
+    row.status.label
+  );
+  return (
+    <>
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.amount,
+          "text-primary tabular-nums"
+        )}
+      >
+        <EarnActivityAmount amount={row.amount} />
+        {/* Use the gap between columns before wrapping the status on phones. */}
+        <StatusText className="-ml-6 block whitespace-normal @2xl:hidden" tone={row.status.tone}>
+          {status}
+        </StatusText>
+      </TableCell>
+      <TableCell
+        className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}
+        title={failure ? undefined : row.reason}
+      >
+        <StatusText className="-mr-4 block whitespace-normal" tone={row.status.tone}>
+          {status}
+        </StatusText>
+      </TableCell>
+    </>
+  );
+}
+
 /**
  * One movement with its amount, status, wallet and start time in UTC.
  * The row opens the review or record selected by `earnRowTarget`.
@@ -469,12 +510,6 @@ function EarnActivityRowView({
   const { operation } = row;
   const canReview = canReviewInTreasury(operation, useActivityScope());
   const target = earnRowTarget(row, canReview);
-  const failure = operation.status === "failed" && !canReview ? row.reason : undefined;
-  const status = failure ? (
-    <CustomerFailureStatus label={row.status.label} reason={failure} />
-  ) : (
-    row.status.label
-  );
   const time = formatDateTime(locale, "UTC", operation.createdAt);
   const wallet = row.walletTarget ? (
     <DashboardIdentity target={row.walletTarget} copyAddress={row.address}>
@@ -522,27 +557,7 @@ function EarnActivityRowView({
           )}
         </span>
       </TableCell>
-      <TableCell
-        className={cn(
-          PAYMENTS_TABLE_CELL,
-          HOLDINGS_MOVEMENT_COLUMNS.amount,
-          "text-primary tabular-nums"
-        )}
-      >
-        <EarnActivityAmount amount={row.amount} />
-        {/* Use the gap between columns before wrapping the status on phones. */}
-        <StatusText className="-ml-6 block whitespace-normal @2xl:hidden" tone={row.status.tone}>
-          {status}
-        </StatusText>
-      </TableCell>
-      <TableCell
-        className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}
-        title={failure ? undefined : row.reason}
-      >
-        <StatusText className="-mr-4 block whitespace-normal" tone={row.status.tone}>
-          {status}
-        </StatusText>
-      </TableCell>
+      <EarnActivityAmountAndStatus row={row} canReview={canReview} />
       <TableCell
         className={cn(
           PAYMENTS_TABLE_CELL,
