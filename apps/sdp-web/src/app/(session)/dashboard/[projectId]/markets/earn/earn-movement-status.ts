@@ -1,6 +1,7 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
+  isAwaitingSubmission,
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
   isTerminalOperationStatus,
@@ -22,7 +23,7 @@ import { earnStrategyReferenceKey } from "./earn-strategy";
 
 /**
  * How a movement reads in a list: its direction joined to where it stands ("Depositing",
- * "Withdrawal pending"). Activity filters by the same words it displays.
+ * "Withdrawal pending"), the design's words, one per key in `DashboardEarn.movementStatus`.
  */
 export const EARN_MOVEMENT_WORDS = [
   "depositing",
@@ -173,13 +174,6 @@ export const REQUEST_STATE_STATUS = {
   returning: { word: "cancelling", tone: "progress" },
   returned: { word: "cancelled", tone: "neutral" },
 } as const satisfies Record<ProviderRequestState | "returned", EarnMovementStatusText>;
-
-/** Reuse the strategy record's translation while SDP checks a closed request. */
-export function earnMovementWordKey(word: EarnMovementWord): MessageKey {
-  return word === "checkingOutcome"
-    ? "DashboardMarkets.strategyRecord.requestChecking"
-    : `DashboardEarn.movementStatus.${word}`;
-}
 
 /**
  * Where a withdrawal its provider holds stands: the request's own last recorded status, as the API
@@ -372,16 +366,30 @@ export function earnCustodyStrategiesInFlight(
 }
 
 /**
- * The direction a movement reads by where no read names what it moved money in: Deposit or
- * Withdraw.
+ * The direction a movement reads by, as its Activity row says it: Deposit or Withdrawal. It
+ * titles the review, and names a movement where no read has what it moved money in.
  *
  * @param operation - The operation behind the movement.
  * @returns The direction's message key.
  */
 export function earnMovementKindKey(operation: Pick<Operation, "kind">) {
   return operation.kind === "earn.deposit"
-    ? ("DashboardEarn.core.deposit" as const)
-    : ("DashboardEarn.core.withdraw" as const);
+    ? ("DashboardEarn.activity.deposit" as const)
+    : ("DashboardEarn.activity.withdrawal" as const);
+}
+
+/**
+ * The movement SDP recorded for an operation, by the id its transaction's page opens on. A queued
+ * withdrawal's is its payout, which only its result names.
+ *
+ * @param operation - The operation behind the movement.
+ * @returns The movement's id, undefined until SDP records one.
+ */
+export function recordedMovementId({
+  resourceRef,
+  result,
+}: Pick<Operation, "resourceRef" | "result">): string | undefined {
+  return resourceRef?.kind === "earn.movement" ? resourceRef.id : result?.movementId;
 }
 
 /**
@@ -459,6 +467,9 @@ export function movementRecoveryRoute(operation: Pick<Operation, "nextAction" | 
 export function earnMovementStatus(
   operation: EarnMovement<EarnMovementProgress & Pick<Operation, "error" | "result">>
 ): EarnMovementStatusText {
+  // Best effort until it is sent: one that goes out anyway reads by its status again.
+  if (operation.cancelRequestedAt !== null && isAwaitingSubmission(operation.status))
+    return REQUEST_STATE_STATUS.returning;
   const deposit = operation.kind === "earn.deposit";
   let word: EarnMovementWord;
   switch (operation.status) {

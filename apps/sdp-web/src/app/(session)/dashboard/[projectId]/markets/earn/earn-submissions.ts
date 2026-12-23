@@ -12,22 +12,13 @@ import { movementRecoveryRoute } from "./earn-movement-status";
  * section, and the page, that submitted it.
  */
 
-/** What a submission's toast names besides the operation. */
-export interface EarnSubmissionNames {
-  /** The strategy's name. */
-  readonly strategy: string;
-  /** The strategy's provider, which counts a deposit and records a request. */
-  readonly provider: string | undefined;
-  /** The wallet the money leaves or reaches, by name. */
-  readonly wallet: string;
-}
-
 export interface EarnSubmission {
   /** The project the work runs in: the watch ends quietly once the tab leaves it. */
   readonly projectId: string;
   /** The operation as SDP accepted it. */
   readonly operation: Operation;
-  readonly names: EarnSubmissionNames;
+  /** The strategy's name, for its toast. */
+  readonly strategy: string;
   /**
    * SDP's own pipeline is moving the work and its watch is live: the toast loads and the record's
    * verb for it spins. False once it waits on a person or the provider, the watch goes cold, or
@@ -56,7 +47,7 @@ function subscribe(listener: () => void): () => void {
  * Follows a submission with its toast. A second announcement of the same operation changes
  * nothing, so a section that renders again after acceptance never restarts it.
  *
- * @param submission - The accepted work and the names its toast uses.
+ * @param submission - The accepted work and the strategy its toast names.
  */
 export function announceEarnSubmission(submission: EarnSubmission): void {
   if (submissions.some(({ operation }) => operation.id === submission.operation.id)) return;

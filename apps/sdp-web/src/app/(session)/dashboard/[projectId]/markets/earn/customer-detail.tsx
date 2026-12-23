@@ -32,9 +32,9 @@ import { tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
   earnMovementStatus,
-  earnMovementWordKey,
   formatMovementTickerAmount,
   isEarnMovement,
+  recordedMovementId,
 } from "./earn-movement-status";
 import { EarnSummary } from "./earn-page-blocks";
 import { earnQueryKeys } from "./earn-query-key";
@@ -146,8 +146,7 @@ function CustomerOperations({
               </div>
             );
           }
-          const movement =
-            op.resourceRef?.kind === "earn.movement" ? op.resourceRef.id : op.result?.movementId;
+          const movement = recordedMovementId(op);
           const amount = deliveredAmount(op);
           const status = earnMovementStatus(op);
           const positionId =
@@ -176,7 +175,9 @@ function CustomerOperations({
                 <p className="break-all text-meta text-secondary">{op.id}</p>
               </div>
               <div>
-                <StatusText tone={status.tone}>{t(earnMovementWordKey(status.word))}</StatusText>
+                <StatusText tone={status.tone}>
+                  {t(`DashboardEarn.movementStatus.${status.word}`)}
+                </StatusText>
                 <p className="text-meta text-secondary">
                   {formatDateTime(locale, zone, op.createdAt)}
                 </p>

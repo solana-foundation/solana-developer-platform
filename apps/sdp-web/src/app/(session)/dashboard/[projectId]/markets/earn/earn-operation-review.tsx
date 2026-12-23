@@ -1,31 +1,30 @@
 "use client";
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import {
-  isSdpProgressOperationStatus,
-  OPERATION_NETWORK_FEE_KIND,
-  type Operation,
-} from "@sdp/types/operations";
+import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
 import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
-import { InfoHint } from "@sdp/ui/info-hint";
 import { Modal } from "@sdp/ui/modal";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText } from "@sdp/ui/status-text";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  scopedHref,
+  useActivityScope,
+} from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
+import { transactionHref } from "@/lib/payments-routes";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { custodyApprovalView, useCustodyApprovalWindow } from "./earn-custody-approval";
 import {
-  EARN_OPERATION_STATUS_TONE,
   earnProviderLabel,
   formatAskedWithdrawal,
   formatBasisPoints,
@@ -43,26 +42,26 @@ import {
   deliveredAmount,
   depositInputAmount,
   earnMovementKindKey,
-  earnMovementWordKey,
-  failedByExpiry,
+  earnMovementStatus,
   isEarnMovement,
   isPendingExit,
   movementRecoveryRoute,
   movementSettlement,
-  providerRequestState,
   REQUEST_STATE_STATUS,
+  recordedMovementId,
   returnedShares,
 } from "./earn-movement-status";
 import { sendOperationAction } from "./earn-operation-keys";
+import { isCancellationInFlight } from "./earn-pending-exit";
 import {
   type EarnReviewRenewal,
   quotedSwapRate,
   reviewButtonState,
   reviewDescription,
 } from "./earn-review-rules";
+import { earnStatusNote } from "./earn-section-outcome";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
-import { cancelsRedemption, earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
 import { EarnWithdrawalRoutePicker, EarnWithdrawalRouteRow } from "./earn-withdrawal-routes";
 
 /**
@@ -112,11 +111,41 @@ export function EarnOperationReviewModal({
   onUpdated?: (operation: Operation) => void;
 }) {
   const t = useTranslations();
-  const title = t(
-    movementRecoveryRoute(operation) === undefined
-      ? earnMovementKindKey(operation)
-      : "DashboardEarn.core.cancelWithdrawal"
+  const title = t(earnMovementKindKey(operation));
+  return (
+    <Modal {...EARN_TRANSACTION_MODAL_FRAME} isOpen ariaLabel={title} onClose={onClose}>
+      <EarnReviewModalContent name={name} rowId={rowId} title={title}>
+        <EarnOperationReview
+          key={operation.id}
+          operation={operation}
+          position={position}
+          onUpdated={onUpdated}
+          onDone={onClose}
+          cancelHref={cancelHref}
+          canAct={canAct}
+          shareMint={shareMint}
+          provider={provider}
+        />
+      </EarnReviewModalContent>
+    </Modal>
   );
+}
+
+/**
+ * The review under its heading, which takes focus as the dialog opens. `Modal` draws its content
+ * a render after it mounts, so only a component inside it finds the heading there to focus.
+ */
+function EarnReviewModalContent({
+  children,
+  name,
+  rowId,
+  title,
+}: {
+  children: ReactNode;
+  name: string | undefined;
+  rowId: string;
+  title: string;
+}) {
   const focusRef = useModalFocus({
     focusKey: rowId,
     initialFocusSelector: "[data-modal-focus-target]",
@@ -124,31 +153,19 @@ export function EarnOperationReviewModal({
     fallbackValue: rowId,
   });
   return (
-    <Modal {...EARN_TRANSACTION_MODAL_FRAME} isOpen ariaLabel={title} onClose={onClose}>
-      <div ref={focusRef} className="flex min-h-0 flex-1 flex-col">
-        <div className="p-6">
-          <h2
-            className="pr-8 text-subheading font-medium text-primary outline-none"
-            data-modal-focus-target
-            tabIndex={-1}
-          >
-            {title}
-          </h2>
-          {name ? <p className="mt-2 break-words text-body text-secondary">{name}</p> : null}
-          <EarnOperationReview
-            key={operation.id}
-            operation={operation}
-            position={position}
-            onUpdated={onUpdated}
-            onDone={onClose}
-            cancelHref={cancelHref}
-            canAct={canAct}
-            shareMint={shareMint}
-            provider={provider}
-          />
-        </div>
+    <div ref={focusRef} className="flex min-h-0 flex-1 flex-col">
+      <div className="p-6">
+        <h2
+          className="pr-8 text-subheading font-medium text-primary outline-none"
+          data-modal-focus-target
+          tabIndex={-1}
+        >
+          {title}
+        </h2>
+        {name ? <p className="mt-2 break-words text-body text-secondary">{name}</p> : null}
+        {children}
       </div>
-    </Modal>
+    </div>
   );
 }
 
@@ -208,28 +225,14 @@ export function useEarnOperationReview(
   };
 }
 
-/** Show an expiry or settlement update once, keeping actionable errors separate. */
-function reviewStatus(operation: Operation, t: ReturnType<typeof useTranslations>) {
-  const { status, nextAction, error } = operation;
-  const settlementWait = status === "settling" && nextAction?.type === "wait";
-  if (error && failedByExpiry(operation)) {
-    return { label: error.message, tone: "neutral", settlementWait, error: null } as const;
-  }
-  const request = settlementWait && !error ? providerRequestState(operation) : undefined;
-  if (request && isEarnMovement(operation)) {
-    const { word, tone } = REQUEST_STATE_STATUS[request];
-    const key =
-      request === "waiting"
-        ? "DashboardMarkets.strategyRecord.waitingForSettlement"
-        : earnMovementWordKey(word);
-    return { label: t(key), tone, settlementWait, error };
-  }
-  return {
-    label: settlementWait ? nextAction.reason : t(`DashboardEarn.core.status.${status}` as const),
-    tone: EARN_OPERATION_STATUS_TONE[status],
-    settlementWait,
-    error,
-  };
+/**
+ * Where it stands, in the word its Activity row reads. The operation that cancels a withdrawal
+ * reads as that withdrawal does, and a preparation nobody submitted has no word.
+ */
+function reviewStatus(operation: Operation) {
+  if (isEarnMovement(operation)) return earnMovementStatus(operation);
+  if (isCancellationInFlight(operation)) return REQUEST_STATE_STATUS.returning;
+  return movementSettlement(operation) === "returned" ? REQUEST_STATE_STATUS.returned : undefined;
 }
 
 /** The same review and signing UI resumes an operation recovered after reload. */
@@ -261,14 +264,16 @@ export function EarnOperationReview({
   provider?: string;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const review = useEarnOperationReview(initial, {
     onUpdated,
     foreground: true,
     reviewVisible: canAct,
   });
   const operation = review.operation ?? initial;
-  const { busy, error, expired, readError } = review;
-  const { label, tone, settlementWait, error: operationError } = reviewStatus(operation, t);
+  const { busy } = review;
+  const status = reviewStatus(operation);
+  const note = earnStatusNote(operation, locale, t);
   const showProvider =
     provider &&
     canAct &&
@@ -277,9 +282,16 @@ export function EarnOperationReview({
     operation.nextAction?.type === "submit";
   return (
     <div className="mt-5 space-y-4" aria-live="polite">
-      <p className="text-body font-medium text-primary">
-        {tone ? <StatusText tone={tone}>{label}</StatusText> : label}
-      </p>
+      {status || note ? (
+        <div className="space-y-1 text-body">
+          {status ? (
+            <StatusText className="block font-medium" tone={status.tone}>
+              {t(`DashboardEarn.movementStatus.${status.word}` as const)}
+            </StatusText>
+          ) : null}
+          {note ? <p className="text-pretty wrap-anywhere text-secondary">{note}</p> : null}
+        </div>
+      ) : null}
       <EarnReviewSummary operation={operation} position={position} shareMint={shareMint} />
       {canAct ? (
         <EarnWithdrawalRoutePicker
@@ -289,138 +301,122 @@ export function EarnOperationReview({
           onChoose={(optionId) => void review.chooseRoute(optionId)}
         />
       ) : null}
-      {settlementWait ? null : <EarnOperationStatus operation={operation} expired={expired} />}
-      {operationError ? <Callout variant="danger">{operationError.message}</Callout> : null}
-      {error ? <Callout variant="danger">{error}</Callout> : null}
-      {readError ? (
-        <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
-      ) : null}
+      <EarnOperationStatus operation={operation} review={review} />
       {showProvider ? (
         <p className="pt-2 text-meta text-pretty text-secondary">
           {t("DashboardEarn.core.strategyProvider", { provider: earnProviderLabel(provider) })}
         </p>
       ) : null}
-      {canAct ? (
-        <EarnOperationActions
-          operation={operation}
-          busy={busy}
-          expired={expired}
-          renewalStage={review.renewalStage}
-          onAction={review.act}
-          onDone={onDone}
-          cancelHref={cancelHref}
-        />
-      ) : (
-        <EarnReviewClose onDone={onDone} />
-      )}
+      <EarnReviewFooter
+        canAct={canAct}
+        cancelHref={cancelHref}
+        onDone={onDone}
+        operation={operation}
+        review={review}
+      />
     </div>
   );
 }
 
-/** Closing the review leaves accepted work running in Activity. */
-function EarnReviewClose({
-  onDone,
+type EarnOperationReviewState = ReturnType<typeof useEarnOperationReview>;
+
+/**
+ * What the member can do about it, then the way out. A preparation's own Cancel is its way out;
+ * every other state ends in Close, which leaves accepted work running.
+ */
+function EarnReviewFooter({
+  canAct,
   cancelHref,
-  showProgress = false,
+  onDone,
+  operation,
+  review,
 }: {
-  onDone?: () => void;
+  canAct: boolean;
   cancelHref?: string;
-  showProgress?: boolean;
+  onDone?: () => void;
+  operation: Operation;
+  review: EarnOperationReviewState;
 }) {
   const t = useTranslations();
   const href = useProjectHref();
-  if (!onDone) return null;
+  const scope = useActivityScope();
+  const ended = isEarnOperationTerminal(operation);
+  const movementId = ended ? recordedMovementId(operation) : undefined;
   return (
-    <div className="flex items-center gap-3 pt-4">
-      {showProgress ? (
-        <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
+    <div className="flex flex-wrap justify-end gap-3 pt-4 empty:hidden">
+      {canAct && !ended ? (
+        <EarnOperationActions
+          cancelHref={cancelHref}
+          onDone={onDone}
+          operation={operation}
+          review={review}
+        />
       ) : null}
-      <div className="ml-auto flex shrink-0 gap-3">
-        {cancelHref ? (
-          <Button asChild variant="secondary">
-            <Link href={href(cancelHref)} onClick={onDone}>
-              {t("DashboardEarn.core.cancelWithdrawal")}
-            </Link>
-          </Button>
-        ) : null}
+      {movementId === undefined ? null : (
+        <Button asChild variant="secondary">
+          <Link href={href(scopedHref(transactionHref(movementId), scope))} onClick={onDone}>
+            {t("DashboardEarn.core.viewTransaction")}
+          </Link>
+        </Button>
+      )}
+      {onDone && !(canAct && operation.status === "prepared") ? (
         <Button variant="secondary" onClick={onDone}>
           {t("DashboardEarn.core.close")}
         </Button>
-      </div>
+      ) : null}
     </div>
   );
 }
 
-interface EarnOperationActionButtonProps {
-  operation: Operation;
-  busy: boolean;
-  expired: boolean;
-  renewalStage: EarnReviewRenewal["type"];
-  onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
+/**
+ * What stopping the operation here is called. Once it is submitted, Cancel alone would read as
+ * closing the dialog. Stopping a cancellation leaves its withdrawal as it was.
+ */
+function cancelLabelKey(operation: Operation): MessageKey {
+  if (movementRecoveryRoute(operation) !== undefined) return "DashboardEarn.core.keepWithdrawal";
+  if (operation.status === "prepared") return "DashboardEarn.core.cancel";
+  return operation.kind === "earn.deposit"
+    ? "DashboardEarn.core.cancelDeposit"
+    : "DashboardEarn.core.cancelWithdrawal";
 }
 
 function EarnOperationActions({
-  onDone,
   cancelHref,
-  ...actions
-}: EarnOperationActionButtonProps & { onDone?: () => void; cancelHref?: string }) {
+  onDone,
+  operation,
+  review: { act, busy, expired, renewalStage },
+}: {
+  cancelHref?: string;
+  onDone?: () => void;
+  operation: Operation;
+  review: EarnOperationReviewState;
+}) {
   const t = useTranslations();
-  const { operation } = actions;
-  if (isEarnOperationTerminal(operation)) {
-    return onDone ? (
-      <div className="flex justify-end pt-4">
-        <Button onClick={onDone}>
-          {t(
-            operation.status === "completed"
-              ? "DashboardEarn.core.done"
-              : "DashboardEarn.core.close"
-          )}
-        </Button>
-      </div>
+  const href = useProjectHref();
+  const { canCancel, nextAction, status } = operation;
+  if (isPendingExit(operation)) {
+    // Taking back what the provider holds is a transaction of its own, reviewed on the
+    // strategy's page. Only work that hasn't reached its provider stops from here.
+    return canCancel && cancelHref ? (
+      <Button asChild variant="secondary">
+        <Link href={href(cancelHref)} onClick={onDone}>
+          {t("DashboardEarn.core.cancelWithdrawal")}
+        </Link>
+      </Button>
     ) : null;
   }
-  const pendingExit = isPendingExit(operation);
-  // Only work that hasn't reached its provider stops from here. Taking back what the provider
-  // holds is a transaction of its own, reviewed on the strategy's page.
-  const cancelsHere = operation.canCancel && !pendingExit;
-  if (operation.status !== "prepared" && !cancelsHere && operation.nextAction?.type !== "submit") {
-    return (
-      <EarnReviewClose
-        onDone={onDone}
-        showProgress={operation.status !== "settling"}
-        cancelHref={pendingExit && operation.canCancel ? cancelHref : undefined}
-      />
-    );
-  }
-  return <EarnOperationActionButtons {...actions} />;
-}
-
-function EarnOperationActionButtons({
-  operation,
-  busy,
-  expired,
-  renewalStage,
-  onAction,
-}: EarnOperationActionButtonProps) {
-  const t = useTranslations();
-  const nextAction = operation.nextAction;
   const buttons = reviewButtonState(renewalStage, busy, expired);
   const canRefresh =
-    operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
+    status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
   return (
-    <div className="flex flex-wrap justify-end gap-3 pt-4">
-      {operation.canCancel ? (
-        <Button variant="secondary" loading={busy} onClick={() => void onAction("cancel")}>
-          {t(
-            // Stopping a cancellation leaves its withdrawal as it was.
-            movementRecoveryRoute(operation) === undefined
-              ? "DashboardEarn.core.cancel"
-              : "DashboardEarn.core.keepWithdrawal"
-          )}
+    <>
+      {canCancel ? (
+        <Button variant="secondary" loading={busy} onClick={() => void act("cancel")}>
+          {t(cancelLabelKey(operation))}
         </Button>
       ) : null}
       {canRefresh ? (
-        <Button variant="secondary" disabled={busy} onClick={() => void onAction("refresh")}>
+        <Button variant="secondary" disabled={busy} onClick={() => void act("refresh")}>
           {t("DashboardEarn.core.refreshTerms")}
         </Button>
       ) : null}
@@ -428,48 +424,15 @@ function EarnOperationActionButtons({
         <Button
           loading={buttons.submitLoading}
           disabled={buttons.submitDisabled}
-          onClick={() => void onAction("submit")}
+          onClick={() => void act("submit")}
         >
           {operation.kind === "earn.deposit"
             ? t("DashboardEarn.core.submitDeposit")
             : withdrawSubmitLabel(operation, t)}
         </Button>
       ) : null}
-    </div>
+    </>
   );
-}
-
-/** What cancelling returns, with the conversion details available on demand. */
-export function EarnCancelNote({ operation }: { operation: Operation }) {
-  const t = useTranslations();
-  return (
-    <p className="text-body text-pretty text-secondary">
-      {earnCancelNote(operation, t)}
-      {cancelsRedemption(operation) ? (
-        <>
-          {" "}
-          <InfoHint className="align-text-bottom" text={t("DashboardEarn.core.wYldsHelp")} />
-        </>
-      ) : null}
-    </p>
-  );
-}
-
-function EarnReviewNote({ operation }: { operation: Operation }) {
-  const route = movementRecoveryRoute(operation);
-  switch (route) {
-    case "recover_expired_escrow":
-    case "release_current_redemption":
-      return <EarnCancelNote operation={operation} />;
-    case undefined: {
-      const description = reviewDescription(operation);
-      return description ? <p className="text-body text-secondary">{description}</p> : null;
-    }
-    default: {
-      const exhaustive: never = route;
-      throw new Error(`Unhandled recovery route: ${String(exhaustive)}`);
-    }
-  }
 }
 
 /** Once an operation ends, its quote no longer applies. */
@@ -483,41 +446,46 @@ function EarnReviewSummary({
   shareMint: string | undefined;
 }) {
   if (isEarnOperationTerminal(operation)) return <EarnSettlement operation={operation} />;
+  const description = reviewDescription(operation);
   return (
     <>
-      <EarnReviewNote operation={operation} />
+      {description ? <p className="text-body text-secondary">{description}</p> : null}
       <EarnOperationTerms operation={operation} position={position} shareMint={shareMint} />
     </>
   );
 }
 
-/** Once settled, state only the result proven by this operation. */
+/** What SDP proves an ended operation moved, undefined where it can't, else what it asked to move. */
+function endedAmount(
+  operation: Operation,
+  locale: string,
+  t: ReturnType<typeof useTranslations>
+): string | undefined {
+  if (movementSettlement(operation) !== "delivered")
+    return formatIntentAmount(operation.intent, locale, t, "review");
+  const delivered = deliveredAmount(operation);
+  return delivered && formatReviewTokenQuantity(delivered, locale, "review");
+}
+
+/** One amount for every way it can end. Its word, and the line under it, say the rest. */
 function EarnSettlement({ operation }: { operation: Operation }) {
   const t = useTranslations();
   const locale = useLocale();
-  const settlement = movementSettlement(operation);
-  if (settlement === null) return null;
-  let label: MessageKey;
-  let value: string | undefined;
-  if (settlement === "returned") {
-    const shares = returnedShares(operation);
-    // With no returned amount to state, the sentence says what a cancellation left instead.
-    if (shares === undefined)
-      return <p className="text-body text-secondary">{earnCancelledNote(operation, t)}</p>;
-    label = "DashboardEarn.core.returned";
-    value = formatShareAmount(shares, locale, t, "review");
-  } else {
-    label =
-      operation.kind === "earn.deposit"
-        ? "DashboardEarn.movementStatus.deposited"
-        : "DashboardEarn.core.delivered";
-    const amount = deliveredAmount(operation);
-    if (amount) value = formatReviewTokenQuantity(amount, locale, "review");
-  }
+  const shares = returnedShares(operation);
+  const amount =
+    shares === undefined
+      ? endedAmount(operation, locale, t)
+      : formatShareAmount(shares, locale, t, "review");
+  if (amount === undefined) return null;
   return (
     <DetailList variant="summary">
-      <DetailRow fit="figure" label={t(label)}>
-        {value ?? t("DashboardEarn.outcome.amountUnknown")}
+      <DetailRow
+        fit="figure"
+        label={t(
+          shares === undefined ? "DashboardEarn.core.amount" : "DashboardEarn.core.returned"
+        )}
+      >
+        {amount}
       </DetailRow>
     </DetailList>
   );
@@ -541,15 +509,16 @@ function EarnOperationTerms({
   const t = useTranslations();
   const locale = useLocale();
   const cancels = movementRecoveryRoute(operation) !== undefined;
+  const input = operation.terms.inputAmount;
   return (
     <DetailList variant="summary">
       {cancels ? null : (
         <DetailRow
           fit="figure"
           label={t(
-            operation.terms.inputAmount
-              ? "DashboardEarn.core.stepInput"
-              : "DashboardEarn.core.requested"
+            input && input.mint === shareMint
+              ? "DashboardEarn.core.redeeming"
+              : "DashboardEarn.core.amount"
           )}
         >
           {requestedOperationAmount(operation, shareMint, locale, t)}
@@ -601,7 +570,7 @@ function EarnOperationLimits({
                 }
               />
             ) : (
-              t("DashboardEarn.core.minimum")
+              t("DashboardEarn.core.minimumReceived")
             )
           }
         >
@@ -613,9 +582,8 @@ function EarnOperationLimits({
 }
 
 /**
- * Pair the estimate with the amount going into the strategy. Shares always pair with it. Another
- * mint's estimate, or a missing quote, pairs only after a swap: the Swap row names just its
- * tokens, so the amount the swap sets aside would show nowhere else.
+ * What the quote says it gets. After a funding swap, the amount the swap sets aside for the
+ * strategy sits under it: the Swap row names just its tokens, so it would show nowhere else.
  */
 export function EarnEstimateRow({
   operation,
@@ -659,7 +627,7 @@ export function EarnEstimateRow({
         />
       }
     >
-      <EarnEstimateFigure amount={amount} deposit={setAside ?? input} />
+      <EarnEstimateFigure amount={amount} deposit={setAside} />
     </DetailRow>
   );
 }
@@ -868,78 +836,46 @@ export function CustodyApprovalPrompt({
   }
 }
 
+/**
+ * What work under review needs said, in the dialog and in a section alike: whatever waits on
+ * someone (a custody approval, a wallet signature), terms that lapsed, and what went wrong. Work
+ * that ended says why beside its word.
+ *
+ * @param props.operation - The operation under review.
+ * @param props.review - What its actions and reads report (`useEarnOperationReview`).
+ */
 export function EarnOperationStatus({
   operation,
-  expired,
+  review,
 }: {
   operation: Operation;
-  expired: boolean;
+  review: Pick<EarnOperationReviewState, "error" | "expired" | "readError">;
 }) {
   const t = useTranslations();
-  const nextAction = operation.nextAction;
+  const { nextAction } = operation;
+  const error = isEarnOperationTerminal(operation) ? null : operation.error;
   return (
     <>
       {nextAction?.type === "sign_in_provider" ? (
         <CustodyApprovalPrompt action={nextAction} />
       ) : null}
-      {nextAction?.type === "wait" ? (
-        <EarnOperationPending
-          reason={nextAction.reason}
-          live={isSdpProgressOperationStatus(operation.status)}
-        />
-      ) : null}
       {nextAction?.type === "sign_transaction" ? (
         <Callout variant="info">{t("DashboardEarn.core.walletSignature")}</Callout>
       ) : null}
-      {operation.status === "settling" ? (
-        <p className="text-meta text-secondary">{t("DashboardEarn.core.settlementNote")}</p>
-      ) : null}
-      {expired && operation.status === "prepared" ? (
+      {review.expired && operation.status === "prepared" ? (
         <Callout variant="warning">{t("DashboardEarn.core.expired")}</Callout>
       ) : null}
-    </>
-  );
-}
-
-/**
- * Work still under way, centred so progress reads at a glance. While SDP itself is moving
- * (`live`), a halo leaves the dot and the words breathe on one beat (keyframes in
- * `globals.css`); a provider wait that can last days keeps the dot still. Reduced motion keeps
- * both still, and the review's polite live region announces the words.
- *
- * @param props.reason - The API's own words for what the operation is waiting on.
- * @param props.live - Whether the wait is a short SDP-side step worth animating.
- * @returns The pending status line.
- */
-export function EarnOperationPending({ reason, live }: { reason: string; live: boolean }) {
-  return (
-    <p className="flex items-center justify-center gap-2.5 py-3 text-body text-secondary">
-      <EarnPendingDot live={live} />
-      <span
-        className={
-          live ? "motion-safe:animate-[earn-pending-breathe_2.4s_ease-in-out_infinite]" : undefined
-        }
-      >
-        {reason}
-      </span>
-    </p>
-  );
-}
-
-/**
- * The dot of work still under way: a halo leaves it while SDP itself is moving it (`live`), and a
- * provider wait that can last days keeps it still. Reduced motion keeps it still too.
- *
- * @param props.live - Whether the wait is a short SDP-side step worth animating.
- */
-export function EarnPendingDot({ live }: { live: boolean }) {
-  return (
-    <span aria-hidden="true" className="relative flex size-2 shrink-0">
-      {live ? (
-        <span className="absolute inset-0 rounded-full bg-info motion-safe:animate-[earn-pending-halo_2.4s_cubic-bezier(0,0,0.2,1)_infinite]" />
+      {error ? (
+        <Callout variant="danger">
+          <p>{error.message}</p>
+          {nextAction?.type === "wait" ? <p>{nextAction.reason}</p> : null}
+        </Callout>
       ) : null}
-      <span className="relative size-2 rounded-full bg-info" />
-    </span>
+      {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
+      {review.readError ? (
+        <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
+      ) : null}
+    </>
   );
 }
 

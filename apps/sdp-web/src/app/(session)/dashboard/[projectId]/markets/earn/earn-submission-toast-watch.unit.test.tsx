@@ -72,7 +72,7 @@ afterEach(() => {
 const submission: EarnSubmission = {
   projectId: PROJECT,
   operation: depositing(),
-  names: { strategy: "Prime USDC", provider: "veda", wallet: "Treasury" },
+  strategy: "Prime USDC",
   moving: true,
 };
 
@@ -96,14 +96,14 @@ function descriptionText(description: ExternalToast["description"]): string | nu
 }
 
 describe("Earn submission toast", () => {
-  it("loads in the design's words while SDP moves the deposit, then confirms it with its transaction", () => {
+  it("loads in its row's word while SDP moves the deposit, then confirms it with its transaction", () => {
     const { rerender } = renderWatch();
     expect(watched).toHaveBeenLastCalledWith("deposit-1", true);
     expect(toast.loading).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250.00 USDC requested",
+      "Depositing",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "Waiting for Veda to confirm your deposit. You can leave this page.",
+        description: "250.00 USDC into Prime USDC",
         duration: Number.POSITIVE_INFINITY,
         action: undefined,
       })
@@ -127,10 +127,10 @@ describe("Earn submission toast", () => {
     rerender(watch());
     // The same toast turns into the confirmation, on the toaster's own timer.
     expect(toast.success).toHaveBeenCalledExactlyOnceWith(
-      "Deposit confirmed",
+      "Deposited",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "Deposited 250.00 USDC into Prime USDC from Treasury.",
+        description: "250.00 USDC into Prime USDC",
         duration: undefined,
         action: expect.objectContaining({ label: "View transaction" }),
       })
@@ -139,8 +139,8 @@ describe("Earn submission toast", () => {
   });
 
   it.each([
-    [testPendingWithdrawal(), "You can redeem your funds again in a few minutes."],
-    [testUnpaidWithdrawal(), "Your shares have been restored."],
+    [testPendingWithdrawal(), "Your wYLDS stays in your wallet."],
+    [testUnpaidWithdrawal(), "Your shares were returned."],
   ] as const)("links a cancellation to the wallet position (%s)", (withdrawal, description) => {
     observed = testCancellation(withdrawal, {
       status: "completed",
@@ -182,7 +182,7 @@ describe("Earn submission toast", () => {
     expect(earnSubmissionsForTest()[0]?.moving).toBe(true);
     act(() => vi.advanceTimersByTime(EARN_OPERATION_WATCH_WINDOW_MS));
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250.00 USDC requested",
+      "Depositing",
       expect.objectContaining({ id: TOAST_ID, duration: Number.POSITIVE_INFINITY })
     );
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
@@ -196,7 +196,7 @@ describe("Earn submission toast", () => {
     readError = new Error("An operation observation is unavailable");
     rerender(watch());
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250.00 USDC requested",
+      "Depositing",
       expect.objectContaining({
         id: TOAST_ID,
         description: "Couldn’t refresh. Showing the last known status.",
@@ -242,9 +242,9 @@ describe("Earn submission toast", () => {
     observed = testEarnOperation({ status: "completed" });
     rerender(watch());
     act(() => vi.advanceTimersByTime(0));
-    expect(screen.getByText("Deposit confirmed")).toBeDefined();
+    expect(screen.getByText("Deposited")).toBeDefined();
     act(() => vi.advanceTimersByTime(2_000));
-    expect(screen.queryByText("Deposit confirmed")).toBeNull();
+    expect(screen.queryByText("Deposited")).toBeNull();
     expect(earnSubmissionsForTest()).toEqual([]);
   });
 
@@ -275,10 +275,10 @@ describe("Earn submission toast", () => {
     expect(watched).toHaveBeenCalledTimes(renders);
     act(() => vi.advanceTimersByTime(1));
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Deposit of 250.00 USDC requested",
+      "Depositing",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "The approval window has closed. SDP is checking the original request.",
+        description: "Approval window closed. Checking the request.",
         action: undefined,
       })
     );

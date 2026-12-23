@@ -207,9 +207,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(failedRow?.getByText("22d")).toBeTruthy();
 
     expect(expiredRow?.getAllByText("Deposit expired")).toHaveLength(2);
-    expect(
-      expiredRow?.getByText("Not confirmed in time. Nothing left Treasury. Deposit again.")
-    ).toBeTruthy();
+    expect(expiredRow?.getByText("Nothing moved from Treasury. Deposit again.")).toBeTruthy();
     // 90 minutes rounds to 2 hours.
     expect(expiredRow?.getByText("2h")).toBeTruthy();
 
@@ -250,7 +248,7 @@ describe("EarnNeedsYouBlock", () => {
       },
     ]);
     const row = within(block("1 action required")).getByRole("link");
-    expect(within(row).getByText("This deposit failed. Send it again.")).toBeTruthy();
+    expect(within(row).getByText("Deposit failed. Try again.")).toBeTruthy();
     expect(within(row).getByText("1m")).toBeTruthy();
   });
 

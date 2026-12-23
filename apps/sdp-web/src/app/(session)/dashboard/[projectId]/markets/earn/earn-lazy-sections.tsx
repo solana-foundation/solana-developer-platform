@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { type ReactNode, Suspense, useState } from "react";
 import { EarnActionSectionSkeleton } from "./earn-action-section";
 import {
   type CancelSectionProps,
@@ -15,12 +15,14 @@ import {
 /**
  * Mounts a split section (`splitSection`, `earn-section-preload.ts`). Whether it waits on its
  * code is settled as it mounts, so a section never changes shape under its own state: one already
- * loaded renders at once, else the skeleton holds its place until the code arrives.
+ * loaded renders at once, else the fallback holds its place until the code arrives.
  */
 export function SplitSectionMount<P extends object>({
+  fallback,
   section,
   sectionProps,
 }: {
+  readonly fallback: ReactNode;
   readonly section: SplitSection<P>;
   readonly sectionProps: P;
 }) {
@@ -29,7 +31,7 @@ export function SplitSectionMount<P extends object>({
   if (Ready !== undefined) return <Ready {...sectionProps} />;
   const Lazy = section.Lazy;
   return (
-    <Suspense fallback={<EarnActionSectionSkeleton />}>
+    <Suspense fallback={fallback}>
       <Lazy {...sectionProps} />
     </Suspense>
   );
@@ -37,15 +39,33 @@ export function SplitSectionMount<P extends object>({
 
 /** The deposit section, split from the pages that open it (`splitSection`). */
 export function LazyEarnDepositSection(props: DepositSectionProps) {
-  return <SplitSectionMount section={earnDepositSection} sectionProps={props} />;
+  return (
+    <SplitSectionMount
+      fallback={<EarnActionSectionSkeleton />}
+      section={earnDepositSection}
+      sectionProps={props}
+    />
+  );
 }
 
 /** The withdraw section, split the same way. */
 export function LazyEarnWithdrawSection(props: WithdrawSectionProps) {
-  return <SplitSectionMount section={earnWithdrawSection} sectionProps={props} />;
+  return (
+    <SplitSectionMount
+      fallback={<EarnActionSectionSkeleton />}
+      section={earnWithdrawSection}
+      sectionProps={props}
+    />
+  );
 }
 
 /** The cancel section, split the same way. */
 export function LazyEarnCancelSection(props: CancelSectionProps) {
-  return <SplitSectionMount section={earnCancelSection} sectionProps={props} />;
+  return (
+    <SplitSectionMount
+      fallback={<EarnActionSectionSkeleton />}
+      section={earnCancelSection}
+      sectionProps={props}
+    />
+  );
 }

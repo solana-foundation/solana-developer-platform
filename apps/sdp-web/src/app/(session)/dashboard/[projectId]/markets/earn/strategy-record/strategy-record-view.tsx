@@ -43,7 +43,6 @@ import {
   LazyEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import {
-  earnMovementWordKey,
   formatMovementTickerAmount,
   isWithdrawalPosition,
   REQUEST_STATE_STATUS,
@@ -83,6 +82,7 @@ import {
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
@@ -825,7 +825,6 @@ function StrategyRecordBody({
               onCancel={open}
               pending={sectionPending}
               requests={requests}
-              strategy={strategy}
               walletName={walletName}
             />
           ) : null}
@@ -1126,7 +1125,7 @@ function bandCopy(
     case "withdrawing": {
       const word =
         state.count === 1
-          ? t(earnMovementWordKey(state.word))
+          ? t(`DashboardEarn.movementStatus.${state.word}` as const)
           : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count });
       if (state.amount) {
         const amount = formatRecordAmounts([state.amount], locale);
@@ -1563,52 +1562,25 @@ function StrategyRecordWallets({
   );
 }
 
-/**
- * The line under a request: who pays it and from when, or what became of it. Only a member who can
- * cancel it is told to.
- */
-function requestLine(
-  state: StrategyRecordRequestState,
-  values: { provider: string; wallet: string; date: string | undefined },
-  t: Translate
-): string {
-  const { provider, wallet, date } = values;
-  switch (state) {
-    case "waiting":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestWaitingFromBody", { provider, wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestWaitingBody", { provider, wallet });
-    case "ready":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date })
-        : wallet;
-    case "checking":
-      return t("DashboardMarkets.strategyRecord.requestCheckingBody", { provider, wallet });
-    case "returning":
-      return t("DashboardMarkets.strategyRecord.requestReturningBody", { provider, wallet });
-    case "returned":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestReturnedBody", { wallet, date })
-        : wallet;
-    default: {
-      const exhaustive: never = state;
-      throw new Error(`Unhandled request state: ${String(exhaustive)}`);
-    }
-  }
-}
+/** The line under a request: its wallet, and the date that matters in its state. */
+const REQUEST_LINES = {
+  waiting: "DashboardMarkets.strategyRecord.requestPayableMeta",
+  ready: "DashboardMarkets.strategyRecord.requestExpiredMeta",
+  checking: "DashboardMarkets.strategyRecord.requestDatedMeta",
+  returning: "DashboardMarkets.strategyRecord.requestDatedMeta",
+  returned: "DashboardMarkets.strategyRecord.requestDatedMeta",
+} as const satisfies Record<StrategyRecordRequestState, MessageKey>;
 
 /**
- * The withdrawals the provider holds, or held, out of the project's holding: one waiting on
- * payment says from when, one never paid says to cancel it, and one cancelled says so. The header
- * cancels a lone one; where several can be cancelled, each row has its own Cancel. A row opens
- * nothing else: Activity lists the same movements.
+ * The withdrawals the provider holds, or held, out of the project's holding. Only a member who can
+ * cancel one never paid is told to. The header cancels a lone one; where several can be cancelled,
+ * each row has its own Cancel. A row opens nothing else: Activity lists the same movements.
  */
 function StrategyRecordRequests({
   cancels,
   onCancel,
   pending,
   requests,
-  strategy,
   walletName,
 }: {
   /** The withdrawals this member can cancel now. */
@@ -1617,13 +1589,11 @@ function StrategyRecordRequests({
   /** The open section has a request in flight, so Cancel waits. */
   pending: boolean;
   requests: readonly StrategyRecordRequest[];
-  strategy: HoldingsStrategy;
   walletName: (walletId: string) => string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const provider = earnProviderLabel(strategy.provider);
   return (
     <RecordBlock title={t("DashboardMarkets.strategyRecord.withdrawalRequests")}>
       <ul className="flex flex-col" data-strategy-record-requests>
@@ -1634,7 +1604,7 @@ function StrategyRecordRequests({
             walletId === undefined
               ? t("DashboardMarkets.treasury.unnamedWallet")
               : walletName(walletId);
-          const date = formatDate(locale, timeZone, request.date) ?? undefined;
+          const date = formatDate(locale, timeZone, request.date);
           const cancel = cancels.find(({ withdrawal }) => withdrawal.id === operation.id);
           return (
             <li
@@ -1647,11 +1617,11 @@ function StrategyRecordRequests({
                   {formatMovementTickerAmount(operation, locale, t)}
                 </span>
                 <StatusText className="text-meta" tone={tone}>
-                  {t(earnMovementWordKey(word))}
+                  {t(`DashboardEarn.movementStatus.${word}` as const)}
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
-                {requestLine(state, { provider, wallet, date }, t)}
+                {date ? t(REQUEST_LINES[state], { wallet, date }) : wallet}
                 {state === "ready" && cancel ? (
                   <span className="block">{t("DashboardEarn.queuedWithdraw.recoveryReady")}</span>
                 ) : null}

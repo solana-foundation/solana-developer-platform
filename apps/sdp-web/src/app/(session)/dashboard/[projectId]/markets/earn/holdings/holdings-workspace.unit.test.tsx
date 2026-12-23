@@ -15,6 +15,7 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { EarnActionSectionSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
@@ -1154,6 +1155,7 @@ describe("EarnHoldingsWorkspace", () => {
     render(
       <EnglishTestI18n>
         <SplitSectionMount
+          fallback={<EarnActionSectionSkeleton />}
           section={notLoaded}
           sectionProps={{
             initialPosition: position,
@@ -1268,12 +1270,12 @@ describe("EarnHoldingsWorkspace", () => {
     expect(mocks.review?.canAct).toBe(false);
   });
 
-  it("reads each position's status from the feed, the reason in words", async () => {
+  it("reads each position's status from the feed, in its movement's word alone", async () => {
     renderWorkspace();
     expect(liveStatus()).toBe("Active");
 
     await publishFeed([liveExit({ status: "submitted" })]);
-    expect(liveStatus()).toBe("WithdrawingSubmitted to Solana");
+    expect(liveStatus()).toBe("Withdrawing");
     // A second exit while the first is under way withdraws more, on the same record page.
     expect(
       within(liveRow()).getByRole("link", { name: "Withdraw more" }).getAttribute("href")
@@ -1284,7 +1286,7 @@ describe("EarnHoldingsWorkspace", () => {
   it.each([
     ["fulfillable", "Withdrawal pending100.00 USDC"],
     ["expired_cancelable", "Withdrawal expired100.00 USDC"],
-    ["cancelling", "CancellingWaiting for provider settlement"],
+    ["cancelling", "Cancelling"],
     ["closed_or_unknown", "Checking outcome"],
   ] as const)("says where a %s withdrawal request stands", async (status, reads) => {
     renderWorkspace();
@@ -1317,7 +1319,7 @@ describe("EarnHoldingsWorkspace", () => {
 
     // SDP names a deposit's position once it lands; until then its wallet and strategy do.
     await publishFeed([topUp]);
-    expect(liveStatus()).toBe("DepositingWaiting for a signature");
+    expect(liveStatus()).toBe("Depositing");
 
     // An exit started after it is the newer movement, so the row reads that one.
     await publishFeed([topUp, liveExit({ createdAt: "2026-11-19T00:00:00Z" })]);
@@ -2288,10 +2290,10 @@ describe("EarnHoldingsWorkspace", () => {
     ).toBe(LIVE_WITHDRAW_HREF);
   });
 
-  it("reads a withdrawal being cancelled as one row, with what the cancellation waits on", async () => {
+  it("reads a withdrawal being cancelled as one row that says only that", async () => {
     renderWorkspace();
     await publishFeed(testWithdrawalBeingCancelled(liveExit(), { status: "awaiting_signature" }));
-    expect(liveStatus()).toBe("CancellingWaiting for a signature");
+    expect(liveStatus()).toBe("Cancelling");
     expect(within(liveRow()).queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
     // This first read cannot establish whether the wallet includes the return.
     expect(summaryFigure()).toBe("\u2014");

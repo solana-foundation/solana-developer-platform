@@ -57,6 +57,9 @@ const settled = (
   ...overrides,
 });
 
+/** A dash, which says nothing to a screen reader on its own. */
+const UNKNOWN = { figure: "—", spokenNote: "Amount unavailable." };
+
 describe("earnMovementAmount", () => {
   it("values a proven debit or payout at face value, and signs it", () => {
     expect(amountOf(deposit({ result: settled({ mint: USDC, value: "1234.567" }) }))).toEqual({
@@ -96,7 +99,7 @@ describe("earnMovementAmount", () => {
     });
     // SDP has not observed the swap's output, so nothing is known to have been paid.
     expect(amountOf(withdrawal({ terms, result: settled(exit, { settledPayout: null }) }))).toEqual(
-      { figure: "—" }
+      UNKNOWN
     );
   });
 
@@ -282,8 +285,8 @@ describe("earnMovementAmount", () => {
     expect(cancelled({ mint: SHARES, value: "10" })).toEqual({ figure: "10.00 shares" });
     // Where SDP can't prove what came back, it reads what was asked, as its other lists do.
     expect(cancelled(null)).toEqual({ figure: "$100.00", spokenNote: "100.00 USDC" });
-    expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual({ figure: "—" });
-    expect(amountOf(deposit())).toEqual({ figure: "—" });
+    expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual(UNKNOWN);
+    expect(amountOf(deposit())).toEqual(UNKNOWN);
   });
 
   it("reads an amount under a cent as less than one, never zero", () => {

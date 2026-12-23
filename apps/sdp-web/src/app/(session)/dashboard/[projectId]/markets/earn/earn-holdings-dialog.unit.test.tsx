@@ -43,6 +43,23 @@ function renderReview(movement: Operation, operations: readonly Operation[]) {
   );
 }
 
+it("takes focus as it opens and hands it back to the row on close", async () => {
+  // A frame can come before the dialog's second render, so the first one asked for runs at once.
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+    frame(0);
+    return 0;
+  });
+  const row = document.body.appendChild(document.createElement("button"));
+  row.focus();
+  const withdrawal = testPendingWithdrawal();
+  const view = renderReview(withdrawal, [withdrawal]);
+  const heading = await screen.findByRole("heading", { name: "Withdrawal" });
+  expect(document.activeElement).toBe(heading);
+  view.unmount();
+  expect(document.activeElement).toBe(row);
+  row.remove();
+});
+
 it("links a pending withdrawal's review to where it is cancelled", async () => {
   const withdrawal = testPendingWithdrawal();
   renderReview(withdrawal, [withdrawal]);
@@ -53,32 +70,32 @@ it("links a pending withdrawal's review to where it is cancelled", async () => {
   );
 });
 
-it("shows settlement once, without a second progress line", async () => {
+it("says a withdrawal is pending in its row's word, with nothing about the wait beside it", async () => {
   const withdrawal = testPendingWithdrawal(
     { nextAction: { type: "wait", reason: "Waiting for provider settlement" } },
     "solver_queue"
   );
   renderReview(withdrawal, [withdrawal]);
-  expect(await screen.findByText("Waiting for settlement")).toBeDefined();
-  expect(screen.queryByText("Waiting for provider settlement")).toBeNull();
-  expect(screen.queryByText("Waiting for the provider to confirm payment.")).toBeNull();
-  expect(screen.queryByText(/Progress continues/)).toBeNull();
+  expect(await screen.findByText("Withdrawal pending")).toBeDefined();
+  expect(screen.queryByText(/waiting/i)).toBeNull();
 });
 
-it("shows the full reason when a transaction expired before signing", async () => {
-  const message = "The transaction expired before signing";
+it.each([
+  ["SIGNING_REJECTED", "Withdrawal failed", "The fee sponsor rejected this transaction."],
+  // Its word is the reason, so its line says what that means for the money.
+  ["TRANSACTION_EXPIRED", "Expired", "Nothing moved."],
+])("says how a withdrawal that ended in %s ended, once", async (code, word, line) => {
   const withdrawal = testPendingWithdrawal({
     status: "failed",
-    error: { code: "TRANSACTION_EXPIRED", message },
+    error: { code, message: "The fee sponsor rejected this transaction." },
     nextAction: null,
     resourceRef: null,
     result: null,
     canCancel: false,
   });
   renderReview(withdrawal, [withdrawal]);
-  expect(await screen.findByText(message)).toBeDefined();
-  expect(screen.queryByText("Failed")).toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await screen.findByText(word)).toBeDefined();
+  expect(screen.getAllByText(line)).toHaveLength(1);
   expect(screen.queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
 });
 

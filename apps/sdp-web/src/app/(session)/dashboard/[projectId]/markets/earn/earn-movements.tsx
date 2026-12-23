@@ -1,6 +1,5 @@
 "use client";
 
-import { Popover } from "@base-ui/react/popover";
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
@@ -70,24 +69,19 @@ import {
   readEarnActivityParams,
 } from "./earn-movement-list";
 import {
-  deliveredAmount,
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
-  earnMovementWordKey,
   isEarnMovement,
-  movementSettlement,
   movementTokenAmount,
-  returnedShares,
+  recordedMovementId,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
-import { earnInFlightReasonKey } from "./earn-pending-exit";
+import { preloadEarnReviewWhenIdle } from "./earn-section-preload";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
-import { EARN_ROW_CONTROL } from "./earn-strategy-record-row";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
-import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -115,36 +109,13 @@ interface EarnActivityRow {
   record: { id: string; name: string } | undefined;
   amount: EarnMovementAmount;
   status: { label: string; tone: StatusTone };
-  reason: string | undefined;
   wallet: string;
   /** The wallet's page or its customer, where a read names either. */
   walletTarget?: IdentityTarget;
   address?: string;
 }
 
-/**
- * Where work in flight is (its cancellation's, while one runs), why it failed, or what it settled
- * where the amount can't say.
- */
-function movementReason(
-  operation: EarnMovement,
-  operations: readonly Operation[] | undefined,
-  t: ReturnType<typeof useTranslations>
-): string | undefined {
-  if (operation.error) return operation.error.message;
-  if (!isEarnOperationTerminal(operation)) {
-    const reason = earnInFlightReasonKey(operation, operations);
-    return reason && t(reason);
-  }
-  if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
-  const settlement = movementSettlement(operation);
-  if (settlement === "returned") return earnCancelledNote(operation, t);
-  return settlement === "delivered" ? t("DashboardEarn.outcome.amountUnknown") : undefined;
-}
-
 interface EarnActivityReads<Strategy extends EarnStrategy> {
-  /** The shared feed, which holds the operation cancelling a listed withdrawal. */
-  operations: readonly Operation[] | undefined;
   strategies: readonly Strategy[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
@@ -154,12 +125,11 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 
 function earnActivityRow<Strategy extends EarnStrategy>(
   operation: EarnActivityRow["operation"],
-  { operations, strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
+  { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
   const { word, tone } = earnMovementStatus(operation);
-  const status = { label: t(earnMovementWordKey(word)), tone };
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
   const asset = mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint);
   const direction = t(DIRECTION_LABELS[operation.kind]);
@@ -180,8 +150,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     name: holding.name,
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount: earnMovementAmount(operation, { markMint: asset?.mint, locale, t }),
-    status,
-    reason: movementReason(operation, operations, t),
+    status: { label: t(`DashboardEarn.movementStatus.${word}` as const), tone },
     wallet,
     walletTarget,
     address,
@@ -212,7 +181,7 @@ function EarnActivityToolbar({
     const collator = new Intl.Collator(locale, { sensitivity: "base" });
     return EARN_MOVEMENT_WORDS.map((value) => ({
       value,
-      label: t(earnMovementWordKey(value)),
+      label: t(`DashboardEarn.movementStatus.${value}` as const),
     })).sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, t]);
   const wallet = query.wallet && earnActivityWalletValue(query.wallet);
@@ -323,21 +292,21 @@ const earnRowTargetSchema = z.discriminatedUnion("kind", [
 type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
- * Active custody movements open their review. Recorded movements open their
- * transaction. If a custody transaction expired or failed before SDP
- * recorded it, the review still has the reason.
+ * A failed movement opens its review, the one place that says why, whoever's it is. So does custody
+ * work under way, for what it waits on. Any other recorded movement opens its transaction, and one
+ * SDP recorded nothing for opens its strategy.
  */
-function earnRowTarget(row: EarnActivityRow, canReview: boolean): EarnRowTarget | null {
-  const { operation } = row;
-  if (!isEarnOperationTerminal(operation) && canReview) return { kind: "review" };
-  if (operation.resourceRef?.kind === "earn.movement") {
-    return { kind: "transaction", movementId: operation.resourceRef.id };
+function earnRowTarget(
+  { operation, record }: EarnActivityRow,
+  scope: ActivityScope
+): EarnRowTarget | null {
+  const underWay = !isEarnOperationTerminal(operation);
+  if (operation.status === "failed" || (underWay && canReviewInTreasury(operation, scope))) {
+    return { kind: "review" };
   }
-  if (operation.result?.movementId) {
-    return { kind: "transaction", movementId: operation.result.movementId };
-  }
-  if (operation.status === "failed" && canReview) return { kind: "review" };
-  return row.record ? { kind: "strategy", record: row.record } : null;
+  const movementId = recordedMovementId(operation);
+  if (movementId !== undefined) return { kind: "transaction", movementId };
+  return record ? { kind: "strategy", record } : null;
 }
 
 /** The row's movement cell, as the button or link its target calls for. */
@@ -420,73 +389,6 @@ function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
   );
 }
 
-/** Customer failures stay in Activity, outside the custody review flow. */
-function CustomerFailureStatus({ label, reason }: { label: string; reason: string }) {
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        className={cn(
-          EARN_ROW_CONTROL,
-          "min-h-6 cursor-pointer text-inherit underline decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:ring-border-strong"
-        )}
-      >
-        {label}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner className="z-50" sideOffset={4}>
-          <Popover.Popup
-            aria-label={label}
-            className="max-w-64 rounded-lg border border-border-default bg-surface-raised p-3 text-meta text-primary shadow-md"
-          >
-            <Popover.Description className="wrap-anywhere">{reason}</Popover.Description>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-/** Phones show the same status control under Amount as wide tables show in Status. */
-function EarnActivityAmountAndStatus({
-  row,
-  canReview,
-}: {
-  row: EarnActivityRow;
-  canReview: boolean;
-}) {
-  const failure = row.operation.status === "failed" && !canReview ? row.reason : undefined;
-  const status = failure ? (
-    <CustomerFailureStatus label={row.status.label} reason={failure} />
-  ) : (
-    row.status.label
-  );
-  return (
-    <>
-      <TableCell
-        className={cn(
-          PAYMENTS_TABLE_CELL,
-          HOLDINGS_MOVEMENT_COLUMNS.amount,
-          "text-primary tabular-nums"
-        )}
-      >
-        <EarnActivityAmount amount={row.amount} />
-        {/* Use the gap between columns before wrapping the status on phones. */}
-        <StatusText className="-ml-6 block whitespace-normal @2xl:hidden" tone={row.status.tone}>
-          {status}
-        </StatusText>
-      </TableCell>
-      <TableCell
-        className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}
-        title={failure ? undefined : row.reason}
-      >
-        <StatusText className="-mr-4 block whitespace-normal" tone={row.status.tone}>
-          {status}
-        </StatusText>
-      </TableCell>
-    </>
-  );
-}
-
 /**
  * One movement with its amount, status, wallet and start time in UTC.
  * The row opens the review or record selected by `earnRowTarget`.
@@ -508,8 +410,7 @@ function EarnActivityRowView({
     anchorRef.current?.scrollIntoView({ block: "center" });
   }, [linked]);
   const { operation } = row;
-  const canReview = canReviewInTreasury(operation, useActivityScope());
-  const target = earnRowTarget(row, canReview);
+  const target = earnRowTarget(row, useActivityScope());
   const time = formatDateTime(locale, "UTC", operation.createdAt);
   const wallet = row.walletTarget ? (
     <DashboardIdentity target={row.walletTarget} copyAddress={row.address}>
@@ -539,7 +440,7 @@ function EarnActivityRowView({
         <span className="block min-w-0" ref={anchorRef}>
           <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
           <span
-            className={cn("block truncate text-tertiary @3xl:hidden", row.asset && "pl-9")}
+            className={cn("block truncate text-tertiary @4xl:hidden", row.asset && "pl-9")}
             title={row.name}
           >
             {strategy}
@@ -557,7 +458,24 @@ function EarnActivityRowView({
           )}
         </span>
       </TableCell>
-      <EarnActivityAmountAndStatus row={row} canReview={canReview} />
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.amount,
+          "text-primary tabular-nums"
+        )}
+      >
+        <EarnActivityAmount amount={row.amount} />
+        {/* The status column drops out of a narrow list, so the word joins the amount there. */}
+        <StatusText className="block whitespace-normal @2xl:hidden" tone={row.status.tone}>
+          {row.status.label}
+        </StatusText>
+      </TableCell>
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
+        <StatusText className="block whitespace-normal" tone={row.status.tone}>
+          {row.status.label}
+        </StatusText>
+      </TableCell>
       <TableCell
         className={cn(
           PAYMENTS_TABLE_CELL,
@@ -585,7 +503,7 @@ function EarnActivityRowView({
           "text-secondary tabular-nums"
         )}
       >
-        <time className="whitespace-normal" dateTime={operation.createdAt}>
+        <time className="block text-balance whitespace-normal" dateTime={operation.createdAt}>
           {time}
         </time>
       </TableCell>
@@ -868,7 +786,7 @@ export interface EarnMovementsProps {
    * clears its Filter, turns to the row's page and marks it.
    */
   link: EarnActivityLink;
-  /** Opens active custody work or a failure without a recorded movement. */
+  /** Opens the review of custody work under way, or of a failure (`earnRowTarget`). */
   onReview: (operation: Operation) => void;
   positions?: readonly EarnVaultPosition[];
   /** The project's own shelf: the strategies the Filter offers. */
@@ -953,16 +871,11 @@ function useEarnActivityRows(
       history.operations ?? [],
       linked
     );
-    return loaded.filter(isEarnMovement).map((operation) =>
-      earnActivityRow(operation, {
-        operations: feed.operations,
-        strategies,
-        positions,
-        walletById,
-        locale,
-        t,
-      })
-    );
+    return loaded
+      .filter(isEarnMovement)
+      .map((operation) =>
+        earnActivityRow(operation, { strategies, positions, walletById, locale, t })
+      );
   }, [
     scope,
     feed.ended,
@@ -1007,6 +920,7 @@ function useEarnActivityRows(
  */
 export function EarnMovements(props: EarnMovementsProps) {
   const scope = useActivityScope();
+  useEffect(preloadEarnReviewWhenIdle, []);
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <ActivityScopePicker

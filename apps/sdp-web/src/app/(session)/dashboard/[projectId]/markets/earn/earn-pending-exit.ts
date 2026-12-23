@@ -7,10 +7,8 @@ import {
   type Operation,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
-import type { MessageKey } from "@/i18n/messages";
 import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 import {
-  type EarnMovement,
   earnWithdrawalPositionIds,
   isCancellingExit,
   isDelayedExit,
@@ -18,7 +16,6 @@ import {
   isWithdrawalPosition,
   movementRecoveryRoute,
   movementTokenAmount,
-  requestPastWaiting,
 } from "./earn-movement-status";
 
 /**
@@ -42,8 +39,13 @@ export interface EarnExitsUnderWay {
   readonly key: string;
 }
 
-/** Whether an operation is cancelling a withdrawal: submitted, and not ended. */
-function isCancellationInFlight(operation: Operation): boolean {
+/**
+ * Whether an operation is cancelling a withdrawal: submitted, and not ended.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether the withdrawal it takes back reads Cancelling.
+ */
+export function isCancellationInFlight(operation: Operation): boolean {
   return (
     isMovementOperationStatus(operation.status) &&
     !isTerminalOperationStatus(operation.status) &&
@@ -75,24 +77,6 @@ export function cancellationUnderWay(
       ? positionIds.some((id) => isWithdrawalPosition(operation, id))
       : requestId === withdrawal.resourceRef?.id;
   });
-}
-
-/**
- * Extra context for the Activity title and the position row, including what
- * a cancellation waits on. Expiry and outcome checks already have a label.
- *
- * @param movement - A movement that has not ended (`isEarnMovementInFlight`).
- * @param operations - The shared feed, undefined while it loads.
- * @returns The reason key when the label needs more context.
- */
-export function earnInFlightReasonKey(
-  movement: EarnMovement,
-  operations: readonly Operation[] | undefined
-): MessageKey | undefined {
-  const request = requestPastWaiting(movement);
-  if (request && request !== "returning") return undefined;
-  const { status } = cancellationUnderWay(movement, operations) ?? movement;
-  return `DashboardEarn.core.status.${status}`;
 }
 
 /**

@@ -179,7 +179,7 @@ const WORD_READS = {
   withdrawalExpired: { kind: "earn.withdraw", status: "active" },
   withdrawn: { kind: "earn.withdraw", status: "completed" },
   withdrawalFailed: { kind: "earn.withdraw", status: "failed" },
-  cancelling: { kind: "earn.withdraw", status: "active" },
+  cancelling: { status: "active" },
   cancelled: { status: "cancelled" },
 } as const satisfies Record<
   EarnMovementWord,

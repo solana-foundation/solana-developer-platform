@@ -63,7 +63,6 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
-  earnMovementWordKey,
   formatMovementTickerAmount,
   movementTokenAmount,
 } from "./earn/earn-movement-status";
@@ -347,7 +346,7 @@ function RecentMovementRow({
   const timeZone = useTimeZone();
   const href = useProjectHref();
   const status = earnMovementStatus(operation);
-  const word = t(earnMovementWordKey(status.word));
+  const word = t(`DashboardEarn.movementStatus.${status.word}` as const);
   const holding = earnMovementHolding(operation, strategies, positions);
   const name = holding.name ?? t(earnMovementKindKey(operation));
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;

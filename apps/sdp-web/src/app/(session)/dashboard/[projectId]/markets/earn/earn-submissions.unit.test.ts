@@ -16,10 +16,8 @@ import {
 
 afterEach(() => resetEarnSubmissionsForTest());
 
-const names = { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" };
-
 function submission(operation: Operation, moving = true): EarnSubmission {
-  return { projectId: "prj_test_sandbox", operation, names, moving };
+  return { projectId: "prj_test_sandbox", operation, strategy: "Steakhouse USDC", moving };
 }
 
 // The fixture's deposit goes into strategy-kamino.
