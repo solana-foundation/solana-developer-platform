@@ -60,7 +60,11 @@ const expired = (id: string, since: string): EarnNeedsYouItem => ({
 });
 
 /** A custody withdrawal of 200 USDC whose provider request ended unpaid. */
-function unpaid(id: string, sharesRecoverableAfter: string): EarnNeedsYouItem {
+function unpaid(
+  id: string,
+  sharesRecoverableAfter: string,
+  walletId = "wallet_ramp"
+): EarnNeedsYouItem {
   return {
     operation: operation(id, {
       kind: "earn.withdraw",
@@ -76,7 +80,7 @@ function unpaid(id: string, sharesRecoverableAfter: string): EarnNeedsYouItem {
       result: {
         positionId: "position_steakhouse",
         strategyId: "strategy_steakhouse",
-        source: { walletId: "wallet_ramp" },
+        source: { walletId },
         signature: "signature",
         settledAmount: null,
         withdrawalRequest: {
@@ -201,7 +205,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(unpaidRow?.getAllByText("Withdrawal expired")).toHaveLength(2);
     expect(unpaidRow?.getByText("Steakhouse USDC")).toBeTruthy();
     expect(unpaidRow?.getByText("200.00 USDC")).toBeTruthy();
-    expect(unpaidRow?.getByText("Cancel to get your shares back.")).toBeTruthy();
+    expect(unpaidRow?.getByText("Cancel to return your shares to On ramp demo.")).toBeTruthy();
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
     expect(failedRow?.getAllByText("Deposit failed")).toHaveLength(2);
@@ -228,6 +232,16 @@ describe("EarnNeedsYouBlock", () => {
     expect(within(row).getByText("Steakhouse position")).toBeTruthy();
   });
 
+  it("tells two wallets' unpaid requests apart when all else matches", () => {
+    const since = "2026-09-12T10:12:00Z";
+    renderBlock([unpaid("ramp", since), unpaid("treasury", since, "wallet_treasury")]);
+    const rows = within(block("2 actions required")).getAllByRole("link");
+    expect(rows.map((row) => within(row).getByText(/^Cancel/).textContent)).toEqual([
+      "Cancel to return your shares to On ramp demo.",
+      "Cancel to return your shares to Treasury.",
+    ]);
+  });
+
   it("titles the overview Needs action with its count, over plain rows", () => {
     renderBlock([unpaid("unpaid", "2026-09-12T10:12:00Z"), failed("failed", "2026-11-12")], {
       variant: "overview",
@@ -235,7 +249,7 @@ describe("EarnNeedsYouBlock", () => {
     // A screen reader hears the count with the heading.
     const rows = within(block("Needs action 2 waiting")).getAllByRole("link");
     expect(rows[0]?.textContent).toBe(
-      "Steakhouse USDC200.00 USDCCancel to get your shares back.83d"
+      "Steakhouse USDC200.00 USDCCancel to return your shares to On ramp demo.83d"
     );
     expect(rows[1]?.textContent).toBe(
       "Steakhouse USDC400.00 USDCThe wallet was short of SOL for the fee.22d"

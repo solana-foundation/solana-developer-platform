@@ -2120,7 +2120,9 @@ describe("EarnHoldingsWorkspace", () => {
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(LIVE_CANCEL_HREF);
     expect(within(row).getAllByText("Withdrawal expired")).toHaveLength(2);
-    expect(within(row).getByText("Cancel to get your shares back.")).toBeTruthy();
+    expect(
+      within(row).getByText("Cancel to return your shares to Operating treasury.")
+    ).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
 
     // Cancelling it answers it, so the row leaves as the cancellation is submitted.

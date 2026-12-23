@@ -591,10 +591,10 @@ row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
 Activity has no Needs action filter. Amounts carry their ticker
-(`formatMovementTickerAmount`). Each line says what happened, then what to do:
-an unpaid request reads its review's line, and a deposit names the wallet to
-send it from again (`earnMovementWallet`), so the block waits for the wallet
-list. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
+(`formatMovementTickerAmount`). Each line says what to do and names its wallet
+(`earnMovementWallet`), since two wallets can hold the same amount in one
+strategy, so the block waits for the wallet list; a refusal keeps the API's own
+words. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
 tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older

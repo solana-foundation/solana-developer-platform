@@ -66,8 +66,8 @@ function waitedLabel(since: string, now: number, t: Translate): string {
 }
 
 /**
- * What happened and what answers it: a refusal in the API's own words, an unpaid request in its
- * review's, and any other deposit in ours, naming the wallet to send it from again.
+ * What answers it, naming its wallet, since two can hold the same amount in one strategy. A
+ * refusal keeps the API's own words.
  */
 function itemReason({ operation, reason }: EarnNeedsYouItem, wallet: string, t: Translate): string {
   switch (reason) {
@@ -77,7 +77,7 @@ function itemReason({ operation, reason }: EarnNeedsYouItem, wallet: string, t: 
     case "deposit_expired":
       return t("DashboardEarn.needsYou.noFundsMoved", { wallet });
     case "withdrawal_not_paid":
-      return t("DashboardEarn.queuedWithdraw.recoveryReady");
+      return t("DashboardEarn.needsYou.cancelToReturn", { wallet });
     default: {
       const exhaustive: never = reason;
       throw new Error(`Unhandled Needs action reason: ${String(exhaustive)}`);
