@@ -120,21 +120,23 @@ missing ID there. **Activity** separates customer and organization movements,
 and a deposit or withdrawal the customer signs stays theirs even if you sponsor
 the fee. See [customer balances](/docs/earn/concepts#customer-balances-in-the-dashboard).
 
-The **Deposits, withdrawals and fees** block covers all your customer
-wallets together, whichever view you select. Pick a preset, or set **From**
-and **To**. Both days are included, in UTC. The dates don't change the
-figures above the block or the wallets below it.
+The **Deposits, withdrawals and fees** block totals all your customer wallets,
+whichever view you select. It opens on the last 30 days. Pick **Last 90 days**
+or **All time**, or set your own **From** and **To** dates. Dates are UTC, both
+ends are included, and they change only this block.
 
-Deposits and withdrawals count only for positions tracked in **Customers**,
-on the day they settle. Fees cover all external wallets. For example, if you
-withdraw through SDP from a position outside **Customers**, the fee counts
-even though the withdrawal amount doesn't.
+Deposits and withdrawals count on the day they settle, for positions tracked in
+**Customers**. Network fees are in SOL, with rows for what your customers, your
+fee payer and SDP paid. They cover every external wallet, so a withdrawal from a
+position outside **Customers** adds its fee but not its amount. Failed
+transactions count once SDP knows they reached the chain. Account rent isn't
+included.
 
-Recorded fees count on the day Solana charged them. Quoted and unknown fees
-count on the day SDP observed the outcome, which can be the next UTC day.
+A fee counts on the day Solana charged it, and one with no date yet counts only
+in **All time**. When SDP has no record of a fee, the row shows the amount quoted
+before signing, labeled **quoted**. With no quote either, the fee is unknown and
+left out. Quoted and unknown fees count on the day SDP saw the outcome, which
+can be the next UTC day.
 
-Network fees are in SOL, with a row for what your customers, your fee payer
-and SDP each paid. If SDP has no record of a fee, the row shows the amount
-quoted before signing when available, labeled as quoted. A note under the
-totals counts quoted fees, unknown fees and unknown amounts. Activity outside
-SDP isn't included.
+A note under the totals counts the quoted, unknown and undated fees and the
+unknown amounts. Activity outside SDP isn't included.

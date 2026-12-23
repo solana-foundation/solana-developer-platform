@@ -2257,7 +2257,7 @@ describe("Earn queued withdrawal repository", () => {
     };
     // The owner is told to wait out the reuse embargo, not about a nonce lease.
     await expect(createRequest(reuseTerms)).rejects.toThrow(
-      "Another redemption from this wallet was just prepared or closed. Try again in a few minutes."
+      "Another redemption request from this wallet was just prepared or closed. Try again in a few minutes."
     );
     await endReuseEmbargo(requestAddress);
 
