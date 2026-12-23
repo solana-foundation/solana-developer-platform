@@ -176,25 +176,41 @@ it.each([400, 403, 404])(
   }
 );
 
-it("keeps a refused submission SDP may already hold", async () => {
+it.each([
+  [
+    "SDP already moved",
+    Response.json({
+      data: { operations: [{ ...operation, status: "queued" }] },
+    }),
+  ],
+  ["the read fails", new Response(null, { status: 500 })],
+])("keeps a refused first send when %s", async (_case, read) => {
   const fetchMock = vi
     .fn()
     .mockResolvedValueOnce(
       Response.json({ error: { message: "Refused" } }, { status: 403 })
     )
-    .mockResolvedValueOnce(
-      Response.json({
-        data: { operations: [{ ...operation, status: "queued" }] },
-      })
-    )
-    .mockResolvedValueOnce(
-      Response.json({ error: { message: "Refused" } }, { status: 403 })
-    )
-    .mockRejectedValueOnce(new Error("Read failed"));
+    .mockResolvedValueOnce(read);
   vi.stubGlobal("fetch", fetchMock);
   await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
-  await expect(resumePendingOperation()).rejects.toThrow("Refused");
   expect(hasSavedSubmission(operation.id)).toBe(true);
+});
+
+it.each([
+  ["resumed", () => resumePendingOperation()],
+  ["confirmed again", () => submitPreparedOperation(operation)],
+])("keeps a refused submission when it is %s", async (_case, resend) => {
+  const fetchMock = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Timed out"))
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Timed out");
+  await expect(resend()).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it("blocks new preparation and another operation while submission is uncertain", async () => {

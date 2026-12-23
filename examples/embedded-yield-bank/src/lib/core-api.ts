@@ -81,8 +81,8 @@ export function prepareWithdrawalOperation(
 }
 
 /**
- * A 400, 403 or 404 on an operation that is still `prepared`, or can no longer
- * be read, means SDP took nothing. Resending it would only fail again.
+ * A 400, 403 or 404 to the first send, on an operation that is still `prepared`
+ * or can no longer be read, means SDP took nothing.
  */
 async function isRefusedSubmission(
   error: unknown,
@@ -98,8 +98,13 @@ async function isRefusedSubmission(
   }
 }
 
+/**
+ * A refused resend keeps its saved action: the earlier send may still be running,
+ * so only a first send can be dropped.
+ */
 async function submitSaved(
-  action: z.infer<typeof actionSchema>
+  action: z.infer<typeof actionSchema>,
+  firstSend: boolean
 ): Promise<EarnOperation> {
   let operation: EarnOperation;
   try {
@@ -112,7 +117,7 @@ async function submitSaved(
       }
     );
   } catch (error) {
-    if (await isRefusedSubmission(error, action.operationId))
+    if (firstSend && (await isRefusedSubmission(error, action.operationId)))
       window.localStorage.removeItem(pendingKey);
     throw error;
   }
@@ -142,13 +147,13 @@ export async function submitPreparedOperation(
         "Recover the earlier pending operation before approving another"
       );
     window.localStorage.setItem(pendingKey, JSON.stringify(action));
-    return submitSaved(action);
+    return submitSaved(action, saved === null);
   });
 }
 
 /**
  * Whether the recovery journal holds this operation's submission, which
- * `resumePendingOperation` resends until SDP acknowledges or refuses it.
+ * `resumePendingOperation` resends until SDP acknowledges it.
  *
  * @param operationId - The operation a submission was attempted for.
  * @returns `true` only when its saved action is waiting to be resent.
@@ -172,7 +177,7 @@ export async function resumePendingOperation(): Promise<EarnOperation | null> {
     const saved = window.localStorage.getItem(pendingKey);
     return saved === null
       ? null
-      : submitSaved(actionSchema.parse(JSON.parse(saved)));
+      : submitSaved(actionSchema.parse(JSON.parse(saved)), false);
   });
 }
 

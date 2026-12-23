@@ -98,8 +98,9 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   HTTP 429 pauses polling for the server's retry interval.
 - A failed Confirm offers only **Confirm again** or closing. It never discards
   the preparation or prepares new terms. While the outcome is unknown, the saved
-  submission is resent and Activity keeps watching it. When SDP refuses it with
-  400, 403 or 404 and the operation is still `prepared`, it is dropped.
+  submission is resent and Activity keeps watching it. It is dropped only when
+  SDP refuses the first send with 400, 403 or 404 and the operation is still
+  `prepared`.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token
