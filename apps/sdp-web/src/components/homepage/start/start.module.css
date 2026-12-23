@@ -370,10 +370,10 @@
 }
 
 @media (max-width: 760px) {
-  /* close-light.ts stands the mark over the headline at the same width; keyed on its canvas,
-     which is there before the light measures the headline */
-  .section:has(> .light > .lightCanvas) {
-    padding-top: 270px;
+  /* close-light.ts stands the mark over the headline at the same width; its room is there before
+     the light is, so the page never grows under the reader */
+  .section:has(> .light:not([data-mode="fallback"])) {
+    padding-top: var(--light-room, 270px);
   }
 
   .mark {
@@ -502,12 +502,9 @@
 
 @media (max-width: 760px) {
   .earn {
-    padding: 72px 0 24px;
-  }
+    --light-room: 220px;
 
-  /* the light's room is there before the light is, so the page never grows under the reader */
-  .section.earn:has(> .light:not([data-mode="fallback"])) {
-    padding-top: 220px;
+    padding: 72px 0 24px;
   }
 
   .earn .light {
