@@ -12,7 +12,6 @@ import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import * as quickStart from "@/components/dashboard-quick-start";
 import { DashboardShell } from "@/components/dashboard-shell";
 import * as languagePicker from "@/components/language-picker";
-import * as networkDebugPanel from "@/components/network-debug-panel";
 import * as sentryUserContext from "@/components/sentry-user-context";
 import * as sidebarUserMenu from "@/components/sidebar-user-menu";
 import * as workspaceSwitcher from "@/components/workspace-switcher";
@@ -145,7 +144,6 @@ beforeEach(() => {
   vi.spyOn(workspaceSwitcher, "WorkspaceSwitcher").mockReturnValue(<span />);
   vi.spyOn(sidebarUserMenu, "SidebarUserMenu").mockReturnValue(<span />);
   vi.spyOn(quickStart, "DashboardQuickStart").mockReturnValue(<span />);
-  vi.spyOn(networkDebugPanel, "NetworkDebugPanel").mockReturnValue(<span />);
   vi.spyOn(sentryUserContext, "SentryUserContext").mockReturnValue(null);
   vi.spyOn(languagePicker, "LanguagePicker").mockReturnValue(<span />);
   container = document.createElement("div");
