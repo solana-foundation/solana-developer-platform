@@ -16,6 +16,7 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
+| `externalId` | Optional top-level [customer reference](/docs/guides/embedded-yield#review-customer-activity) for `source.ownerAddress` only. An accepted preparation permanently links the ID to this wallet in the project and environment, even before signing. A different ID returns `409`. |
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
@@ -28,19 +29,13 @@ If preparation returns `400 BAD_REQUEST`, check
 [`error.details.reason`](/docs/earn/api-overview#preparation-errors) before
 prompting the wallet to sign.
 
-For `insufficient_sol`, `details.payer` identifies who pays the network fee
-or account rent. Check that the fee payer is a signing wallet before sending SOL.
-For `owner`, fund the owner's wallet. For `feePayer`, fund
-the separate address in `details.feePayer`. When present, `details.shortfall`
-is the additional SOL needed for the account creation that failed.
+For `insufficient_sol`, fund the owner's wallet, or `details.feePayer` when
+`details.payer` is `feePayer`. Check it's a signing wallet before sending
+SOL. When present, `details.shortfall` is the missing SOL.
 
-For `insufficient_token_balance`, check `details.mint`. On a swap deposit
-this is the token the owner pays with. Try a smaller amount or send that
-token to the wallet. If `details.cause` is `missing_token_account`, fund
-the owner's token account before retrying. An unidentified account error
-alone doesn't establish that the owner lacks funds. A provider can also detect
-a missing account or low balance before simulation. In that case, `details.simulation`
-is absent.
+For `insufficient_token_balance`, send `details.mint` to the owner or deposit
+less. On a swap deposit, that's the token the owner pays with. If
+`details.cause` is `missing_token_account`, fund that account first.
 
 ```json title="Missing token account"
 {
@@ -71,99 +66,56 @@ or wait for vault capacity. For `provider_refused`, show `error.message`.
 - A protected deposit must have a positive `terms.minimum` after rounding.
   If it rounds to zero, try a larger deposit.
 
-If a deposit funded in the strategy's deposit token can't fit in one Solana
-transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you set `feePayer`, retry without it. For
-`source.walletId`, when the wallet's custody provider signs v1 transactions,
-SDP builds one v1 transaction instead when the deposit fits v1.
-
-Both `source.ownerAddress` and a separate `feePayer` must be signing wallets.
-A program-derived address or a program the transaction invokes can't sign.
-Preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
-`invalid_signing_address`. Correct the named address or omit an invalid
-`feePayer` to let the owner pay.
-If a signing wallet lacks SOL for fees, fund it or choose a separate fee payer.
+`source.ownerAddress` and `feePayer` must be wallets that can sign. A
+program-derived address or an invoked program returns `400 BAD_REQUEST` with
+the [field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address`.
 
 ### Funding swaps
 
 On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
-available and the deposit settles immediately. If a route check fails, the
-dashboard keeps your selected token and amount while it retries. You can
-review a swap deposit once SDP verifies the selected route.
+available and the deposit settles immediately.
 
 Set `amount.mint` to the token you pay with. If it differs from the strategy's
 deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
 an unsupported funding mint returns `400 BAD_REQUEST` with the supported mints.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
-If either step fails on-chain, Solana rolls back both. Network fees can
-still apply. Sponsored swaps use only approved venues. If none qualify,
-preparation fails before signing. SDP won't switch the fee to the wallet.
-If SDP can't verify a route, retry the `503` with the same key and body.
-
-For a `400 BAD_REQUEST`, check `details.reason`.
-
-| Reason | What to do |
-| --- | --- |
-| `invalid_swap_amount` | Check the funding amount and token precision. |
-| `slippage_exceeded` | Get a fresh quote and review the new terms. |
-| `swap_requires_mainnet`, `swap_requires_atomic_deposit` | Use the strategy's deposit mint on devnet and for purchases that settle later. |
-| `swap_route_unavailable`, `atomic_swap_route_unavailable`, `atomic_swap_deposit_too_large` | Choose another funding token or use the strategy's deposit mint. |
+If either step fails on chain, both roll back, though network fees can
+still apply. A sponsored swap with no approved venue fails at preparation.
+SDP won't charge the wallet instead. Retry a `503` with the same key and
+body. For a `400`, act on [`details.reason`](/docs/earn/api-overview#preparation-errors).
 
 ### Strategy and wallet eligibility
 
-On a production project, SDP checks the jurisdiction your organization
-declared when it requested mainnet access, at prepare and again at submit. A
-deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
-`region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
-`details.jurisdictionReason` values.
+SDP checks these at preparation and again before it sends:
 
-Mainnet deposits require at least $10M in current provider-reported TVL,
-except into Veda vaults, which skip the check.
-SDP checks at preparation, submission and before broadcasting or requesting
-provider execution. For `400 BAD_REQUEST` with `details.reason` set to `catalogue_only`, see
-[minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
-for refresh windows and `details.catalogueReason` values.
+- On a production project, your organization's
+  [jurisdiction](/docs/earn/strategies#pick-one-that-accepts-deposits)
+  (`403`, `region_unavailable`).
+- On mainnet, the [vault size minimum](/docs/earn/strategies#minimum-mainnet-vault-size)
+  (`400`, `catalogue_only`). Withdrawals and devnet skip it.
+- For some providers, [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
+  (`409`, `deposit_ineligible`).
 
-If an accepted deposit loses eligibility, SDP reports `DEPOSIT_REFUSED`,
-stops broadcasting and keeps tracking any signed transaction that could
-still land. Devnet test vaults and withdrawals skip the TVL check.
-
-If the wallet fails the issuer's [eligibility check](/docs/earn/integration-details#provider-eligibility),
-preparation returns `409 CONFLICT` with `details.reason` set to
-`deposit_ineligible`. A freeze on the selected fund can block a deposit even
-if the wallet is approved. Wait until eligibility changes before retrying
-with the same `Idempotency-Key` and body.
+If an accepted deposit stops qualifying, SDP reports `DEPOSIT_REFUSED` and
+keeps tracking anything that could still land.
 
 ### Project limits
 
-A project's rolling limit applies only to deposits prepared with an API
-key and `source.ownerAddress`. All keys share the allowance for each
-funding mint. Custody-wallet and dashboard deposits bypass this limit.
+A project can have a rolling deposit limit per funding mint. It applies to
+API-key deposits with `source.ownerAddress`, shared by all keys. Each
+preparation counts, signed or not, and a same-key retry doesn't count twice.
 
-Each successful preparation in scope counts in `amount.mint` units, even
-before signing or when funding a swap. Replaying a preparation with the
-same `Idempotency-Key` adds no volume.
-
-A deposit that would exceed an enforced partner limit returns
-`409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
-Retry with the same `Idempotency-Key` and body once capacity is available.
-A usage lookup failure returns `503` when SDP enforces the limit. Preparation
-continues if the limit runs in shadow mode. Withdrawals bypass the limit.
+Over the limit you get `409 PARTNER_DEPOSIT_LIMIT`, so retry with the same
+key and body once there's room. `503` means SDP couldn't check usage.
+Custody-wallet and dashboard deposits and all withdrawals are exempt.
 
 ### Vault exposure cap
 
-The vault exposure cap counts deposits across all organizations in the vault's
-deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
-Pending deposits count in full. Once SDP verifies a finalized withdrawal
-payout in that token, it subtracts the payout from the same position's
-deposits that settled before the withdrawal request. The result stops at
-zero. Recovering shares frees no room.
-
-If your deposit would exceed an enforced vault cap, preparation returns
-`409 VAULT_EXPOSURE_CAP`. Try a smaller amount or wait for capacity.
-SDP [checks again](/docs/earn/integration-details#retries-and-idempotency)
-before broadcasting or requesting provider execution. You can still withdraw.
+SDP caps each vault's total deposits across all organizations. Over the cap
+you get `409 VAULT_EXPOSURE_CAP`, so deposit less or wait. SDP checks again
+before sending. Withdrawals are never capped.
 
 ## Review
 
@@ -179,29 +131,26 @@ signing and show them to anyone you ask to sign.
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- The deposit includes any `terms.providerFee` in the strategy's deposit
-  token, even with a funding swap. The share estimate already accounts for
-  it. Show “No fee” only for a value of `"0"`. If the field is missing,
-  show “Unavailable”.
+- The deposit includes any [`terms.providerFee`](/docs/earn/integration-details#fees-and-rates)
+  in the strategy's deposit token, even with a funding swap. The share
+  estimate already accounts for it.
 - `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
   when Solana can price the prepared transaction. Account rent is separate.
 
 ## Sign and submit
 
-For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
-alongside the quoted amounts. Call `/submit` with `actionId` and `version` only.
-Follow any [provider approval steps](/docs/earn/integration-details#async-custody-execution).
-Async providers broadcast the transaction and charge fees to the wallet.
-Fund it with SOL even when `terms.fees` is `null`.
+For an owner address, have the owner, and any `feePayer`, sign the v0
+transaction in `nextAction.transaction` unchanged. Send it base64-encoded to
+`POST /v1/operations/{operationId}/submit` with `actionId` and `version`. A
+late submit can still return `202`, so
+[check for expiry](/docs/earn/integration-details#transaction-expiry) before
+preparing another.
 
-For an owner address, `nextAction.transaction` is a v0 transaction. The owner
-signs it without changing it, and so does the `feePayer` if you set one. Send the
-signed transaction, base64-encoded, to
-`POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
-`version`. SDP checks that it matches the prepared transaction, then
-broadcasts it. If you submit late, a `202` still means SDP accepted the
-transaction for tracking. [Check for expiry](/docs/earn/integration-details#transaction-expiry)
-on the operation before preparing another deposit.
+For a custody wallet, [review `terms.transactionSummary`](/docs/earn/integration-details#review-a-custody-transaction)
+and submit `actionId` and `version` only. Follow any
+[approval steps](/docs/earn/integration-details#async-custody-execution). Async
+providers broadcast and charge the wallet, so keep SOL in it even when
+`terms.fees` is `null`.
 
 For unsponsored deposits, if the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
 save the signature and check the operation before submitting anything else.

@@ -11,13 +11,14 @@ cluster. The examples use `api` and `headers` from the
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
-type Strategy = { id: string; fundable: boolean; capabilities: { deposit: boolean } };
+type Strategy = { id: string; capabilities: { deposit: boolean } };
 
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
+if (!response.ok) throw new Error(`Discovery failed (${response.status})`);
 const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
-const open = strategies.filter((strategy) => strategy.capabilities.deposit && strategy.fundable);
+const open = strategies.filter((strategy) => strategy.capabilities.deposit);
 ```
 </Tab>
 <Tab value="curl">
@@ -29,32 +30,27 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 </Tabs>
 
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
-`liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
-most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
+`liquidityTerm`, `minApy` or `maxApy`. Use `page` (starting at 1) and
+`pageSize` (default 20, maximum 100) to paginate. [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value. For `depositMint`, use the token's base58 Solana
-mint address. Sandbox strategies have no rate, so `minApy` and
-`maxApy` match none of them there.
+mint address. Devnet strategies have no rate, so `minApy` and `maxApy`
+match none of them.
 
-`sourceKind` describes where the yield comes from. On mainnet,
-`provider=veda&sourceKind=rwa` returns USDC PRIME and OUSD PRIME. Both
-vaults provide exposure to Figure PRIME. The devnet Test Vault uses
-`sourceKind=defi`.
+`sourceKind` says where the yield comes from, `defi` or `rwa`. On mainnet,
+Veda's USDC PRIME and OUSD PRIME are `rwa` and give exposure to Figure
+PRIME. The devnet Test Vault is `defi`.
 
-Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
-doesn't take deposits for, such as the strategy behind a
+Add `includeCatalogueOnly=true` to also list active strategies closed to new
+deposits, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
 
-Use `id` or `providerReference` to identify a strategy. Display `name`.
-For Kamino vaults, a saved title from Kamino's website overrides the
-catalogue name and existing holding labels. Without one, holdings keep
-their stored labels.
+Identify a strategy by `id` or `providerReference` and show its `name`.
 
 ## Pick one that accepts deposits
 
-Check that `fundable` and `capabilities.deposit` are both `true`. Discovery
-only lists strategies on your cluster, so `fundable` is always `true` there.
-Use the strategy's `id` as `strategyId` to [prepare a deposit](/docs/earn/deposits).
-Preparation checks current provider limits and SDP's exposure caps.
+Deposit only where `capabilities.deposit` is `true`, passing the strategy's
+`id` as `strategyId` to [prepare a deposit](/docs/earn/deposits). Preparation
+still checks provider limits and SDP's exposure caps.
 
 If `capabilities.deposit` is `false`, check `capabilities.depositUnavailableReason`.
 
@@ -89,47 +85,28 @@ for the full terms.
 
 ## Minimum mainnet vault size
 
-Mainnet deposits require **$10 million in total value locked (TVL)**.
-This also applies to mainnet previews in sandbox. Devnet test vaults and
-withdrawals skip this check. Veda vaults skip it too, so discovery lists
-them whatever TVL they report.
+Mainnet deposits require **$10 million in total value locked (TVL)**. Veda
+vaults skip this check, and so do devnet and withdrawals.
 
-SDP uses the last successful provider report in USD. Failed refreshes
-keep the previous figure until it expires.
-
-| Refresh schedule | Maximum age |
-| --- | --- |
-| Every five minutes for providers with metrics refresh | 15 minutes |
-| Hourly catalogue update, including sandbox mainnet previews | 2 hours |
-
-For strategies subject to the TVL check, default discovery omits those without a
-qualifying figure. SDP checks
-at preparation, submission and before broadcasting or requesting provider
-execution. A refusal at preparation
-or submission returns `400 BAD_REQUEST` with `details.reason` set to
-`catalogue_only`. Check `details.catalogueReason`.
+Default discovery omits strategies that don't qualify. Preparing or
+submitting into one returns `400 BAD_REQUEST` with `details.reason`
+`catalogue_only`, and `details.catalogueReason` says why.
 
 | Reason | Meaning |
 | --- | --- |
 | `off_shelf` | SDP doesn't offer this strategy for new deposits. |
-| `missing_tvl` | There's no valid report. |
-| `stale_tvl` | The latest report is too old. |
+| `missing_tvl` | There's no valid TVL report. |
+| `stale_tvl` | The latest report is older than 15 minutes, or 2 hours for hourly-refreshed providers. |
 | `low_tvl` | The latest figure is below $10 million. |
 
-A fresh qualifying report can restore eligibility. If an accepted deposit
-loses eligibility before broadcast, SDP reports `DEPOSIT_REFUSED` and
-keeps tracking any transaction that could still land. During [async custody approval](/docs/earn/integration-details#async-custody-execution),
-SDP checks permission without repeating the deposit checks. A temporary
-recovery error alone doesn't trigger cancellation.
+A fresh qualifying report restores eligibility. If an accepted deposit stops
+qualifying before SDP sends it, SDP reports `DEPOSIT_REFUSED` and keeps
+tracking anything that could still land.
 
 ## Catalogue and availability
 
-New strategies usually appear after the next successful hourly catalogue
-update and any required approval. Visibility changes to existing strategies
-apply immediately. Refresh the dashboard to see them.
-
-If a provider disappears from discovery or a strategy stops accepting
-deposits, you can still read positions and request withdrawals.
+If a provider leaves discovery or a strategy stops taking deposits, you can
+still read positions and withdraw.
 
 ## Check participation requirements
 
@@ -159,14 +136,13 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `withdrawalSlippage.defaultToleranceBps` is the tolerance an instant
   withdrawal uses when you omit `slippageBps`. A `null` default sets no payout
   minimum unless you send one. If `withdrawalSlippage` is `null`, the strategy
-  can't enforce a minimum, so omit the tolerance control. Check the selected route's
+  can't enforce a minimum. Check the selected route's
   [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's
   stated redemption delay in days, such as a lock after each deposit. It's
   absent when the provider states none.
 
-The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
+The [strategy object](/docs/earn/api-overview#strategy) shows an example. A
 rate isn't a promise of returns after costs. See
-[fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
-covers only the providers Earn integrates.
+[fees and rates](/docs/earn/integration-details#fees-and-rates).
