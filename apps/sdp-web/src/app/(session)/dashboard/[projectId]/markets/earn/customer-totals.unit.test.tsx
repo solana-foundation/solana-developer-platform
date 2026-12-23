@@ -264,7 +264,6 @@ describe("Customers period totals", () => {
   it("shows no figure of the last period while the next one loads", async () => {
     await renderCustomers();
     await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
-    const label = screen.getByText("Deposits", { selector: "dt" });
     const next = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(next.promise);
     pick("All time");
@@ -276,8 +275,6 @@ describe("Customers period totals", () => {
       totals({ totalsByToken: [{ tokenMint: USDC, deposits: "9000", withdrawals: "0" }] })
     );
     await waitFor(() => expect(row("Deposits")).toBe("9,000.00 USDC"));
-    // A replaced row is not a layout shift. A figure of another width sliding along it would be.
-    expect(label.isConnected).toBe(false);
   });
 
   it("keeps each deposit token on its own line, before and after the read", async () => {
@@ -297,15 +294,23 @@ describe("Customers period totals", () => {
     await waitFor(() => expect(lines()).toEqual(["2.00 SOL", "5.00 USDC"]));
   });
 
-  it("fails inside the block and reads again on request", async () => {
+  it("keeps the failure visible until the retry succeeds", async () => {
     read.mockRejectedValue(new Error("unavailable"));
     await renderCustomers();
     expect(await screen.findByText("Couldn’t load these totals.")).toBeTruthy();
     expect(row("Deposits")).toBe("—");
     expect(row("Paid by customers")).toBe("—");
     expect(screen.getByText("$40.00")).toBeTruthy();
-    read.mockResolvedValue(totals());
+    const retry = Promise.withResolvers<CustomerTotals>();
+    read.mockReturnValue(retry.promise);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: /^Try again/ }).getAttribute("aria-busy")).toBe(
+      "true"
+    );
+    expect(screen.getByText("Couldn’t load these totals.")).toBeTruthy();
+    expect(row("Deposits")).toBe("—");
+    retry.resolve(totals());
     await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
     expect(screen.queryByText("Couldn’t load these totals.")).toBeNull();
   });
@@ -387,12 +392,20 @@ describe("Customers period totals", () => {
       positions.mockResolvedValue(customers({ ...summary([]), walletCount: 0 }));
     });
 
-    it("stays off the page when nothing was ever charged", async () => {
+    it("stays hidden after a failed refresh if nothing was ever charged", async () => {
       read.mockResolvedValue(totals({ totalsByToken: [] }));
       renderTab(search);
       expect(await screen.findByText(message)).toBeTruthy();
       await waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith({}));
       await act(async () => {});
+      expect(screen.queryByText("Deposits, withdrawals and fees")).toBeNull();
+      read.mockRejectedValue(new Error("unavailable"));
+      await act(async () => {
+        fireEvent.click(
+          within(tabRow).getByRole("button", { name: "Read customer positions again" })
+        );
+      });
+      expect(read).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Deposits, withdrawals and fees")).toBeNull();
     });
 

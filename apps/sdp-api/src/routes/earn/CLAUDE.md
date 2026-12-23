@@ -26,7 +26,8 @@ two dashboard-only customer routes and six WisdomTree onboarding operations:
   route checks return verified mints in `swapMints` and inconclusive checks in
   `unverifiedSwapMints` so the picker can hold the input until its next read.
 - `PUT /customer-reference` and `GET /customer-totals`: dashboard sessions only.
-  An API key gets 403 even when it holds the action.
+  An API key gets 403 even when it holds the action. Customer totals checks
+  the session before validating dates, so an invalid date still returns 403.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 

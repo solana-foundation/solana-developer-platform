@@ -173,9 +173,8 @@ beforeEach(() => {
   });
   // The period totals have their own suite (`customer-totals.unit.test.tsx`).
   vi.spyOn(earnData, "useEarnCustomerTotals").mockReturnValue({
+    status: "loading",
     totals: undefined,
-    failed: false,
-    refresh: () => {},
   });
 });
 

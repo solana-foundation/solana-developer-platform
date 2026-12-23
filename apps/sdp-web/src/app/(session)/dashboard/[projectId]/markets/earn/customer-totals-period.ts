@@ -1,3 +1,4 @@
+import { utcDaySchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 const DAY_MS = 86_400_000;
@@ -23,7 +24,7 @@ export interface CustomerPeriod {
 }
 
 const pickedDays = z
-  .object({ from: z.iso.date().nullable(), to: z.iso.date().nullable() })
+  .object({ from: utcDaySchema.nullable(), to: utcDaySchema.nullable() })
   .refine(({ from, to }) => (from || to) && !(from && to && from > to));
 
 function utcDay(ms: number): string {

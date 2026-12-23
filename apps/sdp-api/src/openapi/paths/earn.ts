@@ -45,7 +45,7 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: EARN_GROUPS.customers,
     summary: "Total customer flows and network fees for a period",
     description:
-      "Dashboard only. Requires earn.read for this project. Totals customer deposits, withdrawals and network fees over whole UTC days. Omit both dates for all time. Activity outside SDP isn't included.",
+      "Requires a dashboard session with earn.read for this project. API keys get 403 before date validation. Totals customer deposits, withdrawals and network fees in SDP over whole UTC days. Omit both dates for all time.",
     security: [{ clerkBearerAuth: [] }],
     request: { query: customerTotalsQuerySchema },
     responses: {

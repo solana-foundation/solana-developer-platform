@@ -56,7 +56,8 @@ fails. A quoted fee is labelled and never added to a recorded one, and the note
 counts what the sums leave out. It shows no earnings for a period: SDP keeps no
 balance history. Before a project has a customer it shows only once a network
 fee was charged (`CustomerTotalsWithoutCustomers`), because a first deposit that
-fails on chain still pays one.
+fails on chain still pays one. A failed refresh keeps the last all-time result
+for this decision. Without a result, show the error through retries.
 
 ## Strategies tab
 

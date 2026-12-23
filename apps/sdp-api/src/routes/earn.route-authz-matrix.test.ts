@@ -3,11 +3,14 @@ import { type Action, actionsInModule, grantsCoverAction } from "@sdp/types/acti
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { app } from "@/index";
+import { HUMAN_SESSION_REQUIRED_MESSAGE } from "@/middleware/human-session";
 import { earnRoutes } from "@/routes/earn";
 import { type EarnAuthzTenant, seedEarnApiKey, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
+
+const CUSTOMER_TOTALS_ROUTE = "GET /customer-totals";
 
 /** Every mounted Earn route declares its one action. */
 const EARN_ROUTE_ACTIONS = {
@@ -16,7 +19,7 @@ const EARN_ROUTE_ACTIONS = {
   "GET /positions": "earn.read",
   "GET /positions/:positionId": "earn.read",
   "PUT /customer-reference": "earn.manage",
-  "GET /customer-totals": "earn.read",
+  [CUSTOMER_TOTALS_ROUTE]: "earn.read",
   "POST /deposit": "earn.execute",
   "POST /withdraw": "earn.execute",
   "GET /onboarding/wisdomtree/forms/:entityType": "earn.read",
@@ -33,7 +36,7 @@ const DASHBOARD_ROUTE_BODIES = new Map<string, Record<string, unknown>>([
     "PUT /customer-reference",
     { ownerAddress: "11111111111111111111111111111111", reference: "customer_1" },
   ],
-  ["GET /customer-totals", {}],
+  [CUSTOMER_TOTALS_ROUTE, {}],
 ]);
 
 const EARN_ACTIONS = actionsInModule("earn");
@@ -196,13 +199,18 @@ describe("credential conformance", () => {
 
 describe("action conformance: each route needs exactly its declared action", () => {
   it.each(ROUTES.map((route) => ({ route, action: actionFor(route) })))(
-    "$route answers 403 naming $action to a key holding every other Earn action",
+    "$route refuses a key holding every Earn action except $action",
     async ({ route, action }) => {
       const raw = rawKeyBySet.get(grantSetId(earnGrantsWithout(action)));
       assert(raw);
       const res = await requestAsKey(route, raw, {});
       expect(res.status).toBe(403);
       const body = errorBodySchema.parse(await res.json());
+      if (route === CUSTOMER_TOTALS_ROUTE) {
+        // The session gate runs before the action check.
+        expect(body.error).toEqual({ code: "FORBIDDEN", message: HUMAN_SESSION_REQUIRED_MESSAGE });
+        return;
+      }
       expect(body.error.code).toBe("INSUFFICIENT_PERMISSIONS");
       expect(body.error.message).toBe(`Missing action: ${action}`);
     }
@@ -223,9 +231,13 @@ describe("action conformance: each route needs exactly its declared action", () 
       assert(raw);
       const res = await requestAsKey(route, raw, {}, body);
       expect(res.status).toBe(403);
-      expect(errorBodySchema.parse(await res.json()).error.message).toBe(
-        "Dashboard session required"
-      );
+      expect(errorBodySchema.parse(await res.json()).error).toEqual({
+        code: "FORBIDDEN",
+        message:
+          route === CUSTOMER_TOTALS_ROUTE
+            ? HUMAN_SESSION_REQUIRED_MESSAGE
+            : "Dashboard session required",
+      });
     }
   );
   it("an earn.read-only key cannot reach any money route", async () => {

@@ -8,8 +8,8 @@ import {
   sumCustomerNetworkFees,
   sumCustomerSettlements,
 } from "@/db/repositories/earn-customer-totals.repository";
-import { forbidden } from "@/lib/errors";
 import { success } from "@/lib/response";
+import { requireHumanSession } from "@/middleware/human-session";
 import { requireAction } from "@/middleware/require-action";
 import { type ValidatedContext, validateQuery } from "@/middleware/validate";
 import { earnOperationActor } from "@/routes/earn/core/prepare";
@@ -55,7 +55,6 @@ function customerTotals(
 /** Database only: changing the dates never reads the chain or the positions summary. */
 async function getCustomerTotals(c: ValidatedContext<{ query: typeof customerTotalsQuerySchema }>) {
   const actor = earnOperationActor(c);
-  if (actor.auth.authType !== "clerk") throw forbidden("Dashboard session required");
   const period = c.req.valid("query");
   const db = getDb(c.env);
   const [settlements, fees] = await Promise.all([
@@ -68,6 +67,7 @@ async function getCustomerTotals(c: ValidatedContext<{ query: typeof customerTot
 export const customerTotalsRoutes = new Hono<{ Bindings: Env }>();
 customerTotalsRoutes.get(
   "/",
+  requireHumanSession(),
   requireAction("earn.read"),
   validateQuery(customerTotalsQuerySchema),
   getCustomerTotals

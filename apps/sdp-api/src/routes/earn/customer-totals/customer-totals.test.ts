@@ -2,6 +2,7 @@ import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import { HUMAN_SESSION_REQUIRED_MESSAGE } from "@/middleware/human-session";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import {
   type EarnAuthzTenant,
@@ -127,15 +128,19 @@ describe("GET /v1/earn/customer-totals", () => {
     expect(clusterRpc.calls).toEqual([]);
   });
 
-  it("refuses an API key that holds earn.read", async () => {
+  it("refuses an API key with earn.read before validating the dates", async () => {
     const key = await seedEarnApiKey(env, tenant, {
       id: "key_totals",
       grants: ["earn.read"],
       environment: "sandbox",
     });
-    const response = await read("", key.raw);
+    const response = await read("?from=2026-02-30", key.raw);
     expect(response.status).toBe(403);
-    expect((await response.json()).error.message).toBe("Dashboard session required");
+    expect((await response.json()).error).toMatchObject({
+      code: "FORBIDDEN",
+      message: HUMAN_SESSION_REQUIRED_MESSAGE,
+      details: { reason: "human_session_required" },
+    });
   });
 
   it.each([

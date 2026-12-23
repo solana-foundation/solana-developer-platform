@@ -24,7 +24,7 @@ import {
   customerPresetParams,
   readCustomerPeriod,
 } from "./customer-totals-period";
-import { useEarnCustomerTotals } from "./earn-data";
+import { type CustomerTotalsRead, useEarnCustomerTotals } from "./earn-data";
 import { isPositiveDecimal } from "./earn-decimal";
 import { formatFeeTokenQuantity, tokenSymbol } from "./earn-format";
 import {
@@ -178,34 +178,36 @@ function hasNetworkFees({ networkFees, coverage }: CustomerTotals): boolean {
 }
 
 /** What the totals leave out, or that they could not be read, in the height the longest needs. */
-function TotalsNote({
-  totals,
-  failed,
-  onRetry,
-}: {
-  totals: CustomerTotals | undefined;
-  failed: boolean;
-  onRetry: () => void;
-}) {
+function TotalsNote({ read }: { read: CustomerTotalsRead }) {
   const t = useTranslations();
   const locale = useLocale();
-  if (!totals) {
-    return failed ? (
-      <div className="flex flex-wrap items-center gap-3">
-        {t("DashboardMarkets.customers.totalsFailed")}
-        <Button onClick={onRetry} size="sm" type="button" variant="outline">
-          {t("DashboardMarkets.customers.totalsRetry")}
-        </Button>
-      </div>
-    ) : (
+  if (read.status === "loading") {
+    return (
       <>
         <span className="sr-only">{t("Shared.SharedComponents.loading")}</span>
         <SkeletonBlock className="my-1 h-3 w-72 max-w-full" />
       </>
     );
   }
+  if (read.totals === undefined) {
+    return (
+      <div className="flex flex-wrap items-center gap-3">
+        {t("DashboardMarkets.customers.totalsFailed")}
+        <Button
+          loading={read.retrying}
+          onClick={read.retry}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          {t("DashboardMarkets.customers.totalsRetry")}
+        </Button>
+      </div>
+    );
+  }
+  const { totals } = read;
   return [
-    ...(failed ? [t("DashboardMarkets.customers.totalsStale")] : []),
+    ...(read.status === "failed" ? [t("DashboardMarkets.customers.totalsStale")] : []),
     ...(nothingSettled(totals) ? [t("DashboardMarkets.customers.nothingSettled")] : []),
     ...GAPS.flatMap(({ count, one, many }) => {
       const value = totals.coverage[count];
@@ -229,16 +231,17 @@ function PeriodTotals({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { totals, failed, refresh } = useEarnCustomerTotals(customerPeriodQuery(period));
-  const absent = failed ? "—" : <SkeletonBlock className="h-3.5 w-24" />;
+  const read = useEarnCustomerTotals(customerPeriodQuery(period));
+  const { status, totals } = read;
+  const absent = status === "loading" ? <SkeletonBlock className="h-3.5 w-24" /> : "—";
   // Part of each row's key, so new figures replace the row. A figure that changed width in place
   // would slide along it, which counts as a layout shift.
-  const shown = JSON.stringify(totals ?? { failed });
+  const shown = totals ? JSON.stringify(totals) : status;
   const tokens: readonly { tokenMint: string; deposits?: string; withdrawals?: string }[] =
     totals?.totalsByToken ?? tokenMints.map((tokenMint) => ({ tokenMint }));
   return (
     <>
-      <div aria-busy={!totals && !failed} className={CUSTOMER_TOTALS_COLUMNS}>
+      <div aria-busy={status === "loading"} className={CUSTOMER_TOTALS_COLUMNS}>
         <TotalsGroup title={t("DashboardMarkets.customers.settled")}>
           {SETTLED_ROWS.map(({ side, label }) => (
             <RecordRow key={`${side} ${shown}`} label={t(label)}>
@@ -274,7 +277,7 @@ function PeriodTotals({
         </TotalsGroup>
       </div>
       <div className={CUSTOMER_TOTALS_NOTE} role="status">
-        <TotalsNote failed={failed} onRetry={refresh} totals={totals} />
+        <TotalsNote read={read} />
       </div>
     </>
   );
@@ -312,8 +315,7 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
  * a network fee, so it shows once any was charged, or when that could not be read.
  */
 export function CustomerTotalsWithoutCustomers() {
-  const { totals, failed } = useEarnCustomerTotals({});
-  return failed || (totals && hasNetworkFees(totals)) ? (
-    <CustomerTotalsBlock positions={[]} />
-  ) : null;
+  const { totals, status } = useEarnCustomerTotals({});
+  const show = totals ? hasNetworkFees(totals) : status === "failed";
+  return show ? <CustomerTotalsBlock positions={[]} /> : null;
 }

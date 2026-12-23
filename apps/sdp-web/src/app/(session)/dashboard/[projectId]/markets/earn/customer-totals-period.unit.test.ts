@@ -32,6 +32,8 @@ describe("readCustomerPeriod", () => {
   });
 
   it.each([
+    ["0000-01-01", null],
+    [null, "0000-12-31"],
     ["2026-02-30", null],
     ["yesterday", "2026-12-05"],
     ["2026-12-01", "soon"],

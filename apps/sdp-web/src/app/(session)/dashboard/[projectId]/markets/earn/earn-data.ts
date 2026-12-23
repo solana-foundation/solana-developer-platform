@@ -3,6 +3,7 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import {
+  type CustomerTotals,
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
@@ -925,10 +926,22 @@ export function useEarnWalletPositionSummary({
   };
 }
 
-/** Customer totals for one period: one database read, which leaves the positions alone. */
-export function useEarnCustomerTotals({ from, to }: { from?: string; to?: string }) {
+/** A failed refresh retains the last successful read for this period. */
+export type CustomerTotalsRead =
+  | { status: "loading"; totals: undefined }
+  | { status: "failed"; totals: CustomerTotals | undefined; retrying: boolean; retry: () => void }
+  | { status: "ready"; totals: CustomerTotals };
+
+/** Customer totals for one period leave the positions alone. */
+export function useEarnCustomerTotals({
+  from,
+  to,
+}: {
+  from?: string;
+  to?: string;
+}): CustomerTotalsRead {
   const project = useProjectId();
-  const { data, error, isLoading, mutate } = useSWR(
+  const { data, error, isValidating, mutate } = useSWR(
     earnQueryKeys.customerTotals(project, from, to),
     () => earnDashboardClient.customerTotals({ from, to }),
     {
@@ -937,9 +950,10 @@ export function useEarnCustomerTotals({ from, to }: { from?: string; to?: string
       refreshInterval: earnWalletSummaryRefreshInterval(false),
     }
   );
-  return {
-    totals: data,
-    failed: Boolean(error) && !isLoading,
-    refresh: () => void mutate(),
-  };
+  if (error !== undefined) {
+    return { status: "failed", totals: data, retrying: isValidating, retry: () => void mutate() };
+  }
+  return data === undefined
+    ? { status: "loading", totals: undefined }
+    : { status: "ready", totals: data };
 }
