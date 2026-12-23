@@ -127,9 +127,10 @@ describe("Earn tab skeletons", () => {
 describe("Customers route skeleton", () => {
   const html = renderToStaticMarkup(<EmbeddedYieldPortfolioSkeleton />);
 
-  it("draws the readings, strategy list and four-column wallet table", () => {
+  it("draws the readings, period totals, strategy list and four-column wallet table", () => {
     expect(html).toContain('data-embedded-yield-loading="portfolio"');
     expect(html).toContain('data-earn-loading="customer-readings"');
+    expect(html).toContain('data-earn-loading="customer-totals"');
     expect(html).toContain('data-earn-loading="customer-strategies"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(1);
     expect(occurrences(html, "<th ")).toBe(4);

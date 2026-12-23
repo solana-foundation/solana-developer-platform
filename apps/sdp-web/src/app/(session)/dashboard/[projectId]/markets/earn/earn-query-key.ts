@@ -4,6 +4,7 @@ import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn
 
 const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
+const CUSTOMER_TOTALS_KEY = "dashboard-earn-customer-totals";
 
 export const earnQueryKeys = {
   depositEligibility: (
@@ -53,6 +54,11 @@ export const earnQueryKeys = {
     key[1] === project &&
     key[2] === address,
   customerPositions: () => "dashboard-earn-wallet-position-summary",
+  /** One period's customer totals, apart from the positions so new dates never re-read those. */
+  customerTotals: (project: string, from?: string, to?: string) =>
+    [CUSTOMER_TOTALS_KEY, project, from, to] as const,
+  isCustomerTotals: (key: Arguments, project: string) =>
+    Array.isArray(key) && key[0] === CUSTOMER_TOTALS_KEY && key[1] === project,
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",
   /** One custody wallet's Earn holdings, for its receipt-token balance rows. */

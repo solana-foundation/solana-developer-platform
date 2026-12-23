@@ -1275,6 +1275,29 @@ const OPEN_PROVIDER_ORDER_BY_KEY_SQL = `id=? AND organization_id=? AND project_i
           AND environment=? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
           AND provider_data -> 'providerSettlement' IS NULL`;
 
+/**
+ * What one movement settled, in deposit-token units. An amount SDP never observed adds 0 and counts
+ * as unvalued. Lifetime ledgers and period totals share it, so they value a movement the same way.
+ */
+export const SETTLED_MOVEMENT_SQL = `CASE WHEN direction = 'deposit' AND status = 'finalized'
+         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
+                          AND deposit_receipt_observed_at IS NULL
+                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
+         ELSE 0::numeric END AS finalized_deposits,
+    CASE WHEN direction = 'deposit' AND status = 'finalized'
+               AND (amount_settled IS NULL OR (
+                 provider = 'kamino' AND execution_model = 'vault_direct'
+                 AND deposit_receipt_observed_at IS NULL))
+         THEN 1 ELSE 0 END AS unvalued_deposit_count,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+         THEN COALESCE(token_amount_settled, '0')::numeric
+         ELSE 0::numeric END AS finalized_withdrawals,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+               AND token_amount_settled IS NULL
+         THEN 1 ELSE 0 END AS unvalued_withdrawal_count`;
+
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
     async getMovementById(params) {
@@ -1756,24 +1779,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
              SELECT id FROM requested UNION SELECT sibling_id FROM siblings
            ), facts AS (
              SELECT position_id,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
-                                          AND deposit_receipt_observed_at IS NULL
-                                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
-                         ELSE 0::numeric END AS finalized_deposits,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                               AND (amount_settled IS NULL OR (
-                                 provider = 'kamino' AND execution_model = 'vault_direct'
-                                 AND deposit_receipt_observed_at IS NULL))
-                         THEN 1 ELSE 0 END AS unvalued_deposit_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN COALESCE(token_amount_settled, '0')::numeric
-                         ELSE 0::numeric END AS finalized_withdrawals,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                               AND token_amount_settled IS NULL
-                         THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
+                    ${SETTLED_MOVEMENT_SQL},
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,

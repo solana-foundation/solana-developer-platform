@@ -29,7 +29,7 @@ const sdpApi = vi.hoisted(() => ({
 }));
 
 const sdpAuth = vi.hoisted(() => ({
-  getSdpAuth: vi.fn(async () => ({ orgId: "org_test", userId: "user_test" })),
+  requireSignedIn: vi.fn(async () => ({ orgId: "org_test", userId: "user_test" })),
 }));
 
 const dashboardShell = vi.hoisted(() => ({
@@ -62,9 +62,6 @@ vi.mock("@/flags/dashboard", () => ({ getDashboardFlags: async () => DASHBOARD_F
 vi.mock("@/lib/quick-start-server", () => ({ loadQuickStartStatus: async () => null }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   DashboardWorkspaceProvider: dashboardShell.DashboardWorkspaceProvider,
-}));
-vi.mock("@/contexts/network-debug-context", () => ({
-  NetworkDebugProvider: dashboardShell.passThrough,
 }));
 vi.mock("@/components/dashboard-shell", () => ({ DashboardShell: dashboardShell.passThrough }));
 

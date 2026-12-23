@@ -180,6 +180,68 @@ export const customerHistorySchema = z.object({
   references: z.record(z.string(), z.string()),
 });
 
+const customerNetworkFeeSchema = z.object({
+  actual: z.string().describe("SOL paid on chain, failed transactions included."),
+  quoted: z
+    .string()
+    .describe(
+      "SOL quoted before signing for landed transactions with no recorded fee. It isn't added to actual."
+    ),
+});
+
+/** Dashboard-only totals for one reporting period. A gap is counted in `coverage`, never as zero. */
+export const customerTotalsSchema = z.object({
+  totalsByToken: z
+    .array(
+      z.object({
+        tokenMint: z.string(),
+        deposits: z.string().describe("Deposits settled in the period, in this token."),
+        withdrawals: z.string().describe("Withdrawals settled in the period, in this token."),
+      })
+    )
+    .describe(
+      "One entry per deposit token in positions tracked in Customers. Amounts are zero when nothing settled for those positions in the period."
+    ),
+  networkFees: z
+    .object({
+      wallet: customerNetworkFeeSchema.describe("Paid by the customer's own wallet."),
+      partner: customerNetworkFeeSchema.describe("Paid by your fee payer."),
+      sponsored: customerNetworkFeeSchema.describe("Paid by SDP."),
+    })
+    .describe(
+      "Solana network fees by payer for all external wallets, including withdrawals from untracked positions. Excludes account rent. Recorded fees use the block time. Quoted and unknown fees use the UTC day SDP observed the outcome. Failed transactions count only when SDP knows they landed."
+    ),
+  coverage: z
+    .object({
+      unknownAmountCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Settled deposits and withdrawals whose amount is unknown, left out of the sums."
+        ),
+      quotedFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Landed transactions with a quoted fee only."),
+      unknownFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Landed transactions with no recorded or quoted fee."),
+      undatedFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Recorded fees with no block time yet. They count in the sums only when you omit both from and to."
+        ),
+    })
+    .describe("What the sums leave out or can't confirm."),
+});
+export type CustomerTotals = z.infer<typeof customerTotalsSchema>;
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
