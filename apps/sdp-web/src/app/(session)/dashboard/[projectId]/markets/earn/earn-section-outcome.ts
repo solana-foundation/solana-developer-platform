@@ -4,6 +4,7 @@ import {
   type Operation,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import type { MessageKey } from "@/i18n/messages";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
@@ -56,8 +57,19 @@ function outcomeTitleKey(kind: Operation["kind"], word: EarnMovementWord): Messa
       return deposit
         ? "DashboardEarn.outcome.depositCancelled"
         : "DashboardEarn.outcome.withdrawalCancelled";
-    default:
+    case "depositing":
+    case "depositPending":
+    case "deposited":
+    case "depositFailed":
+    case "withdrawing":
+    case "withdrawalPending":
+    case "checkingOutcome":
+    case "withdrawalExpired":
+    case "withdrawn":
+    case "withdrawalFailed":
       return `DashboardEarn.movementStatus.${word}`;
+    default:
+      return assertNever(word);
   }
 }
 
@@ -129,10 +141,8 @@ export function earnStatusNote(
     case "returning":
     case undefined:
       return undefined;
-    default: {
-      const exhaustive: never = request;
-      throw new Error(`Unhandled provider request state: ${String(exhaustive)}`);
-    }
+    default:
+      return assertNever(request);
   }
 }
 
@@ -213,9 +223,7 @@ export function earnSubmissionOutcome(
       return movementSettlement(operation) === "returned"
         ? { tone: "landed", title, note: earnCancelledNote(operation, t) }
         : { tone: "ended", title, note };
-    default: {
-      const exhaustive: never = word;
-      throw new Error(`Unhandled movement word: ${String(exhaustive)}`);
-    }
+    default:
+      return assertNever(word);
   }
 }
