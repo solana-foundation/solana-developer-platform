@@ -30,7 +30,7 @@ import {
   resolveSdpDeploymentUrls,
   type SdpDeploymentUrls,
 } from "@sdp/types/site";
-import type { OpenAPIObject } from "openapi3-ts/oas30";
+import type { OpenAPIObject, ReferenceObject, SchemaObject } from "openapi3-ts/oas30";
 import { z } from "zod";
 import {
   ANONYMOUS_MAX_REQUESTS,
@@ -316,6 +316,21 @@ function serversFor(apiOrigin?: string) {
   ];
 }
 
+// Zod emits a bare { nullable: true } for the null branch of a nullable
+// union. In OpenAPI 3.0 it matches every value, so a valid action matches
+// two branches of oneOf. Only null may match that branch.
+function constrainNullBranches(schema: SchemaObject | ReferenceObject): void {
+  if ("$ref" in schema) return;
+  for (const branch of schema.oneOf ?? []) {
+    if ("nullable" in branch && branch.nullable && Object.keys(branch).length === 1) {
+      branch.type = "object";
+      branch.enum = [null];
+    }
+  }
+  for (const child of Object.values(schema.properties ?? {})) constrainNullBranches(child);
+  if (schema.items) constrainNullBranches(schema.items);
+}
+
 function createDocument({
   publicOnly,
   releaseChannel,
@@ -362,6 +377,17 @@ function createDocument({
     tags: publicOnly ? PUBLIC_OPENAPI_TAGS : OPENAPI_TAGS,
     servers: serversFor(apiOrigin),
   });
+  for (const item of Object.values(document.paths)) {
+    for (const method of HTTP_METHODS) {
+      const operation = item[method];
+      if (!operation?.tags?.includes("Earn")) continue;
+      for (const response of Object.values(operation.responses)) {
+        if ("$ref" in response) continue;
+        const schema = response.content?.["application/json"]?.schema;
+        if (schema) constrainNullBranches(schema);
+      }
+    }
+  }
   describeActionRefusals(document);
   if (!publicOnly || releaseChannel === undefined) {
     return document;

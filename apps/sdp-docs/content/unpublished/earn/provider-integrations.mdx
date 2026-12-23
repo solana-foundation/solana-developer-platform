@@ -9,7 +9,8 @@ description: Provider eligibility requirements for permissioned strategies.
 The backend Moderator onboarding flow uses an existing project-scoped
 counterparty as the customer. All endpoints start with
 `onboarding/wisdomtree`; reads take `earn.read` and writes take
-`earn.execute` plus `Idempotency-Key`.
+`earn.execute` plus `Idempotency-Key`. Reusing a key with a different
+request returns `422`.
 
 | Step | Endpoint |
 | --- | --- |
@@ -23,14 +24,20 @@ counterparty as the customer. All endpoints start with
 Submit `{ application, documents? }` using the latest form's template and the
 applicant's own agreement answers. Business intent is explicit (`draft` or
 `submit`); individual KYC submits immediately and is US-only. Document uploads
-accept base64 PDF/JPEG/PNG up to 20 MiB decoded and return SDP document IDs;
-map those IDs under `documents` using the form's submission keys. Provider
+accept base64 PDF/JPEG/PNG up to 20 MiB decoded and return `201` with an
+SDP document ID. Other successful calls return `200`. Map document IDs
+under `documents` using the form's submission keys. Provider
 GUIDs and blob paths cannot be supplied by callers.
 
 A business's returned child organization is durably linked to the counterparty.
 A retail person's GUID is separate and never turns the moderator into a child.
 Only an `active`, still-assigned business child can register wallets on this
-rail. Submission is not approval. After answering corrections, submit the same
+rail. Send `owner` and the wallet's base58 `signature` over the bytes from
+`wisdomTreeWalletRegistrationMessage(scope, owner)`. The scope includes the
+organization, project, environment and counterparty. Omit `signature` for an
+authorized custody wallet in the same project.
+
+Submission is not approval. After answering corrections, submit the same
 business again. Unknown create outcomes require operator reconciliation; do
 not create a second application. This backend workflow does not enable
 WisdomTree surfacing or production deposits.

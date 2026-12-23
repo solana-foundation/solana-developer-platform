@@ -158,6 +158,79 @@ it("prepares without signing and recovers a lost submit response through the sam
   expect(sign).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  [
+    "a lost response",
+    async (): Promise<Response> => {
+      throw new TypeError("Lost response");
+    },
+  ],
+  [
+    "a reply it can't read",
+    async () => Response.json({ data: { operation: {} } }, { status: 202 }),
+  ],
+])("does not report a refusal that follows %s", async (_, firstAttempt) => {
+  let submits = 0;
+  const operation = {
+    id: "operation",
+    kind: "earn.deposit",
+    status: "prepared",
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "strategy",
+      source: { ownerAddress: "owner" },
+      amount: { mint: "usdc", value: "10" },
+    },
+    actionId: "action-1",
+    version: 1,
+    nextAction: {
+      type: "sign_transaction",
+      transaction: "unsigned",
+      lastValidBlockHeight: "100",
+      expiresAt: null,
+    },
+    terms: {
+      expiresAt: null,
+      estimate: null,
+      minimum: null,
+      fees: null,
+      options: [],
+    },
+    resourceRef: null,
+    result: null,
+    canCancel: false,
+    cancelRequestedAt: null,
+    error: null,
+    createdAt: "2026-11-18T12:00:00Z",
+    updatedAt: "2026-11-18T12:00:00Z",
+  };
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  stubFetch(async (url) => {
+    if (!new URL(url).pathname.endsWith("/submit"))
+      return Response.json({ data: { operation } });
+    submits += 1;
+    if (submits === 1) return firstAttempt();
+    return Response.json({ error: { message: "Refused" } }, { status: 403 });
+  });
+  const response = await submit(
+    new Request("https://bank.example/api/operations/operation/submit", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://bank.example",
+      },
+      body: JSON.stringify({
+        actionId: "action-1",
+        version: 1,
+        idempotencyKey: "submit-key",
+      }),
+    }),
+    { params: Promise.resolve({ operationId: "operation" }) }
+  );
+  expect(response.status).toBe(500);
+  expect(submits).toBe(2);
+});
+
 it("refuses to sign an operation belonging to a different owner", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const fetchMock = vi.fn(async () =>

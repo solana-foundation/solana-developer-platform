@@ -17,6 +17,29 @@ export class ApiRequestError extends Error {
   }
 }
 
+/**
+ * Only the browser's own input answers 400. A reply we can't read from SDP or
+ * the RPC is never a refusal, so the browser keeps its saved submission.
+ */
+export function readInput<T>(parsed: z.ZodSafeParseResult<T>): T {
+  if (parsed.success) return parsed.data;
+  throw invalidRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+}
+
+export async function readBody<T>(
+  request: Request,
+  schema: z.ZodType<T>
+): Promise<T> {
+  const body = await request.json().catch(() => {
+    throw invalidRequest("Request body must be valid JSON");
+  });
+  return readInput(schema.safeParse(body));
+}
+
+function invalidRequest(message: string): ApiRequestError {
+  return new ApiRequestError(400, "INVALID_REQUEST", message);
+}
+
 export function apiSuccessResponse<T>(data: T): Response {
   return Response.json({ data }, { headers: NO_STORE_HEADERS });
 }
@@ -36,9 +59,7 @@ export function apiErrorResponse(error: unknown): Response {
           ? error.code
           : error instanceof SdpApiError
             ? (error.code ?? "SDP_REQUEST_FAILED")
-            : status === 400
-              ? "INVALID_REQUEST"
-              : "DEMO_REQUEST_FAILED",
+            : "DEMO_REQUEST_FAILED",
       message: errorMessage(error),
     },
   };
@@ -53,7 +74,6 @@ export function apiErrorResponse(error: unknown): Response {
 
 function errorStatus(error: unknown): number {
   if (error instanceof ApiRequestError) return error.status;
-  if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
   if (error instanceof SdpApiError) {
     return error.status >= 400 && error.status <= 599 ? error.status : 502;
   }
@@ -61,9 +81,8 @@ function errorStatus(error: unknown): number {
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    return error.issues[0]?.message ?? "Invalid request";
+  if (error instanceof z.ZodError || error instanceof SyntaxError) {
+    return "The demo couldn't read a reply from SDP or the RPC";
   }
-  if (error instanceof SyntaxError) return "Request body must be valid JSON";
   return error instanceof Error ? error.message : "Unexpected demo error";
 }
