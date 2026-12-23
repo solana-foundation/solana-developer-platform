@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { translateEnglish } from "@/test/i18n";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
-import { earnRowAmount } from "./earn-row-amount";
+import { earnAmountLabel, earnRowAmount } from "./earn-row-amount";
 import type { EarnUnit } from "./earn-unit";
 
 const USDC = { mint: requiredWellKnownMint("USDC", "mainnet-beta") };
@@ -49,5 +49,16 @@ describe("earnRowAmount", () => {
     ["holdings that share no unit", "12.5", undefined],
   ])("shows a dash alone for %s", (_case, value, unit) => {
     expect(rowAmount(value, unit, { certainty: "Estimate", sign: "+" })).toEqual({ figure: "—" });
+  });
+});
+
+describe("earnAmountLabel", () => {
+  it.each([
+    ["the token its mark draws", rowAmount("12.5", USDC), "$12.50 USDC"],
+    ["how sure it is", rowAmount("12.5", USDC, { certainty: "Estimate" }), "$12.50 USDC, Estimate"],
+    ["the token under it", rowAmount("12.5", USDG), "$12.50, USDG"],
+    ["a dash", rowAmount(undefined, USDC), "—"],
+  ])("speaks the figure with %s", (_case, amount, label) => {
+    expect(earnAmountLabel(amount)).toBe(label);
   });
 });

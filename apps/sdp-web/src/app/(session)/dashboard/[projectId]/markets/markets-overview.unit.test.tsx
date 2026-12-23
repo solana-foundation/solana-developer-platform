@@ -455,6 +455,16 @@ describe("MarketsOverview", () => {
       ],
       ["Depositing", "Steakhouse USDCDepositing", "$50.00 USDC"],
     ]);
+    // Each link speaks for its whole row, the token and the line under the amount included.
+    expect(
+      rows.map((row) => within(row).getByRole("link").querySelector(".sr-only")?.textContent)
+    ).toEqual([
+      ", Deposited, Steakhouse USDC, —",
+      ", Deposit failed, Gauntlet USDC, $150.00 USDC",
+      ", Withdrawn, Kamino steakhouse, +$249.99 USDC",
+      ", Withdrawal pending, Kamino gauntlet, Set when paid, All holdings requested",
+      ", Depositing, Steakhouse USDC, $50.00 USDC",
+    ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`
     );

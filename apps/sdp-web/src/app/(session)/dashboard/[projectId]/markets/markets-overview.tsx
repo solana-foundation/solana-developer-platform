@@ -73,6 +73,7 @@ import {
   EarnSummaryStatLine,
   useNetEarningsStat,
 } from "./earn/earn-page-blocks";
+import { earnAmountLabel } from "./earn/earn-row-amount";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import {
   type HoldingsAllocation,
@@ -369,7 +370,7 @@ function RecentMovementRow({
           <time className="whitespace-normal" dateTime={operation.createdAt}>
             {time}
           </time>
-          <span className="sr-only">{`, ${word}, ${name}, ${amount.figure}`}</span>
+          <span className="sr-only">{`, ${word}, ${name}, ${earnAmountLabel(amount)}`}</span>
         </Link>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>

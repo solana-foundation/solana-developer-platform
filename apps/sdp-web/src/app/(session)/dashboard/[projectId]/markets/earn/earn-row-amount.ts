@@ -59,3 +59,14 @@ export function earnRowAmount(
     ? { figure, note: certainty, spokenToken: token }
     : { figure, note: earnAmountNote(token, certainty) };
 }
+
+/**
+ * A row's amount as one phrase, for a label that speaks for the whole row.
+ *
+ * @param amount - The amount as the row states it.
+ * @returns The figure with its token, then the line under it: "$3,998.75 PYUSD, Estimate".
+ */
+export function earnAmountLabel({ figure, note, spokenToken }: EarnAmountDisplay): string {
+  const amount = spokenToken ? `${figure} ${spokenToken}` : figure;
+  return note ? `${amount}, ${note}` : amount;
+}

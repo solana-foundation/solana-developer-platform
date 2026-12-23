@@ -126,7 +126,7 @@ const mocks = vi.hoisted(() => ({
         usdPrice?: number;
       }>
     | undefined,
-  livePositionTokenMint: undefined as string | undefined,
+  livePositionTokenMint: "",
   livePositionTokenValue: "125.25" as string | undefined,
   // The read's portfolio summary, behind est. earnings.
   positionSummary: undefined as EarnCorePositionSummary | undefined,
@@ -446,7 +446,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
             providerReference: "Kvault11111111111111111111111111111111111",
             label: "Steakhouse USDC",
             custodyWalletId: "cwlt_live",
-            tokenMint: mocks.livePositionTokenMint ?? USDC_MINT,
+            tokenMint: mocks.livePositionTokenMint,
             shareMint: SHARE_MINT,
             createdAt: "2026-08-18T00:00:00.000Z",
             closedAt: null,
@@ -937,7 +937,7 @@ beforeEach(() => {
     // a token tile.
     { token: "kUSDC", mint: SHARE_MINT, amount: "119500000", uiAmount: "119.5", decimals: 6 },
   ];
-  mocks.livePositionTokenMint = undefined;
+  mocks.livePositionTokenMint = USDC_MINT;
   mocks.livePositionTokenValue = "125.25";
   mocks.positionSummary = undefined;
   mocks.positionLastCertifiedSummary = undefined;
