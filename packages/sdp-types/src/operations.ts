@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
+import { normalizeDecimalString } from "./decimal-normalize";
 import {
   EARN_MOVEMENT_STATUSES,
   EARN_SWAP_MAX_SLIPPAGE_BPS,
   EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
-import { normalizeDecimalString } from "./idempotency";
 import { parseStoredTimestamp } from "./timestamps";
 import { activityWalletSchema } from "./unified-transactions";
 import { SOLANA_CLUSTERS } from "./well-known-tokens";

@@ -59,6 +59,11 @@
       "import": "./src/custody-proposals.ts",
       "default": "./src/custody-proposals.ts"
     },
+    "./decimal-normalize": {
+      "types": "./src/decimal-normalize.ts",
+      "import": "./src/decimal-normalize.ts",
+      "default": "./src/decimal-normalize.ts"
+    },
     "./dvp": {
       "types": "./src/dvp.ts",
       "import": "./src/dvp.ts",

@@ -9,8 +9,8 @@ import type {
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { CustodyProvider } from "@sdp/types/custody";
+import { normalizeDecimalString } from "@sdp/types/decimal-normalize";
 import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
-import { normalizeDecimalString } from "@sdp/types/idempotency";
 import type { MovementId } from "@sdp/types/movements";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Address, address } from "@solana/kit";

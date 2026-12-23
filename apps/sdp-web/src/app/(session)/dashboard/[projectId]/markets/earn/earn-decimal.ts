@@ -1,6 +1,6 @@
 import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
 import { AmountError, compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
-import { normalizeDecimalString } from "@sdp/types/idempotency";
+import { normalizeDecimalString } from "@sdp/types/decimal-normalize";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
