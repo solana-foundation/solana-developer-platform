@@ -1222,7 +1222,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/subscription-plans",
-            "description": "Lists subscription plans."
+            "description": "Lists the project's direct subscription plans. A plan a recurring payment created is not listed."
           }
         },
         {
@@ -1237,10 +1237,10 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscription-plans",
-            "description": "Saves the plan in SDP. Build, sign and submit the plan creation transaction to create it on-chain.",
+            "description": "Creates a `draft` subscription plan with its owner wallet, token, amount and period. It can also set a destination, collector wallet and metadata. A draft changes nothing on chain until you activate it.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"programPlanId\": \"17014118346046923173\",\n  \"planPda\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"destinationAddress\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\",\n  \"status\": \"active\"\n}",
+              "raw": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1250,7 +1250,7 @@
           }
         },
         {
-          "name": "Build unsigned subscription plan creation transaction",
+          "name": "Activate subscription plan",
           "request": {
             "method": "POST",
             "header": [
@@ -1258,13 +1258,18 @@
                 "key": "Content-Type",
                 "value": "application/json",
                 "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey.activatePaymentSubscriptionPlan}}",
+                "type": "text"
               }
             ],
-            "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}/create/build-unsigned-transaction",
-            "description": "Builds an unsigned transaction to create the plan on-chain. SDP saves the plan address. Your app must sign and submit the transaction.",
+            "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}/activate",
+            "description": "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back with the same terms. It needs a destination; an `active` plan answers as it is.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"destinations\": [\n    \"\"\n  ],\n  \"pullers\": [\n    \"\"\n  ],\n  \"endTs\": \"1770000000\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
+              "raw": "{}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1279,7 +1284,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}",
-            "description": "Returns a subscription plan and its on-chain identifiers."
+            "description": "Retrieves a direct subscription plan. A plan a recurring payment created answers 404."
           }
         },
         {
@@ -1294,10 +1299,10 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}",
-            "description": "Updates mutable subscription plan fields and on-chain identifiers.",
+            "description": "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"planPda\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"active\"\n}",
+              "raw": "{\n  \"destination\": {\n    \"type\": \"wallet\",\n    \"walletId\": \"wal_merchant\"\n  },\n  \"pullerWalletId\": \"wal_collector\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1312,7 +1317,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/subscriptions",
-            "description": "Lists subscriptions. Use `dueBefore` to include payments due at or before a given time."
+            "description": "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed. `dueBefore` includes subscriptions whose next collection is due at or before that instant."
           }
         },
         {
@@ -1327,7 +1332,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscriptions",
-            "description": "Creates a subscription for a counterparty. The subscriber must still sign the authorization. For a wallet in your organization, use a recurring payment instead.",
+            "description": "Creates a direct subscription to an `active` plan for a counterparty. The subscriber, the customer's own wallet, must still sign the subscription authorization transaction.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"planId\": \"psp_example\",\n  \"counterpartyId\": \"cpty_example\",\n  \"subscriberAddress\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n}",
@@ -1351,10 +1356,10 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/authorize/build-unsigned-transaction",
-            "description": "Builds an unsigned transaction to authorize the subscription and join the plan. The subscriber signs it and your app submits it.",
+            "description": "Builds the transaction the subscriber signs to authorize the subscription; SDP pays the fee and rent. The plan must be `active` and the subscription `pending_authorization`. A live build is answered again.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"subscriberTokenAccount\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"expectedPlanCreatedAt\": \"0\",\n  \"expectedSubscriptionAuthorityInitId\": \"0\"\n}",
+              "raw": "{}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1364,7 +1369,36 @@
           }
         },
         {
-          "name": "Build unsigned subscription cancellation transaction",
+          "name": "Submit subscriber transaction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey.submitPaymentSubscriptionTransaction}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/prepared-transactions/{{transactionId}}/submit",
+            "description": "Submits a transaction the subscriber signed. SDP checks it matches the build, adds its fee-payer signature and broadcasts it. A confirmed authorization makes the subscription `active`, with its first collection due.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signedTransaction\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Build unsigned subscription cancel transaction",
           "request": {
             "method": "POST",
             "header": [
@@ -1375,7 +1409,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/cancel/build-unsigned-transaction",
-            "description": "Builds an unsigned transaction to cancel a subscription. The subscriber signs it and your app submits it.",
+            "description": "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription. It stays `canceling` until the current period ends, then becomes `canceled` and SDP stops collecting.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1399,7 +1433,31 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/resume/build-unsigned-transaction",
-            "description": "Builds an unsigned transaction to resume a cancelled subscription before revocation. The subscriber signs it and your app submits it.",
+            "description": "Builds the transaction the subscriber signs to resume a `canceling` subscription before its current period ends. Submit it like an authorization.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel subscription",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/cancel",
+            "description": "Stops the subscription for the merchant: SDP never collects from it again, and unsubmitted builds expire. It signs nothing; the subscriber's delegation stays on chain until they cancel it.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1441,7 +1499,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}",
-            "description": "Returns a subscription and its current status."
+            "description": "Retrieves a direct subscription. A subscription a recurring payment owns answers 404."
           }
         },
         {
@@ -1450,7 +1508,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/collection-attempts",
-            "description": "Lists collection attempts for a subscription."
+            "description": "Lists a direct subscription's collection attempts. A subscription a recurring payment owns answers 404."
           }
         },
         {

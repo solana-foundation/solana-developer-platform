@@ -1,7 +1,7 @@
 import { PAYMENT_SUBSCRIPTION_STATUSES } from "@sdp/types/payments";
 import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
-import { i64StringSchema, solanaAddressSchema, u64StringSchema } from "@/routes/payments/schemas";
+import { solanaAddressSchema } from "@/routes/payments/schemas";
 
 export const subscriptionIdParamsSchema = z.object({
   subscriptionId: z.string().min(1),
@@ -17,13 +17,23 @@ export const createSubscriptionSchema = z
   })
   .strict();
 
-export const prepareSubscriptionAuthorizationSchema = z.object({
-  subscriberTokenAccount: solanaAddressSchema("subscriberTokenAccount"),
-  expectedPlanCreatedAt: u64StringSchema,
-  expectedSubscriptionAuthorityInitId: i64StringSchema,
+/** Building a subscriber transaction takes no fields: SDP derives every account. */
+export const buildSubscriptionTransactionSchema = z.object({}).strict();
+
+export const preparedTransactionParamsSchema = z.object({
+  subscriptionId: z.string().min(1),
+  transactionId: z.string().min(1),
 });
 
-export const prepareSubscriptionLifecycleSchema = z.object({});
+export const submitSubscriptionTransactionSchema = z
+  .object({
+    /** The built transaction, base64, signed by the subscriber and nobody else. */
+    signedTransaction: z.string().min(1).max(1700),
+  })
+  .strict();
+
+/** The merchant's cancel takes no fields. */
+export const cancelSubscriptionSchema = z.object({}).strict();
 
 export const listSubscriptionsQuerySchema = z.object({
   planId: z.string().min(1).optional(),

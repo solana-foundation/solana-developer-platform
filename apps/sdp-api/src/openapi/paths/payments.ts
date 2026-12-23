@@ -4,6 +4,9 @@ import { errorResponseSchema } from "@/openapi/schemas/base";
 
 import {
   activateRecurringPaymentRequestSchema,
+  activateSubscriptionPlanRequestSchema,
+  buildSubscriptionTransactionRequestSchema,
+  cancelSubscriptionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
@@ -28,11 +31,9 @@ import {
   paymentTransferBatchIdParamsSchema,
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
-  prepareSubscriptionAuthorizationRequestSchema,
   prepareSubscriptionCollectionRequestSchema,
-  prepareSubscriptionLifecycleRequestSchema,
-  prepareSubscriptionPlanCreateRequestSchema,
   simulateSandboxTransferRequestSchema,
+  submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
   updateSubscriptionPlanRequestSchema,
 } from "@/openapi/schemas/payments";
@@ -59,11 +60,9 @@ import {
   paymentSubscriptionListResponse,
   paymentSubscriptionPlanListResponse,
   paymentSubscriptionPlanResponse,
+  paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
-  preparePaymentSubscriptionAuthorizationResponse,
   preparePaymentSubscriptionCollectionResponse,
-  preparePaymentSubscriptionLifecycleResponse,
-  preparePaymentSubscriptionPlanResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -117,6 +116,12 @@ const keyAcceptedHeaders = declaredIdempotencyHeaders({
 });
 const keyAcceptedRerunHeaders = declaredIdempotencyHeaders({
   key: "accepted",
+  serverErrors: "rerun",
+});
+
+// Plan activation and subscriber submit recover from their own row, so a retry reruns them.
+const keyRequiredRowRerunHeaders = declaredIdempotencyHeaders({
+  key: "required",
   serverErrors: "rerun",
 });
 
@@ -728,7 +733,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription plan",
     operationId: "createPaymentSubscriptionPlan",
     description:
-      "Saves the plan in SDP. Build, sign and submit the plan creation transaction to create it on-chain.",
+      "Creates a `draft` subscription plan with its owner wallet, token, amount and period. It can also set a destination, collector wallet and metadata. A draft changes nothing on chain until you activate it.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -753,7 +758,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "List subscription plans",
     operationId: "listPaymentSubscriptionPlans",
-    description: "Lists subscription plans.",
+    description:
+      "Lists the project's direct subscription plans. A plan a recurring payment created is not listed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionPlansQuerySchema,
@@ -769,27 +775,30 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscription-plans/{planId}/create/build-unsigned-transaction",
+    path: "/v1/payments/subscription-plans/{planId}/activate",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
-    summary: "Build unsigned subscription plan creation transaction",
-    operationId: "buildPaymentSubscriptionPlanCreateUnsignedTransaction",
+    summary: "Activate subscription plan",
+    operationId: "activatePaymentSubscriptionPlan",
     description:
-      "Builds an unsigned transaction to create the plan on-chain. SDP saves the plan address. Your app must sign and submit the transaction.",
+      "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back with the same terms. It needs a destination; an `active` plan answers as it is.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyRequiredRowRerunHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionPlanCreateRequestSchema),
+        content: jsonContent(activateSubscriptionPlanRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription plan creation prepared",
-        content: jsonContent(preparePaymentSubscriptionPlanResponse),
+        description: "Subscription plan active",
+        content: jsonContent(paymentSubscriptionPlanResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        409: "An earlier activation is still landing. Retry once it settles.",
+      }),
     },
   });
 
@@ -800,7 +809,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Get subscription plan",
     operationId: "getPaymentSubscriptionPlan",
-    description: "Returns a subscription plan and its on-chain identifiers.",
+    description:
+      "Retrieves a direct subscription plan. A plan a recurring payment created answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionPlanIdParamsSchema,
@@ -821,7 +831,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Update subscription plan",
     operationId: "updatePaymentSubscriptionPlan",
-    description: "Updates mutable subscription plan fields and on-chain identifiers.",
+    description:
+      "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -836,7 +847,10 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription plan updated",
         content: jsonContent(paymentSubscriptionPlanResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        404: "A plan a recurring payment created answers 404.",
+        409: "The plan's activation may still land on chain. Archive it once that activation settles.",
+      }),
     },
   });
 
@@ -848,7 +862,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription",
     operationId: "createPaymentSubscription",
     description:
-      "Creates a subscription for a counterparty. The subscriber must still sign the authorization. For a wallet in your organization, use a recurring payment instead.",
+      "Creates a direct subscription to an `active` plan for a counterparty. The subscriber, the customer's own wallet, must still sign the subscription authorization transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -863,7 +877,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(paymentSubscriptionResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
-        409: "Use a recurring payment for a subscriber wallet managed by your organization in SDP.",
+        409: "The subscriber is one of the organization's SDP wallets. Pay from an SDP wallet through a recurring payment.",
       }),
     },
   });
@@ -876,7 +890,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
     description:
-      "Lists subscriptions. Use `dueBefore` to include payments due at or before a given time.",
+      "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed. `dueBefore` includes subscriptions whose next collection is due at or before that instant.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,
@@ -898,22 +912,55 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription authorization transaction",
     operationId: "buildPaymentSubscriptionAuthorizationUnsignedTransaction",
     description:
-      "Builds an unsigned transaction to authorize the subscription and join the plan. The subscriber signs it and your app submits it.",
+      "Builds the transaction the subscriber signs to authorize the subscription; SDP pays the fee and rent. The plan must be `active` and the subscription `pending_authorization`. A live build is answered again.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
+        required: false,
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Authorization transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        409: "The subscriber is one of the organization's SDP wallets. Pay from an SDP wallet through a recurring payment.",
+      }),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Submit subscriber transaction",
+    operationId: "submitPaymentSubscriptionTransaction",
+    description:
+      "Submits a transaction the subscriber signed. SDP checks it matches the build, adds its fee-payer signature and broadcasts it. A confirmed authorization makes the subscription `active`, with its first collection due.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyRequiredRowRerunHeaders,
+      params: z.object({
+        subscriptionId: z.string().openapi({ example: "psub_example" }),
+        transactionId: z.string().openapi({ example: "pspt_example" }),
+      }),
+      body: {
         required: true,
-        content: jsonContent(prepareSubscriptionAuthorizationRequestSchema),
+        content: jsonContent(submitSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription authorization prepared",
-        content: jsonContent(preparePaymentSubscriptionAuthorizationResponse),
+        description: "Transaction submitted",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
-        409: "Use a recurring payment for a subscriber wallet managed by your organization in SDP.",
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        409: "The build's blockhash expired. Build the transaction again.",
       }),
     },
   });
@@ -923,24 +970,27 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     path: "/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription cancellation transaction",
+    summary: "Build unsigned subscription cancel transaction",
     operationId: "buildPaymentSubscriptionCancelUnsignedTransaction",
     description:
-      "Builds an unsigned transaction to cancel a subscription. The subscriber signs it and your app submits it.",
+      "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription. It stays `canceling` until the current period ends, then becomes `canceled` and SDP stops collecting.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
-      200: {
-        description: "Subscription cancellation prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+      201: {
+        description: "Subscriber cancel transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        404: "A subscription a recurring payment owns answers 404.",
+      }),
     },
   });
 
@@ -952,22 +1002,53 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription resume transaction",
     operationId: "buildPaymentSubscriptionResumeUnsignedTransaction",
     description:
-      "Builds an unsigned transaction to resume a cancelled subscription before revocation. The subscriber signs it and your app submits it.",
+      "Builds the transaction the subscriber signs to resume a `canceling` subscription before its current period ends. Submit it like an authorization.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Subscriber resume transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        404: "A subscription a recurring payment owns answers 404.",
+        409: "The period has ended, so the program refuses the resume.",
+      }),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/cancel",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Cancel subscription",
+    operationId: "cancelPaymentSubscription",
+    description:
+      "Stops the subscription for the merchant: SDP never collects from it again, and unsubmitted builds expire. It signs nothing; the subscriber's delegation stays on chain until they cancel it.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedRerunHeaders,
+      params: paymentSubscriptionIdParamsSchema,
+      body: {
+        required: false,
+        content: jsonContent(cancelSubscriptionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription resume prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+        description: "Subscription canceled",
+        content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
-        409: "Cancelling a recurring payment is final. Its underlying subscription can't resume.",
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500], {
+        404: "A subscription a recurring payment owns answers 404.",
       }),
     },
   });
@@ -1007,7 +1088,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "Get subscription",
     operationId: "getPaymentSubscription",
-    description: "Returns a subscription and its current status.",
+    description:
+      "Retrieves a direct subscription. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -1028,7 +1110,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscription collection attempts",
     operationId: "listPaymentSubscriptionCollectionAttempts",
-    description: "Lists collection attempts for a subscription.",
+    description:
+      "Lists a direct subscription's collection attempts. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
