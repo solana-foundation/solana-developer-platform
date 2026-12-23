@@ -51,8 +51,8 @@ export const MARKETS_HELD_ROW = "flex h-13 min-w-0 items-center gap-4";
  * phone the status drops out and reads under the strategy's name instead.
  */
 export const MARKETS_MOVEMENT_COLUMNS = {
-  time: "w-[34%] @2xl:w-[24%]",
+  time: "w-[30%] @2xl:w-[24%]",
   status: `${EARN_WIDE_ONLY_COLUMN} @2xl:w-[18%]`,
-  strategy: "w-[38%] @2xl:w-[34%]",
-  amount: "w-[28%] text-right @2xl:w-[24%]",
+  strategy: "w-[43%] @2xl:w-[34%]",
+  amount: "w-[27%] text-right @2xl:w-[24%]",
 } as const;

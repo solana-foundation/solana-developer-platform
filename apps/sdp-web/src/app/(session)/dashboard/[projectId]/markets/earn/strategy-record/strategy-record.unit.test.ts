@@ -531,14 +531,14 @@ describe("strategyRecordHoldings", () => {
         value: { kind: "value", value: "50" },
         earned: undefined,
         since: "2026-09-02T10:00:00Z",
-        incoming: [{ mint: USDC, value: "250" }],
+        incoming: [{ unit: "USD", value: "250" }],
       },
     ]);
   });
 });
 
 describe("strategyRecordIncoming", () => {
-  it("sums custody deposits still moving into the strategy, per wallet and mint", () => {
+  it("sums custody deposits still moving into the strategy, per wallet and unit", () => {
     const deposit = (id: string, walletId: string, value: string, status: Operation["status"]) =>
       testEarnOperation({
         id,
@@ -570,8 +570,8 @@ describe("strategyRecordIncoming", () => {
       ],
       strategy()
     );
-    expect(incoming.byWallet.get("wallet-1")).toEqual([{ mint: USDC, value: "250.5" }]);
-    expect(incoming.total).toEqual([{ mint: USDC, value: "270.5" }]);
+    expect(incoming.byWallet.get("wallet-1")).toEqual([{ unit: "USD", value: "250.5" }]);
+    expect(incoming.total).toEqual([{ unit: "USD", value: "270.5" }]);
   });
 });
 
@@ -594,7 +594,7 @@ describe("strategyRecordState", () => {
       kind: "withdrawing",
       count: 2,
       word: "withdrawalPending",
-      amount: { mint: USDC, value: "1000" },
+      amount: { unit: "USD", value: "1000" },
     });
   });
 
@@ -609,13 +609,15 @@ describe("strategyRecordState", () => {
           new Set(["position-1"])
         )
       );
-    expect(beside(testPendingWithdrawal())).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    expect(beside(testPendingWithdrawal())).toMatchObject({
+      amount: { unit: "USD", value: "600" },
+    });
     // wYLDS pays par in USDC, and only its own request names it.
     const redeemed = { kind: "intermediate", mint: "wylds", value: "100" } as const;
     const redemption = testPendingWithdrawal({
       intent: { kind: "earn.withdraw", positionId: "position-1", amount: redeemed },
     });
-    expect(beside(redemption)).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    expect(beside(redemption)).toMatchObject({ amount: { unit: "USD", value: "600" } });
     expect(beside(testPendingWithdrawal({}, "provider_order"))).toEqual({
       kind: "withdrawing",
       count: 2,

@@ -10,8 +10,8 @@ import { formatDateTime } from "@/lib/date-format";
 import {
   earnProviderLabel,
   formatIntentAmount,
-  formatReviewTokenQuantity,
   formatShareAmount,
+  formatTickerAmount,
   tokenSymbol,
 } from "./earn-format";
 import {
@@ -31,8 +31,8 @@ import { withdrawalDates } from "./earn-withdraw-terms";
 import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 
 /**
- * How submitted work reads in its toast: "Deposit of 100 USDC requested" while it moves, "Deposit
- * confirmed" once it lands, and how it ended otherwise. Where the work stands
+ * How submitted work reads in its toast: "Deposit of $100.00 USDC requested" while it moves,
+ * "Deposit confirmed" once it lands, and how it ended otherwise. Where the work stands
  * comes from the movement's word (`earnMovementStatus`), the one Activity lists it by, so the two
  * never disagree.
  */
@@ -120,7 +120,7 @@ export function earnDepositOutcome(
   const { word } = earnMovementStatus(operation);
   const swap = operation.terms.swap;
   if (word === "depositing" || word === "depositPending") {
-    const paid = formatReviewTokenQuantity(input, locale);
+    const paid = formatTickerAmount(input, locale);
     return {
       tone: "pending",
       title: swap
@@ -133,7 +133,7 @@ export function earnDepositOutcome(
     const landed = deliveredAmount(operation);
     const title = t("DashboardEarn.outcome.depositConfirmed");
     if (!landed) return { tone: "landed", title, note: t("DashboardEarn.outcome.amountUnknown") };
-    const amount = formatReviewTokenQuantity(landed, locale);
+    const amount = formatTickerAmount(landed, locale);
     return {
       tone: "landed",
       title,
@@ -312,7 +312,7 @@ export function earnWithdrawOutcome(
       title: t("DashboardEarn.outcome.withdrawalConfirmed"),
       note: paid
         ? t("DashboardEarn.outcome.withdrawalConfirmedNote", {
-            amount: formatReviewTokenQuantity(paid, locale),
+            amount: formatTickerAmount(paid, locale),
             wallet: context.wallet,
           })
         : t("DashboardEarn.outcome.amountUnknown"),

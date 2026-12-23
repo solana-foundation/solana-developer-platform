@@ -14,8 +14,8 @@ import type { TranslationValues } from "@/i18n/translate";
 import {
   EARN_OPERATION_STATUS_TONE,
   formatIntentAmount,
-  formatReviewTokenQuantity,
   formatShareAmount,
+  formatTickerAmount,
   positionDisplayName,
 } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
@@ -557,10 +557,15 @@ export function movementAmountSign(
 }
 
 /**
- * A movement's amount in its own units, the same in Recent activity, Needs action and the
- * strategy record. Activity leads with dollars and states this where it has none
- * (`earnMovementAmount`). Only completed deliveries carry a sign. A missing result never falls
+ * A movement's amount in one line that names its token ("−$1,000.00 USDC"), for Needs action, the
+ * strategy record and a customer's history. A row with a token mark states it as
+ * `earnMovementAmount` does. Only completed deliveries carry a sign. A missing result never falls
  * back to the ask.
+ *
+ * @param operation - The movement.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount as it reads, a dash for a delivery SDP can't prove.
  */
 export function formatMovementTickerAmount(
   operation: Operation,
@@ -574,11 +579,11 @@ export function formatMovementTickerAmount(
   if (status === "completed") {
     const delivered = deliveredAmount(operation);
     return delivered
-      ? `${movementAmountSign(operation)}${formatReviewTokenQuantity(delivered, locale)}`
+      ? `${movementAmountSign(operation)}${formatTickerAmount(delivered, locale)}`
       : "—";
   }
   const depositInput = depositInputAmount(operation);
   return depositInput
-    ? formatReviewTokenQuantity(depositInput, locale)
+    ? formatTickerAmount(depositInput, locale)
     : formatIntentAmount(intent, locale, t);
 }

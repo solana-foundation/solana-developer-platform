@@ -42,7 +42,7 @@ import {
   earnDepositAvailabilityLabel,
   earnProviderLabel,
   earnStrategyLiquidityLabel,
-  formatProviderAmount,
+  formatEarnAmount,
   formatProviderApy,
 } from "./earn-format";
 import { earnIntegrationSnippet } from "./earn-integration-snippets";
@@ -495,9 +495,7 @@ function ExamplePreview({
               )}
             </p>
             <p className="text-heading text-primary tabular-nums">
-              {afterDeposit
-                ? formatProviderAmount(balance, locale, asset?.symbol, 2, 2, "halfExpand")
-                : annualRate}
+              {afterDeposit ? formatEarnAmount(balance, asset ?? "USD", locale) : annualRate}
             </p>
             {afterDeposit ? (
               <p className="text-meta text-secondary tabular-nums">
@@ -505,14 +503,7 @@ function ExamplePreview({
                   ? t("DashboardMarkets.embeddedYield.embedEarningsUnavailable")
                   : t("DashboardMarkets.embeddedYield.embedEstimatedEarnings", {
                       apy,
-                      earnings: formatProviderAmount(
-                        earnings,
-                        locale,
-                        asset?.symbol,
-                        2,
-                        2,
-                        "halfExpand"
-                      ),
+                      earnings: formatEarnAmount(earnings, asset ?? "USD", locale),
                     })}
               </p>
             ) : (

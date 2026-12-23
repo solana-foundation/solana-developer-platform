@@ -23,14 +23,17 @@ import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { transactionHref } from "@/lib/payments-routes";
-import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import { CustomerReference, type ReferenceState } from "./customer-reference";
-import { customerFigures, useCustomerStats, walletHoldings } from "./customer-summary";
-import { buildCustomersPortfolio, type CustomerHolding } from "./earn-customers-data";
-import { tokenSymbol } from "./earn-format";
+import { customerFigures, useCustomerStats } from "./customer-summary";
 import {
-  deliveredAmount,
+  buildCustomersPortfolio,
+  type CustomerHolding,
+  formatCustomerHolding,
+} from "./earn-customers-data";
+import { CustomerHoldingValue } from "./earn-customers-wallets";
+import { formatTickerAmount } from "./earn-format";
+import {
   earnMovementStatus,
   formatMovementTickerAmount,
   isEarnMovement,
@@ -55,6 +58,13 @@ function legacyMovementStatus(
     default:
       return status satisfies never;
   }
+}
+
+/** A settled movement from before operations, signed as a debit or a credit like the newer ones. */
+function legacyMovementAmount({ direction, mint, settled }: LegacyEarnMovement, locale: string) {
+  if (mint === null || settled === null) return "—";
+  const sign = direction === "deposit" ? "−" : "+";
+  return `${sign}${formatTickerAmount({ mint, value: settled }, locale)}`;
 }
 
 function CustomerOperations({
@@ -137,17 +147,12 @@ function CustomerOperations({
                     {formatDateTime(locale, zone, op.createdAt)}
                   </p>
                 </div>
-                <div className="tabular-nums sm:text-right">
-                  {op.settled && op.mint
-                    ? formatExactAmount(op.settled, locale, tokenSymbol(op.mint))
-                    : "—"}
-                </div>
+                <div className="tabular-nums sm:text-right">{legacyMovementAmount(op, locale)}</div>
               </div>
             );
           }
           const movement =
             op.resourceRef?.kind === "earn.movement" ? op.resourceRef.id : op.result?.movementId;
-          const amount = deliveredAmount(op);
           const status = earnMovementStatus(op);
           const positionId =
             op.result?.positionId ??
@@ -183,9 +188,7 @@ function CustomerOperations({
                 </p>
               </div>
               <div className="tabular-nums sm:text-right">
-                {amount
-                  ? formatExactAmount(amount.value, locale, tokenSymbol(amount.mint))
-                  : formatMovementTickerAmount(op, locale, t)}
+                {formatMovementTickerAmount(op, locale, t)}
               </div>
             </div>
           );
@@ -296,7 +299,7 @@ export function CustomerDetail({
           <EarnSummary
             label={t("DashboardMarkets.overview.inStrategies")}
             hint={t("DashboardMarkets.customers.dollarHint")}
-            figure={incomplete ? "—" : walletHoldings(active?.holding ?? [], locale)}
+            figure={incomplete ? "—" : formatCustomerHolding(active?.holding ?? [], locale)}
             stats={[
               ...stats,
               {
@@ -337,7 +340,7 @@ export function CustomerDetail({
                       )}{" "}
                       · {t(`DashboardMarkets.customers.${row.state}`)}
                     </span>
-                    <span className="tabular-nums">{walletHoldings(row.holding, locale)}</span>
+                    <CustomerHoldingValue holding={row.holding} />
                   </li>
                 );
               })}

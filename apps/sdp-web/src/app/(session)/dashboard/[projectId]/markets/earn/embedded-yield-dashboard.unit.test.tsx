@@ -35,6 +35,7 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
 const EURC = WELL_KNOWN_TOKENS.EURC.mints["mainnet-beta"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
 const READ_AT = Date.parse("2026-12-08T12:00:00Z");
 const INTEGRATION = "/dashboard/markets/earn?tab=integration";
 const SHARED_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -243,18 +244,35 @@ describe("Earn Customers", () => {
     expect(
       screen.getByRole("button", { name: "Includes funds deposited outside SDP." })
     ).toBeTruthy();
-    // Strategies list the largest first, each amount by its ticker.
+    // Strategies list the largest first.
     const plus = screen.getByRole("button", { name: /^Plus USDC/ });
     const core = screen.getByRole("button", { name: /^Core USDC/ });
     expect(plus.compareDocumentPosition(core) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(plus.textContent).toBe("Plus USDC1 wallet1 position7.13 USDC");
+    expect(plus.textContent).toBe("Plus USDC1 wallet1 position$7.13");
     // A wallet names the strategy it holds the most in first.
     const cells = walletTable().getAllByRole("cell");
     expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
       "Plus USDC, Core USDC",
       "2",
-      "13.04 USDC",
+      "$13.04",
     ]);
+  });
+
+  it("adds a wallet's stablecoins up as one dollar amount", () => {
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+        {
+          ref: "pay",
+          label: "Pay PYUSD",
+          mint: PYUSD,
+          wallets: [{ address: SHARED_ADDRESS, value: "7.13" }],
+        },
+      ])
+    );
+
+    expect(reading("Wallet holdings")).toBe("$13.04");
+    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$13.04");
   });
 
   it("states a non-dollar holding by its ticker and leaves it out of the dollar total", () => {
@@ -273,15 +291,15 @@ describe("Earn Customers", () => {
     expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
-      "Euro Yield1 wallet1 position<0.01 EURC"
+      "Euro Yield1 wallet1 position<0.01\u00a0EURC"
     );
-    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
+    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$5.91, <0.01\u00a0EURC");
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
     expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
       "Core USDC1 wallet · 1 position$5.91100.0%",
-      "Euro Yield1 wallet · 1 position<0.01 EURC",
+      "Euro Yield1 wallet · 1 position<0.01\u00a0EURC",
     ]);
     // The ring's total is Wallet holdings: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);
@@ -347,7 +365,7 @@ describe("Earn Customers", () => {
     const figure = screen.getByRole("figure", { name: "Customer value by strategy" });
     expect(figure.querySelector("svg")).toBeNull();
     expect(within(figure).getByRole("listitem").textContent).toBe(
-      "Euro Yield1 wallet · 1 position4.00 EURC"
+      "Euro Yield1 wallet · 1 position4.00\u00a0EURC"
     );
   });
 
@@ -368,7 +386,7 @@ describe("Earn Customers", () => {
     // The unread wallet sorts last.
     const rows = walletTable().getAllByRole("row");
     expect(rows).toHaveLength(3);
-    expect(rows[1]?.textContent).toContain("5.91 USDC");
+    expect(rows[1]?.textContent).toContain("$5.91");
     expect(rows[2]?.textContent).toContain("Could not read");
     const core = expandStrategy("Core USDC");
     expect(within(core).getByText("Could not read")).toBeTruthy();
@@ -388,7 +406,7 @@ describe("Earn Customers", () => {
         .getAllByRole("listitem")
         .map((row) => row.textContent)
     ).toEqual([
-      "Plus USDC1 wallet · 1 position7.13 USDC",
+      "Plus USDC1 wallet · 1 position$7.13",
       "Core USDC2 wallets · 2 positionsCould not read",
     ]);
   });
@@ -736,7 +754,7 @@ it("shows Activity outcomes beside legacy movements, one row per withdrawal", as
         mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
         direction: "withdrawal",
         status: "finalized",
-        settled: "3",
+        settled: "4.5",
       },
     ],
     nextCursor: null,
@@ -749,6 +767,8 @@ it("shows Activity outcomes beside legacy movements, one row per withdrawal", as
   expect(await screen.findByText("Cancelled")).toBeDefined();
   expect(screen.getByText("Withdrawn")).toBeDefined();
   expect(screen.getByText("Expired")).toBeDefined();
+  // A movement from before operations reads like the others: signed, in dollars.
+  expect(screen.getByText("+$4.50 USDC")).toBeDefined();
   // Neither an unsigned preparation nor the operation that cancelled a withdrawal is a row.
   expect(
     screen.getAllByText(/^((cancel-)?op_\d|legacy-withdrawal)$/).map((row) => row.textContent)
@@ -815,7 +835,7 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   expect(walletTable().getByText("customer_12345")).toBeDefined();
   fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(reading("est. APY")).toBe("—");
-  expect(screen.getByText("$4.999998")).toBeDefined();
+  expect(screen.getByText("$4.99")).toBeDefined();
   expect(reading("Est. earnings")).toBe("≈$0.00");
   expect(
     screen.getByRole("button", {
@@ -828,7 +848,7 @@ it("keeps a fully exited customer and pages its owner-specific operations", asyn
   );
   expect(screen.getAllByRole("link", { name: "Withdrawal" })).toHaveLength(2);
   expect(screen.getAllByRole("link", { name: "Deposit" })).toHaveLength(2);
-  expect(screen.getByText("1.999998 USDC")).toBeDefined();
+  expect(screen.getByText("+$1.99 USDC")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: /next page/i }));
   await waitFor(() =>
     expect(operations).toHaveBeenCalledWith({
@@ -905,7 +925,7 @@ it("keeps settled flows for the same asset alongside a watch without a ledger", 
   fireEvent.click(screen.getByRole("radio", { name: "All" }));
   fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(screen.getByText("$5.00")).toBeDefined();
-  expect(screen.getByText("$4.999998")).toBeDefined();
+  expect(screen.getByText("$4.99")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
 });
 
@@ -917,8 +937,8 @@ it("keeps sub-cent dollar and token earnings distinct in the summary and hint", 
   first.earned = "0.000001";
   renderDashboard(summary);
   fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
-  expect(reading("Est. earnings")).toBe("+<0.01 SOL, ≈$0.00");
-  expect(screen.getByRole("button", { name: /0\.000001 SOL, −\$0\.000002/ })).toBeDefined();
+  expect(reading("Est. earnings")).toBe("≈$0.00, ≈0.00\u00a0SOL");
+  expect(screen.getByRole("button", { name: /−\$0\.000002, \+0\.000001\sSOL/ })).toBeDefined();
 });
 
 it("keeps currencies separate and never assumes a missing payout or basis is zero", async () => {
@@ -969,10 +989,11 @@ it("withholds old earnings when another position re-enters the same strategy, an
   renderDashboard(live);
   fireEvent.click(screen.getAllByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })[0]);
   expect(await screen.findByText("legacy-deposit")).toBeDefined();
+  expect(screen.getByText("−$3.00 USDC")).toBeDefined();
   expect(reading("Est. earnings")).toBe("—");
   expect(screen.queryByRole("button", { name: /−\$0\.000002/ })).toBeNull();
   expect(screen.getByText("$5.00")).toBeDefined();
-  expect(screen.getByText("$4.999998")).toBeDefined();
+  expect(screen.getByText("$4.99")).toBeDefined();
 });
 
 function unassignedSnapshot() {

@@ -1342,7 +1342,7 @@ describe("EarnHoldingsWorkspace", () => {
       .find((row) => row?.querySelector("[data-earn-vault-par-intermediate]"));
     if (!residualRow) throw new Error("Expected the residual position row");
     expect(residualRow.querySelector("[data-earn-vault-par-intermediate]")?.textContent).toBe(
-      "Includes 2,000.00 wYLDS"
+      "Includes $2,000.00 in wYLDS"
     );
     expect(within(residualRow).getByText("$2,000.00")).toBeTruthy();
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
@@ -1365,16 +1365,17 @@ describe("EarnHoldingsWorkspace", () => {
     // A phone has one line there, which a pending withdrawal takes from the intermediate.
     await publishFeed([leaving("exited", testPendingWithdrawal({ id: "exited-exit" }))]);
     expect(residualRow.querySelector("[data-earn-vault-par-slot]")?.textContent).toBe(
-      "Withdrawal pendingIncludes 2,000.00 wYLDS"
+      "Withdrawal pendingIncludes $2,000.00 in wYLDS"
     );
   });
 
+  // A position's mark draws the token it holds; its strategy's draws USDC, which it lists.
   it.each([
-    ["USDC", "0.001", "<$0.01", "<0.01 USDC", true],
-    ["USDG", "1234.569", "$1,234.56", "1,234.56 USDG", false],
-    ["USDY", "1234.569", "1,234.56 USDY", "No USD price", false],
+    ["USDC", "0.001", "<$0.01", "USDC", { position: true, strategy: true }],
+    ["USDG", "1234.569", "$1,234.56", "USDG", { position: true, strategy: false }],
+    ["USDY", "1234.569", "1,234.56 USDY", "No USD price", { position: false, strategy: false }],
   ] as const)(
-    "uses the held %s mint in both tables, even when the strategy lists USDC",
+    "values a held %s by its own mint in both tables, naming it where the mark can't",
     (symbol, value, figure, note, spokenOnly) => {
       mocks.livePositionTokenMint = requiredWellKnownMint(symbol, "mainnet-beta");
       mocks.livePositionTokenValue = value;
@@ -1382,11 +1383,17 @@ describe("EarnHoldingsWorkspace", () => {
 
       const strategy = devnetStrategyRow("Steakhouse USDC");
       if (!strategy) throw new Error("Expected the strategy row");
-      for (const row of [liveRow(), strategy]) {
+      for (const [row, isSpokenOnly] of [
+        [liveRow(), spokenOnly.position],
+        [strategy, spokenOnly.strategy],
+      ] as const) {
         const cell = within(row).getAllByRole("cell")[1];
         if (!cell) throw new Error("Expected a holding");
-        expect(within(cell).getByText(figure)).toBeTruthy();
-        expect(within(cell).getByText(note).classList.contains("sr-only")).toBe(spokenOnly);
+        const shown = within(cell).getByText(figure);
+        // Dollars have no space to wrap at, so a cell that wraps would break them mid-number.
+        const wraps = shown.closest(".whitespace-normal, .wrap-anywhere") !== null;
+        expect(wraps).toBe(figure.includes(" "));
+        expect(within(cell).getByText(note).classList.contains("sr-only")).toBe(isSpokenOnly);
       }
     }
   );
@@ -1414,7 +1421,7 @@ describe("EarnHoldingsWorkspace", () => {
     const held = within(instantRow).getAllByRole("cell")[1];
     if (!held) throw new Error("Expected Your position");
     expect(within(held).getByText("$125.25")).toBeTruthy();
-    expect(within(held).getByText("125.25 USDC").classList.contains("sr-only")).toBe(true);
+    expect(within(held).getByText("USDC").classList.contains("sr-only")).toBe(true);
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
@@ -2084,7 +2091,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
-    expect(within(row).getByText("$400.00")).toBeTruthy();
+    expect(within(row).getByText("$400.00 USDC")).toBeTruthy();
     expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.
@@ -2242,7 +2249,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(section("Active positions")).queryByText("Steakhouse USDC")).toBeNull();
 
     await publishFeed([liveExit()]);
-    expect(liveBalance()).toBe("$100.00");
+    expect(liveBalance()).toBe("$100.00 USDC");
     expect(liveStatus()).toBe("Withdrawal pending$100.00");
     expect(summaryFigure()).toBe("$100.00");
     // Nothing is left to withdraw, so the row cancels and nothing else.
@@ -2261,7 +2268,7 @@ describe("EarnHoldingsWorkspace", () => {
   it("counts a part withdrawal in the balance until it is paid, and says how much", async () => {
     renderWorkspace();
     await publishFeed([liveExit()]);
-    expect(liveBalance()).toBe("$225.25");
+    expect(liveBalance()).toBe("$225.25 USDC");
     expect(liveStatus()).toBe("Withdrawal pending$100.00");
     expect(summaryFigure()).toBe("$225.25");
   });
@@ -2291,7 +2298,7 @@ describe("EarnHoldingsWorkspace", () => {
       leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
     ]);
     // The status beside it says there is more to come, which a total has no room to.
-    expect(liveBalance()).toBe("$125.25");
+    expect(liveBalance()).toBe("$125.25 USDC");
     expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
     expect(summaryFigure()).toBe("—");
     // What is still invested earns its rate either way.
@@ -2393,7 +2400,7 @@ describe("EarnHoldingsWorkspace", () => {
     await waitFor(() => expect(summaryFigure()).toBe("—"));
     expect(screen.getByRole("button", { name: "A position value could not be read" })).toBeTruthy();
     expect(within(section("Available strategies")).queryByText("$125.25")).toBeNull();
-    expect(liveBalance()).toBe("$125.25");
+    expect(liveBalance()).toBe("$125.25 USDC");
     // The row says its balance is an earlier one, and money out stays open.
     expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
     expect(within(liveRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")).toBe(

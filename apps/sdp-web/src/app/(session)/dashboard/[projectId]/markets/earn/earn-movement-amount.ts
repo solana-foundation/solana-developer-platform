@@ -7,7 +7,13 @@ import {
   requestPastWaiting,
 } from "./earn-movement-status";
 import { pendingExitQuote } from "./earn-pending-exit";
-import { type EarnAmountContext, type EarnAmountDisplay, earnTokenAmount } from "./earn-row-amount";
+import {
+  type EarnAmountContext,
+  type EarnAmountDisplay,
+  earnAmountNote,
+  earnRowAmount,
+} from "./earn-row-amount";
+import { isWellKnownUsdStableMint } from "./earn-unit";
 
 /** A withdrawal still on its way out: what it is set to pay, or what was asked where none says. */
 function pendingPayoutAmount(
@@ -23,11 +29,13 @@ function pendingPayoutAmount(
       note: t("DashboardEarn.activity.requested", { amount }),
     };
   }
-  return earnTokenAmount(quote, context, { certainty: t("DashboardEarn.activity.estimate") });
+  return earnRowAmount(quote.value, quote, context, {
+    certainty: t("DashboardEarn.activity.estimate"),
+  });
 }
 
 /**
- * A movement's amount as Activity states it: in dollars where SDP can stand behind them. A USD
+ * A movement's amount as its row states it: in dollars where SDP can stand behind them. A USD
  * stablecoin counts at face value, by its mint, as every Earn total counts it. Any other token
  * keeps its own units: SDP records no price from the time of a movement, and today's would restate
  * what was paid. A withdrawal under way shows what it is set to pay as an estimate, or that the
@@ -36,7 +44,7 @@ function pendingPayoutAmount(
  *
  * @param operation - The movement (`isEarnMovement`).
  * @param context - The token the row's mark shows, the viewer's locale and the translator.
- * @returns The figure and the lines under it.
+ * @returns The figure and the line under it.
  */
 export function earnMovementAmount(
   operation: EarnMovement,
@@ -49,13 +57,16 @@ export function earnMovementAmount(
     // The quote no longer stands. Only the original request is known.
     certainty = t("DashboardEarn.activity.requestedAmount");
   }
-  const ticker = () => formatMovementTickerAmount(operation, locale, t);
   const amount = movementTokenAmount(operation);
-  return amount
-    ? earnTokenAmount(amount, context, {
-        certainty,
-        sign: movementAmountSign(operation),
-        formatUnpriced: ticker,
-      })
-    : { figure: ticker(), note: certainty };
+  if (amount && isWellKnownUsdStableMint(amount.mint)) {
+    return earnRowAmount(amount.value, amount, context, {
+      certainty,
+      sign: movementAmountSign(operation),
+    });
+  }
+  // The movement names what no token can: shares, every holding, or an intermediate like wYLDS.
+  return {
+    figure: formatMovementTickerAmount(operation, locale, t),
+    note: earnAmountNote(amount && t("DashboardEarn.activity.noUsdPrice"), certainty),
+  };
 }

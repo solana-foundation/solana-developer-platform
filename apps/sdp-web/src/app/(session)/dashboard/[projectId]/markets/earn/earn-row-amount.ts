@@ -1,15 +1,15 @@
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { isIntlDecimalLiteral } from "@/lib/token-amount-format";
-import { formatReviewTokenQuantity, formatUsd, tokenSymbol } from "./earn-format";
-import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
+import { earnUnbrokenDetailLine, formatEarnAmount, tokenSymbol } from "./earn-format";
+import { type EarnUnit, isWellKnownUsdStableMint } from "./earn-unit";
 
-/** The figure and supporting lines in a Strategies or Activity row. */
+/** An amount in a table row: the figure, and the line under it where there is more to say. */
 export interface EarnAmountDisplay {
   figure: string;
   note?: string;
-  /** The token amount for screen readers when the row already shows a USDC mark. */
-  spokenNote?: string;
+  /** The figure's token for a screen reader, where the row's mark already shows it. */
+  spokenToken?: string;
 }
 
 /** The row's token mark, if any, and the viewer's language. */
@@ -20,36 +20,42 @@ export interface EarnAmountContext {
 }
 
 /**
- * Only a known USD stablecoin mint counts at face value. Name the token below
- * the dollars unless the row already shows the matching USDC mark.
+ * The line under a row's figure.
+ *
+ * @param parts - What it says, in order, an undefined part left out.
+ * @returns The parts joined by a dot, or undefined when there are none.
  */
-export function earnTokenAmount(
-  amount: { mint: string; value: string | undefined },
+export function earnAmountNote(...parts: readonly (string | undefined)[]): string | undefined {
+  return earnUnbrokenDetailLine(parts.filter((part) => part !== undefined)) || undefined;
+}
+
+/**
+ * An amount as a table row states it. Dollars stand alone where the row's mark draws their token,
+ * and name it under the figure where the mark draws another. A token with no dollar value keeps its
+ * own units and says so.
+ *
+ * @param value - The decimal amount, undefined while unknown.
+ * @param unit - What it counts in, undefined while its holdings share no unit.
+ * @param context - The token the row's mark shows, the viewer's locale and the translator.
+ * @param options - `certainty` qualifies the figure ("Estimate"); `sign` leads a proven movement.
+ * @returns The figure and the line under it.
+ */
+export function earnRowAmount(
+  value: string | undefined,
+  unit: EarnUnit | undefined,
   { locale, markMint, t }: EarnAmountContext,
-  {
-    certainty,
-    sign = "",
-    formatUnpriced,
-  }: {
-    certainty?: string;
-    sign?: string;
-    /** A movement can name a requested intermediate token outside the catalogue. */
-    formatUnpriced?: () => string;
-  } = {}
+  { certainty, sign = "" }: { certainty?: string; sign?: string } = {}
 ): EarnAmountDisplay {
-  const { mint, value } = amount;
-  if (value === undefined || !isIntlDecimalLiteral(value)) return { figure: "—" };
-  const tokens = () => formatReviewTokenQuantity({ mint, value }, locale);
-  const note = (line: string) => (certainty === undefined ? line : `${certainty}\n${line}`);
-  if (!isWellKnownUsdStableMint(mint)) {
-    return {
-      figure: formatUnpriced?.() ?? tokens(),
-      note: note(t("DashboardEarn.activity.noUsdPrice")),
-    };
+  if (value === undefined || unit === undefined || !isIntlDecimalLiteral(value)) {
+    return { figure: "—" };
   }
-  const figure = `${sign}${formatUsd(value, locale)}`;
-  if (mint === markMint && tokenSymbol(mint) === "USDC") {
-    return { figure, note: certainty, spokenNote: tokens() };
+  const figure = `${sign}${formatEarnAmount(value, unit, locale)}`;
+  if (unit === "USD") return { figure, note: certainty };
+  if (!isWellKnownUsdStableMint(unit.mint)) {
+    return { figure, note: earnAmountNote(t("DashboardEarn.activity.noUsdPrice"), certainty) };
   }
-  return { figure, note: note(tokens()) };
+  const token = tokenSymbol(unit.mint);
+  return unit.mint === markMint
+    ? { figure, note: certainty, spokenToken: token }
+    : { figure, note: earnAmountNote(token, certainty) };
 }

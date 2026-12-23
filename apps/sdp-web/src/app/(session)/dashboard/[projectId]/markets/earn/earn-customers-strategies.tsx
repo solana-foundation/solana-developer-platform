@@ -79,8 +79,6 @@ function StrategyWalletPreview({
   const locale = useLocale();
   const preview = row.wallets.slice(0, WALLET_PREVIEW_LIMIT);
   const hasMore = row.walletCount > preview.length;
-  // The row above names the mint; amounts in another one keep their ticker.
-  const bareMint = row.tokenMint;
   // Unread wallets sort last, so a withheld total can rest on one the preview leaves out.
   const unexplained =
     row.holding === undefined && preview.every((wallet) => wallet.holding !== undefined);
@@ -107,7 +105,6 @@ function StrategyWalletPreview({
               >
                 <CustomerWalletAddress address={address} reference={reference} />
                 <CustomerHoldingValue
-                  bareMint={bareMint}
                   className="hidden text-right @2xl:block @2xl:pe-7"
                   holding={holding}
                 />
@@ -118,7 +115,7 @@ function StrategyWalletPreview({
                     </span>
                   ) : (
                     t("DashboardMarkets.customers.walletValue", {
-                      value: formatCustomerHolding(holding, locale, bareMint),
+                      value: formatCustomerHolding(holding, locale),
                     })
                   )}
                 </span>

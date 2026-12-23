@@ -26,12 +26,11 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
+  formatEarnAmount,
+  formatEarnAmounts,
+  formatEarnings,
   formatProviderApy,
   formatShareAmount,
-  formatSignedPositionAmount,
-  formatTickerAmount,
-  formatUsd,
-  tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
   custodyWalletName,
@@ -93,7 +92,6 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useStepFade } from "@/lib/use-step-fade";
 import {
   findRecordStrategy,
-  type RecordAmount,
   type RecordFigure,
   type StrategyRecordFacts,
   type StrategyRecordHoldings,
@@ -1103,11 +1101,6 @@ function RecordToggleButton({
   );
 }
 
-/** Amounts in one or more mints, each with its ticker, joined as one phrase. */
-function formatRecordAmounts(amounts: readonly RecordAmount[], locale: string): string {
-  return amounts.map(({ mint, value }) => formatTickerAmount(value, mint, locale)).join(", ");
-}
-
 const BAND_TONES = {
   withdrawing: "info",
   active: "ok",
@@ -1129,7 +1122,7 @@ function bandCopy(
           ? t(`DashboardEarn.movementStatus.${state.word}` as const)
           : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count });
       if (state.amount) {
-        const amount = formatRecordAmounts([state.amount], locale);
+        const amount = formatEarnAmount(state.amount.value, state.amount.unit, locale);
         return {
           word,
           body: t("DashboardMarkets.strategyRecord.stateWithdrawingAmount", { amount }),
@@ -1279,7 +1272,7 @@ function ApyFact({
 }
 
 const HERO_FIGURE =
-  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums wrap-anywhere";
+  "flex min-h-11 items-center text-amount font-medium text-primary tabular-nums wrap-anywhere";
 const POSITION_AMOUNT = "min-w-0 tabular-nums wrap-anywhere";
 
 /** Why an amount reads no figure: a value with no mint to name it cannot be read. */
@@ -1317,7 +1310,7 @@ function StrategyRecordHoldingsBlock({
   );
 }
 
-/** Only a single-mint position has a ticker beside its value. */
+/** What the position is worth, at the hero's size. */
 function PositionValueFigure({
   value: figure,
   unit,
@@ -1330,17 +1323,10 @@ function PositionValueFigure({
       </div>
     );
   }
-  if (unit === "USD") return <p className={HERO_FIGURE}>{formatUsd(figure.value, locale)}</p>;
-  const { mint } = unit;
-  return (
-    <p className={HERO_FIGURE}>
-      {formatTickerAmount(figure.value, mint, locale, true)}
-      <span className="text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
-    </p>
-  );
+  return <p className={HERO_FIGURE}>{formatEarnAmount(figure.value, unit, locale)}</p>;
 }
 
-/** Keep the signed token amount visible even when the dollar summary reads approximately zero. */
+/** Earned to date, with its exact figure behind the (i), as every Earn summary states it. */
 function EarnedFact({ position }: { position: StrategyRecordPosition }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1360,17 +1346,19 @@ function EarnedFact({ position }: { position: StrategyRecordPosition }) {
       </RecordFact>
     );
   }
-  const earned =
-    figure.kind === "value"
-      ? formatSignedPositionAmount(figure.value, position.unit, locale)
-      : undefined;
+  const earnings =
+    figure.kind === "value" ? formatEarnings(figure.value, position.unit, locale) : undefined;
   return (
     <RecordFact
-      hint={earned ? t("DashboardMarkets.overview.earnedCaption", { amount: earned }) : undefined}
+      hint={
+        earnings
+          ? t("DashboardMarkets.overview.earnedCaption", { amount: earnings.exact })
+          : undefined
+      }
       label={label}
     >
-      {earned ? (
-        <span className="min-w-0 wrap-anywhere tabular-nums">{earned}</span>
+      {earnings ? (
+        <span className={POSITION_AMOUNT}>{earnings.display}</span>
       ) : (
         <MissingFigure figure={mintlessFigure(figure)} />
       )}
@@ -1383,14 +1371,10 @@ function DepositedFact({ position }: { position: StrategyRecordPosition }) {
   const { deposited: figure, unit } = position;
   const t = useTranslations();
   const locale = useLocale();
-  const deposited =
-    figure.kind === "value"
-      ? formatSignedPositionAmount(figure.value, unit, locale, "principal")
-      : undefined;
   return (
     <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
-      {deposited ? (
-        <span className="min-w-0 wrap-anywhere tabular-nums">{deposited}</span>
+      {figure.kind === "value" && unit !== undefined ? (
+        <span className={POSITION_AMOUNT}>{formatEarnAmount(figure.value, unit, locale)}</span>
       ) : (
         <MissingFigure figure={mintlessFigure(figure)} />
       )}
@@ -1485,9 +1469,7 @@ function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "un
   if (value.kind !== "value" || unit === undefined) {
     return <MissingFigure figure={mintlessFigure(value)} />;
   }
-  return unit === "USD"
-    ? formatUsd(value.value, locale)
-    : formatTickerAmount(value.value, unit.mint, locale);
+  return formatEarnAmount(value.value, unit, locale);
 }
 
 /** Each wallet's part of the position, largest first, when more than one holds it. */
@@ -1508,7 +1490,7 @@ function StrategyRecordWallets({
         {position.wallets.map((wallet) => {
           const since = wallet.since ? formatDate(locale, timeZone, wallet.since) : undefined;
           const clauses: string[] = [];
-          const amount = formatSignedPositionAmount(wallet.earned, wallet.unit, locale);
+          const amount = formatEarnings(wallet.earned, wallet.unit, locale)?.display;
           if (amount !== undefined) {
             clauses.push(
               since
@@ -1522,7 +1504,7 @@ function StrategyRecordWallets({
           if (wallet.incoming.length > 0) {
             clauses.push(
               t("DashboardMarkets.strategyRecord.walletIncoming", {
-                amount: formatRecordAmounts(wallet.incoming, locale),
+                amount: formatEarnAmounts(wallet.incoming, locale),
               })
             );
           }

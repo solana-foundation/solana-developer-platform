@@ -1,7 +1,6 @@
 import { cn } from "@sdp/ui/cn";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { ChevronRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { NEEDS_YOU_LIMIT, shownNeedsYouRows } from "@/components/needs-you-rows";
 import { QuietTabLink } from "@/components/quiet-action";
@@ -17,7 +16,7 @@ export interface NeedsYouRow {
   /** The kind of wait ("Withdrawal not paid") and its tone, stated where the block lists kinds. */
   kind: { word: string; tone: StatusTone };
   reason: string;
-  amount: ReactNode;
+  amount: string;
   /** How long it has waited, as the design writes it ("22d"). */
   waited: string;
   /** When the wait began (ISO 8601), for the wait's `<time>`. */

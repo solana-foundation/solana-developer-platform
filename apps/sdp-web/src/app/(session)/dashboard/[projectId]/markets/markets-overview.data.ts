@@ -9,10 +9,10 @@ import {
   isEarnMovementInFlight,
 } from "./earn/earn-movement-status";
 import { earnStrategyRateValue, earnStrategyReferenceKey } from "./earn/earn-strategy";
+import { isWellKnownUsdStableMint } from "./earn/earn-unit";
 import {
   type HoldingsAllocation,
   isOpenVaultPosition,
-  isWellKnownUsdStableMint,
   strategyPositionValue,
 } from "./earn/holdings/holdings-allocation";
 import type { HoldingsReadStage } from "./earn/holdings/use-holdings-summary";
@@ -116,8 +116,8 @@ function heldStrategyUsdValue(row: MarketsHeldStrategy): string | undefined {
  * The strategies the project holds through its open positions, one row per strategy and deposit
  * token. Pass the positions "In strategies" sums (`onShelfPositions`), so a holding the shelf no
  * longer lists stays out of both. Known USD values rank first, largest first, followed by unpriced
- * rows in their original order. Each row displays the value Strategies reports in its own deposit
- * token. The shelf supplies the strategy name and rate, with the position label as fallback.
+ * rows in their original order. Each row's value is the one Strategies reports. The shelf supplies
+ * the strategy name and rate, with the position label as fallback.
  *
  * The hero holds `MARKETS_HELD_STRATEGY_LIMIT` rows whatever it lists, so its height never
  * changes with what loads. Past that many strategies the last row sums the rest when all have a

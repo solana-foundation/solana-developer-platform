@@ -1,10 +1,10 @@
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { formatNetEarningsUsd } from "./earn-format";
+import { formatEarnings } from "./earn-format";
 import type { EarnAmountDisplay } from "./earn-row-amount";
 import { EARN_SUMMARY_FIGURE, EARN_SUMMARY_LABEL } from "./earn-summary-layout";
 
@@ -28,7 +28,7 @@ export function useNetEarningsStat(
   const t = useTranslations();
   const locale = useLocale();
   // A refresh withholds the previous amount from the hint as well as the row.
-  const earnings = refreshing ? undefined : formatNetEarningsUsd(earnedUsd, locale);
+  const earnings = refreshing ? undefined : formatEarnings(earnedUsd, "USD", locale);
   return {
     id: "earned",
     label: t("DashboardMarkets.overview.netEarnings"),
@@ -41,20 +41,30 @@ export function useNetEarningsStat(
 }
 
 /**
- * Keep the amount above its note. A token can wrap onto the next line.
- * Keep a dollar sign and its figure together.
+ * A row's amount over the line that qualifies it, both at the cell's end. A figure never breaks
+ * inside its digits: one in dollars stays whole, spilling into the gap before it when a column is
+ * too narrow, and one with a unit may wrap before the unit.
+ *
+ * @param props - The amount's props.
+ * @param props.amount - The figure, its note and the token a screen reader hears.
+ * @param props.className - How the two sit where a row is one line.
+ * @returns The amount.
  */
-export function EarnRowAmount({ amount }: { amount: EarnAmountDisplay }) {
+export function EarnRowAmount({
+  amount,
+  className,
+}: {
+  amount: EarnAmountDisplay;
+  className?: string;
+}) {
   return (
-    <>
-      <span className={cn("flex justify-end", amount.figure.includes(" ") && "whitespace-normal")}>
+    <span className={cn("flex flex-col items-end", className)}>
+      <span className={cn("shrink-0", amount.figure.includes(" ") && "whitespace-normal")}>
         {amount.figure}
+        {amount.spokenToken ? <span className="sr-only"> {amount.spokenToken}</span> : null}
       </span>
-      {amount.note ? (
-        <span className="flex justify-end whitespace-pre-line text-tertiary">{amount.note}</span>
-      ) : null}
-      {amount.spokenNote ? <span className="sr-only">{amount.spokenNote}</span> : null}
-    </>
+      {amount.note ? <span className="whitespace-normal text-tertiary">{amount.note}</span> : null}
+    </span>
   );
 }
 
@@ -121,7 +131,9 @@ export function EarnSummary({
 /**
  * A summary's stat line: each figure at 16px over its 13px words, on one baseline as Payments
  * sets its counts, a middle dot between them and an (i) after one that says what it means.
- * `EarnSummary` closes with it, and the Markets overview's hero with its facts.
+ * Each figure brings the dot before it and the row starts one dot to the left, so a dot that
+ * would open a line is clipped. `EarnSummary` closes with it, and the Markets overview's hero
+ * with its facts.
  *
  * @param props - The line's props.
  * @param props.stats - The figures, in order.
@@ -136,28 +148,23 @@ export function EarnSummaryStatLine({
   stats: readonly EarnSummaryStat[];
 }) {
   return (
-    <div
-      className={cn(
-        "flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-secondary",
-        className
-      )}
-    >
-      {stats.map((stat, index) => (
-        <Fragment key={stat.id}>
-          {index > 0 ? (
-            <span aria-hidden="true" className="text-tertiary">
+    <div className={cn("overflow-x-clip text-meta text-secondary", className)}>
+      <div className="-ml-6.5 flex min-h-6 flex-wrap gap-y-1">
+        {stats.map((stat) => (
+          <div className="flex items-center" key={stat.id}>
+            <span aria-hidden="true" className="w-6.5 text-center text-tertiary">
               ·
             </span>
-          ) : null}
-          <div className="flex h-6 items-baseline gap-1">
-            <div className="whitespace-nowrap text-field font-medium text-primary tabular-nums">
-              {stat.refreshing ? <BalanceRefreshing className="h-4 w-12" /> : stat.value}
+            <div className="flex h-6 items-baseline gap-1">
+              <div className="whitespace-nowrap text-field font-medium text-primary tabular-nums">
+                {stat.refreshing ? <BalanceRefreshing className="h-4 w-12" /> : stat.value}
+              </div>
+              <span>{stat.label}</span>
+              {stat.hint ? <InfoHint className="self-center" text={stat.hint} /> : null}
             </div>
-            <span>{stat.label}</span>
-            {stat.hint ? <InfoHint className="self-center" text={stat.hint} /> : null}
           </div>
-        </Fragment>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }

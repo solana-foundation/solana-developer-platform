@@ -26,7 +26,11 @@ import {
   earnStrategyReferenceKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
-  type EarnHoldingUnit,
+  type EarnUnit,
+  type EarnUnitTotal,
+  sumByUnit,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
+import {
   type EarnVaultTotal,
   totalEarnVaultHoldings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
@@ -77,12 +81,6 @@ function figure<Value>(value: Value): RecordFigure<Value> {
   return { kind: "value", value };
 }
 
-/** An amount in one mint: a decimal string, signed where the figure can be negative. */
-export interface RecordAmount {
-  readonly mint: string;
-  readonly value: string;
-}
-
 /** Where the strategy a record's URL names stands among the shelves the project reads. */
 export type StrategyRecordLookup =
   | { readonly kind: "loading" }
@@ -130,20 +128,20 @@ export interface StrategyRecordPositionInput extends HoldingsAllocationPosition 
 /** One wallet's part of the position, as By wallet lists it. */
 export interface StrategyRecordWallet {
   readonly walletId: string;
-  readonly unit: EarnHoldingUnit | undefined;
+  readonly unit: EarnUnit | undefined;
   readonly value: RecordFigure<string>;
   /** Earned in it to date, signed; undefined drops the clause. */
   readonly earned: string | undefined;
   /** When its first open position began; undefined while a discovered holding's date is unknown. */
   readonly since: string | undefined;
-  /** Deposits on their way into it, one amount per mint. */
-  readonly incoming: readonly RecordAmount[];
+  /** Deposits on their way into it, one total per unit. */
+  readonly incoming: readonly EarnUnitTotal[];
 }
 
 /** What the project holds in the strategy, as the Position block reads it. */
 export interface StrategyRecordPosition {
-  /** One deposit mint, or dollars when the position combines stablecoins. */
-  readonly unit: EarnHoldingUnit | undefined;
+  /** One deposit token, or dollars when the position combines stablecoins. */
+  readonly unit: EarnUnit | undefined;
   readonly value: RecordFigure<string>;
   /** Signed: a loss is negative. */
   readonly earned: RecordFigure<string>;
@@ -169,8 +167,8 @@ export type StrategyRecordState =
       readonly count: number;
       /** How the newest one reads in every list. */
       readonly word: EarnMovementWord;
-      /** What they take out, asked or quoted, when every one has an amount in one mint. */
-      readonly amount: RecordAmount | undefined;
+      /** What they take out, asked or quoted, when every one has an amount in one unit. */
+      readonly amount: EarnUnitTotal | undefined;
     }
   | { readonly kind: "active" }
   | { readonly kind: "open" }
@@ -374,26 +372,9 @@ export function strategyRecordRequests(
   );
 }
 
-/** One total per mint, in the order the mints first appear; undefined on a malformed amount. */
-function amountsByMint(amounts: readonly RecordAmount[]): RecordAmount[] | undefined {
-  const byMint = new Map<string, string[]>();
-  for (const { mint, value } of amounts) {
-    const values = byMint.get(mint);
-    if (values) values.push(value);
-    else byMint.set(mint, [value]);
-  }
-  const totals: RecordAmount[] = [];
-  for (const [mint, values] of byMint) {
-    const value = sumDecimalStrings(values);
-    if (value === undefined) return undefined;
-    totals.push({ mint, value });
-  }
-  return totals;
-}
-
 /**
  * The deposits on their way into the strategy from this project's custody wallets, by wallet:
- * queued, signing, confirming or settling with the provider, one amount per mint.
+ * queued, signing, confirming or settling with the provider, one total per unit.
  *
  * @param operations - The shared feed.
  * @param strategy - The record's strategy.
@@ -402,8 +383,8 @@ function amountsByMint(amounts: readonly RecordAmount[]): RecordAmount[] | undef
 export function strategyRecordIncoming(
   operations: readonly Operation[] | undefined,
   strategy: Pick<HoldingsStrategy, "id">
-): { byWallet: ReadonlyMap<string, readonly RecordAmount[]>; total: readonly RecordAmount[] } {
-  const asked = new Map<string, RecordAmount[]>();
+): { byWallet: ReadonlyMap<string, readonly EarnUnitTotal[]>; total: readonly EarnUnitTotal[] } {
+  const asked = new Map<string, { mint: string; value: string }[]>();
   for (const operation of operations ?? []) {
     const { intent } = operation;
     if (
@@ -418,12 +399,10 @@ export function strategyRecordIncoming(
     if (amounts) amounts.push(intent.amount);
     else asked.set(intent.source.walletId, [intent.amount]);
   }
-  const byWallet = new Map<string, readonly RecordAmount[]>();
-  for (const [walletId, amounts] of asked) {
-    const totals = amountsByMint(amounts);
-    if (totals) byWallet.set(walletId, totals);
-  }
-  return { byWallet, total: amountsByMint([...byWallet.values()].flat()) ?? [] };
+  return {
+    byWallet: new Map(Array.from(asked, ([walletId, amounts]) => [walletId, sumByUnit(amounts)])),
+    total: sumByUnit([...asked.values()].flat()),
+  };
 }
 
 /** The earliest of the dates given, undefined when any is unknown or none is given. */
@@ -468,7 +447,7 @@ function totalFigure(total: EarnVaultTotal): RecordFigure<string> {
  */
 function recordWallets(
   positions: readonly StrategyRecordPositionInput[],
-  incoming: ReadonlyMap<string, readonly RecordAmount[]>,
+  incoming: ReadonlyMap<string, readonly EarnUnitTotal[]>,
   refreshing: boolean
 ): StrategyRecordWallet[] {
   const byWallet = new Map<string, StrategyRecordPositionInput[]>();
@@ -567,7 +546,7 @@ function ledgerFigures(
   >,
   strategy: Pick<HoldingsStrategy, "provider" | "providerReference">,
   open: readonly StrategyRecordPositionInput[],
-  unit: EarnHoldingUnit | undefined
+  unit: EarnUnit | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError || unit === undefined) return { earned: UNREAD, deposited: UNREAD };
   if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
@@ -673,12 +652,12 @@ export function strategyRecordState(
     const amounts = withdrawals.map(
       (withdrawal) => pendingExitAmount(withdrawal) ?? movementTokenAmount(withdrawal)
     );
-    const totals = amounts.every((amount) => amount != null) ? amountsByMint(amounts) : undefined;
+    const totals = amounts.every((amount) => amount != null) ? sumByUnit(amounts) : [];
     return {
       kind: "withdrawing",
       count: withdrawals.length,
       word: earnMovementStatus(newest).word,
-      amount: totals?.length === 1 ? totals[0] : undefined,
+      amount: totals.length === 1 ? totals[0] : undefined,
     };
   }
   if (holdings.kind === "held") return { kind: "active" };

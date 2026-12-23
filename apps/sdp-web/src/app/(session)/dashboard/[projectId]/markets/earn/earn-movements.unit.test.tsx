@@ -414,10 +414,10 @@ describe("Activity rows", () => {
     renderActivity();
     const amount = (id: string) =>
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
-    expect(amount("paid")).toBe("+$6.99");
+    expect(amount("paid")).toBe("+$6.99 USDC");
     expect(amount("unknown")).toBe("—");
     expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
-    expect(amount("swap")).toBe("$6.99");
+    expect(amount("swap")).toBe("$6.99 USDC");
     expect(amount("swap-missing")).toBe("—");
   });
 
@@ -463,23 +463,30 @@ describe("Activity rows", () => {
     renderActivity();
 
     const cell = (id: string) => within(row(id)).getAllByRole("cell")[1];
-    // The figure and its note as they read on every width; the phone's status block follows them.
+    const isSpokenOnly = (node: Node) =>
+      node instanceof Element && node.classList.contains("sr-only");
+    // The figure and its note as they show; the phone's status block follows them in the cell.
     const visible = (id: string) =>
-      [...(cell(id)?.children ?? [])]
-        .filter((line) => !/sr-only|@2xl:hidden/.test(line.className))
-        .map((line) => line.textContent);
+      [...(cell(id)?.firstElementChild?.children ?? [])].map((line) =>
+        [...line.childNodes]
+          .filter((node) => !isSpokenOnly(node))
+          .map((node) => node.textContent)
+          .join("")
+      );
+    // The row's mark shows the token, so the dollars stand alone.
     expect(visible("settled")).toEqual(["−$99.50"]);
-    expect(visible("settled-usdg")).toEqual(["+$105.50", "105.50 USDG"]);
+    expect(visible("settled-usdg")).toEqual(["+$105.50"]);
     expect(visible("pending")).toEqual(["$100.00"]);
     expect(visible("estimated")).toEqual(["$99.87", "Estimate"]);
     // Its mark still shows the token it leaves, so the row writes out the one it pays.
-    expect(visible("to-usdg")).toEqual(["$99.90", "Estimate\n99.90 USDG"]);
-    expect(visible("to-usdc")).toEqual(["$99.90", "Estimate\n99.90 USDC"]);
+    expect(visible("to-usdg")).toEqual(["$99.90", "USDG\u00a0· Estimate"]);
+    expect(visible("to-usdc")).toEqual(["$99.90", "USDC\u00a0· Estimate"]);
     expect(visible("unquoted")).toEqual(["Set when paid", "All holdings requested"]);
-    expect(visible("unpriced")).toEqual(["+1.50 USDY", "No USD price"]);
-    // USDC's mark is hidden from a screen reader, so its ticker is still there to read.
-    expect(cell("settled")?.textContent).toContain("99.50 USDC");
-    expect(cell("estimated")?.textContent).toContain("99.87 USDC");
+    expect(visible("unpriced")).toEqual(["+1.50 USDY", "No\u00a0USD\u00a0price"]);
+    // A mark is hidden from a screen reader, so its token is read out with the dollars.
+    expect(cell("settled")?.textContent).toMatch(/^−\$99\.50 USDC/);
+    expect(cell("settled-usdg")?.textContent).toMatch(/^\+\$105\.50 USDG/);
+    expect(cell("estimated")?.textContent).toMatch(/^\$99\.87 USDCEstimate/);
   });
 
   it.each(["submitted", "failed", "cancelled"] as const)(
@@ -497,18 +504,12 @@ describe("Activity rows", () => {
       ];
       renderActivity();
       expect(row("asked").querySelector("img")?.getAttribute("src")).toContain("usdg");
-      expect(within(row("asked")).getAllByRole("cell")[1]?.textContent).toMatch(
-        /^\$100\.00100\.00 USDG/
-      );
+      expect(within(row("asked")).getAllByRole("cell")[1]?.textContent).toMatch(/^\$100\.00 USDG/);
     }
   );
 
   it.each([
-    [
-      "fulfillable",
-      "$25.80Estimate25.80 USDC",
-      "Withdrawal pendingWaiting for provider settlement",
-    ],
+    ["fulfillable", "$25.80 USDCEstimate", "Withdrawal pendingWaiting for provider settlement"],
     ["expired_cancelable", "All holdingsRequested", "Withdrawal expired"],
     ["cancelling", "All holdingsRequested", "CancellingWaiting for provider settlement"],
     ["closed_or_unknown", "All holdingsRequested", "Withdrawal pendingChecking outcome"],

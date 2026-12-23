@@ -41,8 +41,8 @@ import {
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatBasisPoints,
+  formatEarnAmount,
   formatReviewAmount,
-  formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
 import {
@@ -500,7 +500,9 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
   const { amountError, overBalance, selectedWalletRow, spendable, tokenMint } = form;
   const symbol = tokenMint === undefined ? "" : tokenSymbol(tokenMint);
   const available =
-    spendable === undefined ? undefined : formatTokenQuantity(spendable, locale, symbol);
+    spendable === undefined || tokenMint === undefined
+      ? undefined
+      : formatEarnAmount(spendable, { mint: tokenMint }, locale);
   let hint: string | undefined;
   if (amountError !== undefined) {
     hint = amountError;
@@ -521,6 +523,7 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
       id={form.amountId}
       invalid={amountError !== undefined || overBalance}
       label={t("DashboardEarn.core.amount")}
+      mint={tokenMint}
       onChange={form.changeAmount}
       onMax={
         spendable !== undefined && isPositiveDecimal(spendable)

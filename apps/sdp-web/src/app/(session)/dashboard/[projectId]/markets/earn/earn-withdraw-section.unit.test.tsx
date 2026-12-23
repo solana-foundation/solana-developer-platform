@@ -291,7 +291,7 @@ describe("Earn withdraw section", () => {
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(labels()).not.toContain("Slippage tolerance");
     expect(labels()).not.toContain("Minimum received");
-    expect(row("Estimated proceeds")).toBe("9.99 USDC");
+    expect(row("Estimated proceeds")).toBe("$9.99 USDC");
   });
 
   it("presets no tolerance for a vault exit that applies no minimum by default", async () => {
@@ -344,9 +344,8 @@ describe("Earn withdraw section", () => {
   it("names the strategy in its title and what is free under the amount", () => {
     renderWithdraw();
     expect(screen.getByRole("region", { name: "Withdraw from Prime USDC" })).toBeDefined();
-    expect(amountHint()).toBe(
-      "Up to 25.00 USDC in shares. Fees and rounding can reduce the payout."
-    );
+    expect(amountHint()).toBe("Up to $25.00 in shares. Fees and rounding can reduce the payout.");
+    expect(screen.getByText("$")).toBeDefined();
     // One position needs no From field, so the summary names where the money goes.
     expect(screen.queryByLabelText("From the position of")).toBeNull();
     expect(labels()).toEqual(["Slippage tolerance", "Paid to"]);
@@ -385,7 +384,7 @@ describe("Earn withdraw section", () => {
       ],
     });
     expect(amountHint()).toBe(
-      "Already requested 7.50 USDC. Up to 25.00 USDC in shares. Fees and rounding can reduce the payout."
+      "Already requested $7.50. Up to $25.00 in shares. Fees and rounding can reduce the payout."
     );
   });
 
@@ -417,7 +416,7 @@ describe("Earn withdraw section", () => {
     renderWithdraw();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "25.01");
-    expect(amountHint()).toBe("Enter 25.00 USDC or less.");
+    expect(amountHint()).toBe("Enter $25.00 or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     // Submitting the form anyway sends nothing and takes the member back to the amount.
@@ -427,9 +426,7 @@ describe("Earn withdraw section", () => {
     expect(document.activeElement).toBe(amount);
     await user.click(amount);
     await user.keyboard("{Backspace}");
-    expect(amountHint()).toBe(
-      "Up to 25.00 USDC in shares. Fees and rounding can reduce the payout."
-    );
+    expect(amountHint()).toBe("Up to $25.00 in shares. Fees and rounding can reduce the payout.");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -559,9 +556,7 @@ describe("Earn withdraw section", () => {
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ initialPosition: position({ withdrawableShares: "4" }) });
     // 4 of the 10 shares are free: 4/10 of the 25 USDC they are worth.
-    expect(amountHint()).toBe(
-      "Up to 10.00 USDC in shares. Fees and rounding can reduce the payout."
-    );
+    expect(amountHint()).toBe("Up to $10.00 in shares. Fees and rounding can reduce the payout.");
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     await user.click(review());
@@ -577,9 +572,7 @@ describe("Earn withdraw section", () => {
     renderWithdraw({
       initialPosition: position({ shares: "2", withdrawableShares: "1", tokenValue: "1" }),
     });
-    expect(amountHint()).toBe(
-      "Up to 0.50 USDC in shares. Fees and rounding can reduce the payout."
-    );
+    expect(amountHint()).toBe("Up to $0.50 in shares. Fees and rounding can reduce the payout.");
     const amount = screen.getByLabelText<HTMLInputElement>("Amount");
     await user.type(amount, ".4");
     await user.click(review());
@@ -600,6 +593,7 @@ describe("Earn withdraw section", () => {
     renderWithdraw({ initialPosition: position({ tokenValue: undefined }) });
     expect(amountHint()).toBe("10.00 shares available");
     expect(screen.getByText("shares")).toBeDefined();
+    expect(screen.queryByText("$")).toBeNull();
     await user.type(screen.getByLabelText("Amount"), "2.5");
     await user.click(review());
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
@@ -664,9 +658,7 @@ describe("Earn withdraw section", () => {
     await choose(user, "From the position of", "Reserve");
     // The amount asked of Treasury's position doesn't carry over to Reserve's.
     expect(amount.value).toBe("");
-    expect(amountHint()).toBe(
-      "Up to 40.00 USDC in shares. Fees and rounding can reduce the payout."
-    );
+    expect(amountHint()).toBe("Up to $40.00 in shares. Fees and rounding can reduce the payout.");
     await user.type(amount, "12");
     await user.click(review());
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
@@ -799,6 +791,7 @@ describe("Earn withdraw retries", () => {
     const view = render(redeem("10"));
     expect(labels()).not.toContain("Slippage tolerance");
     expect(screen.getByRole("region", { name: "Redeem wYLDS from Prime USDC" })).toBeDefined();
+    expect(screen.queryByText("$")).toBeNull();
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "3" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Max" })));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
@@ -978,7 +971,7 @@ describe("Earn withdraw review", () => {
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
     const section = screen.getByRole("region", { name: "Redeem wYLDS from Prime USDC" });
-    expect(within(section).getByText("5.00 USDC")).toBeDefined();
+    expect(within(section).getByText("$5.00 USDC")).toBeDefined();
     // The mint is one the token list doesn't know: nothing names it by a shortened address.
     expect(section.textContent).not.toContain("wyld");
   });
@@ -1005,9 +998,9 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Estimated proceeds")).toBe("9.99 USDC");
+    expect(row("Estimated proceeds")).toBe("$9.99 USDC");
     expect(tolerance().textContent).toBe("0.5%");
-    expect(row("Minimum received")).toBe("9.94 USDC");
+    expect(row("Minimum received")).toBe("$9.94 USDC");
     expect(row("Paid to")).toBe("Treasury");
     expect(row("Paid out")).toBe("In the same transaction");
     expect(row("Provider fee")).toBeNull();
@@ -1034,9 +1027,9 @@ describe("Earn withdraw review", () => {
     prepared.terms.estimate = { mint: USDC, value: "9.990001" };
     await reviewTen(userEvent.setup(), prepared);
     await screen.findByRole("button", { name: "Confirm withdrawal" });
-    expect(row("Estimated proceeds")).toBe("9.99 USDC");
+    expect(row("Estimated proceeds")).toBe("$9.99 USDC");
     expect(row("Provider fee")).toBeNull();
-    expect(screen.queryByText("Est. 0.001 USDC")).toBeNull();
+    expect(screen.queryByText("Est. $0.001 USDC")).toBeNull();
     expect(screen.queryByText("Already deducted")).toBeNull();
     expect(screen.queryByText(/You may need at least/)).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
@@ -1065,7 +1058,7 @@ describe("Earn withdraw review", () => {
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(row("Shares to redeem")).toBe("6.53824 shares");
-    expect(row("Estimated proceeds")).toBe("6.999 USDC");
+    expect(row("Estimated proceeds")).toBe("$6.999 USDC");
     expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText(/This leaves/)).toBeNull();
     expect(row("Minimum received")).toBeNull();
@@ -1092,11 +1085,11 @@ describe("Earn withdraw review", () => {
     operation.terms.estimate = { mint: USDC, value: "9.969999" };
     await reviewTen(user, operation);
     await screen.findByRole("button", { name: "Request withdrawal" });
-    expect(row("Estimated proceeds")).toBe("9.96999 USDC");
+    expect(row("Estimated proceeds")).toBe("$9.96999 USDC");
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
-    expect(screen.getByText("Est. 9.96999 USDC")).toBeDefined();
+    expect(screen.getByText("Est. $9.96999 USDC")).toBeDefined();
     // Cut, never rounded up.
-    expect(screen.queryByText("Est. 9.97 USDC")).toBeNull();
+    expect(screen.queryByText("Est. $9.97 USDC")).toBeNull();
     expect(row("Provider fee")).toBeNull();
   });
 
@@ -1121,11 +1114,11 @@ describe("Earn withdraw review", () => {
       })
     );
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
-    expect(row("Estimated proceeds")).toBe("0.999999 USDC");
-    expect(row("Minimum received")).toBe("0.994999 USDC");
+    expect(row("Estimated proceeds")).toBe("$0.999999 USDC");
+    expect(row("Minimum received")).toBe("$0.994999 USDC");
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
     const queue = screen.getByRole("button", { name: /^Request withdrawal/ });
-    expect(within(queue).getByText("Est. 0.997499 USDC")).toBeDefined();
+    expect(within(queue).getByText("Est. $0.997499 USDC")).toBeDefined();
   });
 
   it("lists every open exit under Other ways to withdraw, each in its own words", async () => {
@@ -1211,7 +1204,7 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Estimated proceeds")).toBe("9.97 USDC");
+    expect(row("Estimated proceeds")).toBe("$9.97 USDC");
     expect(row("You accept less")).toBe("0.25%");
     expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
@@ -1561,8 +1554,8 @@ describe("payout stablecoin", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Swap")).toBe("9.94 USDC to USDT, in the same transaction");
-    expect(row("You receive")).toBe("9.938 USDT");
-    expect(row("Minimum USDT received")).toBe("9.918 USDT");
+    expect(row("Swap")).toBe("$9.94 USDC to USDT, in the same transaction");
+    expect(row("You receive")).toBe("$9.938 USDT");
+    expect(row("Minimum USDT received")).toBe("$9.918 USDT");
   });
 });

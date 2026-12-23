@@ -488,7 +488,7 @@ describe("EarnStrategyRecord", () => {
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Steakhouse USDC");
     expect(band().textContent).toBe("Active position");
-    expect(screen.getByText("1,203.92")).toBeTruthy();
+    expect(screen.getByText("$1,203.92")).toBeTruthy();
     expect(detail("Funded from").textContent).toBe("Treasury");
 
     // Each verb opens its section in place under the band, its heading taking focus.
@@ -687,7 +687,7 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [testPendingWithdrawal()];
     renderRecord();
-    expect(band().textContent).toBe("Withdrawal pending100.00 USDC requested.");
+    expect(band().textContent).toBe("Withdrawal pending$100.00 requested.");
     cleanup();
 
     mocks.operations = [testPendingWithdrawal({}, "provider_order")];
@@ -964,7 +964,7 @@ describe("EarnStrategyRecord", () => {
     expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
   });
 
-  it("shows a mixed stablecoin position in dollars and each wallet in its own mint", () => {
+  it("shows a mixed stablecoin position and each of its wallets in dollars", () => {
     const second = {
       tokenMint: requiredWellKnownMint("USDG", "devnet"),
       tokenValue: "10.5",
@@ -987,9 +987,9 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("$1,214.42").textContent).toBe("$1,214.42");
     expect(detail("Deposited").textContent).toBe("$1,210.00");
     expect(detail("Est. earnings").textContent).toBe("+$4.42");
-    expect(screen.getByText("1,203.92 USDC")).toBeTruthy();
-    expect(screen.getByText("10.50 USDG")).toBeTruthy();
-    expect(screen.getByText(/^\+0\.50 USDG est\. earnings since /)).toBeTruthy();
+    expect(screen.getByText("$1,203.92")).toBeTruthy();
+    expect(screen.getByText("$10.50")).toBeTruthy();
+    expect(screen.getByText(/^\+\$0\.50 est\. earnings since /)).toBeTruthy();
   });
 
   it("writes net principal below zero with a minus, never a dash", () => {
@@ -998,7 +998,7 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText("−50.00 USDC")).toBeTruthy();
+    expect(screen.getByText("−$50.00")).toBeTruthy();
   });
 
   it("explains the earnings wait without inferring a loss from the displayed balance", () => {
@@ -1010,8 +1010,8 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({ balances: { ...balances, positionSummary: undefined } });
     const view = renderRecord();
 
-    expect(screen.getByText("1.99")).toBeTruthy();
-    expect(detail("Deposited").textContent).toBe("2.00 USDC");
+    expect(screen.getByText("$1.99")).toBeTruthy();
+    expect(detail("Deposited").textContent).toBe("$2.00");
     expect(detail("Est. earnings").textContent).toBe("Updating");
     expect(screen.queryByText("Net change")).toBeNull();
     expect(screen.queryByRole("status", { name: "Updating balance…" })).toBeNull();
@@ -1028,21 +1028,21 @@ describe("EarnStrategyRecord", () => {
       balances: { positions: [position(settled)], positionSummary: positionSummary(settled) },
     });
     view.rerender(recordElement());
-    expect(detail("Est. earnings").textContent).toBe("+<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("≈$0.00");
     expect(screen.queryByText("Updating")).toBeNull();
     expect(screen.queryByRole("button", { name: /30 seconds/ })).toBeNull();
   });
 
-  it("keeps a sub-cent change signed under Est. earnings, as <0.01", () => {
+  it("reads a sub-cent change as about zero, with its sign and digits in the hint", () => {
     const holding = { tokenValue: "1.999999", costBasis: "2", earned: "-0.000001" };
     mocks.summary = summary({
       balances: { positions: [position(holding)], positionSummary: positionSummary(holding) },
     });
     renderRecord();
-    expect(detail("Est. earnings").textContent).toBe("−<0.01 USDC");
+    expect(detail("Est. earnings").textContent).toBe("≈$0.00");
     expect(
       screen.getByRole("button", {
-        name: /Estimated earnings are −<0\.01 USDC\. .*since its last full exit\./,
+        name: /Estimated earnings are −\$0\.000001\. .*since its last full exit\./,
       })
     ).toBeTruthy();
   });
@@ -1051,7 +1051,7 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({
       balances: {
         positions: [
-          position({ tokenValue: "1199.999999", earned: "-0.000001" }),
+          position({ tokenValue: "1199.5", earned: "-0.5" }),
           position({
             id: "position-2",
             custodyWalletId: "wallet-2",
@@ -1065,9 +1065,9 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText(/^−<0\.01 USDC est\. earnings since /)).toBeDefined();
-    expect(screen.getByText("+3.92 USDC est. earnings.")).toBeDefined();
-    expect(detail("Est. earnings").textContent).toBe("+3.92 USDC");
+    expect(screen.getByText(/^−\$0\.50 est\. earnings since /)).toBeDefined();
+    expect(screen.getByText("+$3.92 est. earnings.")).toBeDefined();
+    expect(detail("Est. earnings").textContent).toBe("+$3.92");
   });
 
   it("holds the band while the feed reads again, then says a provider's settlement in words", () => {
@@ -1352,7 +1352,7 @@ describe("EarnStrategyRecord", () => {
     view.rerender(recordElement());
     expectRecordShown();
     expect(band().textContent).toBe("Active position");
-    expect(screen.getByText("1,203.92")).toBeTruthy();
+    expect(screen.getByText("$1,203.92")).toBeTruthy();
     expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
     expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
   });

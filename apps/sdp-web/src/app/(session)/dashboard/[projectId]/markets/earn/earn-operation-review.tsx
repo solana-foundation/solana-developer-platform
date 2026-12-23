@@ -31,10 +31,10 @@ import {
   formatBasisPoints,
   formatFeeTokenQuantity,
   formatIntentAmount,
-  formatProviderAmount,
   formatReviewAmount,
-  formatReviewTokenQuantity,
   formatShareAmount,
+  formatTickerAmount,
+  formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
 import { useProviderSetsFee } from "./earn-funding-wallets";
@@ -476,7 +476,7 @@ function EarnSettlement({ operation }: { operation: Operation }) {
         ? "DashboardEarn.movementStatus.deposited"
         : "DashboardEarn.core.delivered";
     const amount = deliveredAmount(operation);
-    if (amount) value = formatReviewTokenQuantity(amount, locale, "review");
+    if (amount) value = formatTickerAmount(amount, locale, "review");
   }
   return (
     <DetailList variant="summary">
@@ -644,7 +644,7 @@ function EarnEstimateFigure({
       <span className="block tabular-nums">{amount}</span>
       <span className="block text-meta text-secondary tabular-nums">
         {t("DashboardEarn.core.sharesForDeposit", {
-          amount: formatReviewTokenQuantity(deposit, locale, "review"),
+          amount: formatTickerAmount(deposit, locale, "review"),
         })}
       </span>
     </>
@@ -675,7 +675,7 @@ export function EarnSwapRow({ operation }: { operation: Operation }) {
         <DetailRow label={t("DashboardEarn.core.quotedRate")} fit="figure">
           {t("DashboardEarn.core.swapRate", {
             source: tokenSymbol(input.mint),
-            rate: formatProviderAmount(rate, locale, tokenSymbol(swap.quotedOutput.mint), 9),
+            rate: formatTokenQuantity(rate, locale, tokenSymbol(swap.quotedOutput.mint), "exact"),
           })}
         </DetailRow>
       ) : null}

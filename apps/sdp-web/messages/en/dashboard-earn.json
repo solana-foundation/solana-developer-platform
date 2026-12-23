@@ -1192,7 +1192,7 @@
       "statusCancelled": "wYLDS retained",
       "statusFailed": "Failed",
       "cancelAction": "Cancel and keep wYLDS",
-      "positionIntermediate": "Includes {amount} wYLDS",
+      "positionIntermediateValue": "Includes {value} in wYLDS",
       "activeSummary": "{amount} expected at par · awaiting operator settlement with no guaranteed completion time",
       "activeSummaryCreating": "{amount} expected at par · confirming the redemption request on Solana",
       "activeSummaryCancelling": "{amount} requested · cancelling the operator request; the wYLDS stays in your wallet",

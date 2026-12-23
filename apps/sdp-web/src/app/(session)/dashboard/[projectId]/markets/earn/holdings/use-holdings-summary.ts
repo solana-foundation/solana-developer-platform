@@ -11,6 +11,7 @@ import {
   earnCustodyStrategiesInFlight,
   isPendingExit,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import { isWellKnownUsdStableMint } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
 import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -21,7 +22,6 @@ import {
   holdingsEarnedPending,
   holdingsEarnedUsd,
   holdingsShelfScope,
-  isWellKnownUsdStableMint,
   onShelfPositions,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,

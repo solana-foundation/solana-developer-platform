@@ -144,7 +144,7 @@ describe("Earn cancel section", () => {
     ).toBeDefined();
     // What comes back is SDP's to say, so its row holds a place until then.
     expect(rows()).toMatchObject({
-      Amount: "100.00 USDC",
+      Amount: "$100.00 USDC",
       Requested: formatDateTime(
         "en",
         Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -194,7 +194,7 @@ describe("Earn cancel section", () => {
       )
     ).toBeDefined();
     expect(screen.getByRole("button", { name: /wYLDS.*restore PRIME/ })).toBeTruthy();
-    expect(rows()).toMatchObject({ Amount: "100.00 USDC", Wallet: "Treasury" });
+    expect(rows()).toMatchObject({ Amount: "$100.00 USDC", Wallet: "Treasury" });
     expect(rows()).not.toHaveProperty("You get back");
     await act(async () => {});
   });

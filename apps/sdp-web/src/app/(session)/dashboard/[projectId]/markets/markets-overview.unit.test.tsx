@@ -322,8 +322,8 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY500.00 USDC",
-      "Gauntlet USDCKamino · 5.0% APY250.00 USDC",
+      "Steakhouse USDCKamino · 6.2% APY$500.00",
+      "Gauntlet USDCKamino · 5.0% APY$250.00",
     ]);
     expect(hero.textContent).toContain("$500.00available");
     expect(hero.textContent).toContain("+$12.34est. earnings");
@@ -441,14 +441,19 @@ describe("MarketsOverview", () => {
         .getAllByRole("cell")
         .slice(1)
         .map((cell) => cell.textContent);
-    // Status, the strategy (the status again under it on a phone), and the amount: signed only
-    // for a proven wallet transfer. The completed deposit has no settlement data.
+    // Status, the strategy (the status again under it on a phone), and the amount as Activity
+    // states it: signed only for a proven wallet transfer, its token spoken after the dollars.
+    // The completed deposit has no settlement data.
     expect(rows.map(cells)).toEqual([
       ["Deposited", "Steakhouse USDCDeposited", "—"],
-      ["Deposit failed", "Gauntlet USDCDeposit failed", "150.00 USDC"],
-      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.99 USDC"],
-      ["Withdrawal pending", "Kamino gauntletWithdrawal pending", "All holdings"],
-      ["Depositing", "Steakhouse USDCDepositing", "50.00 USDC"],
+      ["Deposit failed", "Gauntlet USDCDeposit failed", "$150.00 USDC"],
+      ["Withdrawn", "Kamino steakhouseWithdrawn", "+$249.99 USDC"],
+      [
+        "Withdrawal pending",
+        "Kamino gauntletWithdrawal pending",
+        "Set when paidAll holdings requested",
+      ],
+      ["Depositing", "Steakhouse USDCDepositing", "$50.00 USDC"],
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`

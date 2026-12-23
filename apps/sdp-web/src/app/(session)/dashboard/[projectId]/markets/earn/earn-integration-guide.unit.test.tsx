@@ -114,9 +114,9 @@ describe("Earn Embed", () => {
     ).toBe("true");
 
     await user.click(screen.getByRole("radio", { name: "After deposit" }));
-    expect(screen.getByText("1,004.96 USDC")).toBeTruthy();
+    expect(screen.getByText("$1,004.95")).toBeTruthy();
     expect(
-      screen.getByText("4.96 USDC estimated over 30 days at 6.2% APY. Rates can change.")
+      screen.getByText("$4.95 estimated over 30 days at 6.2% APY. Rates can change.")
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add more" }).getAttribute("aria-disabled")).toBe(
       "true"

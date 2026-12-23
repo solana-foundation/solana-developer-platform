@@ -7,7 +7,7 @@ import {
 } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
-import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
   sumDecimalStrings,
@@ -19,7 +19,10 @@ import {
 import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
-  type EarnHoldingUnit,
+  type EarnUnit,
+  isWellKnownUsdStableMint,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
+import {
   type EarnVaultTotal,
   totalEarnVaultHoldings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
@@ -205,15 +208,6 @@ export interface HoldingsAllocation {
  */
 function isUsdStableBalance(balance: HoldingsAllocationBalance): boolean {
   return isWellKnownUsdStableMint(balance.mint) || balance.usdPrice === 1;
-}
-
-/**
- * Whether the static catalogue names this mint a USD stablecoin. A position's value counts as
- * dollars only on that word: a position read carries no price, so the deployed total, the Markets
- * overview's held rows and its earned figure all value a deposit token by this one check.
- */
-export function isWellKnownUsdStableMint(mint: string): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.isUsdStable === true;
 }
 
 /**
@@ -515,7 +509,7 @@ function deployedVaultTotal(
 /** The unit shared by a strategy's open holdings, across all wallets or within one. */
 export function strategyHoldingUnit(
   open: readonly HoldingsAllocationPosition[]
-): EarnHoldingUnit | undefined {
+): EarnUnit | undefined {
   const [first] = open;
   if (!first) return undefined;
   if (open.every(({ tokenMint }) => tokenMint === first.tokenMint)) {
@@ -546,7 +540,7 @@ export function strategyPositionValue(
   unrecorded?: boolean;
   awaitsPayout?: boolean;
   value?: string;
-  unit?: EarnHoldingUnit;
+  unit?: EarnUnit;
 } {
   const active = (positions ?? []).filter(
     (position) =>

@@ -15,6 +15,7 @@ import {
   type EarnSlippageRange,
   earnSlippageBps,
 } from "./earn-slippage";
+import { isWellKnownUsdStableMint } from "./earn-unit";
 
 /**
  * The fields an Earn action section is built from. Each takes plain props and knows nothing of
@@ -79,6 +80,7 @@ export function EarnFormField({
  * line under it always keeps its height: what is available arrives with the wallet's balances.
  *
  * @param props.unit - What the amount is counted in, such as the token's symbol.
+ * @param props.mint - The unit's token, if it is one: a USD stablecoin puts a $ before the digits.
  * @param props.onMax - Fills in the whole balance; Max is left out without it.
  * @param props.hint - What is available, or why the amount cannot go through.
  * @param props.invalid - The hint is the amount's error.
@@ -88,6 +90,7 @@ export function EarnAmountField({
   label,
   value,
   unit,
+  mint,
   onChange,
   onMax,
   hint,
@@ -98,6 +101,7 @@ export function EarnAmountField({
   label: string;
   value: string;
   unit: string;
+  mint: string | undefined;
   onChange: (value: string) => void;
   onMax?: () => void;
   hint?: ReactNode;
@@ -119,6 +123,11 @@ export function EarnAmountField({
         aria-invalid={invalid ? true : undefined}
         aria-describedby={hintId}
         onChange={(event) => onChange(event.target.value)}
+        leadingAddon={
+          mint !== undefined && isWellKnownUsdStableMint(mint) ? (
+            <span aria-hidden="true">$</span>
+          ) : undefined
+        }
         action={
           <span className="flex items-center gap-2.5 text-body">
             <span className="whitespace-nowrap text-secondary">{unit}</span>

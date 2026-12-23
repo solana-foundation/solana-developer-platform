@@ -22,7 +22,7 @@ import {
 import {
   earnDetailLine,
   earnProviderLabel,
-  formatProviderAmount,
+  formatEarnAmount,
   formatProviderApy,
   formatUsd,
   positionDisplayName,
@@ -53,7 +53,7 @@ import {
   cancellableWithdrawal,
   earnInFlightReasonKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
-import { earnTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
+import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
   preloadEarnCancelSection,
@@ -253,10 +253,7 @@ function positionStatusText(
       reason:
         pendingExit.tokenValue === undefined
           ? t("DashboardMarkets.treasury.positionPendingUnpriced")
-          : earnTokenAmount(
-              { mint: tokenMint, value: pendingExit.tokenValue },
-              { locale, markMint: tokenMint, t }
-            ).figure,
+          : formatEarnAmount(pendingExit.tokenValue, { mint: tokenMint }, locale),
     };
   }
   const reason = earnInFlightReasonKey(movement, operations);
@@ -314,8 +311,8 @@ function HoldingsPositionBalanceCell({
           )}
           data-earn-vault-par-intermediate
         >
-          {t("DashboardEarn.parRedemption.positionIntermediate", {
-            amount: formatProviderAmount(parIntermediate.amount, locale),
+          {t("DashboardEarn.parRedemption.positionIntermediateValue", {
+            value: formatEarnAmount(parIntermediate.tokenValue, { mint: tokenMint }, locale),
           })}
         </span>
       </>
@@ -336,7 +333,7 @@ function HoldingsPositionBalanceCell({
         tabIndex={-1}
         title={syncing ? syncingLabel : undefined}
       >
-        <div className="min-w-0 whitespace-normal wrap-anywhere" data-earn-vault-balance-value>
+        <div className="min-w-0" data-earn-vault-balance-value>
           {syncing ? (
             <>
               <span className="sr-only">{syncingLabel}</span>
@@ -344,8 +341,9 @@ function HoldingsPositionBalanceCell({
             </>
           ) : (
             <EarnRowAmount
-              amount={earnTokenAmount(
-                { mint: tokenMint, value: balance },
+              amount={earnRowAmount(
+                balance,
+                { mint: tokenMint },
                 { locale, markMint: tokenMint, t }
               )}
             />

@@ -10,15 +10,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CheckIcon, CircleAlertIcon, CopyIcon, type LucideIcon } from "lucide-react";
-import {
-  Fragment,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import { RecordFacts } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import {
@@ -30,11 +22,10 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
-  CUSTOMER_HOLDING_SEPARATOR,
   type CustomerHolding,
   type CustomerStrategyRow,
   type CustomerWalletRow,
-  customerHoldingParts,
+  formatCustomerHolding,
 } from "./earn-customers-data";
 import { EARN_TABLE } from "./earn-table-layout";
 import {
@@ -154,18 +145,12 @@ export function CustomerWalletAddress({
   );
 }
 
-/**
- * What a row holds as the design writes it, each mint by its ticker; `Could not read` in the
- * quiet ink while a position in it is unread. `bareMint` leaves off a ticker the row above names.
- * A line breaks only between mints, so every amount stays whole.
- */
+/** What a row holds, or `Could not read` in the quiet ink while a position in it is unread. */
 export function CustomerHoldingValue({
   holding,
-  bareMint,
   className,
 }: {
   holding: CustomerHolding;
-  bareMint?: string;
   className?: string;
 }) {
   const t = useTranslations();
@@ -178,14 +163,7 @@ export function CustomerHoldingValue({
     );
   }
   return (
-    <span className={cn("tabular-nums", className)}>
-      {customerHoldingParts(holding, locale, bareMint).map(({ key, text }, index) => (
-        <Fragment key={key}>
-          {index === 0 ? null : CUSTOMER_HOLDING_SEPARATOR}
-          <span className="whitespace-nowrap">{text}</span>
-        </Fragment>
-      ))}
-    </span>
+    <span className={cn("tabular-nums", className)}>{formatCustomerHolding(holding, locale)}</span>
   );
 }
 
@@ -273,7 +251,7 @@ function strategyNames(row: CustomerWalletRow): string {
 
 /**
  * Below 56rem each wallet is a two-line row: the address and its value, then its facts. A value
- * wider than the row has room for wraps between its mints.
+ * wider than the row has room for wraps between its amounts.
  */
 function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
   const { positions } = useCustomerCounts();

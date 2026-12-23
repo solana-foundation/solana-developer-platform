@@ -67,7 +67,7 @@ describe("EarnSubmissionToasts", () => {
     follow();
     const shell = await renderShell();
     expect(toast.loading).toHaveBeenCalledWith(
-      "Deposit of 250.00 USDC requested",
+      "Deposit of $250.00 USDC requested",
       expect.objectContaining({ id: TOAST_ID })
     );
 

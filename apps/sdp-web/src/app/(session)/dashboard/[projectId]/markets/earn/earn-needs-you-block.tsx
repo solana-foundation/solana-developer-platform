@@ -19,21 +19,18 @@ import { earnCancelHref, earnMovementHref, earnStrategyHref, earnTabHref } from 
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
-import { earnMovementAmount } from "./earn-movement-amount";
 import { earnActivityParams } from "./earn-movement-list";
 import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStrategy,
   formatMovementTickerAmount,
-  isEarnMovement,
 } from "./earn-movement-status";
 import {
   type EarnNeedsYouItem,
   type EarnNeedsYouReason,
   earnNeedsYouItems,
 } from "./earn-needs-you";
-import { EarnRowAmount } from "./earn-page-blocks";
 
 /** Waits read in minutes, so the clock ticks once a minute. */
 const NEEDS_YOU_TICK_MS = 60_000;
@@ -192,14 +189,7 @@ export function EarnNeedsYouBlock({
       name: strategy?.name ?? holding.name ?? t(earnMovementKindKey(operation)),
       kind: { word: t(kind.word), tone: kind.tone },
       reason: itemReason(item, { wallet, date }, t),
-      amount:
-        variant === "actions" && isEarnMovement(operation) ? (
-          <EarnRowAmount
-            amount={earnMovementAmount(operation, { locale, markMint: undefined, t })}
-          />
-        ) : (
-          formatMovementTickerAmount(operation, locale, t)
-        ),
+      amount: formatMovementTickerAmount(operation, locale, t),
       waited: waitedLabel(item.since, now, t),
       since: item.since,
       href: href(itemHref(item, strategy)),

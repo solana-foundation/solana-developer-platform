@@ -25,6 +25,7 @@ import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   earnProviderLabel,
   formatBasisPoints,
+  formatEarnAmount,
   formatShareAmount,
   formatTokenQuantity,
   tokenSymbol,
@@ -590,8 +591,9 @@ function limitUnit(limit: EarnWithdrawLimit, t: Translate): string {
 
 /** An amount in the limit's unit, as the hint words it. */
 function formatLimitAmount(value: string, limit: EarnWithdrawLimit, locale: string, t: Translate) {
-  return limit.unit === "shares"
-    ? formatShareAmount(value, locale, t)
+  if (limit.unit === "shares") return formatShareAmount(value, locale, t);
+  return limit.unit === "token" && limit.mint !== undefined
+    ? formatEarnAmount(value, { mint: limit.mint }, locale)
     : formatTokenQuantity(value, locale, limitUnit(limit, t));
 }
 
@@ -632,6 +634,7 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       id={form.amountId}
       invalid={form.amountError !== undefined || form.overFree}
       label={t("DashboardEarn.core.amount")}
+      mint={form.limit.mint}
       onChange={form.changeAmount}
       onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
       unit={limitUnit(form.limit, t)}

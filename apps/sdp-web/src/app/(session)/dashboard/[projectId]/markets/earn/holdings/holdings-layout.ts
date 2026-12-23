@@ -9,20 +9,20 @@ import { EARN_WIDE_ONLY_COLUMN as WIDE_ONLY } from "@/app/(session)/dashboard/[p
 
 /** Active positions and No longer offered, in the design's order. */
 export const HOLDINGS_POSITION_COLUMNS = {
-  position: "w-[46%] @2xl:w-[28%]",
+  position: "w-[44%] @2xl:w-[28%]",
   balance: "w-[26%] text-right @2xl:w-[16%]",
   wallet: `${WIDE_ONLY} @2xl:w-[16%]`,
   status: `${WIDE_ONLY} @2xl:w-[22%]`,
-  actions: "w-[28%] text-right @2xl:w-[18%]",
+  actions: "w-[30%] text-right @2xl:w-[18%]",
 } as const;
 
 export const HOLDINGS_STRATEGY_COLUMNS = {
-  strategy: "w-[52%] @2xl:w-[30%]",
+  strategy: "w-[49%] @2xl:w-[30%]",
   position: `${WIDE_ONLY} text-right @2xl:w-[14%]`,
-  apy: "w-[18%] text-right @2xl:w-[11%]",
+  apy: "w-[22%] text-right @2xl:w-[11%]",
   tvl: `${WIDE_ONLY} text-right @2xl:w-[11%]`,
   liquidity: `${WIDE_ONLY} @2xl:w-[14%]`,
-  actions: "w-[30%] text-right @2xl:w-[20%]",
+  actions: "w-[29%] text-right @2xl:w-[20%]",
 } as const;
 
 /**

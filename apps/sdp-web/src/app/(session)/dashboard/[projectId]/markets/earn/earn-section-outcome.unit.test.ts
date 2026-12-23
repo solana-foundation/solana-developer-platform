@@ -90,7 +90,7 @@ describe("earnDepositOutcome", () => {
 
   const depositing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.depositing", { amount: "250.00 USDC" }),
+    title: t("DashboardEarn.outcome.depositing", { amount: "$250.00 USDC" }),
     note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
   } as const;
   const confirmed = (amount: string): EarnSectionOutcome => ({
@@ -147,7 +147,7 @@ describe("earnDepositOutcome", () => {
       operation: deposit({ terms: SWAP_TERMS }),
       expected: {
         tone: "pending",
-        title: t("DashboardEarn.outcome.swapping", { amount: "251.00 PYUSD" }),
+        title: t("DashboardEarn.outcome.swapping", { amount: "$251.00 PYUSD" }),
         note: t("DashboardEarn.outcome.depositingNote", { provider: PROVIDER }),
       },
     },
@@ -175,7 +175,7 @@ describe("earnDepositOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("249.90 USDC"),
+      expected: confirmed("$249.90 USDC"),
     },
     {
       name: "landed with a settled amount but no delivery does not claim the requested amount",
@@ -214,7 +214,7 @@ describe("earnDepositOutcome", () => {
         tone: "landed",
         title: t("DashboardEarn.outcome.depositConfirmed"),
         note: t("DashboardEarn.outcome.swapConfirmedNote", {
-          amount: "249.90 USDC",
+          amount: "$249.90 USDC",
           strategy: "Prime USDC",
         }),
       },
@@ -373,7 +373,7 @@ describe("earnWithdrawOutcome", () => {
   } as const;
   const withdrawing = {
     tone: "pending",
-    title: t("DashboardEarn.outcome.withdrawing", { amount: "25.00 USDC" }),
+    title: t("DashboardEarn.outcome.withdrawing", { amount: "$25.00 USDC" }),
     note: t("DashboardEarn.outcome.withdrawingNote", { wallet: "Treasury" }),
   } as const;
   const requesting = {
@@ -508,7 +508,7 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.90 USDC"),
+      expected: confirmed("$24.90 USDC"),
     },
     {
       name: "a payout withdrawal names what the swap delivered, not the deposit token",
@@ -526,7 +526,7 @@ describe("earnWithdrawOutcome", () => {
           settlementOutcome: "delivered",
         }),
       }),
-      expected: confirmed("24.88 USDT"),
+      expected: confirmed("$24.88 USDT"),
     },
     {
       name: "a payoutMint naming the deposit token is a plain withdrawal, its amount known",
@@ -540,7 +540,7 @@ describe("earnWithdrawOutcome", () => {
         },
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.90 USDC"),
+      expected: confirmed("$24.90 USDC"),
     },
     {
       name: "a payout withdrawal whose swap delivery is unknown claims no amount",
@@ -596,7 +596,7 @@ describe("earnWithdrawOutcome", () => {
         },
         REDEEM
       ),
-      expected: confirmed("24.90 USDC"),
+      expected: confirmed("$24.90 USDC"),
     },
     {
       name: "landed with no amount anywhere reports an unavailable amount",
@@ -698,7 +698,7 @@ describe("earnWithdrawOutcome", () => {
         status: "completed",
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: confirmed("24.90 USDC"),
+      expected: confirmed("$24.90 USDC"),
     },
     // Cancelled, read from the operation that cancels it.
     {

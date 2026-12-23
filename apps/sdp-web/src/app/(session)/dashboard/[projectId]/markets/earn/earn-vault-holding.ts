@@ -2,9 +2,6 @@ import type { EarnVaultPositionIntermediate } from "@sdp/types/earn";
 import { sumDecimalStrings } from "./earn-decimal";
 import type { EarnPendingExit } from "./earn-pending-exit";
 
-/** A single deposit token, or dollars across different USD stablecoins. */
-export type EarnHoldingUnit = { readonly mint: string } | "USD";
-
 /** What a read says one position is worth, in its deposit token. */
 interface EarnVaultHolding {
   tokenValue?: string;

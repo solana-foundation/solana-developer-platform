@@ -16,9 +16,10 @@ import {
   earnStrategyLiquidityLabel,
   formatAllocationWeight,
   formatCompactUsd,
-  formatTickerAmount,
+  formatEarnAmounts,
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import type { EarnUnitTotal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
 import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
 import {
   type StrategyCompositionRow,
@@ -37,11 +38,7 @@ import type { TranslationValues } from "@/i18n/translate";
 import { formatCalendarDate, formatDate, formatDateTime } from "@/lib/date-format";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useClientNow } from "@/lib/use-client-now";
-import type {
-  RecordAmount,
-  StrategyRecordFacts,
-  StrategyRecordTransaction,
-} from "./strategy-record";
+import type { StrategyRecordFacts, StrategyRecordTransaction } from "./strategy-record";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
@@ -81,8 +78,8 @@ interface DetailsRow {
 interface DetailsHolding {
   /** The one wallet the holding is in, and since when; undefined with none or several. */
   fundedFrom: { wallet: string; since: string | undefined } | undefined;
-  /** Deposits on their way into the strategy, one amount per mint. */
-  incoming: readonly RecordAmount[];
+  /** Deposits on their way into the strategy, one total per unit. */
+  incoming: readonly EarnUnitTotal[];
   lastTransaction: StrategyRecordTransaction | undefined;
   strategy: HoldingsStrategy;
 }
@@ -531,7 +528,7 @@ function holdingRows(
     rows.push({
       key: "incoming",
       label: t("DashboardMarkets.strategyRecord.incoming"),
-      value: incoming.map(({ mint, value }) => formatTickerAmount(value, mint, locale)).join(", "),
+      value: formatEarnAmounts(incoming, locale),
     });
   }
   return rows;

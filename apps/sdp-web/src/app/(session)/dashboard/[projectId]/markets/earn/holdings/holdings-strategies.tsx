@@ -28,13 +28,12 @@ import {
   earnStrategyLiquidityLabel,
   formatCompactUsd,
   formatProviderApy,
-  formatUsd,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
   BalanceRefreshing,
   EarnRowAmount,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import { earnTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
+import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnStrategyAsset,
@@ -247,20 +246,23 @@ function HoldingsStrategyRowView({
     position === undefined ||
     position.unrecorded === true ||
     (position.count > 0 && position.value === undefined && !awaitsPayout);
-  let held: ReactNode = "—";
+  let held: ReactNode;
   if (holdingsLoading) {
     held = <BalanceRefreshing className="ml-auto h-3.5 w-16" />;
   } else if (awaitsPayout) {
-    held = t("DashboardMarkets.treasury.positionPendingUnpriced");
-  } else if (position?.unit === "USD") {
-    held = formatUsd(position.value, locale);
-  } else if (position?.unit) {
+    held = (
+      <span className="block whitespace-normal text-tertiary">
+        {t("DashboardMarkets.treasury.positionPendingUnpriced")}
+      </span>
+    );
+  } else {
     held = (
       <EarnRowAmount
-        amount={earnTokenAmount(
-          { mint: position.unit.mint, value: position.value },
-          { locale, markMint: asset?.mint, t }
-        )}
+        amount={earnRowAmount(position?.value, position?.unit, {
+          locale,
+          markMint: asset?.mint,
+          t,
+        })}
       />
     );
   }
@@ -277,9 +279,7 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        <div className={cn("whitespace-normal wrap-anywhere", awaitsPayout && "text-tertiary")}>
-          {held}
-        </div>
+        {held}
         {!holdingsLoading && unavailable ? (
           <span className="block truncate text-tertiary">
             {t("DashboardMarkets.treasury.positionValueUnavailable")}
