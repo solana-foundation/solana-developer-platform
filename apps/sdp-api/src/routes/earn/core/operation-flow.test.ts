@@ -1535,45 +1535,57 @@ describe("Earn customer balances", () => {
     });
   });
 
-  it("uses only a complete deposit cursor on a quiet wallet", async () => {
-    const db = getDb(env);
-    const deposit = await externalDeposit(false);
-    const withdrawal = await ownerWithdrawal(discoveredHolding());
-    const { signature, slot } = withdrawal.entry;
-    // A signature alone would exclude the only entry that proves the slot.
-    await db.execute("UPDATE operations SET owner_scan_until_signature = ? WHERE id = ?", [
-      signature,
-      deposit.operation.id,
-    ]);
-    await scanDue(deposit.operation.id, false);
-    await observe();
-    expect(receiptReads()).toBe(0);
-    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
-
-    // Nothing newer has landed.
-    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry]);
-    const history = solanaRpc.getSignaturesForAddress;
-    const pages = vi
-      .spyOn(solanaRpc, "getSignaturesForAddress")
-      .mockImplementation(async (rpc, wallet, options) =>
-        options?.until === signature ? [] : history(rpc, wallet, options)
-      );
-    await scanDue(deposit.operation.id, true);
-    await observe();
-    expect(
-      await db.queryOne("SELECT owner_scan_until_slot FROM operations WHERE id = ?", [
+  it.each(["missing", "stale"])(
+    "recovers a %s deposit slot on a quiet wallet after a worker rollback",
+    async (state) => {
+      const db = getDb(env);
+      const deposit = await externalDeposit(false);
+      const older = { ...deposit.entry, signature: sampleSignature(7), slot: 100, memo: null };
+      if (state === "stale") {
+        clusterRpc.answer("getSignaturesForAddress", [older]);
+        await observe();
+      }
+      const withdrawal = await ownerWithdrawal(discoveredHolding());
+      const { signature, slot } = withdrawal.entry;
+      // The older worker finishes a pass at the withdrawal, writing only the
+      // signature. The slot is now either missing or still reads 100.
+      await db.execute("UPDATE operations SET owner_scan_until_signature = ? WHERE id = ?", [
+        signature,
         deposit.operation.id,
-      ])
-    ).toEqual({ owner_scan_until_slot: slot });
-    expect(receiptReads()).toBe(0);
+      ]);
+      await scanDue(deposit.operation.id, false);
+      await observe();
+      expect(receiptReads()).toBe(0);
+      expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
 
-    await scanDue(deposit.operation.id, true);
-    await scanDue(withdrawal.operation.id, true);
-    await observe();
-    expect(pages.mock.calls.map(([, , options]) => options?.until)).toEqual([undefined, signature]);
-    expect(receiptReads()).toBe(2);
-    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
-  });
+      // Nothing newer has landed.
+      clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry]);
+      const history = solanaRpc.getSignaturesForAddress;
+      const pages = vi
+        .spyOn(solanaRpc, "getSignaturesForAddress")
+        .mockImplementation(async (rpc, wallet, options) =>
+          options?.until === signature ? [] : history(rpc, wallet, options)
+        );
+      await scanDue(deposit.operation.id, true);
+      await observe();
+      expect(
+        await db.queryOne("SELECT owner_scan_until_slot FROM operations WHERE id = ?", [
+          deposit.operation.id,
+        ])
+      ).toEqual({ owner_scan_until_slot: slot });
+      expect(receiptReads()).toBe(0);
+
+      await scanDue(deposit.operation.id, true);
+      await scanDue(withdrawal.operation.id, true);
+      await observe();
+      expect(pages.mock.calls.map(([, , options]) => options?.until)).toEqual([
+        state === "stale" ? older.signature : undefined,
+        signature,
+      ]);
+      expect(receiptReads()).toBe(2);
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    }
+  );
 
   it("sees a sibling owner build and receipt on a custody-only ledger read", async () => {
     const db = getDb(env);
@@ -2034,21 +2046,26 @@ describe("Earn customer balances", () => {
     expect(clusterRpc.calls.some(({ method }) => method === "getSignaturesForAddress")).toBe(false);
   });
 
-  it("keeps a busy wallet's scan head while paging and resumes from it next time", async () => {
-    const { entry } = await externalDeposit(false);
-    const db = getDb(env);
+  async function startPagedDepositScan() {
+    const { entry, operation } = await externalDeposit(false);
     const page = Array.from({ length: 200 }, (_, index) => ({
       ...entry,
       signature: sampleSignature(index + 1),
       slot: 400 - index,
       memo: null,
     }));
+    clusterRpc.answer("getSignaturesForAddress", page);
+    await observe();
+    return { operation, page };
+  }
+
+  it("keeps a busy wallet's scan head while paging and resumes from it next time", async () => {
+    const { page } = await startPagedDepositScan();
+    const db = getDb(env);
     const cursor = () =>
       db.queryOne(
         "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature, owner_scan_head_slot, owner_scan_until_slot FROM operations"
       );
-    clusterRpc.answer("getSignaturesForAddress", page);
-    await observe();
     expect(await cursor()).toEqual({
       owner_scan_before_signature: page.at(-1)?.signature,
       owner_scan_until_signature: null,
@@ -2068,6 +2085,31 @@ describe("Earn customer balances", () => {
       owner_scan_until_slot: 400,
     });
     expect(clusterRpc.calls.some(({ method }) => method === "getTransaction")).toBe(false);
+  });
+
+  it("never pairs a new page head with the slot left by an interrupted pass", async () => {
+    const { operation, page } = await startPagedDepositScan();
+    const db = getDb(env);
+    // An older worker finished the pass and started another at slot 500.
+    // Its writes leave the previous head slot (400) untouched.
+    const newest = { ...page[0], signature: sampleSignature(201), slot: 500 };
+    await db.execute(
+      `UPDATE operations SET owner_scan_at = now(), owner_scan_until_signature = ?,
+         owner_scan_head_signature = ?, owner_scan_before_signature = ? WHERE id = ?`,
+      [page[0].signature, newest.signature, sampleSignature(202), operation.id]
+    );
+    clusterRpc.answer("getSignaturesForAddress", []);
+    await observe();
+    expect(await db.queryOne("SELECT owner_scan_until_slot FROM operations")).toEqual({
+      owner_scan_until_slot: null,
+    });
+
+    await scanDue(operation.id, true);
+    clusterRpc.answer("getSignaturesForAddress", [newest]);
+    await observe();
+    expect(await db.queryOne("SELECT owner_scan_until_slot FROM operations")).toEqual({
+      owner_scan_until_slot: 500,
+    });
   });
 
   it("defers to a submission accepted while the scan verifies a receipt", async () => {

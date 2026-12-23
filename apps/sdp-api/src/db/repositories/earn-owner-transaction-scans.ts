@@ -132,11 +132,13 @@ export function claimOwnerTransactionScans(
                  extract(epoch FROM c.prepared)::double precision AS prepared_epoch,
                  extract(epoch FROM c.prepared + interval '24 hours')::double precision AS deadline_epoch,
                  o.owner_scan_at::text AS lease, o.owner_scan_before_signature,
-                 -- Only a complete cursor proves how far the pass searched.
-                 CASE WHEN o.owner_scan_until_slot IS NOT NULL
-                      THEN o.owner_scan_until_signature END AS owner_scan_until_signature,
+                 -- An older worker can advance either signature on its own.
+                 -- Resume from the last full pass that also recorded its slot.
+                 o.owner_scan_until_slot_signature AS owner_scan_until_signature,
                  o.owner_scan_head_signature,
-                 o.owner_scan_head_slot::text, o.owner_scan_until_slot::text,
+                 CASE WHEN o.owner_scan_head_slot_signature = o.owner_scan_head_signature
+                      THEN o.owner_scan_head_slot::text END AS owner_scan_head_slot,
+                 o.owner_scan_until_slot::text,
                  o.owner_scan_candidate_signature, o.owner_scan_candidate_slot::text,
                  o.owner_scan_status,
                  floor(extract(epoch FROM now() - o.owner_scan_waiting_since))::int AS wait_seconds`,
@@ -161,7 +163,7 @@ export async function pinOwnerCandidate(
   return db.execute(
     `UPDATE operations SET owner_scan_status = ?, owner_scan_candidate_signature = ?,
             owner_scan_candidate_slot = ?, owner_scan_head_signature = ?,
-            owner_scan_head_slot = ?
+            owner_scan_head_slot = ?, owner_scan_head_slot_signature = ?
       WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
         AND owner_scan_at = ? AND status = 'prepared' AND action_id = ?
         AND owner_scan_status = ?`,
@@ -171,6 +173,7 @@ export async function pinOwnerCandidate(
       entry.slot.toString(),
       head.signature,
       head.slot,
+      head.slot === null ? null : head.signature,
       scan.id,
       scan.organization_id,
       scan.project_id,
@@ -223,6 +226,9 @@ export async function advanceOwnerTransactionScans(
   }[]
 ) {
   if (!pages.length) return;
+  // Only a completed pass with a known head can advance the pair.
+  const advancesSlot = `page.before IS NULL AND page."headSlot" IS NOT NULL
+       AND (o.owner_scan_until_slot IS NULL OR page."headSlot" >= o.owner_scan_until_slot)`;
   await db.execute(
     `UPDATE operations o SET
        owner_scan_candidate_signature = NULL,
@@ -231,10 +237,13 @@ export async function advanceOwnerTransactionScans(
        owner_scan_before_signature = page.before,
        owner_scan_head_signature = CASE WHEN page.before IS NOT NULL THEN page.head END,
        owner_scan_head_slot = CASE WHEN page.before IS NOT NULL THEN page."headSlot" END,
+       owner_scan_head_slot_signature = CASE
+         WHEN page.before IS NOT NULL AND page."headSlot" IS NOT NULL THEN page.head END,
        owner_scan_until_signature = CASE WHEN page.before IS NULL THEN page.head ELSE o.owner_scan_until_signature END,
-       -- A full pass searched through its head. GREATEST skips an unknown slot.
-       owner_scan_until_slot = CASE WHEN page.before IS NULL
-         THEN GREATEST(o.owner_scan_until_slot, page."headSlot") ELSE o.owner_scan_until_slot END,
+       owner_scan_until_slot = CASE WHEN ${advancesSlot}
+         THEN page."headSlot" ELSE o.owner_scan_until_slot END,
+       owner_scan_until_slot_signature = CASE WHEN ${advancesSlot}
+         THEN page.head ELSE o.owner_scan_until_slot_signature END,
        owner_scan_at = CASE WHEN page.before IS NULL THEN o.owner_scan_at
                               ELSE now() + interval '1 minute' END
      FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text, "headSlot" bigint)

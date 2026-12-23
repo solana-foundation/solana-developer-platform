@@ -75,7 +75,9 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
 A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
-searched. Only a signature paired with a slot can bound the next pass.
+searched. Use the signature saved with that slot (0342) as the next pass's
+exclusive bound. An older worker can advance either signature alone. Ignore
+a saved head slot if its signature no longer matches the pass in progress.
 `waitsForEarlierDeposit` holds back a withdrawal from discovered shares until
 each earlier deposit scan searches through its slot. Once an attempt has
 `execution_requested_at`, the worker must record or fail the deposit first,
