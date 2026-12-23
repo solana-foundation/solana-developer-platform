@@ -87,26 +87,67 @@
   overflow-wrap: anywhere;
 }
 
-/* the button breathes a ring, so the way in is easy to find */
 .go {
   --button-pad: 35px;
   --button-radius: 16px;
+  /* the button's height with the ring's 18px above and below, over its height */
+  --ring-grow: 1.692;
 
-  animation: ring 2800ms ease-out 1s infinite;
+  position: relative;
 }
 
-.card[data-loops="off"] .go {
+/*
+ * The button breathes a ring, so the way in is easy to find: two copies of it, behind it, slide
+ * apart and grow taller as they fade, so the ring is as wide on every side whatever the label.
+ */
+.ring {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  animation: ringFade 2800ms ease-out 1s infinite;
+}
+
+.ring::before,
+.ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--button-radius) + 4px);
+  background: var(--button);
+  animation: ringGrow 2800ms ease-out 1s infinite;
+}
+
+.ring::before {
+  --ring-side: -18px;
+}
+
+.ring::after {
+  --ring-side: 18px;
+}
+
+.card[data-loops="off"] .ring,
+.card[data-loops="off"] .ring::before,
+.card[data-loops="off"] .ring::after {
   animation-play-state: paused;
 }
 
-@keyframes ring {
+@keyframes ringFade {
   0% {
-    box-shadow: 0 0 0 0 #fbfaf959;
+    opacity: 0.35;
   }
 
   60%,
   100% {
-    box-shadow: 0 0 0 18px #fbfaf900;
+    opacity: 0;
+  }
+}
+
+@keyframes ringGrow {
+  60%,
+  100% {
+    transform: translateX(var(--ring-side)) scaleY(var(--ring-grow));
   }
 }
 
@@ -247,6 +288,7 @@
 
   .ask .go {
     --button-height: 64px;
+    --ring-grow: 1.563;
 
     margin-top: 28px;
   }
@@ -269,7 +311,9 @@
     transition: none;
   }
 
-  .go {
+  .ring,
+  .ring::before,
+  .ring::after {
     animation: none;
   }
 }

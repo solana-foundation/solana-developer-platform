@@ -99,6 +99,7 @@ export function ContactForm({
       ) : null}
       <div className={styles.actions}>
         <button type="submit" className={cn(page.button, styles.go)} disabled={sending}>
+          <span className={styles.ring} />
           {t("EarnLanding.contact.form.send")}
         </button>
         <button type="button" className={styles.back} disabled={sending} onClick={onBack}>

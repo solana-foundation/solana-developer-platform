@@ -48,6 +48,7 @@ export function ContactCard() {
           className={cn(page.button, styles.go)}
           onClick={() => turnTo("form", FOCUS_AFTER_TURN_MS)}
         >
+          <span className={styles.ring} />
           {t("EarnLanding.contact.open")}
         </button>
       </div>

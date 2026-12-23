@@ -37,47 +37,49 @@
   letter-spacing: -0.02em;
 }
 
-/* the glass pill: a 1% white fill and three inset violet glows; it lights only once the words are there */
+/* the glass pill: a 1% white fill, and under its words three inset violet glows on a layer of their
+   own, which breathes; it lights only once the words are there */
 .pill {
   position: relative;
+  isolation: isolate;
   display: inline-block;
   padding: 0 0.14em;
   margin: 0 -0.06em;
   border-radius: 0.2em;
   color: var(--pill, var(--purple));
   background: #ffffff03;
-  box-shadow:
-    inset 0 0 21px 2px #9945ff66,
-    inset 0 0 55px #9945ff66,
-    inset 0 0 75px #9945ff33;
-  transition: box-shadow 900ms var(--e) 150ms;
 }
 
-.title:not([data-state="solid"]) .pill {
+.pill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
   box-shadow:
-    inset 0 0 0 0 #9945ff00,
-    inset 0 0 0 #9945ff00,
-    inset 0 0 0 #9945ff00;
+    inset 0 0 24px 3px #9945ff80,
+    inset 0 0 62px #9945ff73,
+    inset 0 0 84px #9945ff40;
+  opacity: 0.8;
+  transition: opacity 900ms var(--e) 150ms;
 }
 
-.title[data-state="solid"] .pill {
+.title:not([data-state="solid"]) .pill::before {
+  opacity: 0;
+}
+
+.title[data-state="solid"] .pill::before {
   animation: pillBreath 6s ease-in-out 1.1s infinite;
 }
 
 @keyframes pillBreath {
   0%,
   100% {
-    box-shadow:
-      inset 0 0 21px 2px #9945ff59,
-      inset 0 0 55px #9945ff4d,
-      inset 0 0 75px #9945ff26;
+    opacity: 0.64;
   }
 
   50% {
-    box-shadow:
-      inset 0 0 24px 3px #9945ff80,
-      inset 0 0 62px #9945ff73,
-      inset 0 0 84px #9945ff40;
+    opacity: 1;
   }
 }
 
@@ -156,7 +158,7 @@
 
 /* the loops wait while the section is off screen or the tab is hidden */
 .section:not([data-loops="on"]) .mark,
-.section:not([data-loops="on"]) .pill {
+.section:not([data-loops="on"]) .pill::before {
   animation-play-state: paused;
 }
 
@@ -410,7 +412,7 @@
 @media (prefers-reduced-motion: reduce) {
   .lightCanvas,
   .mark,
-  .title[data-state="solid"] .pill,
+  .title[data-state="solid"] .pill::before,
   .door:hover .arrow,
   .door:focus-visible .arrow {
     animation: none;
