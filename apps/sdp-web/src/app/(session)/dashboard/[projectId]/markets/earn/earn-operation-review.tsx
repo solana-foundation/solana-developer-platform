@@ -131,10 +131,7 @@ export function EarnOperationReviewModal({
   );
 }
 
-/**
- * The review under its heading, which takes focus as the dialog opens. `Modal` draws its content
- * a render after it mounts, so only a component inside it finds the heading there to focus.
- */
+/** The review under its heading, which takes focus as the dialog opens (`useModalFocus`). */
 function EarnReviewModalContent({
   children,
   name,
