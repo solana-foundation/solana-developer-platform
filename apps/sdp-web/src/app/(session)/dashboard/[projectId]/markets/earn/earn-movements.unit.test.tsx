@@ -509,7 +509,10 @@ describe("Activity rows", () => {
     ["fulfillable", "$25.80Estimate25.80 USDC", "Withdrawal pending"],
     ["expired_cancelable", "All holdingsRequested", "Withdrawal expired"],
     ["cancelling", "All holdingsRequested", "Cancelling"],
-    ["closed_or_unknown", "All holdingsRequested", "Withdrawal pending"],
+    ["closed_or_unknown", "All holdingsRequested", "Checking outcome"],
+    ["fulfilled", "All holdingsRequested", "Checking outcome"],
+    ["cancelled", "All holdingsRequested", "Checking outcome"],
+    ["failed", "All holdingsRequested", "Checking outcome"],
   ] as const)(
     "says where a %s request stands, and estimates only a payout",
     (status, stated, standing) => {
@@ -531,6 +534,28 @@ describe("Activity rows", () => {
       expect(state?.textContent).toBe(standing);
     }
   );
+
+  it("filters closed requests separately from withdrawals still waiting for payment", async () => {
+    const user = userEvent.setup();
+    feed.operations = [
+      withdrawal("checking", "settling", {
+        result: settled(null, null, {
+          withdrawalRequest: {
+            status: "closed_or_unknown",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: null,
+          },
+        }),
+      }),
+      withdrawal("waiting", "settling"),
+    ];
+    renderActivity();
+
+    await choose(user, "Checking outcome");
+    expect(rowIds()).toEqual(["checking"]);
+    await choose(user, "Withdrawal pending");
+    expect(rowIds()).toEqual(["waiting"]);
+  });
 
   it("keeps the cancellation reason off the withdrawal row", () => {
     const leaving = withdrawal("leaving", "settling", {
@@ -608,6 +633,56 @@ describe("Activity rows", () => {
     expect(status?.textContent).toBe(label);
     fireEvent.click(movement.getByRole("button", { name: /Review Withdrawal/ }));
     expect(onReview).toHaveBeenCalledExactlyOnceWith(failed);
+  });
+
+  it.each(["customers", "all"] as const)(
+    "opens the failure reason from either customer status in %s without a custody review",
+    async (scope) => {
+      const user = userEvent.setup();
+      window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
+      const message = "The customer's transaction was rejected.";
+      reads.history.operations = [
+        {
+          ...depositFrom({ ownerAddress: OWNER }, "failed", 1),
+          status: "failed",
+          error: { code: "TRANSACTION_FAILED", message },
+        },
+      ];
+      const { onReview } = renderActivity();
+      const movement = within(row("failed"));
+      const [, amount, status] = movement.getAllByRole("cell");
+      const trigger = (cell: HTMLElement) =>
+        within(cell).getByRole("button", { name: "Deposit failed" });
+      await user.pointer({ keys: "[TouchA]", target: trigger(amount) });
+      expect(within(await screen.findByRole("dialog")).getByText(message)).toBeDefined();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      trigger(status).focus();
+      await user.keyboard("{Enter}");
+      expect(within(await screen.findByRole("dialog")).getByText(message)).toBeDefined();
+      expect(movement.getByRole("link", { name: "Open Treasury USDC" })).toBeDefined();
+      expect(onReview).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps a failed customer's transaction link beside its error", async () => {
+    window.history.replaceState(null, "", "/?tab=movements&scope=all");
+    const message = "The transaction expired before signing.";
+    reads.history.operations = [
+      withdrawal("lapsed", "failed", {
+        result: settled(null, null, { source: { ownerAddress: OWNER }, movementId: "em_customer" }),
+        error: { code: "TRANSACTION_EXPIRED", message },
+      }),
+    ];
+    const { onReview } = renderActivity();
+    const [movement, amount] = within(row("lapsed")).getAllByRole("cell");
+    await userEvent.setup().click(within(amount).getByRole("button", { name: "Expired" }));
+    expect(within(await screen.findByRole("dialog")).getByText(message)).toBeDefined();
+    expect(within(movement).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/activity/em_customer?scope=all"
+    );
+    expect(onReview).not.toHaveBeenCalled();
   });
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {

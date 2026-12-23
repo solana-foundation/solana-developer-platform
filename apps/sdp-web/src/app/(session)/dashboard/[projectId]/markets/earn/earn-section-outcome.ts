@@ -23,6 +23,7 @@ import {
   isCancellingExit,
   isDelayedExit,
   isEarnMovement,
+  isPendingExit,
   movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
@@ -274,8 +275,8 @@ export function earnWithdrawOutcome(
   if (!isEarnMovement(operation) || isCancellingExit(operation) || settlement === "returned")
     return earnCancelOutcome(operation, context);
   const { word } = earnMovementStatus(operation);
-  if (word === "withdrawalPending" || word === "withdrawalExpired") {
-    // The request is on record: the provider pays it later, on its own schedule.
+  if (isPendingExit(operation)) {
+    // The request is on record even while SDP checks how it closed.
     return {
       tone: "landed",
       title: t(

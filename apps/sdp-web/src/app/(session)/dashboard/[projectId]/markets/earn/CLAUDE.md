@@ -55,16 +55,17 @@ leaves it, and Active positions keeps its loading rows so an off-shelf holding
 never shows there first. The supported stablecoin total uses the same funding mints
 as the deposit picker for the project's own shelf. A strategy takes its
 deposit mint and can accept funding swaps on mainnet if deposits settle
-atomically. The total appears after discovery. A position's status is its
-newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
-as a word and its reason, or how much a pending withdrawal has pending. The
-reason comes from `earnInFlightReasonKey`, which Activity reads too, so while SDP
-checks how a request closed both say Checking outcome. While a
-withdrawal is under way its exit reads Withdraw more, and one that can be
-cancelled reads Cancel alone, since the record it opens has the other verbs (see
-Pending withdrawals). SDP names a deposit's position only once it lands, so a
-queued or unsigned top-up finds its row by wallet and strategy
-(`earnTopUpPosition`). Every
+atomically. The total appears after discovery.
+
+A position shows its newest active movement from the shared feed
+(`earnInFlightMovementByPosition`) with a reason (`earnInFlightReasonKey`) or
+the amount pending. When a request closes before SDP knows the outcome, the
+position shows only Checking outcome. During a withdrawal the action reads
+Withdraw more. If the user can cancel, the row shows only Cancel. The strategy
+record offers the other actions (see Pending withdrawals).
+
+SDP names a deposit's position only once it lands, so a queued or unsigned
+top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
 Available strategies and Active positions row links to its strategy's record
 (`EarnStrategyRecordRow`: the strategy cell's link covers the row, and controls
 in other cells sit above it with `EARN_ROW_CONTROL`); No longer offered rows
@@ -95,10 +96,9 @@ mark shows USDC; until a payout swap pays, the mark shows the token it leaves,
 so its estimate writes out the one it pays. A withdrawal under way shows what its
 provider is set to pay, marked Estimate (`pendingExitQuote`: the amount observed
 on its request, else the route's quote), or Set when paid over what was requested
-where the provider quotes none. Once it can no longer be paid, or SDP is still
-checking how its request closed, it never shows that estimate
-(`requestPastWaiting`): Amount states what was requested, marked Requested. A row
-SDP is still checking gives Checking outcome as its reason, as the record does.
+where the provider quotes none. Once payment is no longer possible or the
+outcome is uncertain (`requestPastWaiting`), Amount shows the original request
+marked Requested.
 A token with no USD price keeps its own units and says so: SDP records no price
 from the time of a movement, so never value one at today's. Recent activity,
 Needs action and the strategy record keep token amounts
@@ -106,13 +106,19 @@ Needs action and the strategy record keep token amounts
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
-Activity shows just the status label. On a phone it sits under Amount.
-The desktop Status cell keeps the reason in its title.
-The word comes from the status, route and cancellation SDP projects
-(`earnMovementStatus`), never from which fields are present: work SDP moves
-reads Depositing or Withdrawing, work a provider holds Deposit pending or
-Withdrawal pending. Active custody movements open `EarnMovementReviewDialog`.
-The dialog shows settlement once above the details. During cancellation it
+
+Activity shows one status label. On a phone it sits under Amount. Tap a failed
+customer transaction's status to see the reason without opening a custody
+review. Other desktop statuses keep extra context in the cell title.
+
+`earnMovementStatus` uses the operation status, route, cancellation and provider
+request state. Activity, the strategy record and the review share
+`REQUEST_STATE_STATUS`. While SDP checks how a request closed, the row and
+the Status filter say Checking outcome. An open request reads Withdrawal
+pending in the list and Waiting for settlement in the review.
+
+Active custody movements open `EarnMovementReviewDialog`. The dialog shows
+settlement once above the details. During cancellation it
 shows the cancellation so the user can approve it. A recorded movement opens
 its transaction page once it ends. If a custody transaction expired or failed
 before SDP recorded it, the dialog shows the reason. Other rows link to the

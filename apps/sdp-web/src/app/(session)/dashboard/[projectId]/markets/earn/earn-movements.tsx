@@ -1,5 +1,6 @@
 "use client";
 
+import { Popover } from "@base-ui/react/popover";
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
@@ -75,6 +76,7 @@ import {
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
+  earnMovementWordKey,
   isEarnMovement,
   movementSettlement,
   movementTokenAmount,
@@ -83,6 +85,7 @@ import {
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { earnInFlightReasonKey } from "./earn-pending-exit";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
+import { EARN_ROW_CONTROL } from "./earn-strategy-record-row";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
@@ -155,11 +158,8 @@ function earnActivityRow<Strategy extends EarnStrategy>(
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
-  const word = earnMovementStatus(operation);
-  const status = {
-    label: t(`DashboardEarn.movementStatus.${word.word}` as const),
-    tone: word.tone,
-  };
+  const { word, tone } = earnMovementStatus(operation);
+  const status = { label: t(earnMovementWordKey(word)), tone };
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
   const asset = mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint);
   const direction = t(DIRECTION_LABELS[operation.kind]);
@@ -212,7 +212,7 @@ function EarnActivityToolbar({
     const collator = new Intl.Collator(locale, { sensitivity: "base" });
     return EARN_MOVEMENT_WORDS.map((value) => ({
       value,
-      label: t(`DashboardEarn.movementStatus.${value}` as const),
+      label: t(earnMovementWordKey(value)),
     })).sort((left, right) => collator.compare(left.label, right.label));
   }, [locale, t]);
   const wallet = query.wallet && earnActivityWalletValue(query.wallet);
@@ -324,24 +324,19 @@ type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
  * Active custody movements open their review. Recorded movements open their
- * transaction. If a transaction expired or failed before SDP recorded it,
- * the review still has the reason.
+ * transaction. If a custody transaction expired or failed before SDP
+ * recorded it, the review still has the reason.
  */
-function earnRowTarget(
-  row: EarnActivityRow,
-  scope: ReturnType<typeof useActivityScope>
-): EarnRowTarget | null {
+function earnRowTarget(row: EarnActivityRow, canReview: boolean): EarnRowTarget | null {
   const { operation } = row;
-  if (!isEarnOperationTerminal(operation) && canReviewInTreasury(operation, scope))
-    return { kind: "review" };
+  if (!isEarnOperationTerminal(operation) && canReview) return { kind: "review" };
   if (operation.resourceRef?.kind === "earn.movement") {
     return { kind: "transaction", movementId: operation.resourceRef.id };
   }
   if (operation.result?.movementId) {
     return { kind: "transaction", movementId: operation.result.movementId };
   }
-  if (operation.status === "failed" && canReviewInTreasury(operation, scope))
-    return { kind: "review" };
+  if (operation.status === "failed" && canReview) return { kind: "review" };
   return row.record ? { kind: "strategy", record: row.record } : null;
 }
 
@@ -425,6 +420,32 @@ function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
   );
 }
 
+/** Customer failures stay in Activity, outside the custody review flow. */
+function CustomerFailureStatus({ label, reason }: { label: string; reason: string }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        className={cn(
+          EARN_ROW_CONTROL,
+          "min-h-6 cursor-pointer text-inherit underline decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:ring-border-strong"
+        )}
+      >
+        {label}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner className="z-50" sideOffset={4}>
+          <Popover.Popup
+            aria-label={label}
+            className="max-w-64 rounded-lg border border-border-default bg-surface-raised p-3 text-meta text-primary shadow-md"
+          >
+            <Popover.Description className="wrap-anywhere">{reason}</Popover.Description>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 /**
  * One movement with its amount, status, wallet and start time in UTC.
  * The row opens the review or record selected by `earnRowTarget`.
@@ -446,7 +467,14 @@ function EarnActivityRowView({
     anchorRef.current?.scrollIntoView({ block: "center" });
   }, [linked]);
   const { operation } = row;
-  const target = earnRowTarget(row, useActivityScope());
+  const canReview = canReviewInTreasury(operation, useActivityScope());
+  const target = earnRowTarget(row, canReview);
+  const failure = operation.status === "failed" && !canReview ? row.reason : undefined;
+  const status = failure ? (
+    <CustomerFailureStatus label={row.status.label} reason={failure} />
+  ) : (
+    row.status.label
+  );
   const time = formatDateTime(locale, "UTC", operation.createdAt);
   const wallet = row.walletTarget ? (
     <DashboardIdentity target={row.walletTarget} copyAddress={row.address}>
@@ -504,15 +532,15 @@ function EarnActivityRowView({
         <EarnActivityAmount amount={row.amount} />
         {/* Use the gap between columns before wrapping the status on phones. */}
         <StatusText className="-ml-6 block whitespace-normal @2xl:hidden" tone={row.status.tone}>
-          {row.status.label}
+          {status}
         </StatusText>
       </TableCell>
       <TableCell
         className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}
-        title={row.reason}
+        title={failure ? undefined : row.reason}
       >
         <StatusText className="-mr-4 block whitespace-normal" tone={row.status.tone}>
-          {row.status.label}
+          {status}
         </StatusText>
       </TableCell>
       <TableCell
@@ -825,7 +853,7 @@ export interface EarnMovementsProps {
    * clears its Filter, turns to the row's page and marks it.
    */
   link: EarnActivityLink;
-  /** Opens a movement still under way in the review dialog. */
+  /** Opens active custody work or a failure without a recorded movement. */
   onReview: (operation: Operation) => void;
   positions?: readonly EarnVaultPosition[];
   /** The project's own shelf: the strategies the Filter offers. */

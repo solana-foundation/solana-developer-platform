@@ -43,13 +43,14 @@ import {
   deliveredAmount,
   depositInputAmount,
   earnMovementKindKey,
-  earnMovementStatus,
+  earnMovementWordKey,
   failedByExpiry,
   isEarnMovement,
   isPendingExit,
   movementRecoveryRoute,
   movementSettlement,
   providerRequestState,
+  REQUEST_STATE_STATUS,
   returnedShares,
 } from "./earn-movement-status";
 import { sendOperationAction } from "./earn-operation-keys";
@@ -216,22 +217,11 @@ function reviewStatus(operation: Operation, t: ReturnType<typeof useTranslations
   }
   const request = settlementWait && !error ? providerRequestState(operation) : undefined;
   if (request && isEarnMovement(operation)) {
-    const { word, tone } = earnMovementStatus(operation);
-    let key: MessageKey;
-    switch (request) {
-      case "checking":
-        key = "DashboardMarkets.strategyRecord.requestChecking";
-        break;
-      case "waiting":
-        key = "DashboardMarkets.strategyRecord.waitingForSettlement";
-        break;
-      case "ready":
-      case "returning":
-        key = `DashboardEarn.movementStatus.${word}`;
-        break;
-      default:
-        return request satisfies never;
-    }
+    const { word, tone } = REQUEST_STATE_STATUS[request];
+    const key =
+      request === "waiting"
+        ? "DashboardMarkets.strategyRecord.waitingForSettlement"
+        : earnMovementWordKey(word);
     return { label: t(key), tone, settlementWait, error };
   }
   return {

@@ -22,7 +22,7 @@ import { earnStrategyReferenceKey } from "./earn-strategy";
 
 /**
  * How a movement reads in a list: its direction joined to where it stands ("Depositing",
- * "Withdrawal pending"), the design's words, one per key in `DashboardEarn.movementStatus`.
+ * "Withdrawal pending"). Activity filters by the same words it displays.
  */
 export const EARN_MOVEMENT_WORDS = [
   "depositing",
@@ -32,6 +32,7 @@ export const EARN_MOVEMENT_WORDS = [
   "expired",
   "withdrawing",
   "withdrawalPending",
+  "checkingOutcome",
   "withdrawalExpired",
   "withdrawn",
   "withdrawalFailed",
@@ -163,6 +164,22 @@ export type ProviderRequestState =
   | "checking"
   /** It is being cancelled (`isCancellingExit`). */
   | "returning";
+
+/** One label and tone per request state across Activity, Strategies and review. */
+export const REQUEST_STATE_STATUS = {
+  ready: { word: "withdrawalExpired", tone: "attention" },
+  waiting: { word: "withdrawalPending", tone: "progress" },
+  checking: { word: "checkingOutcome", tone: "progress" },
+  returning: { word: "cancelling", tone: "progress" },
+  returned: { word: "cancelled", tone: "neutral" },
+} as const satisfies Record<ProviderRequestState | "returned", EarnMovementStatusText>;
+
+/** Reuse the strategy record's translation while SDP checks a closed request. */
+export function earnMovementWordKey(word: EarnMovementWord): MessageKey {
+  return word === "checkingOutcome"
+    ? "DashboardMarkets.strategyRecord.requestChecking"
+    : `DashboardEarn.movementStatus.${word}`;
+}
 
 /**
  * Where a withdrawal its provider holds stands: the request's own last recorded status, as the API
@@ -450,14 +467,12 @@ export function earnMovementStatus(
     case "submitted":
       word = deposit ? "depositing" : "withdrawing";
       break;
-    case "settling":
-      if (deposit) word = "depositPending";
-      else if (isCancellingExit(operation)) word = "cancelling";
-      else if (!isPendingExit(operation)) word = "withdrawing";
-      else if (operation.result?.withdrawalRequest?.status === "expired_cancelable")
-        return { word: "withdrawalExpired", tone: "attention" };
-      else word = "withdrawalPending";
+    case "settling": {
+      const request = providerRequestState(operation);
+      if (request) return REQUEST_STATE_STATUS[request];
+      word = deposit ? "depositPending" : "withdrawing";
       break;
+    }
     case "completed":
       word = deposit ? "deposited" : "withdrawn";
       break;

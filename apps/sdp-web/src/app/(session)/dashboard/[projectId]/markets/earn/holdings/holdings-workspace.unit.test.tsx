@@ -1285,7 +1285,7 @@ describe("EarnHoldingsWorkspace", () => {
     ["fulfillable", "Withdrawal pending100.00 USDC"],
     ["expired_cancelable", "Withdrawal expired100.00 USDC"],
     ["cancelling", "CancellingWaiting for provider settlement"],
-    ["closed_or_unknown", "Withdrawal pendingChecking outcome"],
+    ["closed_or_unknown", "Checking outcome"],
   ] as const)("says where a %s withdrawal request stands", async (status, reads) => {
     renderWorkspace();
     const exit = testPendingWithdrawal({ id: "live-exit" }, "solver_queue");

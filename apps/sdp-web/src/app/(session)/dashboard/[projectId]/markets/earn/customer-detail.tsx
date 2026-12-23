@@ -32,6 +32,7 @@ import { tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
   earnMovementStatus,
+  earnMovementWordKey,
   formatMovementTickerAmount,
   isEarnMovement,
 } from "./earn-movement-status";
@@ -175,9 +176,7 @@ function CustomerOperations({
                 <p className="break-all text-meta text-secondary">{op.id}</p>
               </div>
               <div>
-                <StatusText tone={status.tone}>
-                  {t(`DashboardEarn.movementStatus.${status.word}`)}
-                </StatusText>
+                <StatusText tone={status.tone}>{t(earnMovementWordKey(status.word))}</StatusText>
                 <p className="text-meta text-secondary">
                   {formatDateTime(locale, zone, op.createdAt)}
                 </p>

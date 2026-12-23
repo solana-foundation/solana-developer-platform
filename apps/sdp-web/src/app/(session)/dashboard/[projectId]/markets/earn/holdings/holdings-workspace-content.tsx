@@ -38,9 +38,9 @@ import {
   type EarnMovement,
   earnInFlightMovementByPosition,
   earnMovementStatus,
+  earnMovementWordKey,
   earnTopUpPosition,
   isWithdrawalPosition,
-  requestPastWaiting,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -242,11 +242,9 @@ function positionStatusText(
     return { word: t("DashboardMarkets.treasury.positionStatusActive"), tone: "positive" };
   }
   const { word, tone } = earnMovementStatus(movement);
-  const text = { word: t(`DashboardEarn.movementStatus.${word}` as const), tone };
+  const text = { word: t(earnMovementWordKey(word)), tone };
   const isPending = word === "withdrawalPending" || word === "withdrawalExpired";
-  // Pending says what it waits on already, so the line under it says how much. While SDP checks
-  // how its request closed there may be nothing left to pay, so it says that instead.
-  if (isPending && pendingExit != null && requestPastWaiting(movement) !== "checking") {
+  if (isPending && pendingExit != null) {
     return {
       ...text,
       reason:

@@ -78,22 +78,19 @@ export function cancellationUnderWay(
 }
 
 /**
- * Why a movement under way stands where it does, as Activity and a Strategies position say under
- * its word: what its status waits on, or its cancellation's while one takes it back. A withdrawal
- * stays `settling` after its request closes, so once SDP is checking the outcome the reason says
- * that, never that the provider has yet to pay.
+ * Extra context for the Activity title and the position row, including what
+ * a cancellation waits on. Expiry and outcome checks already have a label.
  *
  * @param movement - A movement that has not ended (`isEarnMovementInFlight`).
  * @param operations - The shared feed, undefined while it loads.
- * @returns The reason's message key, undefined for an expired withdrawal, whose word says it.
+ * @returns The reason key when the label needs more context.
  */
 export function earnInFlightReasonKey(
   movement: EarnMovement,
   operations: readonly Operation[] | undefined
 ): MessageKey | undefined {
   const request = requestPastWaiting(movement);
-  if (request === "ready") return undefined;
-  if (request === "checking") return "DashboardMarkets.strategyRecord.requestChecking";
+  if (request && request !== "returning") return undefined;
   const { status } = cancellationUnderWay(movement, operations) ?? movement;
   return `DashboardEarn.core.status.${status}`;
 }

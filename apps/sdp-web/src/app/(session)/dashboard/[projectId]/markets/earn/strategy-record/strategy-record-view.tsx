@@ -8,7 +8,7 @@ import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { StatusText, type StatusTone } from "@sdp/ui/status-text";
+import { StatusText } from "@sdp/ui/status-text";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -43,8 +43,10 @@ import {
   LazyEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import {
+  earnMovementWordKey,
   formatMovementTickerAmount,
   isWithdrawalPosition,
+  REQUEST_STATE_STATUS,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -81,7 +83,6 @@ import {
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
@@ -1125,7 +1126,7 @@ function bandCopy(
     case "withdrawing": {
       const word =
         state.count === 1
-          ? t(`DashboardEarn.movementStatus.${state.word}` as const)
+          ? t(earnMovementWordKey(state.word))
           : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count });
       if (state.amount) {
         const amount = formatRecordAmounts([state.amount], locale);
@@ -1562,22 +1563,6 @@ function StrategyRecordWallets({
   );
 }
 
-const REQUEST_STATE_TONES = {
-  ready: "attention",
-  waiting: "progress",
-  checking: "progress",
-  returning: "progress",
-  returned: "neutral",
-} as const satisfies Record<StrategyRecordRequestState, StatusTone>;
-
-const REQUEST_STATE_WORDS = {
-  ready: "DashboardEarn.movementStatus.withdrawalExpired",
-  waiting: "DashboardEarn.movementStatus.withdrawalPending",
-  checking: "DashboardMarkets.strategyRecord.requestChecking",
-  returning: "DashboardEarn.movementStatus.cancelling",
-  returned: "DashboardEarn.movementStatus.cancelled",
-} as const satisfies Record<StrategyRecordRequestState, MessageKey>;
-
 /**
  * The line under a request: who pays it and from when, or what became of it. Only a member who can
  * cancel it is told to.
@@ -1644,6 +1629,7 @@ function StrategyRecordRequests({
       <ul className="flex flex-col" data-strategy-record-requests>
         {requests.map((request) => {
           const { operation, state, walletId } = request;
+          const { word, tone } = REQUEST_STATE_STATUS[state];
           const wallet =
             walletId === undefined
               ? t("DashboardMarkets.treasury.unnamedWallet")
@@ -1660,8 +1646,8 @@ function StrategyRecordRequests({
                 <span className="min-w-0 wrap-anywhere">
                   {formatMovementTickerAmount(operation, locale, t)}
                 </span>
-                <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
-                  {t(REQUEST_STATE_WORDS[state])}
+                <StatusText className="text-meta" tone={tone}>
+                  {t(earnMovementWordKey(word))}
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
