@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { DashboardScopeLoadingScreen } from "@/components/dashboard-loading-screen";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { DashboardWorkspaceProvider } from "@/contexts/dashboard-workspace-context";
-import { NetworkDebugProvider } from "@/contexts/network-debug-context";
 import { getDashboardFlags } from "@/flags/dashboard";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { type DashboardCacheScope, getDashboardCacheScopeKey } from "@/lib/dashboard-cache-scope";
@@ -64,9 +63,7 @@ export default async function ProjectLayout({
           serverDashboardCacheScope={dashboardCacheScope}
           projects={projects}
         >
-          <NetworkDebugProvider>
-            <DashboardShell flags={flags}>{children}</DashboardShell>
-          </NetworkDebugProvider>
+          <DashboardShell flags={flags}>{children}</DashboardShell>
         </DashboardWorkspaceProvider>
       </DashboardUrlStateProvider>
     );

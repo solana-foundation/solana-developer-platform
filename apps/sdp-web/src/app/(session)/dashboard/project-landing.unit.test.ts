@@ -63,9 +63,6 @@ vi.mock("@/lib/quick-start-server", () => ({ loadQuickStartStatus: async () => n
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   DashboardWorkspaceProvider: dashboardShell.DashboardWorkspaceProvider,
 }));
-vi.mock("@/contexts/network-debug-context", () => ({
-  NetworkDebugProvider: dashboardShell.passThrough,
-}));
 vi.mock("@/components/dashboard-shell", () => ({ DashboardShell: dashboardShell.passThrough }));
 
 import ProjectLayout from "./[projectId]/layout";
