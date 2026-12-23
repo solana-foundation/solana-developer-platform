@@ -7,7 +7,12 @@ import { address, createNoopSigner } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { describe, expect, it } from "vitest";
 import { SdpWisdomTreeError } from "./errors";
-import { fakeReader, tokenAccountData, wtgxxMintAccountData } from "./fixtures.test-helper";
+import {
+  fakeReader,
+  pausedWtgxxMintAccountData,
+  tokenAccountData,
+  wtgxxMintAccountData,
+} from "./fixtures.test-helper";
 import { parseFundMint } from "./mint";
 import { buildWisdomTreeDepositPlan, buildWisdomTreeRedemptionPlan, verifyFundMint } from "./plan";
 import { encodeWisdomTreeFundTokenAccount } from "./token-account";
@@ -103,22 +108,7 @@ describe("verifyFundMint", () => {
       )
     ).rejects.toThrowError(/not initialized/);
 
-    const paused = wtgxxMintAccountData();
-    const view = new DataView(paused.buffer, paused.byteOffset, paused.byteLength);
-    let offset = 166;
-    let found = false;
-    while (offset + 4 <= paused.length) {
-      const extensionType = view.getUint16(offset, true);
-      const length = view.getUint16(offset + 2, true);
-      const bodyStart = offset + 4;
-      if (extensionType === 26) {
-        paused[bodyStart + 32] = 1;
-        found = true;
-        break;
-      }
-      offset = bodyStart + length;
-    }
-    expect(found).toBe(true);
+    const paused = pausedWtgxxMintAccountData();
     expect(parseFundMint(paused).paused).toBe(true);
     // A pause is a caller-fixable refusal, not registry drift: the deposit
     // build answers DEPOSIT_REFUSED and the redemption build WITHDRAW_REFUSED.

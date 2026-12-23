@@ -1,4 +1,5 @@
 import {
+  supportsDepositEligibility,
   supportsProviderSettlement,
   supportsVaultProviderOrderWithdraw,
 } from "@sdp/earn/capabilities";
@@ -1387,6 +1388,33 @@ describe("custody proposal recovery", () => {
     expect(mocks.readProposal).toHaveBeenCalledTimes(3);
     expect(mocks.eligibility).toHaveBeenCalledOnce();
   });
+
+  it.each(["custody", "wallet"])(
+    "stops a signed %s deposit when WisdomTree pauses the fund",
+    async (signer) => {
+      const client = resolveEarnExecutionClient(env, "wisdomtree", createVaultDeadline());
+      if (!client || !supportsDepositEligibility(client)) throw new Error("Missing deposit check");
+      mocks.eligibility.mockRestore();
+      mocks.resolveClient.mockReturnValue(client);
+      const pause = Object.assign(new Error("Fund is paused"), { code: "DEPOSIT_REFUSED" });
+      vi.spyOn(client, "checkDepositEligibility").mockRejectedValue(pause);
+      if (signer === "custody") {
+        useExistingProposal();
+        mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+      } else {
+        walletBuild();
+        claim.attempt.signedTransaction = signed;
+      }
+      target.provider = "wisdomtree";
+      target.vault_address = WISDOMTREE_FUNDS[0].mint;
+
+      const refusal = { code: "DEPOSIT_REFUSED", message: pause.message };
+      expect(await advance()).toMatchObject({ error: refusal });
+      expect(mocks.restrict).toHaveBeenCalledWith(scope, claim, refusal);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
 
   it("retains an approved signature when issuer eligibility is lost during approval", async () => {
     useExistingProposal();

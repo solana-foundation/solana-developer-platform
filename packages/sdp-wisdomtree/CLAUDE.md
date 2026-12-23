@@ -88,9 +88,9 @@ create durable holds; corrected issuer reports need no manual hold release.
 
 ## Deposit eligibility and fund transfers
 
-`checkDepositEligibility` is the whole deposit gate: the wallet holds the
-issuer's on-chain credential, and any WTGXX account it has is unfrozen. It reads
-only Solana by design: no Connect call, API key or SDP customer link. The
+Deposits require an active fund mint, a valid on-chain credential and an
+unfrozen WTGXX account if one exists. `checkDepositEligibility` reads only
+Solana. It needs no Connect call, API key or SDP customer link. The
 [onboarding guide](../../docs/architecture/wisdomtree-onboarding.md#purchase-eligibility)
 covers what the credential doesn't prove and what still needs Connect.
 
@@ -112,14 +112,13 @@ Builds read every account they can name up front in one `getAccounts` request
 on-receipt fund ATA, ExtraAccountMetaList, owner fund ATA). Hook resolution
 reads through that snapshot and fetches any other seed account once.
 
-## Build-time mint verification
+## Mint verification
 
-`verifyFundMint` compares the LIVE mint (owner program, initialized/paused
-state, decimals, hook program) against the measured registry in
-`@sdp/types/wisdomtree-programs` before any plan is built — builder truth for
-a vaultless provider. The registry is measurements, not docs: every fund row
-was decoded from the mainnet mint account (`fixtures.test-helper.ts` carries
-the verbatim WTGXX image the tests parse).
+`verifyFundMintAccount` checks the mint's owner program, initialization,
+pause state, decimals and transfer hook against `@sdp/types/wisdomtree-programs`.
+Builders and the check before the first deposit broadcast share this guard.
+Each registry entry comes from a decoded mainnet mint. The tests use the
+WTGXX mint captured in `fixtures.test-helper.ts`.
 
 ## Verify against a live Connect tenant
 

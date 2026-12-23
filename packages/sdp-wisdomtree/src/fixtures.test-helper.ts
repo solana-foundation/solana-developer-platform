@@ -17,6 +17,22 @@ export function wtgxxMintAccountData(): Uint8Array {
   return Uint8Array.from(Buffer.from(WTGXX_MINT_ACCOUNT_BASE64, "base64"));
 }
 
+/** Pause the captured mint using its Token-2022 Pausable extension. */
+export function pausedWtgxxMintAccountData(): Uint8Array {
+  const data = wtgxxMintAccountData();
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let offset = 166;
+  while (offset + 4 <= data.length) {
+    const body = offset + 4;
+    if (view.getUint16(offset, true) === 26) {
+      data[body + 32] = 1;
+      return data;
+    }
+    offset = body + view.getUint16(offset + 2, true);
+  }
+  throw new Error("WTGXX fixture has no Pausable extension");
+}
+
 /** A minimal 165-byte SPL token-account image holding `baseUnits` (u64 LE at offset 64). */
 export function tokenAccountData(baseUnits: bigint): Uint8Array {
   const data = new Uint8Array(165);

@@ -15,7 +15,7 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     operationId: "getEarnDepositEligibility",
     summary: "Check deposit wallet eligibility",
     description:
-      "Checks whether a custody wallet can deposit into a strategy. This result is advisory. SDP checks again at preparation and before broadcast, including after custody approval. Dashboard sessions can use swapMints to check funding routes.",
+      "Checks custody wallet eligibility. SDP rechecks at preparation and before broadcast, including after approval. Paused funds return 400 with `provider_refused`. Dashboard sessions can check routes with `swapMints`.",
     tags: ["Earn"],
     [DOCS_GROUP]: EARN_GROUPS.onboarding,
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
