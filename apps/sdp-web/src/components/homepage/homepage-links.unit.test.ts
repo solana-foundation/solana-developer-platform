@@ -1,8 +1,10 @@
 import { DEFAULT_SDP_AI_LLMS_URL } from "@sdp/types/site";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SIGN_IN_PATH } from "@/lib/clerk-config";
+import { normalizeWorkspaceReturnPath } from "@/lib/workspace-loading";
 import {
   DASHBOARD_PATH,
+  dashboardPageHref,
   externalLinkProps,
   homepageSectionHref,
   resolveHomepageLinks,
@@ -64,6 +66,17 @@ describe("resolveHomepageLinks", () => {
     const links = resolveHomepageLinks({ openSignup: true, ...labels });
 
     expect(links.llms).toBe("https://preview.example/docs/ai/llms.txt");
+  });
+});
+
+describe("dashboardPageHref", () => {
+  it("goes through the bare dashboard, which reads the page back", () => {
+    const link = new URL(dashboardPageHref("/dashboard/markets/earn"), "https://sdp.test");
+
+    expect(link.pathname).toBe(DASHBOARD_PATH);
+    expect(normalizeWorkspaceReturnPath(link.searchParams.getAll("return_to"))).toBe(
+      "/dashboard/markets/earn"
+    );
   });
 });
 

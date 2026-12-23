@@ -9,6 +9,17 @@ import { resolveDocsUrl } from "@/lib/docs-url";
 /** Where a signed-in visitor goes instead of the sign-in and sign-up forms. */
 export const DASHBOARD_PATH = "/dashboard";
 
+/**
+ * A dashboard page's address from a page outside every Project: the bare dashboard picks the
+ * visitor's Project and goes on to the page.
+ *
+ * @param page - The page's path, as the dashboard's own routes spell it.
+ * @returns The address.
+ */
+export function dashboardPageHref(page: `${typeof DASHBOARD_PATH}/${string}`): string {
+  return `${DASHBOARD_PATH}?return_to=${encodeURIComponent(page)}`;
+}
+
 /** The public pages that share the bar and the footer. */
 export type SitePage = "home" | "earn";
 
@@ -31,8 +42,8 @@ export function homepageSectionHref(page: SitePage, section: string): string {
  * signed-out visitor is sent through sign-in by the dashboard's own guard.
  */
 export const SECTION_LINKS = {
-  issuance: "/dashboard/issuance",
-  markets: "/dashboard/markets",
+  issuance: dashboardPageHref("/dashboard/issuance"),
+  markets: dashboardPageHref("/dashboard/markets"),
   // TODO: no page, redirect or rewrite serves /policies yet, so this link ends on a missing page
   // after sign-in. Point it at the policy documentation or create the page.
   policies: "/policies",
