@@ -44,7 +44,11 @@ export async function readEarnRecoveryHealth(
   }>(
     `WITH obligations AS (
       SELECT 'operations' AS queue,
-        EXTRACT(EPOCH FROM MIN(operation.next_check_at)) AS due_epoch_seconds,
+        -- A pinned withdrawal has its own deadline even between scan leases.
+        EXTRACT(EPOCH FROM LEAST(MIN(operation.next_check_at), (
+          SELECT MIN(owner_scan_waiting_since) + interval '2 hours' FROM operations
+          WHERE environment = ? AND status = 'prepared' AND owner_scan_waiting_since IS NOT NULL
+        ))) AS due_epoch_seconds,
         0::bigint AS unreadable_timestamp_count
       FROM operations operation
       WHERE operation.environment = ? AND operation.next_check_at <= now()
@@ -143,7 +147,7 @@ export async function readEarnRecoveryHealth(
       SELECT 'provider_unreported', 0, COUNT(*), 0
       FROM earn_movements WHERE environment = ? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
         AND ${EARN_PROVIDER_REPORT_STATUS_SQL} = 'unreported'`,
-    Array.from({ length: 11 }, () => environment)
+    Array.from({ length: 12 }, () => environment)
   );
   return rows.map((row) => ({
     queue: row.queue,

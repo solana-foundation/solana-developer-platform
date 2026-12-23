@@ -20,7 +20,9 @@ import {
   holdOwnerCandidate,
   type OwnerTransactionScan,
   pinOwnerCandidate,
+  waitsForEarlierDeposit,
 } from "@/db/repositories/earn-owner-transaction-scans";
+import type { EarnWalletTransactionRow } from "@/db/repositories/earn-wallet-transactions.repository";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { internalError } from "@/lib/errors";
 import { isEarnEnabled } from "@/lib/feature-flags";
@@ -115,6 +117,7 @@ export async function observeOwnerTransactions(env: Env) {
 
   async function nextStep(scan: OwnerTransactionScan) {
     let head = scan.owner_scan_head_signature;
+    let headSlot = scan.owner_scan_head_slot;
     const cursor = (
       status: EarnOwnerTransactionScanStatus,
       before: string | null,
@@ -127,6 +130,7 @@ export async function observeOwnerTransactions(env: Env) {
       status,
       before,
       head,
+      headSlot,
     });
     const check = (
       status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
@@ -157,7 +161,10 @@ export async function observeOwnerTransactions(env: Env) {
       case "final_pass": {
         const page = await history(scan);
         if (page === null || (!page.length && stage === "ready")) return null;
-        head ??= page[0]?.signature ?? scan.owner_scan_until_signature;
+        if (head === null) {
+          head = page[0]?.signature ?? scan.owner_scan_until_signature;
+          headSlot = page[0]?.slot.toString() ?? scan.owner_scan_until_slot;
+        }
         const match = findCandidate(scan, page);
         const next = EARN_OWNER_SCAN_TRANSITIONS[stage];
         if (match === null) return cursor(next.exhausted, null);
@@ -168,12 +175,40 @@ export async function observeOwnerTransactions(env: Env) {
           stage === "final_pass" && match.blockTime === null
             ? EARN_OWNER_SCAN_TRANSITIONS.final_pass.undated
             : next.match;
-        const pinned = await pinOwnerCandidate(db, scan, head ?? match.signature, status, match);
+        const pinned = await pinOwnerCandidate(
+          db,
+          scan,
+          { signature: head ?? match.signature, slot: headSlot },
+          status,
+          match
+        );
         return pinned ? check(status, match) : null;
       }
       default:
         throw internalError(`Unknown Earn owner transaction scan status: ${stage satisfies never}`);
     }
+  }
+
+  /** Already recorded, or an exit from discovered shares that waits for earlier
+   * deposits it may spend. Waiting makes no RPC call. The pinned receipt retries
+   * at the next lease. */
+  async function skipsReceipt(
+    scan: OwnerTransactionScan,
+    built: EarnWalletTransactionRow,
+    slot: Slot
+  ) {
+    if (built.movement_id !== null) return true;
+    if (built.direction !== "withdrawal" || built.position_id !== null) return false;
+    const waiting = await waitsForEarlierDeposit(db, scan, slot);
+    if (waiting)
+      logEvent("info", {
+        event: "sdp_api_earn_owner_withdrawal_waiting",
+        wait_seconds: scan.wait_seconds ?? 0,
+        operation_id: scan.id,
+        environment: scan.environment,
+        provider: built.provider,
+      });
+    return waiting;
   }
 
   const results = await mapSettledWithConcurrency(scans, 8, async (scan) => {
@@ -184,8 +219,8 @@ export async function observeOwnerTransactions(env: Env) {
       { organizationId: scan.organization_id, projectId: scan.project_id, custodyWalletId: null },
       scan.build_id
     );
-    if (built.movement_id !== null) return null;
     const { signature: id, slot } = step.candidate;
+    if (await skipsReceipt(scan, built, slot)) return null;
     const receipt = await receipts(id, () => getTransactionWithReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerReceipt(
