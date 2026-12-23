@@ -236,20 +236,6 @@ describe("VedaEarnClient.declaredSupport", () => {
     assert.deepEqual([...VEDA_DEPOSIT_TOKEN_SYMBOLS], [...client.declaredSupport.depositTokens]);
   });
 
-  /**
-   * `rwa` is the filter an integrator uses to find instruments with real-world
-   * backing, so claiming it is SDP vouching rather than quoting. Nothing Veda
-   * publishes on-chain establishes it, so the envelope must not carry it — this
-   * is the same rule that keeps every Kamino snapshot `defi`.
-   */
-  it("does not claim the rwa source kind", () => {
-    assert.deepEqual(client.declaredSupport.sourceKinds, ["defi"]);
-    assert.equal(
-      isStrategyWithinDeclaredSupport(client.declaredSupport, snapshot({ sourceKind: "rwa" })),
-      false
-    );
-  });
-
   it("admits a USDC vault on either cluster", () => {
     for (const mint of [USDC_DEVNET, USDC_MAINNET]) {
       assert.equal(
@@ -382,7 +368,7 @@ describe("decodeAssetData", () => {
 });
 
 describe("VedaEarnClient.listStrategies", () => {
-  it("publishes both PRIME vaults with their names, exact assets and queued liquidity", async () => {
+  it("publishes both PRIME vaults as RWAs with their exact assets and queued liquidity", async () => {
     stubRpc({
       genesis: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
       accounts: VEDA_MAINNET_VAULTS.map((vault) =>
@@ -410,6 +396,7 @@ describe("VedaEarnClient.listStrategies", () => {
       const strategy = strategies.find((row) => row.providerReference === vault.vaultStateAddress);
       assert.ok(strategy);
       assert.equal(strategy.name, vault.name);
+      assert.equal(strategy.sourceKind, "rwa");
       assert.equal(strategy.shareMint, vault.shareMint);
       assert.equal(strategy.hostCluster, "mainnet-beta");
       assert.equal(strategy.liquidityTerm, "delayed");
@@ -507,7 +494,7 @@ describe("VedaEarnClient.listStrategies", () => {
     });
   });
 
-  it("maps a vault to a snapshot", async () => {
+  it("keeps the devnet Test Vault classified as DeFi", async () => {
     stubRpc({
       accounts: [encodeBoringVault()],
       assets: [{ pubkey: "asset-1", data: encodeAssetData(USDC_DEVNET) }],

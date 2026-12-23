@@ -1704,6 +1704,57 @@ describe("Earn position detail", () => {
       });
     }
   );
+
+  it("returns a closed tracked holding through its discovered ID", async () => {
+    const strategy = await seedStrategy("closed-discovered");
+    const position = await seedPosition({ reference: "closed-discovered" });
+    const ledger = createPostgresEarnMovementsRepository(getDb(env));
+    await ledger.advanceVaultMovement({
+      movementId: position.movementId,
+      organizationId: tenant.org.id,
+      toStatus: "finalized",
+      confirmedAt: "2026-11-24T00:00:00.000Z",
+      settledAt: "2026-11-24T00:00:00.000Z",
+    });
+    await getDb(env).execute("UPDATE earn_positions SET closed_at = ? WHERE id = ?", [
+      "2026-11-24 00:00:00",
+      position.id,
+    ]);
+    await getDb(env).execute("UPDATE earn_movements SET signature = ? WHERE id = ?", [
+      "3".repeat(88),
+      position.movementId,
+    ]);
+    rpc.answer("getSignatureStatuses", {
+      value: [{ slot: 105, confirmations: null, confirmationStatus: "finalized", err: null }],
+    });
+    readVaultPositions.mockImplementationOnce(async () => {
+      observeRpcRead(
+        { method: "getAccountInfo" },
+        { result: { context: { slot: 105 }, value: null } }
+      );
+      return [
+        {
+          owner: OWNER,
+          providerReference: "closed-discovered",
+          cluster: "devnet",
+          tokenMint: TOKEN,
+          shareMint: SHARE,
+          shares: "0",
+          withdrawableShares: "0",
+          tokenValue: "0",
+        },
+      ];
+    });
+    const id = encodeDiscoveredEarnPositionLocator({
+      strategyId: strategy.id,
+      source: { ownerAddress: OWNER },
+    });
+    const response = await get(`positions/${id}?afterMovementIds=${position.movementId}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: { id: position.id, shares: "0", closedAt: "2026-11-24T00:00:00.000Z" },
+    });
+  });
 });
 
 describe("Earn position earnings", () => {

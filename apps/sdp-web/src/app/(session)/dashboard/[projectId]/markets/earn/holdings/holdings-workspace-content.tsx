@@ -40,6 +40,7 @@ import {
   earnMovementStatus,
   earnTopUpPosition,
   isWithdrawalPosition,
+  requestPastWaiting,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -50,7 +51,7 @@ import {
 import {
   canCancelWithdrawal,
   cancellableWithdrawal,
-  cancellationUnderWay,
+  earnInFlightReasonKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
@@ -242,8 +243,10 @@ function positionStatusText(
   }
   const { word, tone } = earnMovementStatus(movement);
   const text = { word: t(`DashboardEarn.movementStatus.${word}` as const), tone };
-  // Pending says what it waits on already, so the line under it says how much.
-  if ((word === "withdrawalPending" || word === "withdrawalExpired") && pendingExit != null) {
+  const isPending = word === "withdrawalPending" || word === "withdrawalExpired";
+  // Pending says what it waits on already, so the line under it says how much. While SDP checks
+  // how its request closed there may be nothing left to pay, so it says that instead.
+  if (isPending && pendingExit != null && requestPastWaiting(movement) !== "checking") {
     return {
       ...text,
       reason:
@@ -252,9 +255,8 @@ function positionStatusText(
           : formatTokenValue(pendingExit.tokenValue, tokenMint, locale),
     };
   }
-  // While a withdrawal is being cancelled, what the cancellation waits on is the reason.
-  const { status } = cancellationUnderWay(movement, operations) ?? movement;
-  return { ...text, reason: t(`DashboardEarn.core.status.${status}` as const) };
+  const reason = earnInFlightReasonKey(movement, operations);
+  return { ...text, reason: reason && t(reason) };
 }
 
 function HoldingsPositionBalanceCell({

@@ -2,6 +2,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { getBase58Decoder } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
+import { insertNetworkFee } from "@/db/repositories/earn-network-fees.repository";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createOperationsRepository,
@@ -323,6 +324,44 @@ describe("operator redemption release recovery", () => {
       attestation: input.attestation,
       signature: SIGNATURE,
     });
+  });
+  /** The release's receipt with its fee. A read can come back before the block has a time. */
+  const paid = (blockTime: string | null) => async () => ({
+    ...receipt(),
+    fee: 5_000n,
+    accountKeys: [OWNER],
+    blockTime,
+  });
+  const fees = () =>
+    getDb(env).queryMany(
+      "SELECT attempt_id, lamports, landed_at FROM operation_attempt_network_fees"
+    );
+  const datedFee = () => [
+    { attempt_id: input.attemptId, lamports: 5_000, landed_at: new Date(1_700_000_000_000) },
+  ];
+  it("dates the fee settlement stored without one, from the receipt it verifies", async () => {
+    await insertNetworkFee(getDb(env), {
+      attemptId: input.attemptId,
+      organizationId: scope.organizationId,
+      lamports: "5000",
+      feePayer: OWNER,
+      blockTime: null,
+    });
+    await scoped(() => recoverCurrentRedemptionRelease(env, input, credential, paid("1700000000")));
+    expect(await fees()).toEqual(datedFee());
+  });
+  it("dates the fee when the outcome repair reads the release again", async () => {
+    await scoped(() => recoverCurrentRedemptionRelease(env, input, credential, paid(null)));
+    expect(await fees()).toMatchObject([{ attempt_id: input.attemptId, landed_at: null }]);
+    await scoped(() =>
+      repairRedemptionReleaseOutcomes(
+        env,
+        scope.environment,
+        Date.now() + 1_800_000,
+        paid("1700000000")
+      )
+    );
+    expect(await fees()).toEqual(datedFee());
   });
   it("replays the same completed identity without another receipt read or audit", async () => {
     const read = vi.fn(async () => receipt());

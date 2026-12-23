@@ -1819,7 +1819,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists strategies and rates. Check `fundable` and `capabilities.deposit`. By default, mainnet discovery applies the [minimum vault size](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size) except for Veda."
+            "description": "Lists strategies and their rates. Deposit only where `capabilities.deposit` is `true`. See [choosing a strategy](https://platform.solana.com/docs/earn/strategies#pick-one-that-accepts-deposits)."
           }
         },
         {
@@ -1857,7 +1857,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/deposit",
-            "description": "Veda skips the [mainnet TVL floor](https://platform.solana.com/docs/earn/strategies#minimum-mainnet-vault-size). Review `terms.providerFee` and follow `nextAction`. Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet).",
+            "description": "Builds a deposit without signing or sending it. Review `terms`, then follow `nextAction`. If you [broadcast it yourself](https://platform.solana.com/docs/earn/deposits#broadcast-from-your-wallet), keep the memo.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"source\": {\n    \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n  },\n  \"amount\": {\n    \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n    \"value\": \"100\"\n  }\n}",
@@ -1886,7 +1886,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/withdraw",
-            "description": "Prepares a withdrawal net of fees and queue discounts. To take one back later, [cancel it](https://platform.solana.com/docs/earn/withdrawals#cancel-a-pending-withdrawal). Keep the memo for [direct broadcasts](https://platform.solana.com/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
+            "description": "Builds a withdrawal without signing or sending it. Review `terms`, then follow `nextAction`. If you [broadcast it yourself](https://platform.solana.com/docs/earn/withdrawals#broadcast-an-instant-withdrawal), keep the memo.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"amount\": {\n    \"kind\": \"all\"\n  }\n}",
@@ -1933,10 +1933,10 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/submit",
-            "description": "Send `signedTransaction` even if the owner already broadcast the queued withdrawal cancellation. For custody wallets, omit it and follow the [approval instructions](https://platform.solana.com/docs/earn/integration-details#async-custody-execution).",
+            "description": "Submits a prepared operation, then tracks it. Send the owner's signed transaction, or omit `signedTransaction` for [custody](https://platform.solana.com/docs/earn/integration-details#async-custody-execution).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"actionId\": \"opa_example\",\n  \"version\": 1,\n  \"signedTransaction\": \"AQ==\"\n}",
+              "raw": "{\n  \"actionId\": \"opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40\",\n  \"version\": 1,\n  \"signedTransaction\": \"AQ==\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1962,7 +1962,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/refresh",
-            "description": "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
+            "description": "Rebuilds a preparation with new terms or another withdrawal route. Review it again before submitting. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) a transaction an owner has to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actionId\": \"opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2\",\n  \"version\": 1,\n  \"optionId\": \"solver_queue\"\n}",
@@ -1991,7 +1991,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/cancel",
-            "description": "Cancels an operation whose `canCancel` is true. Once a provider holds the withdrawal, this instead returns a second operation, whose transaction [takes it back](https://platform.solana.com/docs/earn/withdrawals#cancel-a-pending-withdrawal).",
+            "description": "Cancels an operation while `canCancel` is `true`. If a provider already holds the withdrawal, you get a second operation whose transaction [takes it back](https://platform.solana.com/docs/earn/withdrawals#cancel-a-pending-withdrawal).",
             "body": {
               "mode": "raw",
               "raw": "{}",

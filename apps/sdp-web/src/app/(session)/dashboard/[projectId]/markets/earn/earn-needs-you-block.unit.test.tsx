@@ -267,7 +267,7 @@ describe("EarnNeedsYouBlock", () => {
     window.history.replaceState(
       null,
       "",
-      `${EARN}?scope=customers&activitySearch=abc&activityKind=earn.deposit&activityStrategy=old&activityStatus=failed&activityPage=3&transaction=previous`
+      `${EARN}?scope=customers&activityWallet=abc&activityKind=earn.deposit&activityStrategy=old&activityStatus=failed&activityPage=3&transaction=previous`
     );
     fireEvent.click(screen.getByRole("link", { name: "Show all activity" }));
     expect(window.location.search).toBe("?scope=organization&tab=movements");

@@ -17,6 +17,7 @@ const FLAG_CAPS = {
   homepageOpenSignup: "uncapped",
   sandboxOnBeta: "uncapped",
   betaLabel: "uncapped",
+  termsAcceptanceGate: "uncapped",
   rampProviderMoonpay: { rampProvider: "moonpay" },
   rampProviderStripe: { rampProvider: "stripe" },
 } as const satisfies Record<keyof DashboardFlags, FlagCap>;
@@ -89,7 +90,12 @@ describe("defineDashboardFlags", () => {
   it("keeps uncapped flags on Vercel's decision on stable", async () => {
     const values = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY));
     const delegated = Object.keys(FLAG_CAPS).filter((name) => !EXCLUDED_FROM_STABLE.includes(name));
-    expect(delegated.sort()).toEqual(["betaLabel", "homepageOpenSignup", "sandboxOnBeta"]);
+    expect(delegated.sort()).toEqual([
+      "betaLabel",
+      "homepageOpenSignup",
+      "sandboxOnBeta",
+      "termsAcceptanceGate",
+    ]);
     for (const name of delegated) {
       expect(values[name], name).toBe(true);
     }

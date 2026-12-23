@@ -47,6 +47,7 @@ import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
 } from "@/services/earn/execution-registry";
+import { recordNetworkFee } from "@/services/earn/network-fees";
 import { epochSecondsIso } from "@/services/earn/provider-lifecycle-time";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
@@ -572,6 +573,7 @@ export async function reconcileAction(
   if (status?.confirmationStatus === "finalized") {
     const receipt = await finalizedQueueTransaction(chain.rpc, actionRow.signature);
     if (!receipt?.meta || receipt.meta.err === undefined) return "unchanged";
+    await recordActionFee(env, actionRow, receipt);
     if (receipt.meta.err !== null) {
       await failAction(ledger, actionRow, describeError(receipt.meta.err));
       return "failed";
@@ -876,6 +878,7 @@ async function recoverFinalizedReceipt(
   if (!transaction.meta || transaction.meta.err === undefined) {
     throw new Error(`Queued withdrawal action ${actionRow.id} has no historical execution result`);
   }
+  await recordActionFee(env, actionRow, transaction);
   if (transaction.meta.err !== null) {
     await failAction(ledger, actionRow, describeError(transaction.meta.err));
     return "failed";
@@ -960,6 +963,23 @@ async function finalizedQueueTransaction(
   if (transaction !== null && transaction.transaction?.signatures?.[0] !== signature)
     throw new Error("Queued withdrawal receipt does not match the requested signature");
   return transaction;
+}
+
+function recordActionFee(
+  env: Env,
+  action: EarnVaultWithdrawalRequestActionRow,
+  receipt: FinalizedQueueReceipt
+): Promise<void> {
+  return recordNetworkFee(
+    env,
+    { id: action.client_request_id, organizationId: action.organization_id },
+    {
+      fee: receipt.meta?.fee,
+      // A receipt without its message still settles. Its fee stays unknown.
+      accountKeys: receipt.transaction.message?.accountKeys,
+      blockTime: receipt.blockTime,
+    }
+  );
 }
 
 async function transactionObservation(

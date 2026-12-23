@@ -223,7 +223,8 @@ export interface UnprovenRedemptionRelease
   release_amount: string;
   intermediate_mint: string;
   release_creation_signature: string;
-  /** The accepted release's own transaction signature. */
+  /** The accepted attempt that sent the release, and its transaction signature. */
+  attempt_id: string;
   signature: string;
 }
 
@@ -555,7 +556,7 @@ export function createCurrentRedemptionReleaseRepository(
          SELECT claimed.id, claimed.organization_id, claimed.environment, claimed.provider,
            claimed.vault_address, claimed.request_address, claimed.owner_address,
            claimed.share_decimals, claimed.asset_decimals, claimed.release_amount, claimed.intermediate_mint,
-           claimed.release_creation_signature, attempt.signature
+           claimed.release_creation_signature, attempt.id AS attempt_id, attempt.signature
          FROM claimed
          JOIN operation_attempts attempt ON attempt.id = claimed.consumed_attempt_id
            AND attempt.organization_id = claimed.organization_id

@@ -23,13 +23,25 @@ describe("Earn API contract coverage", () => {
             .filter(([method]) => ["get", "post", "put", "patch", "delete"].includes(method))
             .map(([method, operation]) => {
               expect(operation).toHaveProperty("operationId");
-              expect(operation).toHaveProperty("responses.200");
+              if (path.endsWith("/documents")) {
+                expect(operation).toHaveProperty("responses.201");
+                expect(operation).not.toHaveProperty("responses.200");
+              } else {
+                expect(operation).toHaveProperty("responses.200");
+              }
               expect(operation).not.toHaveProperty("responses.410");
               return `${method.toUpperCase()} ${path}`;
             })
         )
     );
     expect([...documented].sort()).toEqual([...runtime].sort());
+  });
+
+  it("documents missing wallets and out-of-scope movements on both position reads", () => {
+    const { paths } = createPublicOpenApiDocument({ releaseChannel: "beta" });
+    for (const path of ["/v1/earn/positions", "/v1/earn/positions/{positionId}"]) {
+      expect(paths[path].get?.responses, path).toHaveProperty("404");
+    }
   });
 
   it("documents customer identity and legacy rows only on dashboard reads", () => {
@@ -40,6 +52,7 @@ describe("Earn API contract coverage", () => {
       expect(JSON.stringify(published)).not.toContain(`"${field}"`);
     }
     expect(published.paths["/v1/earn/customer-reference"]).toBeUndefined();
+    expect(published.paths["/v1/earn/customer-totals"]).toBeUndefined();
   });
 
   it("authenticates every Earn operation and publishes only the core group", () => {
@@ -91,6 +104,11 @@ describe("Earn API contract coverage", () => {
       for (const method of ["get", "post", "put"] as const) {
         const operation = item[method];
         if (!operation) continue;
+        if (method !== "get") {
+          for (const status of [400, 409, 413, 422]) {
+            expect(operation.responses, `${method} ${path}`).toHaveProperty(String(status));
+          }
+        }
         operationCount += 1;
         const group = operation[DOCS_GROUP];
         expect(Object.values(EARN_GROUPS)).toContain(group);
@@ -98,7 +116,7 @@ describe("Earn API contract coverage", () => {
       }
     }
     expect([...groups].sort()).toEqual(Object.values(EARN_GROUPS).sort());
-    expect(operationCount).toBe(18);
+    expect(operationCount).toBe(19);
 
     const corePaths = Object.entries(internal.paths)
       .filter(

@@ -121,6 +121,19 @@ export function defineDashboardFlags({
     ],
   });
 
+  const termsAcceptanceGate = flag<boolean, DashboardFlagEntities>({
+    key: "terms-acceptance-gate",
+    adapter: vercel(),
+    identify,
+    defaultValue: flagDefault("SDP_FLAG_TERMS_ACCEPTANCE_GATE", true),
+    description:
+      "Emergency off switch for the Terms of Use screen. The terms' start date in code turns it on; nothing needs setting here.",
+    options: [
+      { value: false, label: "Not enforced" },
+      { value: true, label: "Acceptance required" },
+    ],
+  });
+
   const rampProviderMoonpay = rampProviderFlag("moonpay", "MoonPay");
   const rampProviderStripe = rampProviderFlag("stripe", "Stripe");
 
@@ -128,6 +141,7 @@ export function defineDashboardFlags({
     homepageOpenSignup,
     sandboxOnBeta,
     betaLabel,
+    termsAcceptanceGate,
     rampProviderMoonpay,
     rampProviderStripe,
   };

@@ -73,7 +73,8 @@ browser cache timestamps in explicitly named Unix-millisecond fields. See the
 
 A date a viewer reads is formatted in their zone, passed as `timeZone`:
 `useTimeZone()` in a client component, `await getRequestTimeZone()` on the
-server (`src/i18n`). Left to the environment, the server formats in UTC and
+server (`src/i18n`). Only a time labelled UTC, for everyone to read alike, passes
+`"UTC"`. Left to the environment, the server formats in UTC and
 the browser in the viewer's zone, and the page fails to hydrate. The browser
 stores its zone in the `sdp-time-zone` cookie so the server renders the next
 page in it; without the cookie the server renders UTC and `useTimeZone`
@@ -90,7 +91,10 @@ clock every `intervalMs` while mounted.
 A catalog value is a plain `{name}` template: `translate` renders no ICU, and
 `src/i18n/messages.unit.test.ts` rejects `plural` or `select` in any catalog. A
 count takes a singular key beside its plural one (`entriesOne` beside
-`entries`), picked with `count === 1`, in `messages/en` only.
+`entries`), picked with `count === 1`, in `messages/en` only. A string whose
+meaning changes takes a new key: the release job never retranslates an edited
+English value whose placeholders still match, so every other language would keep
+the old sentence.
 
 Dashboard pages live under `app/(session)/dashboard/[projectId]/`, and the Project comes from the URL alone:
 

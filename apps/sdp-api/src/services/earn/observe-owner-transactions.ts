@@ -259,7 +259,7 @@ export async function observeOwnerTransactions(env: Env) {
     });
     // A copied memo must not shadow the actual transaction further back.
     if (!verified) return step.rejected;
-    await recordOwnerTransaction(env, scan, built, verified);
+    await recordOwnerTransaction(env, scan, built, verified, receipt.parsed);
     return null;
   });
   const errors = [];

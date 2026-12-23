@@ -155,6 +155,64 @@ it("retains a saved action across malformed success, foreign operation and autho
   expect(localStorage.getItem("northstar:pending-operation:v1")).toBe(saved);
 });
 
+it.each([400, 403, 404])(
+  "drops a submission SDP refused with %i and unblocks new transfers",
+  async (status) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: { message: "Refused" } }, { status })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ data: { operations: [operation] } })
+      )
+      .mockResolvedValueOnce(Response.json({ data: { operation } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+    expect(hasSavedSubmission(operation.id)).toBe(false);
+    await expect(prepareDepositOperation("10")).resolves.toMatchObject({
+      id: "operation",
+    });
+  }
+);
+
+it.each([
+  [
+    "SDP already moved",
+    Response.json({
+      data: { operations: [{ ...operation, status: "queued" }] },
+    }),
+  ],
+  ["the read fails", new Response(null, { status: 500 })],
+])("keeps a refused first send when %s", async (_case, read) => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    )
+    .mockResolvedValueOnce(read);
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+});
+
+it.each([
+  ["resumed", () => resumePendingOperation()],
+  ["confirmed again", () => submitPreparedOperation(operation)],
+])("keeps a refused submission when it is %s", async (_case, resend) => {
+  const fetchMock = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Timed out"))
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Timed out");
+  await expect(resend()).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
 it("blocks new preparation and another operation while submission is uncertain", async () => {
   const fetchMock = vi.fn(async () => {
     throw new Error("Uncertain");

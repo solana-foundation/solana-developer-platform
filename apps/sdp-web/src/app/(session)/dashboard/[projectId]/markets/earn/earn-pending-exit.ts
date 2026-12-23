@@ -7,8 +7,10 @@ import {
   type Operation,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
+import type { MessageKey } from "@/i18n/messages";
 import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 import {
+  type EarnMovement,
   earnWithdrawalPositionIds,
   isCancellingExit,
   isDelayedExit,
@@ -16,6 +18,7 @@ import {
   isWithdrawalPosition,
   movementRecoveryRoute,
   movementTokenAmount,
+  requestPastWaiting,
 } from "./earn-movement-status";
 
 /**
@@ -72,6 +75,27 @@ export function cancellationUnderWay(
       ? positionIds.some((id) => isWithdrawalPosition(operation, id))
       : requestId === withdrawal.resourceRef?.id;
   });
+}
+
+/**
+ * Why a movement under way stands where it does, as Activity and a Strategies position say under
+ * its word: what its status waits on, or its cancellation's while one takes it back. A withdrawal
+ * stays `settling` after its request closes, so once SDP is checking the outcome the reason says
+ * that, never that the provider has yet to pay.
+ *
+ * @param movement - A movement that has not ended (`isEarnMovementInFlight`).
+ * @param operations - The shared feed, undefined while it loads.
+ * @returns The reason's message key, undefined for an expired withdrawal, whose word says it.
+ */
+export function earnInFlightReasonKey(
+  movement: EarnMovement,
+  operations: readonly Operation[] | undefined
+): MessageKey | undefined {
+  const request = requestPastWaiting(movement);
+  if (request === "ready") return undefined;
+  if (request === "checking") return "DashboardMarkets.strategyRecord.requestChecking";
+  const { status } = cancellationUnderWay(movement, operations) ?? movement;
+  return `DashboardEarn.core.status.${status}`;
 }
 
 /**
@@ -134,10 +158,24 @@ export function pendingExitAmount(withdrawal: Operation): Operation["terms"]["es
   return estimate && asked?.mint === estimate.mint ? asked : estimate;
 }
 
+/**
+ * What its provider is set to pay: the amount SDP observed on the request, else what the route
+ * quoted. Only a settled amount proves a payout.
+ *
+ * @param withdrawal - An operation from the shared feed.
+ * @returns The amount, null while its provider sets it as it pays.
+ */
+export function pendingExitQuote({
+  result,
+  terms,
+}: Pick<Operation, "result" | "terms">): Operation["terms"]["estimate"] {
+  return result?.requestAmount ?? terms.estimate;
+}
+
 /** What it counts for: unknown once it closed with no outcome yet, since it may be paid already. */
 function pendingValue(withdrawal: Operation): string | undefined {
   if (withdrawal.result?.withdrawalRequest?.status === "closed_or_unknown") return undefined;
-  return withdrawal.result?.requestAmount?.value ?? withdrawal.terms.estimate?.value;
+  return pendingExitQuote(withdrawal)?.value;
 }
 
 /**

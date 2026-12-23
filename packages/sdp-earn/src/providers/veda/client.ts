@@ -113,27 +113,9 @@ export function vedaLiquidity(entry: VedaVault): {
 export class VedaEarnClient extends StubEarnClient {
   readonly provider = "veda" as const;
 
-  /**
-   * What SDP is willing to front, narrowed from the scaffold's guess.
-   *
-   * - **`defi` only.** A Veda vault is an on-chain program that mints shares
-   *   against deposited assets, and that is the whole of what its own state
-   *   establishes. It reaches strategies through pre-approved CPI digests, so
-   *   the underlying exposure could in principle be real-world backed — but
-   *   `rwa` is the one classification an integrator FILTERS on to find
-   *   instruments with real-world backing, so asserting it needs something
-   *   Veda publishes on-chain, not an inference from what a vault might hold.
-   *   Same rule that keeps Kamino's snapshots `defi` (see
-   *   `packages/sdp-earn/CLAUDE.md` → the K-vault name trust boundary).
-   * - **USDC and OUSD.** Production PRIME vaults pin their asset per vault.
-   *   Devnet offers USDC only; OUSD has no confirmed devnet mint.
-   *
-   * Shared with `@sdp/veda` through `@sdp/types` rather than restated, so the
-   * asset the catalogue admits and the asset the builder will spend cannot
-   * drift apart.
-   */
+  /** Mainnet PRIME vaults are RWAs. The devnet Test Vault is DeFi. */
   readonly declaredSupport: EarnDeclaredStrategySupport = {
-    sourceKinds: ["defi"],
+    sourceKinds: ["defi", "rwa"],
     depositTokens: VEDA_DEPOSIT_TOKEN_SYMBOLS,
   };
 
@@ -211,6 +193,7 @@ export class VedaEarnClient extends StubEarnClient {
       // A vault with no deposit asset SDP fronts is not an error and not a row:
       // it is a vault this deployment has nothing to offer for.
       if (mints.length === 0) continue;
+      const metadata = vedaVaultMetadata(cluster, entry.vault.address);
       const metrics = apiMetrics.get(entry.vault.address);
       const riskMetadata: EarnStrategyRiskMetadata = {
         platformFeeBps: entry.vault.platformFeeBps,
@@ -220,12 +203,8 @@ export class VedaEarnClient extends StubEarnClient {
 
       const snapshot: ProviderStrategySnapshot = {
         providerReference: entry.vault.address,
-        name:
-          vedaVaultMetadata(cluster, entry.vault.address)?.name ??
-          vedaVaultName(entry.vault.baseAsset, entry.vault.vaultId),
-        // The one classification the vault's own mechanics establish. Never
-        // `rwa` — see `declaredSupport` above.
-        sourceKind: "defi",
+        name: metadata?.name ?? vedaVaultName(entry.vault.baseAsset, entry.vault.vaultId),
+        sourceKind: metadata?.sourceKind ?? "defi",
         depositMints: mints,
         shareMint: entry.vault.shareMint,
         // Measured by `readVedaVaults`, never derived from `ctx.environment`.

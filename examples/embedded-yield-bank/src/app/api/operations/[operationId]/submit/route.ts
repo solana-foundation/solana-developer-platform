@@ -1,5 +1,5 @@
 import { submitCoreOperation } from "@server/embedded-yield";
-import { apiErrorResponse, apiSuccessResponse } from "@server/http";
+import { apiErrorResponse, apiSuccessResponse, readBody } from "@server/http";
 import { assertTrustedJsonRequest } from "@server/request-security";
 import { z } from "zod";
 
@@ -15,7 +15,7 @@ export async function POST(
 ) {
   try {
     assertTrustedJsonRequest(request);
-    const action = schema.parse(await request.json());
+    const action = await readBody(request, schema);
     const { operationId } = await params;
     return apiSuccessResponse({
       operation: await submitCoreOperation(operationId, action),

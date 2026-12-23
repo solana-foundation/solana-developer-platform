@@ -20,12 +20,14 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as queueRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict } from "@/lib/errors";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import * as operationServices from "@/services/operations.service";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import type { OperationObservationRpc } from "./operation-observation-rpc";
 import {
@@ -95,12 +97,14 @@ function receiptWithLogs(logs = cancelledLogs(50_000_000n)): Receipt {
     signature: claim.attempt.signature,
     executionResultKnown: true,
     error: null,
+    fee: 5_000n,
     logs,
     blockTime: "1800000100",
   };
 }
 
 beforeEach(async () => {
+  vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
   vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
   absence = {
     unsentVerdict: vi.fn<OperationObservationRpc["unsentVerdict"]>().mockResolvedValue("expired"),
@@ -251,6 +255,7 @@ describe("current Hastra redemption release", () => {
       release_amount: "50",
       intermediate_mint: deployment.wYldsMint,
       release_creation_signature: "reviewed",
+      attempt_id: "attempt",
       signature: "cancellation",
     };
     vi.spyOn(repository, "claimUnprovenRedemptionReleases").mockResolvedValue([
@@ -370,6 +375,56 @@ describe("current Hastra redemption release", () => {
     expect(result.status).toBe("completed");
     expect(repository.recordCurrentRedemptionReleaseFinalized).toHaveBeenCalledOnce();
     expect(read).not.toHaveBeenCalled();
+    // The custody receipt's own settlement recorded it.
+    expect(networkFees.insertNetworkFee).not.toHaveBeenCalled();
+  });
+
+  describe("network fee", () => {
+    const rpc = installClusterRpcStub();
+
+    it.each([
+      { landing: "released", err: null, status: "completed" },
+      { landing: "failed", err: { InstructionError: [0, { Custom: 1 }] }, status: "failed" },
+    ])(
+      "records what a $landing transaction paid, from the one receipt it reads",
+      async ({ err, status }) => {
+        enableCorroboratingTestRpc();
+        rpc.answer("getTransaction", {
+          slot: 110,
+          blockTime: 1_800_000_100,
+          transaction: {
+            message: {
+              accountKeys: [build.owner_address],
+              instructions: [],
+              recentBlockhash: usdc,
+            },
+            signatures: [claim.attempt.signature],
+          },
+          meta: {
+            err,
+            fee: 5_000,
+            logMessages: cancelledLogs(50_000_000n),
+            preBalances: [],
+            postBalances: [],
+            preTokenBalances: [],
+            postTokenBalances: [],
+          },
+        });
+        const result = await scoped(() =>
+          advanceCurrentRedemptionRelease(env, scope, claim, absence)
+        );
+        expect(result.status).toBe(status);
+        expect(networkFees.insertNetworkFee).toHaveBeenCalledExactlyOnceWith(env.db, {
+          attemptId: claim.attempt.id,
+          organizationId: scope.organizationId,
+          lamports: "5000",
+          feePayer: build.owner_address,
+          blockTime: "1800000100",
+        });
+        // One read, sent to both independent providers.
+        expect(rpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
+      }
+    );
   });
 
   it("never treats a cancellation event amount as a payout", async () => {
@@ -504,6 +559,9 @@ describe("current Hastra redemption release", () => {
     );
     expect(result.status).toBe("settling");
     expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+    // Only this release's own receipt, with a known result, says what it paid.
+    const landed = scenario === "missing logs" || scenario === "missing block time";
+    expect(networkFees.insertNetworkFee).toHaveBeenCalledTimes(landed ? 1 : 0);
   });
 
   it("keeps an RPC error unresolved", async () => {

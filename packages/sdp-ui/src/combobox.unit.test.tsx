@@ -92,6 +92,64 @@ describe("Combobox disabled options", () => {
   });
 });
 
+describe("Combobox search", () => {
+  // Safari ends the word before the Enter that accepts it, so there only the key's code says so.
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves the keys an input method is using to it: %o",
+    async (composing) => {
+      const user = userEvent.setup();
+      const { onChange } = renderCombobox();
+      await user.click(screen.getByRole("button", { name: "Wallet" }));
+      const search = screen.getByPlaceholderText("Search wallets");
+      for (const key of ["ArrowDown", "ArrowUp"]) {
+        fireEvent.keyDown(search, { key, ...composing });
+        expect(search.getAttribute("aria-activedescendant")).toBeNull();
+      }
+      await user.type(search, "Trea");
+      fireEvent.keyDown(search, { key: "Enter", ...composing });
+      expect(onChange).not.toHaveBeenCalled();
+      await user.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledWith("ok");
+    }
+  );
+
+  it("finds an option by its description, and offers one typed whole that none carries", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <EnglishUiI18nProvider>
+        <Combobox
+          label="Wallet"
+          value={null}
+          onChange={onChange}
+          options={[
+            { value: "Abc1wxyz", label: "Treasury", description: "Abc1…wxyz" },
+            { value: "Def2stuv", label: "Payroll", description: "Def2stuv" },
+          ]}
+          queryOption={(text) => (text.length === 8 ? { value: text, label: "Pasted" } : null)}
+          searchPlaceholder="Search wallets"
+        />
+      </EnglishUiI18nProvider>
+    );
+    const listed = () =>
+      screen
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent)
+        .slice(1);
+    await user.click(screen.getByRole("button", { name: "Wallet" }));
+    const search = screen.getByPlaceholderText("Search wallets");
+    await user.type(search, " abc1… ");
+    expect(listed()).toEqual(["TreasuryAbc1…wxyz"]);
+    // An option already carries this one, so typing it whole makes no second.
+    await user.clear(search);
+    await user.type(search, "Def2stuv");
+    expect(listed()).toEqual(["PayrollDef2stuv"]);
+    await user.clear(search);
+    await user.type(search, " Ghi3qrst {Enter}");
+    expect(onChange).toHaveBeenCalledWith("Ghi3qrst");
+  });
+});
+
 describe("Combobox closed trigger", () => {
   it.each([
     {

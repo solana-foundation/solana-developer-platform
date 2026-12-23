@@ -29,7 +29,7 @@ affordances for the example.
 | Move to savings         | `/v1/earn/deposit` prepares an operation for review                                                                                       |
 | Move to checking        | `/v1/earn/withdraw` prepares an operation using the position ID and token amount                                                          |
 | Submission and progress | `/v1/operations/{id}/submit`, then `/v1/operations?operationIds=...` reads of work in flight until verified completion                    |
-| Cancellation            | `/v1/operations/{id}/cancel` discards a preparation the customer backs out of, when `canCancel` is true                                   |
+| Cancellation            | `/v1/operations/{id}/cancel` works only while `canCancel` is true, which is never for this demo's preparations                            |
 
 One dialog takes the amount, shows SDP's live terms, then follows the transfer
 to completion. Closing it never stops a transfer; **Activity** keeps showing it,
@@ -56,11 +56,12 @@ Any compatible Solana wallet can sign the returned transaction. An SDP custody
 wallet can pass `source: { walletId }` instead, and its custody provider signs;
 both use the same `/submit` endpoint and operation lifecycle.
 
-Backing out of a review cancels its preparation when SDP's `canCancel` allows
-it. Otherwise the preparation stays unsigned, out of **Activity**, and never
-counts toward earnings. Cancelling never revokes an onchain transaction. Taking
-back a withdrawal its provider still holds is a second operation the customer
-signs, from the same `/v1/operations/{id}/cancel`; this demo doesn't offer it.
+Backing out of a review leaves its preparation unsigned, out of **Activity**
+and never counted toward earnings. SDP can't cancel a preparation an owner
+still has to sign, so `canCancel` is false and the demo's discard never calls
+SDP. Taking back a withdrawal its provider still holds is a second operation the
+customer signs, from the same `/v1/operations/{id}/cancel`. This demo doesn't
+offer it.
 
 The UI follows SDP's advertised next action. A definitively failed operation
 stays terminal; a new intent needs a new deposit or withdrawal request.
@@ -95,9 +96,11 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   single-flight background dashboard read runs every 30 seconds and pauses
   while anything is in flight, since the chain confirms before SDP finishes.
   HTTP 429 pauses polling for the server's retry interval.
-- A failed Confirm keeps its saved submission, so the dialog then offers only
-  **Confirm again** or closing; it never discards it or prepares new terms.
-  While recovery resends it, Activity keeps showing and watching it.
+- A failed Confirm offers only **Confirm again** or closing. It never discards
+  the preparation or prepares new terms. While the outcome is unknown, the saved
+  submission is resent and Activity keeps watching it. It is dropped only when
+  SDP refuses the first send with 400, 403 or 404 and the operation is still
+  `prepared`.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token
@@ -138,8 +141,7 @@ development configuration described in
    a fresh database.
 
 3. Select a sandbox project in the SDP dashboard and create an API key with
-   **Earn Execute**, which includes Read. Add **Earn Manage** to test
-   cancellation. The demo uses its own wallet.
+   **Earn Execute**, which includes Read. The demo uses its own wallet.
 
 4. Fund a dedicated devnet wallet with SOL and USDC using the
    [Solana faucet](https://faucet.solana.com/) and
@@ -158,8 +160,7 @@ Open `http://127.0.0.1:4173` and enter the configured Basic auth credentials.
 Choose **Move to savings**, enter an amount and select **Review**. Check the
 terms, select **Confirm** and watch the transfer reach **Completed** in the
 same dialog.
-Then use **Move to checking** to test a withdrawal. If SDP offers a route
-choice, select one before confirming.
+Then use **Move to checking** to test a withdrawal.
 
 ## Deploy to Vercel
 
@@ -206,7 +207,7 @@ uncommitted changes ship too. Run the [validation](#validation) commands before 
 | Variable                     | Required | Purpose                                                                                                                                                                          |
 | ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                                  |
-| `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute. Add Earn Manage for cancellation.                                                                                                                 |
+| `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute.                                                                                                                                                   |
 | `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                                    |
 | `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                      |
 | `DEMO_WALLET_PRIVATE_KEY`    | Yes      | Base58 or JSON-array Solana keypair used only by the server. Its token balance is checking.                                                                                      |

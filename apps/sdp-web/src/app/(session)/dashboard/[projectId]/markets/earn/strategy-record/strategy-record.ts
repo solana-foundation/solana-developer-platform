@@ -13,12 +13,12 @@ import {
   type EarnMovementWord,
   earnMovementStatus,
   earnWithdrawalPositionIds,
-  isCancellingExit,
   isEarnMovement,
   isEarnMovementInFlight,
-  isPendingExit,
   movementSettlement,
   movementTokenAmount,
+  type ProviderRequestState,
+  providerRequestState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { pendingExitAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import {
@@ -273,17 +273,7 @@ export function strategyRecordWithdrawals(
 
 /** Where a pending withdrawal stands, as the record's Withdrawal requests block says. */
 export type StrategyRecordRequestState =
-  /** Its payment window ended unpaid (`expired_cancelable`), so it is there to cancel. */
-  | "ready"
-  /** Its provider holds it and has not paid (`isPendingExit`). */
-  | "waiting"
-  /**
-   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned,
-   * so the record promises neither.
-   */
-  | "checking"
-  /** It is being cancelled (`isCancellingExit`). */
-  | "returning"
+  | ProviderRequestState
   /** It was cancelled, with no payout. */
   | "returned";
 
@@ -309,27 +299,13 @@ export interface StrategyRecordRequest {
   readonly date: string | undefined;
 }
 
-/**
- * A request's state: its own last recorded status while its withdrawal settles, as the API
- * projects it (`result.withdrawalRequest`), never a deadline compared with a clock.
- */
-function providerRequestState(operation: Operation): StrategyRecordRequestState | undefined {
-  if (!isPendingExit(operation)) {
-    return isEarnMovement(operation) && movementSettlement(operation) === "returned"
-      ? "returned"
-      : undefined;
-  }
-  if (isCancellingExit(operation)) return "returning";
-  switch (operation.result?.withdrawalRequest?.status) {
-    case "expired_cancelable":
-      return "ready";
-    case "cancelling":
-      return "returning";
-    case "closed_or_unknown":
-      return "checking";
-    default:
-      return "waiting";
-  }
+/** A request's state while its provider holds it (`providerRequestState`), then its return. */
+function recordRequestState(operation: Operation): StrategyRecordRequestState | undefined {
+  const open = providerRequestState(operation);
+  if (open !== undefined) return open;
+  return isEarnMovement(operation) && movementSettlement(operation) === "returned"
+    ? "returned"
+    : undefined;
 }
 
 /** The date a request's line names in its state, undefined while SDP has not observed it. */
@@ -377,7 +353,7 @@ export function strategyRecordRequests(
   const requests: StrategyRecordRequest[] = [];
   for (const operation of operations ?? []) {
     if (!isStrategyCustodyWithdrawal(operation, strategy, positionIds)) continue;
-    const state = providerRequestState(operation);
+    const state = recordRequestState(operation);
     if (state === undefined) continue;
     const source = operation.result?.source;
     const walletId =

@@ -168,6 +168,19 @@ Things that will bite:
   authorized. Custody rows carry no owner address and can carry a null or
   sibling project stamp, so either filter drops deposits, and a dropped
   deposit reads as yield.
+- **A period values a movement the way the lifetime ledger does.**
+  `SETTLED_MOVEMENT_SQL` serves both `aggregatePositionLedgers` and
+  `sumCustomerSettlements` (`earn-customer-totals.repository.ts`), and a test
+  holds an open period equal to the lifetime figures. That query reads each
+  position's movements through `CROSS JOIN LATERAL`: row security hides row
+  counts from the planner, and a plain join compared every position with every
+  movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
+  hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
+  Keep the receipt and quote lookups keyed by attempt ID. Under tenant row
+  security, PostgreSQL can otherwise rescan every fee or action per deposit.
+  Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
+  Movements and queued actions store it in `failure_code`. A redemption release
+  uses the matching operation's error and `updated_at` for its current action.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino
@@ -248,6 +261,24 @@ Things that will bite:
   without prior SDP history; repeated cancellations never add the same tokens.
   Open and unknown requests reserve their amounts separately, never a second time
   through retained backing.
+- **A missing network fee is unknown, never zero.**
+  `operation_attempt_network_fees` (0328) holds what a landed transaction paid
+  the network and who paid it: one row per attempt, first write wins, and only
+  when the receipt's fee payer is the one the attempt's own build names. A null
+  `landed_at` means no read had the block time yet, and only a later read fills
+  it. `recordNetworkFee` (`../../services/earn/network-fees.ts`) writes it from
+  the receipt settlement already read. A new path that reads one of our receipts
+  passes it there, repairs, provider settlement and operator recovery included,
+  and never reads one for the fee. Call it before settlement commits, so a
+  crash in between reads the receipt again. A path that never reads it twice,
+  like the owner scan, calls `recordNetworkFeeWithin` in the settling
+  transaction instead. It is reporting only: a failed write logs
+  `sdp_api_earn_network_fee_write_failed`, settlement carries on, and nothing
+  that moves money reads the table. Known gaps: anything that landed before
+  0328 and was not read again, a date only Kamino's deposit repair could fill,
+  an owner's own broadcast or a custody execution that failed on chain, a
+  custody execution another account paid for, and a queued cancel proven by its
+  closing event instead of its receipt.
 - **Ids are heterogeneous by design.** History keeps the ids the projection
   preserved, so nothing may parse an id for its kind — read `execution_model`.
 - **`getUnsettledVaultMovementStats` duplicates `claimUnsettledVaultMovements`'

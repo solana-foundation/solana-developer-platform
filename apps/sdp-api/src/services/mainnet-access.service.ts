@@ -6,7 +6,7 @@
  * the organization's settings, and `state` reads `approved` from that alone.
  */
 import { COUNTRY_CODES, countryByCode } from "@sdp/types/countries";
-import { type MainnetAccess, type MainnetAccessState, SDP_TERMS } from "@sdp/types/mainnet-access";
+import type { MainnetAccess, MainnetAccessState } from "@sdp/types/mainnet-access";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import {
@@ -30,6 +30,10 @@ import {
   mainnetAccessCorrectionSlackMessage,
   mainnetAccessRequestSlackMessage,
 } from "@/services/mainnet-access-slack";
+import {
+  assertCurrentTermsVersion,
+  recordTermsAcceptance,
+} from "@/services/organization-terms.service";
 import {
   postSlackMessage,
   requestsSlackWebhookUrl,
@@ -84,13 +88,10 @@ export async function recordMainnetAccessRequest(
   tx: DatabaseExecutor,
   submission: MainnetAccessClaim
 ): Promise<MainnetAccessRow> {
-  if (submission.termsVersion !== SDP_TERMS.version) {
-    throw conflict("The Terms and Conditions changed; review the current version and accept it", {
-      currentTermsVersion: SDP_TERMS.version,
-    });
-  }
+  assertCurrentTermsVersion(submission.termsVersion);
   const created = await new MainnetAccessRepository(tx).claim(submission);
   if (!created) throw conflict("This organization already requested mainnet access");
+  await recordTermsAcceptance(tx, submission);
   return created;
 }
 

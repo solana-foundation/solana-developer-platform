@@ -42,7 +42,8 @@ export function appendStoredTimestampRange(
     | "pt.created_at"
     | "pt.updated_at"
     | "rp.next_collection_due_at"
-    | "rp.updated_at",
+    | "rp.updated_at"
+    | "settled_at",
   range: {
     from: string | undefined;
     to: string | undefined;

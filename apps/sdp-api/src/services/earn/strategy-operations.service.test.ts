@@ -1,4 +1,5 @@
 import {
+  supportsDepositEligibility,
   supportsProviderSettlement,
   supportsVaultProviderOrderWithdraw,
 } from "@sdp/earn/capabilities";
@@ -39,6 +40,7 @@ import {
 } from "@/db/repositories/custody-async-transactions.repository";
 import * as earnRepositories from "@/db/repositories/earn.repository.postgres";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import type {
   EarnVaultWithdrawalRequestReadRow,
   EarnVaultWithdrawalRequestRow,
@@ -831,7 +833,7 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { corroborated: true, slot: "50", blockTime },
+        finalized_context: { corroborated: true, slot: "50", blockTime, feeLamports: "5000" },
       });
     }
 
@@ -858,9 +860,17 @@ describe("asynchronous operation execution", () => {
       "reuses sufficient $mechanism request evidence without a chain read",
       async ({ mechanism, blockTime }) => {
         cachedWithdrawal(mechanism, false, blockTime);
+        const recordFee = vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
         mocks.submit.mockResolvedValue({ kind: "earn.withdrawal_request", id: target.id });
         expect(await advance()).toMatchObject({ status: "submitted" });
         expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
+        expect(recordFee).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+          attemptId: claim.attempt.id,
+          organizationId: scope.organizationId,
+          lamports: "5000",
+          feePayer: owner,
+          blockTime,
+        });
         expect(rpc.calls).toHaveLength(0);
       }
     );
@@ -900,6 +910,7 @@ describe("asynchronous operation execution", () => {
         },
       };
       asyncProvider(row);
+      const recordFee = vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
       mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
       expect(await advance()).toMatchObject({
         status,
@@ -912,6 +923,8 @@ describe("asynchronous operation execution", () => {
         lastValidBlockHeight: target.last_valid_block_height,
       });
       expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
+      // A receipt verified before the fee was kept leaves it unknown.
+      expect(recordFee).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.sponsor).not.toHaveBeenCalled();
     }
@@ -1375,6 +1388,33 @@ describe("custody proposal recovery", () => {
     expect(mocks.readProposal).toHaveBeenCalledTimes(3);
     expect(mocks.eligibility).toHaveBeenCalledOnce();
   });
+
+  it.each(["custody", "wallet"])(
+    "stops a signed %s deposit when WisdomTree pauses the fund",
+    async (signer) => {
+      const client = resolveEarnExecutionClient(env, "wisdomtree", createVaultDeadline());
+      if (!client || !supportsDepositEligibility(client)) throw new Error("Missing deposit check");
+      mocks.eligibility.mockRestore();
+      mocks.resolveClient.mockReturnValue(client);
+      const pause = Object.assign(new Error("Fund is paused"), { code: "DEPOSIT_REFUSED" });
+      vi.spyOn(client, "checkDepositEligibility").mockRejectedValue(pause);
+      if (signer === "custody") {
+        useExistingProposal();
+        mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+      } else {
+        walletBuild();
+        claim.attempt.signedTransaction = signed;
+      }
+      target.provider = "wisdomtree";
+      target.vault_address = WISDOMTREE_FUNDS[0].mint;
+
+      const refusal = { code: "DEPOSIT_REFUSED", message: pause.message };
+      expect(await advance()).toMatchObject({ error: refusal });
+      expect(mocks.restrict).toHaveBeenCalledWith(scope, claim, refusal);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
 
   it("retains an approved signature when issuer eligibility is lost during approval", async () => {
     useExistingProposal();

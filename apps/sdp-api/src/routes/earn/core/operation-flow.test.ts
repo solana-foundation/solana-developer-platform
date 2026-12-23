@@ -22,6 +22,7 @@ import type { MovementId } from "@sdp/types/movements";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
+  type OperationStatus,
   type OperationWithdrawalRequest,
   operationResponseSchema,
   operationSchema,
@@ -77,6 +78,7 @@ import {
   createPostgresEarnMovementsRepository,
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
   generateEarnVaultWithdrawalRequestId,
@@ -773,6 +775,13 @@ describe("Earn customer balances", () => {
       )
     );
 
+  const recordedFees = () =>
+    getDb(env).queryMany(
+      `SELECT attempt.operation_id, fee.owner_address, fee.fee_mode, fee.fee_payer, fee.lamports
+         FROM operation_attempt_network_fees fee
+         JOIN operation_attempts attempt ON attempt.id = fee.attempt_id`
+    );
+
   const sampleSignature = (index: number) =>
     getBase58Decoder().decode(new Uint8Array(64).fill(index));
 
@@ -975,6 +984,15 @@ describe("Earn customer balances", () => {
         shares_out: "9",
         amount_settled: "9.75",
       });
+      expect(await recordedFees()).toEqual([
+        {
+          operation_id: operation.id,
+          owner_address: owner,
+          fee_mode: "wallet",
+          fee_payer: owner,
+          lamports: 5_000,
+        },
+      ]);
       expect(
         await getDb(env).queryOne(
           "SELECT execution_requested_at, dispatch_started_at, observation_only FROM operation_attempts"
@@ -1017,6 +1035,52 @@ describe("Earn customer balances", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("commits an owner transaction's fee together with its settlement", async () => {
+    const { operation } = await externalDeposit(false);
+    const write = networkFees.insertNetworkFee;
+    const committedStatus: (OperationStatus | undefined)[] = [];
+    vi.spyOn(networkFees, "insertNetworkFee").mockImplementation(async (tx, fee) => {
+      const written = await write(tx, fee);
+      // Another connection sees only what has committed, so a crash here loses neither.
+      const committed = await getDb(env).queryOne<{ status: OperationStatus }>(
+        "SELECT status FROM operations WHERE id = ?",
+        [operation.id]
+      );
+      committedStatus.push(committed?.status);
+      return written;
+    });
+
+    await observe();
+
+    expect(committedStatus).toEqual(["prepared"]);
+    expect(await recordedFees()).toMatchObject([{ operation_id: operation.id, lamports: 5_000 }]);
+  });
+
+  it("settles an owner transaction whose fee cannot be written", async () => {
+    const { operation } = await externalDeposit(false);
+    const events = vi.spyOn(moneyPathEvents, "logEvent");
+    // A real statement error, which aborts the settlement unless a savepoint contains it.
+    vi.spyOn(networkFees, "insertNetworkFee").mockImplementation((tx) =>
+      tx.execute("SELECT 1 / 0")
+    );
+
+    await observe();
+
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "completed",
+    });
+    expect(await recordedFees()).toEqual([]);
+    expect(events).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_network_fee_write_failed",
+        organization_id: tenant.org.id,
+        lamports: "5000",
+      })
+    );
+  });
 
   async function externalWithdrawal() {
     await externalDeposit(false);
@@ -2127,6 +2191,8 @@ describe("Earn customer balances", () => {
     );
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    // The submission's own settlement records what it paid.
+    expect(await recordedFees()).toEqual([]);
     expect(
       await getDb(env).queryOne(
         "SELECT execution_requested_at IS NOT NULL AS queued, observation_only FROM operation_attempts"
