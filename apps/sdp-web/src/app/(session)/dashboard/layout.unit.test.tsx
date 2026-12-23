@@ -6,11 +6,11 @@ import { SelectExistingOrganizationPanel } from "@/components/select-existing-or
 import * as organizationChoices from "@/lib/organization-choices.server";
 import * as sdpApi from "@/lib/sdp-api";
 
-const mocks = vi.hoisted(() => ({ getSdpAuth: vi.fn(), termsAcceptanceGate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ requireSignedIn: vi.fn(), termsAcceptanceGate: vi.fn() }));
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("next/headers", () => import("@/test/next-headers"));
-vi.mock("@/lib/sdp-auth", () => ({ getSdpAuth: mocks.getSdpAuth }));
+vi.mock("@/lib/sdp-auth", () => ({ requireSignedIn: mocks.requireSignedIn }));
 
 vi.mock("@/flags", () => ({
   betaLabel: async () => false,
@@ -22,7 +22,7 @@ import DashboardLayout from "./layout";
 describe("dashboard layout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getSdpAuth.mockResolvedValue({ orgId: "org_test", userId: "user_test" });
+    mocks.requireSignedIn.mockResolvedValue({ orgId: "org_test", userId: "user_test" });
     vi.spyOn(organizationChoices, "hasOrganizationChoices").mockResolvedValue(true);
     mocks.termsAcceptanceGate.mockResolvedValue(true);
   });
@@ -64,7 +64,7 @@ describe("dashboard layout", () => {
     { orgId: "org_test", refusal: "no-access", hasChoices: true },
     { orgId: "org_test", refusal: "no-access", hasChoices: false },
   ])("opens the organization step: organization $orgId, choices $hasChoices", async (state) => {
-    mocks.getSdpAuth.mockResolvedValue({ orgId: state.orgId, userId: "user_test" });
+    mocks.requireSignedIn.mockResolvedValue({ orgId: state.orgId, userId: "user_test" });
     const lookup = vi
       .spyOn(organizationChoices, "hasOrganizationChoices")
       .mockResolvedValue(state.hasChoices);
